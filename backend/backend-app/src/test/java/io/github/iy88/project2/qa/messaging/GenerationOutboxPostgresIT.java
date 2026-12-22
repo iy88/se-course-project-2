@@ -10,6 +10,7 @@ import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.postgresql.AsyncOutboxEntity;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
@@ -26,6 +27,9 @@ import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class GenerationOutboxPostgresIT {
+    private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
+
     static PGSimpleDataSource isolatedDataSource() {
         String url = System.getenv("I02_PG_TEST_URL");
         assumeTrue(url != null && url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/issue81_scope_it"));
@@ -56,12 +60,12 @@ class GenerationOutboxPostgresIT {
                     new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, epoch, "test")));
             var outbox = new GenerationOutbox(runtime, store, new QaGenerationTopology(2));
             UUID generation = UUID.randomUUID();
-            var task = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 1);
+            var task = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 1, FROZEN);
             var receipt = new GenerationPayloads.ModelCompleted(task.taskId(), generation, "SUCCEEDED", "ref");
             Instant now = Instant.now();
             new TransactionTemplate(manager).executeWithoutResult(tx -> {
                 for (int attempt = 0; attempt < 2; attempt++) {
-                    outbox.dispatchGenerationInTx(generation, 0, 1, now);
+                    outbox.dispatchGenerationInTx(generation, 0, 1, now, FROZEN);
                     outbox.scheduleDeadlineInTx(generation, now.plusSeconds(30));
                     outbox.dispatchModelInTx(QaGenerationTopology.MODEL_QUERY_EMBEDDING, task, now);
                     outbox.completeModelInTx(receipt, now);

@@ -74,16 +74,38 @@ public class QaSessionService {
         }
         QaPorts.OriginSnapshot verified = sourceAccess.verifyOrigin(actorId, type,
                 command.courseId(), command.sectionId(), command.materialVersionId());
-        if (verified == null || verified.type() != type) {
+        if (verified == null || verified.type() != type || verified.titleSnapshots() == null) {
             throw QaFailure.unavailable();
         }
-        UUID courseId = verified.courseId() == null ? command.courseId() : verified.courseId();
-        UUID sectionId = verified.sectionId() == null ? command.sectionId() : verified.sectionId();
-        UUID materialVersionId = verified.materialVersionId() == null
-                ? command.materialVersionId() : verified.materialVersionId();
-        QaViews.TitleSnapshots titles = verified.titleSnapshots() == null
-                ? new QaViews.TitleSnapshots(null, null, null) : verified.titleSnapshots();
-        return new QaPorts.OriginSnapshot(type, courseId, sectionId, materialVersionId, titles);
+        requireOriginShape(type, verified);
+        requireRequestedOrigin(command, verified);
+        return verified;
+    }
+
+    private static void requireOriginShape(QaPorts.OriginType type,
+            QaPorts.OriginSnapshot verified) {
+        UUID courseId = verified.courseId();
+        UUID sectionId = verified.sectionId();
+        UUID materialVersionId = verified.materialVersionId();
+        boolean shaped = switch (type) {
+            case DIRECT -> courseId == null && sectionId == null && materialVersionId == null;
+            case COURSE -> courseId != null && sectionId == null && materialVersionId == null;
+            case SECTION -> courseId != null && sectionId != null && materialVersionId == null;
+            case MATERIAL -> materialVersionId != null && sectionId == null;
+        };
+        if (!shaped) {
+            throw QaFailure.unavailable();
+        }
+    }
+
+    private static void requireRequestedOrigin(CreateSessionCommand command,
+            QaPorts.OriginSnapshot verified) {
+        if (command.courseId() != null && !command.courseId().equals(verified.courseId())
+                || command.sectionId() != null && !command.sectionId().equals(verified.sectionId())
+                || command.materialVersionId() != null
+                        && !command.materialVersionId().equals(verified.materialVersionId())) {
+            throw QaFailure.unavailable();
+        }
     }
 
     @Transactional(readOnly = true)
@@ -92,6 +114,9 @@ public class QaSessionService {
             throw QaFailure.badRequest("无效的分页参数。");
         }
         long offset = (long) (page - 1) * size;
+        if (offset > Integer.MAX_VALUE) {
+            throw QaFailure.badRequest("无效的分页参数。");
+        }
         List<QaViews.SessionListItem> items = repo.ownedSessions(actorId, offset, size).stream()
                 .map(snapshots::listItem).toList();
         return new QaViews.SessionPage(items, page, size, repo.ownedSessionCount(actorId));
@@ -145,21 +170,34 @@ public class QaSessionService {
 
     @Transactional
     public SessionDeletion deleteSession(UUID actorId, UUID sessionId) {
+        QaSessionEntity current = repo.findSession(sessionId)
+                .orElseThrow(QaFailure::notFound);
+        if (!current.ownedBy(actorId)) {
+            throw QaFailure.notFound();
+        }
+        UUID operationId = deletionOperationId(current.id);
+        if (current.deletedAt != null) {
+            return new SessionDeletion(operationId, "CONFIRMED");
+        }
+        if (busy(current)) {
+            throw QaFailure.generationInProgress(processingAnswerId(current));
+        }
+        if (attachments == null) {
+            throw QaFailure.unavailable();
+        }
+        Instant now = Instant.now();
+        // Shared lock order: attachment rows first, then the session row.
+        attachments.revokeForSessionInTx(sessionId, now);
         QaSessionEntity session = repo.findSessionForUpdate(sessionId)
                 .orElseThrow(QaFailure::notFound);
         if (!session.ownedBy(actorId)) {
             throw QaFailure.notFound();
         }
-        UUID operationId = deletionOperationId(session.id);
         if (session.deletedAt != null) {
             return new SessionDeletion(operationId, "CONFIRMED");
         }
         if (busy(session)) {
             throw QaFailure.generationInProgress(processingAnswerId(session));
-        }
-        Instant now = Instant.now();
-        if (attachments != null) {
-            attachments.revokeForSessionInTx(session.id, now);
         }
         session.markDeleted(now);
         session.advanceHistory(now);
@@ -199,12 +237,13 @@ public class QaSessionService {
 
     private QaViews.SessionSnapshot deleteUserMessage(QaSessionEntity session,
             QaQuestionVersionEntity target, long expected, UUID actorId) {
+        UUID operationId = messageDeletionOperationId(session.id, target.id);
         if (target.deleted()) {
-            return snapshots.snapshot(session, null, actorId);
+            return snapshots.snapshot(session, null, actorId, operationId, "CONFIRMED");
         }
         Set<UUID> questionIds = new LinkedHashSet<>();
         Set<UUID> answerIds = new LinkedHashSet<>();
-        collectDescendants(target.id, questionIds, answerIds);
+        collectDescendants(session.id, target.id, questionIds, answerIds);
         Set<UUID> allVersions = new LinkedHashSet<>();
         allVersions.addAll(questionIds);
         allVersions.addAll(answerIds);
@@ -222,10 +261,10 @@ public class QaSessionService {
         long revision = session.advanceHistory(now);
         session.advanceMessageDelete(revision, now);
         repo.flush();
-        return snapshots.snapshot(session, null, actorId);
+        return snapshots.snapshot(session, null, actorId, operationId, "CONFIRMED");
     }
 
-    private void collectDescendants(UUID targetQuestionId, Set<UUID> questionIds,
+    private void collectDescendants(UUID sessionId, UUID targetQuestionId, Set<UUID> questionIds,
             Set<UUID> answerIds) {
         Deque<UUID> queue = new ArrayDeque<>();
         queue.add(targetQuestionId);
@@ -241,7 +280,7 @@ public class QaSessionService {
                 }
             }
             if (!childAnswerIds.isEmpty()) {
-                for (QaQuestionVersionEntity child : repo.childQuestions(childAnswerIds)) {
+                for (QaQuestionVersionEntity child : repo.childQuestions(sessionId, childAnswerIds)) {
                     queue.addLast(child.id);
                 }
             }
@@ -295,6 +334,11 @@ public class QaSessionService {
 
     private static UUID deletionOperationId(UUID sessionId) {
         return UUID.nameUUIDFromBytes(("qa.session.delete:" + sessionId)
+                .getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static UUID messageDeletionOperationId(UUID sessionId, UUID messageId) {
+        return UUID.nameUUIDFromBytes(("qa.message.delete:" + sessionId + ":" + messageId)
                 .getBytes(StandardCharsets.UTF_8));
     }
 
@@ -376,7 +420,13 @@ public class QaSessionService {
     public record GenerationBase(UUID tailAnswerVersionId, String historyRevision) { }
 
     public record GenerationCommand(UUID requestId, String operation, String text,
-            List<UUID> attachmentIds, GenerationBase base, UUID targetMessageId) { }
+            List<UUID> attachmentIds, GenerationBase base, UUID targetMessageId,
+            QaGenerationOptions.Request options) {
+        public GenerationCommand(UUID requestId, String operation, String text,
+                List<UUID> attachmentIds, GenerationBase base, UUID targetMessageId) {
+            this(requestId, operation, text, attachmentIds, base, targetMessageId, null);
+        }
+    }
 
     public record SessionDeletion(UUID recoveryOperationId, String confirmation) { }
 }

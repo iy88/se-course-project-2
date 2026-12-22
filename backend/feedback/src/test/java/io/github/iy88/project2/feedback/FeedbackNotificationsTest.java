@@ -83,7 +83,7 @@ class FeedbackNotificationsTest {
                 evidence, "fingerprint3", List.of()))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(503);
-                    assertThat(failure.code()).isEqualTo("FEEDBACK_UNAVAILABLE");
+                    assertThat(failure.code()).isEqualTo("FB-4503");
                 });
     }
 

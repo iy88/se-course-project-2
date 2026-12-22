@@ -1,17 +1,16 @@
-import { useState, type FormEvent, type KeyboardEvent } from "react";
-import {
-  defaultGenerationOptionsDraft,
-  normalizeOptionsForCapabilities,
-  type QaGenerationCapabilities,
-  type QaGenerationOptionsDraft,
+import { type FormEvent, type KeyboardEvent } from "react";
+import type {
+  AttachmentPickerProps,
+  QaGenerationCapabilities,
+  QaGenerationOptionsDraft,
 } from "@project2/api-client";
 import { ComposerInput } from "./ComposerInput";
+import { ComposerEditingBanner, ComposerOptionsPanel } from "./ComposerPanels";
 import { ComposerToolbar } from "./ComposerToolbar";
 import type { QaComponents } from "./component-types";
-import { CloseIcon } from "./icons";
-import { QaGenerationOptionsControl } from "./QaGenerationOptionsControl";
 import type { QaAttachmentView, QaContextUsage, QaSseStatus } from "./types";
 import { useComposerEditor } from "./useComposerEditor";
+import { useComposerOptions } from "./useComposerOptions";
 
 export type QaComposerProps = {
   sessionId: string | null;
@@ -76,12 +75,11 @@ export function QaComposer({
 }: QaComposerProps) {
   const AttachmentPicker = components.AttachmentPicker;
   const editor = useComposerEditor(draft, editing);
-  const [internalOptions, setInternalOptions] = useState<QaGenerationOptionsDraft>(
-    defaultGenerationOptionsDraft,
+  const { optionsOpen, setOptionsOpen, effectiveOptions, updateOptions } = useComposerOptions(
+    options,
+    onOptionsChange,
+    capabilities,
   );
-  const [optionsOpen, setOptionsOpen] = useState(false);
-  const currentOptions = options ?? internalOptions;
-  const effectiveOptions = normalizeOptionsForCapabilities(currentOptions, capabilities);
   const canSubmit = canSubmitComposer(
     disabled,
     sending,
@@ -92,38 +90,26 @@ export function QaComposer({
     attachments,
   );
 
-  function updateOptions(next: QaGenerationOptionsDraft) {
-    const normalized = normalizeOptionsForCapabilities(next, capabilities);
-    if (options === undefined) setInternalOptions(normalized);
-    onOptionsChange?.(normalized);
-  }
-
-  function submit() {
-    if (canSubmit) onSubmit(draft);
-  }
-
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    submit();
+    if (canSubmit) onSubmit(draft);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      submit();
+      if (canSubmit) onSubmit(draft);
     }
   }
 
-  const attachmentPicker = (
-    <AttachmentPicker
-      sessionId={sessionId}
-      disabled={disabled || sending || generating}
-      value={attachments}
-      onChange={onAttachmentsChange}
-      onBusyChange={onAttachmentBusyChange}
-      ensureSession={ensureSession}
-    />
-  );
+  const pickerProps: AttachmentPickerProps = {
+    sessionId,
+    disabled: disabled || sending || generating,
+    value: attachments,
+    onChange: onAttachmentsChange,
+    onBusyChange: onAttachmentBusyChange,
+    ensureSession,
+  };
 
   return (
     <form className="qa-composer" onSubmit={handleSubmit} aria-label="提问输入区">
@@ -133,19 +119,7 @@ export function QaComposer({
         </p>
       ) : null}
       <div className={`qa-composer-box${editing ? " is-editing" : ""}`}>
-        {editing ? (
-          <div className="qa-editing-banner" role="status">
-            <span>正在编辑问题，发送后将生成新版本。</span>
-            <button
-              type="button"
-              className="qa-text-button qa-editing-cancel"
-              onClick={onCancelEdit}
-            >
-              <CloseIcon />
-              <span>取消编辑</span>
-            </button>
-          </div>
-        ) : null}
+        {editing ? <ComposerEditingBanner onCancelEdit={onCancelEdit} /> : null}
         <ComposerInput
           draft={draft}
           preview={editor.preview}
@@ -155,18 +129,15 @@ export function QaComposer({
           onDraftChange={onDraftChange}
           onKeyDown={handleKeyDown}
         />
-        {optionsOpen ? (
-          <div className="qa-composer-options-panel">
-            <QaGenerationOptionsControl
-              value={effectiveOptions}
-              capabilities={capabilities}
-              disabled={disabled || sending || generating}
-              onChange={updateOptions}
-            />
-          </div>
-        ) : null}
+        <ComposerOptionsPanel
+          open={optionsOpen}
+          value={effectiveOptions}
+          capabilities={capabilities}
+          disabled={disabled || sending || generating}
+          onChange={updateOptions}
+        />
         <ComposerToolbar
-          attachmentPicker={attachmentPicker}
+          attachmentPicker={<AttachmentPicker {...pickerProps} />}
           preview={editor.preview}
           onTogglePreview={editor.togglePreview}
           streamStatus={streamStatus}

@@ -169,7 +169,7 @@ test("仅当前处理人可见只读问答证据，改派后隐藏", async ({ pa
             label: "回答",
             versionId: "a1",
             targetId: "a1",
-            parts: [{ partId: "1", markdown: "动量和动能均守恒。", citationIds: ["c1"] }],
+            text: "动量和动能均守恒。\n[cite:1]",
           },
           {
             targetType: "citation",

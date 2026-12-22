@@ -13,9 +13,13 @@ import java.util.UUID;
 public interface QaAttachmentStorage {
     record SignedUpload(String url, Map<String, String> requiredHeaders) { }
 
-    record ObjectStat(long sizeBytes, String contentType, String checksum, byte[] header) {
+    record ObjectMeta(long sizeBytes, String contentType, Instant lastModified) { }
+
+    record ObjectStat(long sizeBytes, String contentType, String checksum, byte[] header,
+            Instant lastModified, byte[] content) {
         public ObjectStat {
             header = header == null ? new byte[0] : header.clone();
+            content = content == null ? new byte[0] : content.clone();
         }
 
         @Override
@@ -24,17 +28,35 @@ public interface QaAttachmentStorage {
         }
 
         @Override
+        public byte[] content() {
+            return content.clone();
+        }
+
+        @Override
         public String toString() {
             return "ObjectStat[sizeBytes=" + sizeBytes + ", contentType=" + contentType + ", headerBytes="
-                    + header.length + "]";
+                    + header.length + ", contentBytes=" + content.length + ", lastModified=" + lastModified
+                    + "]";
         }
     }
 
     String allocateKey(UUID objectId);
 
+    /** Allocates a server-side derived image key under the environment prefix. */
+    String allocateDerivedKey(UUID objectId);
+
+    /** Writes derived image bytes outside any business transaction. */
+    void put(String objectKey, String mediaType, byte[] content) throws IOException;
+
     SignedUpload signPut(String objectKey, String mediaType, long sizeBytes, Instant expiresAt);
 
     String signGet(String objectKey, Instant expiresAt);
+
+    /** Lightweight metadata probe; implementations must not download the object body. */
+    Optional<ObjectMeta> probe(String objectKey) throws IOException;
+
+    /** Bounded full validation read used once at confirmation; never reads more than maxBytes+1. */
+    Optional<ObjectStat> inspect(String objectKey, long maxBytes) throws IOException;
 
     /** Returns empty only when the object is confirmed missing; other failures throw. */
     Optional<ObjectStat> stat(String objectKey) throws IOException;

@@ -1,10 +1,30 @@
-import { ReadingMarkdown } from "../../components/reading/ReadingMarkdown";
+import { QaMarkdown as SharedQaMarkdown, type QaMarkdownCitation } from "@project2/ui/qa-markdown";
+import type { ReactNode } from "react";
+import "@project2/ui/qa-markdown.css";
 
-export function QaMarkdown({ markdown }: { markdown: string }) {
+export { parseQaCitationOrdinals, resolveQaCitationOrdinals } from "@project2/api-client";
+
+export function QaMarkdown({
+  markdown,
+  citations,
+  renderCitation,
+  variant = "answer",
+  className,
+}: {
+  markdown: string;
+  citations?: readonly QaMarkdownCitation[];
+  renderCitation?: (citation: QaMarkdownCitation, label: string) => ReactNode;
+  variant?: "answer" | "thinking" | "question" | "evidence" | "preview";
+  className?: string;
+}) {
   if (!markdown) return null;
   return (
-    <div className="qa-markdown">
-      <ReadingMarkdown markdown={markdown} references={[]} renderReference={() => null} />
-    </div>
+    <SharedQaMarkdown
+      markdown={markdown}
+      {...(citations ? { citations } : {})}
+      {...(renderCitation ? { renderCitation } : {})}
+      variant={variant}
+      {...(className ? { className } : {})}
+    />
   );
 }

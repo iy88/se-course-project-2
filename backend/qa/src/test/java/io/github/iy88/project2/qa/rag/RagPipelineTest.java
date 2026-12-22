@@ -26,35 +26,26 @@ class RagPipelineTest {
     private static final UUID IMAGE_ATTACHMENT = UUID.fromString("30000000-0000-4000-8000-000000000009");
     private static final Instant NOW = Instant.parse("2099-12-19T00:00:00Z");
     private static final QaViews.TitleSnapshots TITLES = new QaViews.TitleSnapshots("课程", "节", "资料");
-    private static final RagPipeline.ModelLimits LIMITS = new RagPipeline.ModelLimits(10000, 9000,
-            1000);
+    private static final RagPipeline.ModelLimits LIMITS = new RagPipeline.ModelLimits(10000, 9000, 1000);
 
     @Test
     void preparesGroundedMultimodalMessagesWithHistoryAndInlineMedia() {
         List<EvidenceSearchPort.Query> searched = new ArrayList<>();
         List<RagPipeline.RerankCandidate> rerankedCandidates = new ArrayList<>();
         FakeMedia media = new FakeMedia();
-        media.evidence = new QaMediaPort.PreparedMedia(List.of(new QaMediaPort.InlineMedia(IMAGE_ONE,
-                null, MATERIAL, VERSION, FILE, "image/png", "p=1", new byte[] {1, 2, 3})), List.of(),
-                List.of());
-        media.attachments = new QaMediaPort.PreparedMedia(List.of(new QaMediaPort.InlineMedia(
-                IMAGE_ATTACHMENT, ATTACHMENT, null, null, null, "image/jpeg", "attachment",
-                new byte[] {4, 5})), List.of(new QaMediaPort.TextSegment(ATTACHMENT, "notes.txt",
-                "附件正文")), List.of());
+        media.evidence = new QaMediaPort.PreparedMedia(List.of(new QaMediaPort.InlineMedia(IMAGE_ONE, null, null, MATERIAL, VERSION, FILE, "image/png", "p=1", new byte[] {1, 2, 3})), List.of(), List.of());
+        media.attachments = new QaMediaPort.PreparedMedia(List.of(new QaMediaPort.InlineMedia(IMAGE_ATTACHMENT, null, ATTACHMENT, null, null, null, "image/jpeg", "attachment", new byte[] {4, 5})), List.of(new QaMediaPort.TextSegment(ATTACHMENT, null, "notes.txt", "附件正文")), List.of());
         EvidenceSearchPort search = query -> {
             searched.add(query);
-            return List.of(evidence("e1", "PG 证据 e1", "p=1", List.of()),
-                    evidence("e2", "PG 证据 e2", "p=1", List.of(new EvidenceSearchPort.MediaRef(
-                            MATERIAL, VERSION, FILE, IMAGE_ONE, "image/png",
-                            new EvidenceSearchPort.Locator("p=1", 0, 1)))),
+            return results(List.of(evidence("e1", "PG 证据 e1", "p=1", List.of()),
+                    evidence("e2", "PG 证据 e2", "p=1", List.of(new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE, "image/png", new EvidenceSearchPort.Locator("p=1", 0, 1)))),
                     evidence("e3", "PG 证据 e3", "p=2", List.of()),
                     evidence("e4", "PG 证据 e4", "p=3", List.of()),
                     evidence("e5", "PG 证据 e5", "p=4", List.of()),
-                    evidence("e6", "PG 证据 e6", "p=5", List.of()));
+                    evidence("e6", "PG 证据 e6", "p=5", List.of())));
         };
         RagPipeline pipeline = new RagPipeline(search, media, new ExactCounter());
-        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统提示", LIMITS,
-                new RagPipeline.Budget(4, 1000, 4, 100, 500));
+        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统提示", LIMITS, new RagPipeline.Budget(4, 1000, 4, 100, 500));
         QaPorts.FrozenPath path = path(true, List.of(
                 new QaPorts.FrozenMessage("USER", UUID.randomUUID(), "历史问题", List.of()),
                 new QaPorts.FrozenMessage("ASSISTANT", UUID.randomUUID(), "历史回答", List.of()),
@@ -125,15 +116,14 @@ class RagPipelineTest {
         EvidenceSearchPort search = query -> {
             searched.add(query);
             if (query.text().equals("子查询一")) {
-                return List.of(evidence("e1", "一", "p=1", List.of()),
-                        evidence("e2", "二", "p=2", List.of()));
+                return results(List.of(evidence("e1", "一", "p=1", List.of()),
+                        evidence("e2", "二", "p=2", List.of())));
             }
-            return List.of(evidence("e2", "二", "p=2", List.of()),
-                    evidence("e3", "三", "p=3", List.of()));
+            return results(List.of(evidence("e2", "二", "p=2", List.of()),
+                    evidence("e3", "三", "p=3", List.of())));
         };
         RagPipeline pipeline = new RagPipeline(search, new FakeMedia(), new ExactCounter());
-        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS,
-                List.of("子查询一", "子查询二"));
+        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS, List.of("子查询一", "子查询二"));
         RagPipeline.Outcome outcome = pipeline.prepare(path(false, List.of(currentMessage("原问题"))),
                 request, query -> new float[] {0f, 1f}, (question, candidates) -> {
                     rerankQuestions.add(question);
@@ -154,7 +144,7 @@ class RagPipelineTest {
 
     @Test
     void noEvidenceUsesGeneralKnowledgeWithoutCallingReranker() {
-        RagPipeline pipeline = new RagPipeline(query -> List.of(), new FakeMedia(), new ExactCounter());
+        RagPipeline pipeline = new RagPipeline(query -> results(List.of()), new FakeMedia(), new ExactCounter());
         RagPipeline.Outcome outcome = pipeline.prepare(path(false, List.of(currentMessage("当前问题"))),
                 new RagPipeline.Request(SESSION, "系统", LIMITS),
                 query -> new float[] {1f}, (question, candidates) -> {
@@ -183,7 +173,7 @@ class RagPipelineTest {
 
     @Test
     void emptyOrUnknownRerankResultFailsInsteadOfUsingRecallOrder() {
-        EvidenceSearchPort search = query -> List.of(evidence("e1", "正文", "p=1", List.of()));
+        EvidenceSearchPort search = query -> results(List.of(evidence("e1", "正文", "p=1", List.of())));
         RagPipeline pipeline = new RagPipeline(search, new FakeMedia(), new ExactCounter());
         QaPorts.FrozenPath path = path(false, List.of(currentMessage("问题")));
         RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS);
@@ -205,7 +195,7 @@ class RagPipelineTest {
 
     @Test
     void enforcesContextLimitAndFailsClosedWhenCountingIsUnavailable() {
-        RagPipeline pipeline = new RagPipeline(query -> List.of(), new FakeMedia(), new ExactCounter());
+        RagPipeline pipeline = new RagPipeline(query -> results(List.of()), new FakeMedia(), new ExactCounter());
         QaPorts.FrozenPath path = path(false, List.of(currentMessage("问题")));
         RagPipeline.ModelLimits small = new RagPipeline.ModelLimits(30, 25, 5);
         assertThatThrownBy(() -> pipeline.prepare(path,
@@ -216,7 +206,7 @@ class RagPipelineTest {
 
         ExactCounter failing = new ExactCounter();
         failing.failText = true;
-        RagPipeline unavailable = new RagPipeline(query -> List.of(), new FakeMedia(), failing);
+        RagPipeline unavailable = new RagPipeline(query -> results(List.of()), new FakeMedia(), failing);
         assertThatThrownBy(() -> unavailable.prepare(path,
                 new RagPipeline.Request(SESSION, "系统", LIMITS), query -> new float[] {1f},
                 (question, candidates) -> List.of()))
@@ -228,20 +218,14 @@ class RagPipelineTest {
     void mediaBudgetAppliesAcrossEvidenceAndAttachmentsAndRecordsMissingMedia() {
         FakeMedia media = new FakeMedia();
         media.evidence = new QaMediaPort.PreparedMedia(List.of(
-                new QaMediaPort.InlineMedia(IMAGE_ONE, null, MATERIAL, VERSION, FILE, "image/png",
-                        "p=1", new byte[10]),
-                new QaMediaPort.InlineMedia(IMAGE_TWO, null, MATERIAL, VERSION, FILE, "image/png",
-                        "p=2", new byte[60])), List.of(), List.of());
-        media.attachments = new QaMediaPort.PreparedMedia(List.of(), List.of(new QaMediaPort.TextSegment(
-                ATTACHMENT, "notes.txt", "不应发送")), List.of());
-        EvidenceSearchPort search = query -> List.of(evidence("e1", "证据", "p=1", List.of(
-                new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE, "image/png",
-                        new EvidenceSearchPort.Locator("p=1", 0, 1)),
-                new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_TWO, "image/png",
-                        new EvidenceSearchPort.Locator("p=2", 0, 1)))));
+                new QaMediaPort.InlineMedia(IMAGE_ONE, null, null, MATERIAL, VERSION, FILE, "image/png", "p=1", new byte[10]),
+                new QaMediaPort.InlineMedia(IMAGE_TWO, null, null, MATERIAL, VERSION, FILE, "image/png", "p=2", new byte[60])), List.of(), List.of());
+        media.attachments = new QaMediaPort.PreparedMedia(List.of(), List.of(new QaMediaPort.TextSegment(ATTACHMENT, null, "notes.txt", "不应发送")), List.of());
+        EvidenceSearchPort search = query -> results(List.of(evidence("e1", "证据", "p=1", List.of(
+                new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE, "image/png", new EvidenceSearchPort.Locator("p=1", 0, 1)),
+                new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_TWO, "image/png", new EvidenceSearchPort.Locator("p=2", 0, 1))))));
         RagPipeline pipeline = new RagPipeline(search, media, new ExactCounter());
-        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS,
-                new RagPipeline.Budget(1, 1000, 1, 50, 100));
+        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS, new RagPipeline.Budget(1, 1000, 1, 50, 100));
         RagPipeline.Outcome outcome = pipeline.prepare(path(true, List.of(currentMessage("问题"))),
                 request, query -> new float[] {1f}, (question, candidates) ->
                         List.of(new RagPipeline.RerankScore("e1", 1.0)));
@@ -258,7 +242,7 @@ class RagPipelineTest {
 
     @Test
     void currentPathUsageIncludesSystemAndHistoryAndReportsUnavailableWhenCountingFails() {
-        RagPipeline pipeline = new RagPipeline(query -> List.of(), new FakeMedia(), new ExactCounter());
+        RagPipeline pipeline = new RagPipeline(query -> results(List.of()), new FakeMedia(), new ExactCounter());
         QaPorts.FrozenPath path = path(false, List.of(
                 new QaPorts.FrozenMessage("USER", UUID.randomUUID(), "历史问题", List.of()),
                 new QaPorts.FrozenMessage("ASSISTANT", UUID.randomUUID(), "历史回答", List.of())));
@@ -269,7 +253,7 @@ class RagPipelineTest {
 
         ExactCounter failing = new ExactCounter();
         failing.failText = true;
-        RagPipeline unavailable = new RagPipeline(query -> List.of(), new FakeMedia(), failing);
+        RagPipeline unavailable = new RagPipeline(query -> results(List.of()), new FakeMedia(), failing);
         QaViews.ContextUsage projected = unavailable.currentPathUsage(path, "系统", LIMITS);
         assertThat(projected.countKind()).isEqualTo("UNAVAILABLE");
         assertThat(projected.usedInputTokens()).isNull();
@@ -281,12 +265,9 @@ class RagPipelineTest {
     void revalidatesRerankCandidatesAndSentGenerationEvidenceWithFilesAndScope() {
         List<EvidenceSearchPort.Revalidation> rerankChecks = new ArrayList<>();
         FakeMedia media = new FakeMedia();
-        media.evidence = new QaMediaPort.PreparedMedia(List.of(new QaMediaPort.InlineMedia(IMAGE_ONE,
-                null, MATERIAL, VERSION, FILE, "image/png", "p=1", new byte[] {1, 2, 3})), List.of(),
-                List.of());
-        EvidenceSearchPort search = query -> List.of(evidence("e1", "证据", "p=1",
-                List.of(new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE,
-                        "image/png", new EvidenceSearchPort.Locator("p=1", 0, 1)))));
+        media.evidence = new QaMediaPort.PreparedMedia(List.of(new QaMediaPort.InlineMedia(IMAGE_ONE, null, null, MATERIAL, VERSION, FILE, "image/png", "p=1", new byte[] {1, 2, 3})), List.of(), List.of());
+        EvidenceSearchPort search = query -> results(List.of(evidence("e1", "证据", "p=1",
+                List.of(new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE, "image/png", new EvidenceSearchPort.Locator("p=1", 0, 1))))));
         RagPipeline pipeline = new RagPipeline(search, media, new ExactCounter());
         QaPorts.FrozenPath path = path(false, List.of(currentMessage("问题")));
         RagPipeline.Outcome outcome = pipeline.prepare(path,
@@ -318,9 +299,7 @@ class RagPipelineTest {
 
     @Test
     void rerankEvidenceGateFailurePreventsRerankProviderCall() {
-        RagPipeline pipeline = new RagPipeline(
-                query -> List.of(evidence("e1", "证据", "p=1", List.of())), new FakeMedia(),
-                new ExactCounter());
+        RagPipeline pipeline = new RagPipeline(query -> results(List.of(evidence("e1", "证据", "p=1", List.of()))), new FakeMedia(), new ExactCounter());
         assertThatThrownBy(() -> pipeline.prepare(path(false, List.of(currentMessage("问题"))),
                 new RagPipeline.Request(SESSION, "系统", LIMITS), query -> new float[] {1f},
                 (question, candidates) -> {
@@ -335,15 +314,12 @@ class RagPipelineTest {
     void preparesRestoredCandidatesWithoutRecallAndPreservesMedia() {
         List<EvidenceSearchPort.Query> searched = new ArrayList<>();
         FakeMedia media = new FakeMedia();
-        media.evidence = new QaMediaPort.PreparedMedia(List.of(new QaMediaPort.InlineMedia(IMAGE_ONE,
-                null, MATERIAL, VERSION, FILE, "image/png", "p=1", new byte[] {1, 2, 3})), List.of(),
-                List.of());
+        media.evidence = new QaMediaPort.PreparedMedia(List.of(new QaMediaPort.InlineMedia(IMAGE_ONE, null, null, MATERIAL, VERSION, FILE, "image/png", "p=1", new byte[] {1, 2, 3})), List.of(), List.of());
         EvidenceSearchPort.Evidence original = evidence("e1", "PG 证据 e1", "p=1", List.of(
-                new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE, "image/png",
-                        new EvidenceSearchPort.Locator("p=1", 0, 1))));
+                new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE, "image/png", new EvidenceSearchPort.Locator("p=1", 0, 1))));
         RagPipeline pipeline = new RagPipeline(query -> {
             searched.add(query);
-            return List.of();
+            return results(List.of());
         }, media, new ExactCounter());
         RagPipeline.Outcome outcome = pipeline.prepareFromCandidates(
                 path(false, List.of(currentMessage("当前问题"))),
@@ -363,22 +339,29 @@ class RagPipelineTest {
     }
 
     private static QaPorts.FrozenPath path(boolean attachment, List<QaPorts.FrozenMessage> messages) {
-        return new QaPorts.FrozenPath(OWNER,
-                new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, TITLES),
-                3L, messages, attachment ? Set.of(ATTACHMENT) : Set.of(), List.of());
+        return new QaPorts.FrozenPath(OWNER, new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, TITLES), 3L, messages, attachment ? Set.of(ATTACHMENT) : Set.of(), List.of(), false, false);
     }
 
     private static QaPorts.FrozenMessage currentMessage(String text) {
         return new QaPorts.FrozenMessage("USER", UUID.randomUUID(), text, List.of(
-                new QaPorts.AttachmentRef(ATTACHMENT, "notes.txt", "text/plain", 10L,
-                        NOW.plusSeconds(3600), true)));
+                new QaPorts.AttachmentRef(ATTACHMENT, "notes.txt", "text/plain", 10L, NOW.plusSeconds(3600), true, UUID.randomUUID())));
     }
 
     private static EvidenceSearchPort.Evidence evidence(String id, String text, String unitRef,
             List<EvidenceSearchPort.MediaRef> mediaRefs) {
-        return new EvidenceSearchPort.Evidence(id, MATERIAL, VERSION, FILE, "chunk-" + id, "scope-m",
-                "gen-1", 2L, 3L, new EvidenceSearchPort.Locator(unitRef, 0, text.length()), text,
-                mediaRefs, 1, "标题-" + id);
+        return new EvidenceSearchPort.Evidence(id, MATERIAL, VERSION, FILE, "chunk-" + id, "scope-m", "gen-1", 2L, 3L, new EvidenceSearchPort.Locator(unitRef, 0, text.length()), text, mediaRefs, 1, "标题-" + id);
+    }
+
+    private static EvidenceSearchPort.ChannelResults results(
+            List<EvidenceSearchPort.Evidence> evidence) {
+        List<EvidenceSearchPort.ChannelHit> hits = new ArrayList<>();
+        int rank = 0;
+        for (EvidenceSearchPort.Evidence item : evidence) {
+            hits.add(new EvidenceSearchPort.ChannelHit(item, ++rank));
+        }
+        return new EvidenceSearchPort.ChannelResults(List.of(
+                new EvidenceSearchPort.RankedChannel(
+                        EvidenceSearchPort.Channel.BM25, hits)));
     }
 
     private static final class ExactCounter implements TokenCounter {

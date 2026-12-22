@@ -61,13 +61,6 @@ public record QaGenerationBridgeSettings(
         }
     }
 
-    public QaGenerationBridgeSettings(String generationModel, String rerankerModel,
-            RagPipeline.ModelLimits limits, RagPipeline.Budget budget, String pricingVersion,
-            long imageTokenUpperBound) {
-        this(generationModel, rerankerModel, limits, budget, pricingVersion, imageTokenUpperBound,
-                RetrievalOptions.legacy(), PlanSettings.defaultsFor(limits));
-    }
-
     public String optionsVersion() {
         return QaGenerationOptions.versionFor(generationModel, PromptAssembler.PROMPT_VERSION, toString());
     }

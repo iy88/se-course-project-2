@@ -17,14 +17,12 @@ import java.util.function.BooleanSupplier;
 public final class SseSession implements AutoCloseable {
     private final BooleanSupplier authenticated;
     private final UUID actorId;
-    private final UUID accountId;
     private final UUID sessionId;
     private final UUID guardRef;
-    private final String leaseToken;
     private final SseTransport transport;
     private final QaPorts.QaReadPort reads;
     private final StreamReader stream;
-    private final SseConnectionLease leases;
+    private final SseLeaseGroup leases;
     private final StreamPayloadCodec codec;
     private final SseSettings settings;
     private final Clock clock;
@@ -45,17 +43,15 @@ public final class SseSession implements AutoCloseable {
     private boolean resourcesReleased;
     private boolean transportCompleted;
 
-    SseSession(UUID actorId, UUID accountId, UUID sessionId, UUID guardRef, String leaseToken,
-            SseTransport transport, QaPorts.QaReadPort reads, StreamReader stream, StreamWakeHub wakeHub,
-            SseConnectionLease leases, StreamPayloadCodec codec, SseSettings settings, Clock clock,
+    SseSession(UUID actorId, UUID sessionId, UUID guardRef, SseTransport transport,
+            QaPorts.QaReadPort reads, StreamReader stream, StreamWakeHub wakeHub,
+            SseLeaseGroup leases, StreamPayloadCodec codec, SseSettings settings, Clock clock,
             QaViews.SessionSnapshot snapshot, QaPorts.AccessStamp stamp,
             BooleanSupplier authenticated) {
         this.authenticated = java.util.Objects.requireNonNull(authenticated, "authenticated is required");
         this.actorId = actorId;
-        this.accountId = accountId;
         this.sessionId = sessionId;
         this.guardRef = guardRef;
-        this.leaseToken = leaseToken;
         this.transport = transport;
         this.reads = reads;
         this.stream = stream;
@@ -205,17 +201,24 @@ public final class SseSession implements AutoCloseable {
     }
 
     private void resnapshotLocked(long now) {
-        if (!validateAccessLocked()) {
+        if (!authenticated.getAsBoolean()) {
             failClosedLocked();
             return;
         }
-        QaViews.SessionSnapshot snapshot;
+        QaPorts.ConsistentSnapshot view;
         try {
-            snapshot = reads.readOwnedSnapshot(actorId, sessionId, null);
+            view = reads.readConsistentSnapshot(actorId, sessionId, null);
         } catch (RuntimeException failure) {
             failClosedLocked();
             return;
         }
+        if (view == null || view.snapshot() == null || view.access() == null
+                || !actorId.equals(view.ownerId())
+                || view.deleteRevision() != stamp.deleteRevision()) {
+            failClosedLocked();
+            return;
+        }
+        QaViews.SessionSnapshot snapshot = view.snapshot();
         String json;
         try {
             json = codec.write(snapshot);
@@ -223,13 +226,19 @@ public final class SseSession implements AutoCloseable {
             failClosedLocked();
             return;
         }
-        long through = parseThrough(snapshot.throughSeq());
+        long through = view.throughSeq();
+        if (through < cursorSeq) {
+            failClosedLocked();
+            return;
+        }
         discardPendingLocked();
         SseFrame replacement = SseFrame.snapshot(through, json);
         pending.add(replacement);
         pendingBytes = replacement.byteSize();
         cursorSeq = through;
+        stamp = view.access();
         lastHeartbeatAt = now;
+        lastCatchupAt = now;
         dirty = false;
         notifyWriter();
     }
@@ -386,7 +395,7 @@ public final class SseSession implements AutoCloseable {
             // Subscription cleanup is best effort.
         }
         try {
-            leases.release(accountId, leaseToken);
+            leases.release();
         } catch (RuntimeException ignored) {
             // The lease TTL bounds orphaned entries.
         }
@@ -412,7 +421,7 @@ public final class SseSession implements AutoCloseable {
 
     private boolean renewLeaseLocked() {
         try {
-            return leases.renew(accountId, leaseToken, settings.leaseTtl());
+            return leases.renew();
         } catch (RuntimeException failure) {
             return false;
         }

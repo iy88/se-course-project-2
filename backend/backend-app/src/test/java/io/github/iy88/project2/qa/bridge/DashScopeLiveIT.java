@@ -110,7 +110,7 @@ class DashScopeLiveIT {
         long imageBound = QaGenerationBridgeSettings.imageBound(env);
         var meter = new ContextMeter(new Utf8UpperBoundTokenCounter(imageBound));
         var parts = images.stream().map(image -> new RagMessage.ImagePart(UUID.randomUUID(),
-                UUID.randomUUID(), null, null, null, image.mediaType(), "fixture", image.data())).toList();
+                null, UUID.randomUUID(), null, null, null, image.mediaType(), "fixture", image.data())).toList();
         var messages = List.of(RagMessage.user(text, parts));
         var limits = new RagPipeline.ModelLimits(32768, 28672, 4096);
         long bound = meter.enforce(messages, limits).usedInputTokens();

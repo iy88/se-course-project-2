@@ -28,8 +28,10 @@ class QaGenerationOptionsColumns {
     }
 
     QaGenerationOptionsColumns(QaGenerationOptions.Resolved options) {
-        QaGenerationOptions.Resolved frozen = options == null
-                ? QaGenerationOptions.defaultResolved() : options;
+        if (options == null) {
+            throw new IllegalArgumentException("generation options are required");
+        }
+        QaGenerationOptions.Resolved frozen = options;
         this.requestedQueryRewriteEnabled = frozen.requested().queryRewriteEnabled();
         this.requestedThinkingLevel = frozen.requested().thinkingLevel() == null
                 ? null : frozen.requested().thinkingLevel().name();
@@ -40,17 +42,15 @@ class QaGenerationOptionsColumns {
     }
 
     QaGenerationOptions.Resolved resolved() {
-        String version = optionsVersion == null || optionsVersion.isBlank()
-                ? QaGenerationOptions.OPTIONS_VERSION : optionsVersion;
-        String fingerprint = optionsFingerprint == null || optionsFingerprint.isBlank()
-                ? QaGenerationOptions.defaultResolved().fingerprint() : optionsFingerprint;
-        String requestedLevel = requestedThinkingLevel == null ? null : requestedThinkingLevel;
-        String effectiveLevel = effectiveThinkingLevel == null || effectiveThinkingLevel.isBlank()
-                ? QaGenerationOptions.PROVIDER_DEFAULT : effectiveThinkingLevel;
+        String requestedLevel = requestedThinkingLevel;
+        String effectiveLevel = effectiveThinkingLevel;
+        if (effectiveLevel == null) {
+            throw new IllegalStateException("effective thinking level is required");
+        }
         return new QaGenerationOptions.Resolved(
                 new QaGenerationOptions.Request(requestedQueryRewriteEnabled,
                         requestedLevel == null ? null : QaGenerationOptions.ThinkingLevel.valueOf(requestedLevel)),
                 new QaGenerationOptions.Effective(effectiveQueryRewriteEnabled, effectiveLevel),
-                version, fingerprint);
+                optionsVersion, optionsFingerprint);
     }
 }

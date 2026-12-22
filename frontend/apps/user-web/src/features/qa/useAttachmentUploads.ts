@@ -1,47 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { AttachmentPickerProps, QaAttachmentView } from "@project2/api-client";
-import { api } from "../../api";
-import { componentErrorMessage } from "./qa-component-utils";
+import { useCallback, useRef, useState } from "react";
+import { type AttachmentPickerProps, type QaAttachmentView } from "@project2/api-client";
+import {
+  mergeAttachmentValue,
+  runUploadTask,
+  type PendingUpload,
+  type UploadTask,
+} from "./attachment-upload-flow";
+import { useAttachmentUploadLifecycle } from "./useAttachmentUploadLifecycle";
+import { useSessionTarget } from "./useAttachmentSession";
 
-export type PendingUploadStatus = "hashing" | "uploading" | "confirming" | "error";
-
-export type PendingUpload = {
-  key: string;
-  file: File;
-  status: PendingUploadStatus;
-  error?: string;
-};
+export type { PendingUpload, PendingUploadStatus } from "./attachment-upload-flow";
 
 type Input = Pick<
   AttachmentPickerProps,
   "sessionId" | "value" | "onChange" | "onBusyChange" | "ensureSession"
 >;
-
-function mediaTypeOf(file: File): string {
-  if (file.type.trim() !== "") return file.type;
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith(".pdf")) return "application/pdf";
-  if (lower.endsWith(".docx")) {
-    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-  }
-  if (lower.endsWith(".pptx")) {
-    return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-  }
-  if (lower.endsWith(".xlsx")) {
-    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-  }
-  if (lower.endsWith(".png")) return "image/png";
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (lower.endsWith(".md")) return "text/markdown";
-  if (lower.endsWith(".csv")) return "text/csv";
-  if (lower.endsWith(".txt")) return "text/plain";
-  return "application/octet-stream";
-}
-
-async function sha256Hex(file: File): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-  return [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
-}
 
 export function useAttachmentUploads({
   sessionId,
@@ -54,152 +27,98 @@ export function useAttachmentUploads({
   const [sessionError, setSessionError] = useState<string | undefined>(undefined);
   const valueRef = useRef(value);
   valueRef.current = value;
-  const sessionIdRef = useRef(sessionId);
-  sessionIdRef.current = sessionId;
-  const ensureRef = useRef(ensureSession);
-  ensureRef.current = ensureSession;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onBusyChangeRef = useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
-  const sessionPromise = useRef<Promise<string | null> | null>(null);
-  const createdSessionRef = useRef<string | null>(null);
-
+  const mountedRef = useRef(true);
+  const scopeRef = useRef(0);
+  const previousSessionRef = useRef(sessionId);
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
+  const tasksRef = useRef(new Map<string, UploadTask>());
   const busy = pending.some((entry) => entry.status !== "error");
 
-  useEffect(() => {
-    if (sessionId) createdSessionRef.current = null;
-  }, [sessionId]);
+  useAttachmentUploadLifecycle({
+    busy,
+    sessionId,
+    onBusyChangeRef,
+    mountedRef,
+    scopeRef,
+    previousSessionRef,
+    tasksRef,
+    setPending,
+    setSessionError,
+  });
 
-  useEffect(() => {
-    onBusyChangeRef.current(busy);
-  }, [busy]);
-
-  useEffect(
-    () => () => {
-      onBusyChangeRef.current(false);
-    },
-    [],
-  );
-
-  const targetSession = useCallback(async (): Promise<string | null> => {
-    const current = sessionIdRef.current ?? createdSessionRef.current;
-    if (current) return current;
-    const ensure = ensureRef.current;
-    if (!ensure) {
-      setSessionError("会话尚未创建，请稍后重试。");
-      return null;
-    }
-    if (!sessionPromise.current) {
-      sessionPromise.current = ensure()
-        .then((created) => {
-          createdSessionRef.current = created;
-          setSessionError(undefined);
-          return created;
-        })
-        .catch((error: unknown) => {
-          setSessionError(componentErrorMessage(error));
-          return null;
-        })
-        .finally(() => {
-          sessionPromise.current = null;
-        });
-    }
-    return sessionPromise.current;
-  }, []);
+  const targetSession = useSessionTarget(sessionId, ensureSession, setSessionError);
 
   const updatePending = useCallback((key: string, patch: Partial<PendingUpload>) => {
+    if (!mountedRef.current) return;
     setPending((items) =>
       items.map((entry) => (entry.key === key ? { ...entry, ...patch } : entry)),
     );
   }, []);
 
-  const run = useCallback(
-    async (entry: PendingUpload) => {
-      setSessionError(undefined);
-      updatePending(entry.key, { status: "hashing", error: undefined });
-      if (entry.file.size <= 0) {
-        updatePending(entry.key, { status: "error", error: "不能上传空文件。" });
-        return;
-      }
-      const target = await targetSession();
-      if (!target) {
-        updatePending(entry.key, { status: "error", error: "会话创建失败，请重试。" });
-        return;
-      }
-      try {
-        const checksum = await sha256Hex(entry.file);
-        updatePending(entry.key, { status: "uploading" });
-        const ticket = await api.qa.beginAttachmentUpload(target, {
-          requestId: crypto.randomUUID(),
-          filename: entry.file.name,
-          fileSpec: {
-            mediaType: mediaTypeOf(entry.file),
-            sizeBytes: entry.file.size,
-            checksumAlgorithm: "SHA-256",
-            checksum,
-          },
-        });
-        const uploaded = await fetch(ticket.putUrl, {
-          method: "PUT",
-          headers: ticket.requiredHeaders,
-          body: entry.file,
-        });
-        if (!uploaded.ok) {
-          throw new Error("附件上传失败，请重试。");
-        }
-        updatePending(entry.key, { status: "confirming" });
-        const confirmed = await api.qa.confirmAttachmentUpload(target, ticket.uploadId);
-        const current = valueRef.current;
-        const exists = current.some((item) => item.attachmentId === confirmed.attachmentId);
-        const next: QaAttachmentView[] = exists
-          ? current.map((item) => (item.attachmentId === confirmed.attachmentId ? confirmed : item))
-          : [...current, confirmed];
-        valueRef.current = next;
-        onChangeRef.current(next);
-        setPending((items) => items.filter((item) => item.key !== entry.key));
-      } catch (error) {
-        updatePending(entry.key, { status: "error", error: componentErrorMessage(error) });
-      }
-    },
-    [targetSession, updatePending],
-  );
-
-  const startFiles = useCallback(
-    async (files: File[]) => {
-      for (const file of files) {
-        const entry: PendingUpload = { key: crypto.randomUUID(), file, status: "hashing" };
-        setPending((items) => [...items, entry]);
-        await run(entry);
-      }
-    },
-    [run],
-  );
-
-  const retry = useCallback(
-    (entry: PendingUpload) => {
-      void run(entry);
-    },
-    [run],
-  );
-
-  const removePending = useCallback((key: string) => {
-    setPending((items) => items.filter((entry) => entry.key !== key));
+  const isCurrent = useCallback((scope: number, target: string): boolean => {
+    if (!mountedRef.current || scope !== scopeRef.current) return false;
+    const current = sessionIdRef.current;
+    return current === null || current === target;
   }, []);
 
-  const removeAttachment = useCallback((attachmentId: string) => {
-    const next = valueRef.current.filter((item) => item.attachmentId !== attachmentId);
-    valueRef.current = next;
-    onChangeRef.current(next);
-  }, []);
+  const commitConfirmed = useCallback(
+    (key: string, confirmed: QaAttachmentView, scope: number, target: string) => {
+      if (!isCurrent(scope, target) || !tasksRef.current.has(key)) return;
+      const current = valueRef.current;
+      const next = mergeAttachmentValue(current, confirmed);
+      valueRef.current = next;
+      onChangeRef.current(next);
+      tasksRef.current.delete(key);
+      setPending((items) => items.filter((entry) => entry.key !== key));
+    },
+    [isCurrent],
+  );
+
+  async function runUpload(task: UploadTask) {
+    await runUploadTask(task, {
+      targetSession,
+      isCurrent,
+      updatePending,
+      commitConfirmed,
+    });
+  }
 
   return {
     busy,
     pending,
     sessionError,
-    startFiles,
-    retry,
-    removePending,
-    removeAttachment,
+    startFiles: async (files: File[]) => {
+      setSessionError(undefined);
+      for (const file of files) {
+        const entry: UploadTask = {
+          key: crypto.randomUUID(),
+          file,
+          scope: scopeRef.current,
+          requestId: crypto.randomUUID(),
+          needsConfirmReplay: false,
+        };
+        tasksRef.current.set(entry.key, entry);
+        setPending((items) => [...items, { key: entry.key, file, status: "hashing", progress: 0 }]);
+        await runUpload(entry);
+      }
+    },
+    retry: (entry: PendingUpload) => {
+      const task = tasksRef.current.get(entry.key);
+      if (task) void runUpload(task);
+    },
+    removePending: (key: string) => {
+      tasksRef.current.delete(key);
+      setPending((items) => items.filter((entry) => entry.key !== key));
+    },
+    removeAttachment: (attachmentId: string) => {
+      const next = valueRef.current.filter((item) => item.attachmentId !== attachmentId);
+      valueRef.current = next;
+      onChangeRef.current(next);
+    },
   };
 }

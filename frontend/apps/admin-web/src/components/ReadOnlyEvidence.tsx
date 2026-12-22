@@ -1,88 +1,94 @@
-import type { ComponentType } from "react";
+import { QaMarkdown } from "@project2/ui/qa-markdown";
+import "@project2/ui/qa-markdown.css";
 import type { FeedbackDetail } from "../api";
 
-type Part = { partId: string; kind: string; markdown: string | null; citationIds: string[] };
-type Message = { targetType: "question"; text: string } | { targetType: "answer"; parts: Part[] };
-type Evidence = { targetId: string; versionId: string; label: string } & (
-  | Message
-  | {
-      targetType: "citation";
-      locators: { unitRef: string; start: number | null; end: number | null }[];
-    }
-);
-type Props = {
-  detail: FeedbackDetail;
-  accountId?: string;
-  MessageRenderer?: ComponentType<{ message: Message; readOnly: true }>;
+type EvidenceItem = {
+  versionId: string;
+  targetType: string;
+  targetId: string;
+  label: string;
+  fileId: string | null;
+  relatedMaterials?: { materialId: string; materialVersionId: string }[];
+  questionVersionId?: string | null;
+  answerVersionId?: string | null;
+  citationId?: string | null;
+  text?: string | null;
 };
-function PlainMessage({ message }: { message: Message }) {
-  if (message.targetType === "question") return <p>{message.text}</p>;
+
+function isEvidenceItem(value: unknown): value is EvidenceItem {
+  if (typeof value !== "object" || value === null) return false;
+  const item = value as Partial<EvidenceItem>;
   return (
-    <>
-      {message.parts.map((part) => (
-        <p key={part.partId}>
-          {part.markdown}
-          {part.citationIds.map((id) => (
-            <small key={id}>〔引用 {id}〕</small>
-          ))}
-        </p>
-      ))}
-    </>
+    typeof item.versionId === "string" &&
+    typeof item.targetType === "string" &&
+    typeof item.targetId === "string" &&
+    typeof item.label === "string"
   );
 }
-export function ReadOnlyEvidence({ detail, accountId, MessageRenderer = PlainMessage }: Props) {
-  if (
-    !accountId ||
-    detail.assignee?.id !== accountId ||
-    !("evidence" in detail) ||
-    !Array.isArray(detail.evidence) ||
-    !["answer_error", "citation_issue"].includes(detail.type)
-  )
-    return null;
-  const items: unknown[] = detail.evidence;
-  if (!items.every(isEvidence)) return <p role="alert">问答证据不完整，请刷新重试。</p>;
+
+function EvidenceBody({ item }: { item: EvidenceItem }) {
+  if (item.targetType === "question" || item.targetType === "answer") {
+    if (typeof item.text !== "string" || item.text === "") {
+      return <p className="panel-hint">当前投影不包含该原文。</p>;
+    }
+    return (
+      <div className="qa-evidence-content">
+        <QaMarkdown markdown={item.text} variant="evidence" citations={[]} />
+      </div>
+    );
+  }
+  if (item.targetType === "citation") {
+    return (
+      <p className="qa-evidence-citation">
+        引用资料
+        {item.relatedMaterials && item.relatedMaterials.length > 0
+          ? ` · ${item.relatedMaterials.length} 项关联资料`
+          : ""}
+      </p>
+    );
+  }
+  return null;
+}
+
+/**
+ * Restricted read-only feedback evidence. Only the server projection is rendered; original
+ * THINKING, planning output, full model context and unrelated citations are never present.
+ */
+export function ReadOnlyEvidence({
+  detail,
+  accountId,
+}: {
+  detail: FeedbackDetail;
+  accountId?: string;
+}) {
+  if (!accountId || detail.assignee?.id !== accountId) return null;
+  if (!("evidence" in detail) || !Array.isArray(detail.evidence)) return null;
+  if (!["answer_error", "citation_issue"].includes(detail.type)) return null;
+  const raw = detail.evidence as unknown[];
+  if (raw.length === 0) return null;
+  if (!raw.every(isEvidenceItem)) {
+    return (
+      <section className="feedback-section qa-evidence" aria-label="问答证据">
+        <h3>问答证据</h3>
+        <p role="alert">问答证据不完整，请刷新重试。</p>
+      </section>
+    );
+  }
+  const items = raw as EvidenceItem[];
   return (
-    <section
-      className="feedback-section"
-      style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}
-    >
+    <section className="feedback-section qa-evidence" aria-label="问答证据">
       <h3>问答证据</h3>
       {items.map((item) => (
-        <article key={`${item.targetType}:${item.targetId}`}>
-          <h4>{item.label}</h4>
+        <article
+          key={`${item.targetType}:${item.targetId}`}
+          className="qa-evidence-item"
+          data-evidence-type={item.targetType}
+        >
+          <h4>{item.label || "证据"}</h4>
           <small>版本 {item.versionId}</small>
-          {item.targetType === "citation" ? (
-            <>
-              <p>引用 {item.targetId}</p>
-              {item.locators.map((loc) => (
-                <p key={`${loc.unitRef}:${loc.start}:${loc.end}`}>
-                  {loc.unitRef} {loc.start ?? "—"} 至 {loc.end ?? "—"}
-                </p>
-              ))}
-            </>
-          ) : (
-            <MessageRenderer message={item} readOnly />
-          )}
+          <EvidenceBody item={item} />
         </article>
       ))}
     </section>
   );
-}
-
-function isEvidence(value: unknown): value is Evidence {
-  if (!value || typeof value !== "object" || !("targetType" in value)) return false;
-  switch (value.targetType) {
-    case "question":
-      return "text" in value && typeof value.text === "string";
-    case "answer":
-      return (
-        "parts" in value &&
-        Array.isArray(value.parts) &&
-        value.parts.every((part) => Array.isArray(part?.citationIds))
-      );
-    case "citation":
-      return "locators" in value && Array.isArray(value.locators);
-    default:
-      return false;
-  }
 }

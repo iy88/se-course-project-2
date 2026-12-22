@@ -34,49 +34,23 @@ public interface ModelAttemptStore {
             ModelBudgetPort.ReleaseBasis basis);
 
     /** Finishes the attempt and records the immutable QA completion credential in one transaction. */
-    default boolean finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
+    boolean finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
             Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
             String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.Settlement settlement, ModelCompletionReceipt completionReceipt) {
-        boolean updated = finishSettled(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
-                cacheHitInputTokens, providerRequestId, errorCode, actualCost, budget, settlement);
-        if (updated && completionReceipt != null) {
-            if (outcome != ModelUsagePort.Outcome.SUCCEEDED) {
-                throw new IllegalArgumentException("completion receipt requires a successful outcome");
-            }
-            recordCompletionReceipt(completionReceipt);
-        }
-        return updated;
-    }
+            ModelBudgetPort.Settlement settlement, ModelCompletionReceipt completionReceipt);
 
     /** Finishes the attempt and records the immutable QA completion credential in one transaction. */
-    default boolean finishReleased(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
+    boolean finishReleased(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
             Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
             String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.ReleaseBasis basis, ModelCompletionReceipt completionReceipt) {
-        boolean updated = finishReleased(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
-                cacheHitInputTokens, providerRequestId, errorCode, actualCost, budget, basis);
-        if (updated && completionReceipt != null) {
-            if (outcome != ModelUsagePort.Outcome.SUCCEEDED) {
-                throw new IllegalArgumentException("completion receipt requires a successful outcome");
-            }
-            recordCompletionReceipt(completionReceipt);
-        }
-        return updated;
-    }
+            ModelBudgetPort.ReleaseBasis basis, ModelCompletionReceipt completionReceipt);
 
     /** Idempotently inserts an immutable receipt; conflicting values for one task are rejected. */
-    default boolean recordCompletionReceipt(ModelCompletionReceipt receipt) {
-        throw new UnsupportedOperationException("completion receipts are not supported by this store");
-    }
+    boolean recordCompletionReceipt(ModelCompletionReceipt receipt);
 
-    default Optional<ModelCompletionReceipt> findCompletionReceipt(UUID taskId) {
-        return Optional.empty();
-    }
+    Optional<ModelCompletionReceipt> findCompletionReceipt(UUID taskId);
 
-    default Optional<ModelCompletionReceipt> findLatestCompletionReceipt(UUID generationId) {
-        return Optional.empty();
-    }
+    Optional<ModelCompletionReceipt> findLatestCompletionReceipt(UUID generationId);
 
     void notSent(UUID callId, Instant endedAt, Long latencyMs, String errorCode, ModelBudgetPort budget,
             ModelBudgetPort.ReleaseBasis basis);

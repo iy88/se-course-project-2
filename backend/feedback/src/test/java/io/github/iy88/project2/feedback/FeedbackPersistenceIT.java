@@ -233,7 +233,7 @@ class FeedbackPersistenceIT {
         context.registerBean(FeedbackPorts.MaterialRevisions.class,
                 () -> (feedbackId, materialIds) -> List.of());
         context.registerBean(QaFeedbackScenario.class, () -> new QaFeedbackScenario(new JdbcTemplate(source),
-                context.getBean(QaEvidenceScope.class)));
+                context.getBean(jakarta.persistence.EntityManager.class), context.getBean(QaEvidenceScope.class)));
         context.registerBean(FeedbackActors.class, () -> actors);
         context.registerBean(NotificationRegistration.class, () -> registration);
         context.registerBean(ActiveAdministratorReader.class, () -> administrators);

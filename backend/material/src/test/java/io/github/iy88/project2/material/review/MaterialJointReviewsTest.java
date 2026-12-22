@@ -20,7 +20,6 @@ import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
-import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.material.upload.MaterialObjectRepository;
@@ -182,7 +181,7 @@ class MaterialJointReviewsTest {
         when(extractions.latest(VERSION)).thenReturn(Optional.of(ready));
         var refs = List.of(new MaterialPorts.JointMaterialRef(MATERIAL, VERSION, FILE));
 
-        var check = service.lockJointMaterialsForActivation(requestId, refs, NOW);
+        var check = service.lockJointMaterialsForActivation(requestId, refs, List.of(), NOW);
         assertEquals(MaterialPorts.JointActivationOutcome.READY, check.outcome());
         String failure = service.activateJointMaterials(requestId, refs, NOW);
 

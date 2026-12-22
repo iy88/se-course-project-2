@@ -23,7 +23,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "MODEL_QUOTA_GROUP")
 class ModelExecutionConfiguration {
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")

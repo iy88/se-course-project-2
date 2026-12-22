@@ -48,31 +48,6 @@ public final class QaModelStageWorker implements ModelStageHandler {
             QaPorts.DependencyAccess dependencies, EvidenceSearchPort search,
             RagPipeline ragPipeline, QaQueryEmbedding queryEmbedding, QaModelCallGateway modelGateway,
             StreamWriter streams, StreamBatchPolicy batchPolicy, GenerationStreamPort stream,
-            GenerationOutbox outbox, QaGenerationBridgeSettings settings, Clock clock) {
-        this(transactions, generations, contexts, stageStore, mutations, reads, dependencies, search,
-                ragPipeline, queryEmbedding, modelGateway, streams, batchPolicy, stream, outbox,
-                settings, clock, 3, Duration.ofSeconds(1));
-    }
-
-    public QaModelStageWorker(TransactionRunner transactions, QaGenerationRepository generations,
-            QaGenerationContextRepository contexts, QaGenerationModelStageRepository stageStore,
-            QaPorts.QaMutationPort mutations, QaPorts.QaReadPort reads,
-            QaPorts.DependencyAccess dependencies, EvidenceSearchPort search,
-            RagPipeline ragPipeline, QaQueryEmbedding queryEmbedding, QaModelCallGateway modelGateway,
-            StreamWriter streams, StreamBatchPolicy batchPolicy, GenerationStreamPort stream,
-            GenerationOutbox outbox, QaGenerationBridgeSettings settings, Clock clock,
-            int maxAttempts, Duration retryDelay) {
-        this(transactions, generations, contexts, stageStore, mutations, reads, dependencies, search,
-                ragPipeline, queryEmbedding, modelGateway, streams, batchPolicy, stream, outbox,
-                settings, clock, maxAttempts, retryDelay, answerVersionId -> java.util.List.of());
-    }
-
-    public QaModelStageWorker(TransactionRunner transactions, QaGenerationRepository generations,
-            QaGenerationContextRepository contexts, QaGenerationModelStageRepository stageStore,
-            QaPorts.QaMutationPort mutations, QaPorts.QaReadPort reads,
-            QaPorts.DependencyAccess dependencies, EvidenceSearchPort search,
-            RagPipeline ragPipeline, QaQueryEmbedding queryEmbedding, QaModelCallGateway modelGateway,
-            StreamWriter streams, StreamBatchPolicy batchPolicy, GenerationStreamPort stream,
             GenerationOutbox outbox, QaGenerationBridgeSettings settings, Clock clock,
             int maxAttempts, Duration retryDelay, QaAnswerBasisReader basisReader) {
         Objects.requireNonNull(search);
@@ -106,7 +81,8 @@ public final class QaModelStageWorker implements ModelStageHandler {
         try {
             outcome = execution.execute(claim);
         } catch (GenerationWorkFailure failure) {
-            outcome = QaStageOutcome.failed(failure.failureCode(), failure.retryable());
+            outcome = QaStageOutcome.failed(failure.failureCode(), failure.retryable(),
+                    failure.retryAfter());
         } catch (RagException failure) {
             outcome = ragFailure(failure);
         } catch (StreamException failure) {
@@ -121,7 +97,8 @@ public final class QaModelStageWorker implements ModelStageHandler {
         Throwable nested = failure;
         while (nested != null) {
             if (nested instanceof GenerationWorkFailure workFailure) {
-                return QaStageOutcome.failed(workFailure.failureCode(), workFailure.retryable());
+                return QaStageOutcome.failed(workFailure.failureCode(), workFailure.retryable(),
+                        workFailure.retryAfter());
             }
             nested = nested.getCause();
         }

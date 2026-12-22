@@ -1,5 +1,9 @@
 package io.github.iy88.project2.search.query;
 
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
@@ -180,35 +184,18 @@ final class SearchTestDoubles {
         }
     }
 
-    static final class FakeMaterials implements MaterialPorts {
-        private final List<ActiveMaterial> active;
+    static final class FakeMaterials {
+        final MaterialPorts port = mock(MaterialPorts.class);
         int calls;
-        List<ActiveMaterial> afterRecall;
+        List<MaterialPorts.ActiveMaterial> afterRecall;
 
-        FakeMaterials(List<ActiveMaterial> active) {
-            this.active = active;
-        }
-
-        @Override
-        public List<ActiveMaterial> activeProjection(List<UUID> materialIds) {
-            calls++;
-            var versions = calls > 1 && afterRecall != null ? afterRecall : active;
-            return versions.stream().filter(material -> materialIds.contains(material.materialId())).toList();
-        }
-
-        @Override
-        public LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public ConfirmedOriginal resolvePublished(CoursePorts.Subject viewer, CoursePorts.SectionReference reference) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public FrozenMaterial frozenForIndex(PublicationPort.ExecutionKey execution) {
-            throw new UnsupportedOperationException();
+        FakeMaterials(List<MaterialPorts.ActiveMaterial> active) {
+            when(port.activeProjection(anyList())).thenAnswer(invocation -> {
+                List<UUID> ids = invocation.getArgument(0);
+                calls++;
+                var versions = calls > 1 && afterRecall != null ? afterRecall : active;
+                return versions.stream().filter(material -> ids.contains(material.materialId())).toList();
+            });
         }
     }
 
@@ -449,7 +436,7 @@ final class SearchTestDoubles {
 
         @Override
         public ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter) {
-            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L);
         }
 
         @Override

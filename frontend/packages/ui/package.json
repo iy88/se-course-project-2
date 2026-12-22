@@ -18,15 +18,22 @@
     "./site-footer": "./src/site-footer.tsx",
     "./publication-failure": "./src/publication-failure.ts",
     "./course-markdown": "./src/course-markdown.tsx",
-    "./course-markdown.css": "./src/course-markdown.css"
+    "./course-markdown.css": "./src/course-markdown.css",
+    "./qa-markdown": "./src/qa-markdown.tsx",
+    "./qa-markdown.css": "./src/qa-markdown.css"
   },
   "scripts": {
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "test": "node --test test"
   },
   "dependencies": {
+    "katex": "0.19.1",
+    "mermaid": "13.0.0",
+    "shiki": "4.7.0",
     "sonner": "2.0.8"
   },
   "devDependencies": {
+    "@types/katex": "0.16.8",
     "@types/react": "19.3.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",

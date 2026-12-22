@@ -42,8 +42,31 @@ public interface GenerationProvider {
     }
 
     enum DeltaKind {
-        TEXT,
-        REASONING_SUMMARY
+        CONTENT,
+        THINKING;
+
+        /** Wire channel name shared with SSE delta events. */
+        public String channel() {
+            return name();
+        }
+
+        public boolean isThinking() {
+            return this == THINKING;
+        }
+
+        public boolean isContent() {
+            return this == CONTENT;
+        }
+
+        public static DeltaKind fromChannel(String channel) {
+            if ("CONTENT".equals(channel)) {
+                return CONTENT;
+            }
+            if ("THINKING".equals(channel)) {
+                return THINKING;
+            }
+            throw new IllegalArgumentException("Unknown delta channel: " + channel);
+        }
     }
 
     /** Explicit thinking request. A budget requires thinking to be enabled. */
@@ -305,6 +328,31 @@ public interface GenerationProvider {
                 throw new IllegalArgumentException("A delta text must not be empty");
             }
         }
+
+        public GenerationDelta(String channel, String text) {
+            this(DeltaKind.fromChannel(channel), text);
+        }
+
+        /** Wire channel name shared with SSE delta events. */
+        public String channel() {
+            return kind.channel();
+        }
+
+        public boolean isThinking() {
+            return kind.isThinking();
+        }
+
+        public String textAppend() {
+            return text;
+        }
+
+        public static GenerationDelta content(String text) {
+            return new GenerationDelta(DeltaKind.CONTENT, text);
+        }
+
+        public static GenerationDelta thinking(String text) {
+            return new GenerationDelta(DeltaKind.THINKING, text);
+        }
     }
 
     /**
@@ -358,6 +406,16 @@ public interface GenerationProvider {
             usage = usage == null ? Usage.EMPTY : usage;
             text = text == null ? "" : text;
             reasoningSummary = reasoningSummary == null ? "" : reasoningSummary;
+        }
+
+        /** Single answer body; never null and preserves exact provider text. */
+        public String content() {
+            return text;
+        }
+
+        /** Original thinking text, or null when the provider returned no thinking field. */
+        public String thinking() {
+            return reasoningSummary.isEmpty() ? null : reasoningSummary;
         }
 
         public GenerationResult(String providerRequestId, String finishReason, Usage usage,

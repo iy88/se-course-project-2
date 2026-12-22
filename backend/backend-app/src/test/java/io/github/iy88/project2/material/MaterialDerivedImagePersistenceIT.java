@@ -1,0 +1,470 @@
+package io.github.iy88.project2.material;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.material.access.MaterialAccess;
+import io.github.iy88.project2.material.access.MaterialSourcePortsAdapter;
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockImageRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractionImageRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractionLimits;
+import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractions;
+import io.github.iy88.project2.material.extraction.MaterialImageExtractor;
+import io.github.iy88.project2.material.extraction.MaterialTextExtractor;
+import io.github.iy88.project2.material.tasks.MaterialTasks;
+import io.github.iy88.project2.material.upload.MaterialCleanups;
+import io.github.iy88.project2.material.upload.MaterialObjectRepository;
+import io.github.iy88.project2.material.upload.MaterialObjectStorage;
+import io.github.iy88.project2.material.version.MaterialFileRepository;
+import io.github.iy88.project2.material.version.MaterialRepository;
+import io.github.iy88.project2.material.version.MaterialVersionRepository;
+import io.github.iy88.project2.postgresql.JpaOutboxStore;
+import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
+import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.postgresql.ds.PGSimpleDataSource;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/** Proves derived material image PUT/cleanup boundaries against real PostgreSQL transactions. */
+@EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
+class MaterialDerivedImagePersistenceIT {
+    private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-0000000000c1");
+    private static final Instant NOW = Instant.now();
+    private static final byte[] PDF = "pdf-with-two-images".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+    private String database;
+    private JdbcTemplate adminJdbc;
+    private JdbcTemplate jdbc;
+    private AnnotationConfigApplicationContext context;
+    private FakeStorage storage;
+    private MaterialExtractions extractions;
+    private MaterialSourcePortsAdapter adapter;
+    private CoursePorts courses;
+    private TransactionTemplate outerTx;
+    private UUID materialId;
+    private UUID versionId;
+    private UUID fileId;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        Properties props = new Properties();
+        try (var reader = Files.newBufferedReader(Path.of(System.getProperty("it.dbInitEnvFile")))) {
+            props.load(reader);
+        }
+        String adminUrl = props.getProperty("DATABASE_URL");
+        database = "material_derived_it_" + UUID.randomUUID().toString().replace("-", "");
+        PGSimpleDataSource adminSource = source(adminUrl, props.getProperty("DATABASE_USERNAME"),
+                props.getProperty("DATABASE_PASSWORD"));
+        adminJdbc = new JdbcTemplate(adminSource);
+        adminJdbc.execute("CREATE DATABASE " + database);
+        PGSimpleDataSource appSource = source(
+                adminUrl.substring(0, adminUrl.lastIndexOf('/') + 1) + database,
+                props.getProperty("DATABASE_USERNAME"), props.getProperty("DATABASE_PASSWORD"));
+        Flyway.configure().dataSource(appSource).defaultSchema("public").load().migrate();
+        jdbc = new JdbcTemplate(appSource);
+        jdbc.update("""
+                INSERT INTO public.async_runtime_state
+                    (singleton, gate_state, recovery_epoch, topology_version)
+                VALUES (true, 'OPEN', ?, 'derived-it')
+                ON CONFLICT (singleton) DO UPDATE SET gate_state = 'OPEN'
+                """, UUID.randomUUID());
+
+        storage = new FakeStorage();
+        materialId = UUID.randomUUID();
+        versionId = UUID.randomUUID();
+        fileId = UUID.randomUUID();
+        seedSource();
+
+        MaterialImageExtractor imageExtractor = mock(MaterialImageExtractor.class);
+        List<MaterialImageExtractor.ExtractedImage> images = List.of(
+                image("first.png", "p=1", 1),
+                image("second.png", "p=1", 2));
+        when(imageExtractor.extract(any(), any(), any()))
+                .thenReturn(new MaterialImageExtractor.Result(images));
+        MaterialTextExtractor textExtractor = (name, type, bytes) ->
+                new MaterialTextExtractor.Result("test-text", "1",
+                        List.of(new MaterialTextExtractor.Unit("PAGE", "p=1", "page one text")));
+
+        context = new AnnotationConfigApplicationContext();
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("derived-it", Map.of(
+                "spring.flyway.enabled", "false",
+                "spring.jpa.hibernate.ddl-auto", "none",
+                "spring.jpa.open-in-view", "false",
+                "spring.jpa.database-platform", "org.hibernate.dialect.PostgreSQLDialect",
+                "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access", "false")));
+        context.registerBean(PGSimpleDataSource.class, () -> appSource);
+        context.registerBean(MaterialObjectStorage.class, () -> storage);
+        context.registerBean(MaterialImageExtractor.class, () -> imageExtractor);
+        context.registerBean(MaterialTextExtractor.class, () -> textExtractor);
+        context.registerBean(MaterialExtractionLimits.class,
+                () -> new MaterialExtractionLimits(32 * 1024 * 1024, 64 * 1024 * 1024,
+                        List.of(Duration.ofSeconds(5), Duration.ofSeconds(30))));
+        courses = mock(CoursePorts.class);
+        when(courses.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(),
+                List.of(new CoursePorts.Binding(UUID.randomUUID(),
+                        new CoursePorts.SectionContext(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()),
+                        materialId)), List.of(), List.of()));
+        context.registerBean(CoursePorts.class, () -> courses);
+        context.registerBean(MaterialAccess.class, () -> mock(MaterialAccess.class));
+        context.register(JpaConfig.class, MaterialExtractionRepository.class,
+                MaterialExtractionBlockRepository.class, MaterialExtractionImageRepository.class,
+                MaterialExtractionBlockImageRepository.class, MaterialFileRepository.class,
+                MaterialVersionRepository.class, MaterialRepository.class, MaterialObjectRepository.class,
+                JpaRuntimeStateStore.class, PostgresOutboxNotification.class, JpaOutboxStore.class,
+                MaterialTasks.class, MaterialCleanups.class, MaterialExtractions.class,
+                MaterialSourcePortsAdapter.class);
+        context.refresh();
+        extractions = context.getBean(MaterialExtractions.class);
+        adapter = context.getBean(MaterialSourcePortsAdapter.class);
+        outerTx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (context != null) {
+            context.close();
+        }
+        if (adminJdbc != null && database != null) {
+            adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
+        }
+    }
+
+    @Test
+    void publishCommitsConfirmedDerivedObjectsAndReadyTogetherAndKeepsBytesSafe() {
+        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, NOW));
+
+        assertThat(storage.putTxActive()).containsExactly(false, false);
+        assertThat(jdbc.queryForObject("SELECT extraction_status FROM material_extraction WHERE attempt = 0",
+                String.class)).isEqualTo("READY");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM material_object WHERE object_status = 'CONFIRMED' AND id <> ?
+                """, Integer.class, originalObjectId())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_image WHERE kind = 'DERIVED'",
+                Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_block_image", Integer.class))
+                .isEqualTo(2);
+
+        List<UUID> derivedIds = jdbc.queryForList(
+                "SELECT derived_object_id FROM material_extraction_image WHERE kind = 'DERIVED'", UUID.class);
+        MaterialCleanups cleanups = context.getBean(MaterialCleanups.class);
+        for (UUID id : derivedIds) {
+            assertThat(cleanups.markDeleted(id)).isFalse();
+        }
+        assertThat(storage.bytesStored()).isEqualTo(3);
+    }
+
+    @Test
+    void outerRollbackAfterPutKeepsDurableCleanupRecordsThatLaterDeleteUploadedBytes() throws Exception {
+        assertThatThrownBy(() -> outerTx.execute(status -> {
+            extractions.run(versionId, 0, NOW);
+            assertThat(storage.putTxActive()).containsExactly(false, false);
+            throw new IllegalStateException("simulate post-run DB failure");
+        })).isInstanceOf(IllegalStateException.class);
+
+        // Uploads happened and remain in storage, but publish rows rolled back while pre-registered
+        // cleanup rows and cleanup Outbox intents survived in their own committed transaction.
+        assertThat(jdbc.queryForObject("SELECT extraction_status FROM material_extraction WHERE attempt = 0",
+                String.class)).isEqualTo("WAITING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_image", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_block", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM material_object WHERE object_status = 'CLEANUP_PENDING'
+                """, Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM async_outbox WHERE routing_key = 'material.cleanup'
+                """, Integer.class)).isEqualTo(2);
+        assertThat(storage.bytesStored()).isEqualTo(3);
+
+        List<UUID> pendingIds = jdbc.queryForList(
+                "SELECT id FROM material_object WHERE object_status = 'CLEANUP_PENDING'", UUID.class);
+        MaterialCleanups cleanups = context.getBean(MaterialCleanups.class);
+        for (UUID id : pendingIds) {
+            MaterialObjectRepository objects = context.getBean(MaterialObjectRepository.class);
+            var object = objects.find(id, false).orElseThrow();
+            cleanups.delete(object);
+            cleanups.markDeleted(id);
+        }
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM material_object WHERE object_status = 'DELETED'
+                """, Integer.class)).isEqualTo(2);
+        assertThat(storage.bytesStored()).isEqualTo(1);
+    }
+
+    @Test
+    void availableVersionExposesFrozenFileBlocksAndImagesThroughTheSourceAdapter() throws Exception {
+        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, NOW));
+        jdbc.update("""
+                UPDATE public.material_version
+                SET version_status = 'AVAILABLE', index_input_digest = 'digest', effective_at = ?,
+                    file_set_fingerprint = ?
+                WHERE id = ?
+                """, Timestamp.from(NOW), MaterialExtractions.fingerprint(fileId, originalObjectId()),
+                versionId);
+        when(courses.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(),
+                List.of(new CoursePorts.Binding(UUID.randomUUID(),
+                        new CoursePorts.SectionContext(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()),
+                        materialId)), List.of(), List.of()));
+
+        var frozen = adapter.readActiveBlocks(versionId);
+
+        assertThat(frozen.extractionAttempt()).isEqualTo(0);
+        assertThat(frozen.fileId()).isEqualTo(fileId);
+        assertThat(frozen.blocks()).singleElement().satisfies(block -> {
+            assertThat(block.fileId()).isEqualTo(fileId);
+            assertThat(block.objectId()).isEqualTo(originalObjectId());
+            assertThat(block.ordinal()).isEqualTo(1);
+            assertThat(block.unitRef()).isEqualTo("p=1");
+            assertThat(block.imageRefs()).hasSize(2).allSatisfy(image -> {
+                assertThat(image.unitRef()).isEqualTo("p=1");
+                assertThat(image.objectId()).isNotEqualTo(originalObjectId());
+            });
+        });
+        var evidence = adapter.evidenceImages(versionId, fileId, "p=1");
+        assertThat(evidence).hasSize(2).allSatisfy(image -> {
+            assertThat(image.materialVersionId()).isEqualTo(versionId);
+            assertThat(image.materialFileId()).isEqualTo(fileId);
+            assertThat(image.objectId()).isNotEqualTo(originalObjectId());
+        });
+        var first = evidence.getFirst();
+        assertThat(adapter.readImage(versionId, fileId, first.objectId(), first.sizeBytes()))
+                .isPresent();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM material_extraction_image WHERE attempt = 0 AND file_id = ?
+                """, Integer.class, fileId)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM material_extraction_block_image WHERE attempt = 0 AND file_id = ?
+                """, Integer.class, fileId)).isEqualTo(2);
+    }
+
+    @Test
+    void secondDerivedPutFailureLeavesNoBlocksOrManifestAndKeepsOrphanCleanup() {
+        storage.failPutOn = 2;
+
+        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, NOW));
+
+        assertThat(jdbc.queryForObject("""
+                SELECT extraction_status FROM material_extraction WHERE attempt = 0
+                """, String.class)).isNotEqualTo("READY");
+        assertThat(jdbc.queryForObject("""
+                SELECT extraction_status FROM material_extraction WHERE attempt = 1
+                """, String.class)).isEqualTo("WAITING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_block", Integer.class))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_image", Integer.class))
+                .isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM material_object WHERE object_status = 'CLEANUP_PENDING'
+                """, Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM async_outbox WHERE routing_key = 'material.cleanup'
+                """, Integer.class)).isEqualTo(2);
+        assertThat(storage.bytesStored()).isEqualTo(1);
+    }
+
+    @Test
+    void staleExtractionEpochCannotReplaceTheCurrentAttemptOrWriteBlocks() {
+        jdbc.update("""
+                INSERT INTO public.material_extraction
+                (id, material_version_id, material_id, source_file_set_fingerprint, attempt,
+                 extraction_status, next_attempt_at, created_at)
+                VALUES (?, ?, ?, ?, 1, 'WAITING', ?, ?)
+                """, UUID.randomUUID(), versionId, materialId, MaterialExtractions.fingerprint(fileId,
+                originalObjectId()), Timestamp.from(NOW), Timestamp.from(NOW));
+
+        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, NOW));
+
+        assertThat(jdbc.queryForObject("""
+                SELECT extraction_status FROM material_extraction WHERE attempt = 0
+                """, String.class)).isEqualTo("FAILED");
+        assertThat(jdbc.queryForObject("""
+                SELECT failure_reason FROM material_extraction WHERE attempt = 0
+                """, String.class)).contains("superseded");
+        assertThat(jdbc.queryForObject("""
+                SELECT extraction_status FROM material_extraction WHERE attempt = 1
+                """, String.class)).isEqualTo("WAITING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_block", Integer.class))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_object WHERE id <> ?", Integer.class,
+                originalObjectId())).isZero();
+        assertThat(storage.bytesStored()).isEqualTo(1);
+    }
+
+    @Test
+    void replacementDeletesManifestAndSchedulesCleanupOfConfirmedDerivedObjects() {
+        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, NOW));
+        assertThat(storage.bytesStored()).isEqualTo(3);
+
+        outerTx.executeWithoutResult(status -> extractions.discardForReplacement(versionId));
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_block", Integer.class))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_image", Integer.class))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_block_image", Integer.class))
+                .isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM material_object WHERE object_status = 'CLEANUP_PENDING'
+                """, Integer.class)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM async_outbox WHERE routing_key = 'material.cleanup'
+                """, Integer.class)).isGreaterThanOrEqualTo(2);
+        assertThat(storage.bytesStored()).isEqualTo(3);
+    }
+
+    private static MaterialImageExtractor.ExtractedImage image(String name, String locator, int ordinal) {
+        byte[] bytes = ("png-" + name).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return new MaterialImageExtractor.ExtractedImage("PAGE", locator, ordinal, "image/png", bytes,
+                MaterialExtractions.sha256(name));
+    }
+
+    private void seedSource() {
+        UUID originalObject = UUID.randomUUID();
+        String fingerprint = MaterialExtractions.fingerprint(fileId, originalObject);
+        jdbc.update("""
+                INSERT INTO public.material
+                (id, name, current_maintainer_id, restrict_new_binding, created_by, created_at, row_version, source_revision)
+                VALUES (?, 'Derived fixture', ?, false, ?, ?, 0, 0)
+                """, materialId, ACTOR, ACTOR, Timestamp.from(NOW));
+        jdbc.update("""
+                INSERT INTO public.material_version
+                (id, material_id, version_no, version_status, version_note, file_set_fingerprint,
+                 created_by, created_at, row_version)
+                VALUES (?, ?, 1, 'EDITING', 'v1', ?, ?, ?, 0)
+                """, versionId, materialId, fingerprint, ACTOR, Timestamp.from(NOW));
+        jdbc.update("""
+                INSERT INTO public.material_object
+                (id, object_key, object_status, media_type, size_bytes, checksum, checksum_algorithm, created_at)
+                VALUES (?, 'material/original/derived-it', 'CONFIRMED', 'application/pdf', ?, ?, 'SHA-256', ?)
+                """, originalObject, PDF.length, MaterialExtractions.sha256("pdf"), Timestamp.from(NOW));
+        jdbc.update("""
+                INSERT INTO public.material_file
+                (id, version_id, upload_id, object_id, file_name, media_type, size_bytes, checksum,
+                 upload_status, extraction_status, created_at)
+                VALUES (?, ?, ?, ?, 'derived.pdf', 'application/pdf', ?, 'checksum', 'CONFIRMED', 'WAITING', ?)
+                """, fileId, versionId, UUID.randomUUID(), originalObject, PDF.length, Timestamp.from(NOW));
+        jdbc.update("""
+                INSERT INTO public.material_extraction
+                (id, material_version_id, material_id, source_file_set_fingerprint, attempt,
+                 extraction_status, next_attempt_at, created_at)
+                VALUES (?, ?, ?, ?, 0, 'WAITING', ?, ?)
+                """, UUID.randomUUID(), versionId, materialId, fingerprint, Timestamp.from(NOW), Timestamp.from(NOW));
+        storage.originalKey = "material/original/derived-it";
+        storage.originalBytes = PDF.clone();
+        storage.values.put("material/original/derived-it", PDF.clone());
+    }
+
+    private UUID originalObjectId() {
+        return jdbc.queryForObject("SELECT object_id FROM material_file WHERE id = ?", UUID.class, fileId);
+    }
+
+    private static PGSimpleDataSource source(String url, String username, String password) {
+        PGSimpleDataSource source = new PGSimpleDataSource();
+        source.setUrl(url);
+        source.setUser(username);
+        source.setPassword(password);
+        return source;
+    }
+
+    @TestConfiguration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @EntityScan(basePackages = {"io.github.iy88.project2.material", "io.github.iy88.project2.postgresql"})
+    static class JpaConfig {
+    }
+
+    private static final class FakeStorage implements MaterialObjectStorage {
+        private final Map<String, byte[]> values = new ConcurrentHashMap<>();
+        private final List<Boolean> putTxActive = new ArrayList<>();
+        String originalKey;
+        byte[] originalBytes;
+
+        List<Boolean> putTxActive() {
+            return List.copyOf(putTxActive);
+        }
+
+        int putCalls;
+        int failPutOn = -1;
+
+        int bytesStored() {
+            return values.size();
+        }
+
+        @Override
+        public String allocateKey(UUID objectId) {
+            return "material/derived/" + objectId;
+        }
+
+        @Override
+        public SignedUpload signPut(String objectKey, String mediaType, long sizeBytes, Instant expiresAt) {
+            return new SignedUpload("https://example.test/put", Map.of());
+        }
+
+        @Override
+        public String signGet(String objectKey, Instant expiresAt) {
+            return "https://example.test/get";
+        }
+
+        @Override
+        public ObjectStat stat(String objectKey) {
+            byte[] value = values.get(objectKey);
+            return new ObjectStat(value == null ? 0 : value.length, "image/png", "hash");
+        }
+
+        @Override
+        public void read(String objectKey, long confirmedSize, Consumer<byte[]> consumer) throws IOException {
+            byte[] value = values.get(objectKey);
+            if (value == null) {
+                throw new IOException("missing");
+            }
+            consumer.accept(value);
+        }
+
+        @Override
+        public void put(String objectKey, String mediaType, byte[] content) {
+            putCalls++;
+            if (failPutOn == putCalls) {
+                throw new IllegalStateException("Put failed");
+            }
+            putTxActive.add(TransactionSynchronizationManager.isActualTransactionActive());
+            values.put(objectKey, content.clone());
+        }
+
+        @Override
+        public void delete(String objectKey) {
+            values.remove(objectKey);
+        }
+    }
+}

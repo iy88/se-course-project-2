@@ -211,8 +211,10 @@ class LearningPersistenceIT {
         UUID student = UUID.randomUUID();
         UUID session = UUID.randomUUID();
         UUID question = UUID.randomUUID();
+        UUID questionVersion = UUID.randomUUID();
         var ask = new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), student,
-                "STUDENT", true, session, question, UUID.randomUUID(), null, null, null, midnight);
+                "STUDENT", true, session, question, questionVersion, null, null, null, midnight);
+        seedQuestionActivity(jdbc, ask);
         try (var pool = Executors.newFixedThreadPool(2)) {
             var start = new CountDownLatch(1);
             List<Future<Boolean>> results = new ArrayList<>();
@@ -240,13 +242,33 @@ class LearningPersistenceIT {
                 UUID.randomUUID());
         var summary = statistics.overview(midnight.minusSeconds(2), midnight.plusSeconds(2));
         assertThat(summary.activeStudents()).isEqualTo(2);
-        assertThat(summary.newQuestionCount()).isOne();
+        assertThat(summary.questionCount()).isOne();
         assertThat(summary.courseVisits()).isZero();
         assertThat(summary.sectionVisits()).isZero();
         assertThat(summary.materialVisits()).isOne();
-        assertThat(summary.daily()).extracting(LearningViews.DailyLearning::newQuestionCount).containsExactly(0L, 1L);
-        assertThat(statistics.overview(midnight.minusSeconds(1), midnight).newQuestionCount()).isZero();
+        assertThat(summary.daily()).extracting(LearningViews.DailyLearning::questionCount).containsExactly(0L, 1L);
+        assertThat(statistics.overview(midnight.minusSeconds(1), midnight).questionCount()).isZero();
         assertThat(statistics.overview(midnight.plusSeconds(2), midnight.plusSeconds(3)).daily()).isEmpty();
+    }
+
+    private static void seedQuestionActivity(JdbcTemplate jdbc, QuestionActivityPort.QuestionActivity ask) {
+        var occurredAt = OffsetDateTime.ofInstant(ask.occurredAt(), ZoneOffset.UTC);
+        jdbc.update("""
+                INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot, last_activity_at)
+                VALUES (?, ?, 'DIRECT', jsonb_build_object('type','DIRECT','titleSnapshots','{}'::jsonb), ?)
+                """, ask.sessionId(), ask.actorId(), occurredAt);
+        jdbc.update("""
+                INSERT INTO public.qa_question_version
+                    (id, session_id, question_id, version_no, prompt_markdown, created_at)
+                VALUES (?, ?, ?, 1, 'synthetic question', ?)
+                """, ask.questionVersionId(), ask.sessionId(), ask.questionId(), occurredAt);
+        jdbc.update("""
+                INSERT INTO public.qa_question_activity
+                    (event_id, actor_id, actor_role_snapshot, counts_as_student, session_id,
+                     question_id, question_version_id, occurred_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, ask.eventId(), ask.actorId(), ask.actorRoleSnapshot(), ask.countsAsStudent(),
+                ask.sessionId(), ask.questionId(), ask.questionVersionId(), occurredAt);
     }
 
     private static void assertAsiaShanghaiBoundaries(LearningStatistics statistics, JdbcTemplate jdbc,

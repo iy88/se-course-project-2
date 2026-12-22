@@ -135,8 +135,8 @@ class ModelUsageServiceTest {
         ModelUsagePort.DailyAnalytics analytics = service;
         Instant start = Instant.parse("2026-12-01T00:00:00Z");
         Instant exactEnd = start.plus(ModelUsagePort.MAX_DAILY_WINDOW);
-        var exact = new ModelUsagePort.Filter(start, exactEnd, null, null, null);
-        var longer = new ModelUsagePort.Filter(start, exactEnd.plusNanos(1), null, null, null);
+        var exact = new ModelUsagePort.Filter(start, exactEnd, null, null, null, null);
+        var longer = new ModelUsagePort.Filter(start, exactEnd.plusNanos(1), null, null, null, null);
 
         analytics.summarizeWithDaily(exact);
 
@@ -182,10 +182,7 @@ class ModelUsageServiceTest {
     void attemptReadsCarryCacheSendAndEndFacts() {
         Instant sent = FROM.plusSeconds(1);
         Instant ended = FROM.plusSeconds(2);
-        var call = new ModelCall(UUID.randomUUID(), "provider", "model",
-                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION, FROM,
-                ModelUsagePort.Outcome.SUCCEEDED, 1000L, 1, null, 100L, 20L, 120L, "request", null, null,
-                null, null, 40L, sent, ended);
+        var call = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION, FROM, ModelUsagePort.Outcome.SUCCEEDED, 1000L, 1, null, 100L, 20L, 120L, "request", null, null, null, null, 40L, sent, ended);
         var service = new ModelUsageService(new MemoryRepository(List.of(call)));
 
         var attempt = service.read(filter(null), 1, 20).items().getFirst();
@@ -203,21 +200,16 @@ class ModelUsageServiceTest {
     private static ModelUsagePort.UsageTotals usage(long prepared, long sent, long succeeded, long failed,
             long unknownOutcome, long retried, long tokensIn, long tokensOut, long totalTokens,
             long unknownUsage) {
-        return new ModelUsagePort.UsageTotals(prepared, sent, succeeded, failed, unknownOutcome, retried,
-                tokensIn, tokensOut, totalTokens, unknownUsage);
+        return new ModelUsagePort.UsageTotals(prepared, sent, succeeded, failed, unknownOutcome, retried, tokensIn, tokensOut, totalTokens, unknownUsage, 0L, 0L);
     }
 
     private static ModelCall call(String model, ModelUsagePort.Outcome outcome, Instant startedAt, UUID retryOf,
             Long tokensIn, Long tokensOut, Long total) {
-        return new ModelCall(UUID.randomUUID(), "provider", model, ModelUsagePort.Operation.EMBEDDING,
-                ModelUsagePort.Purpose.SEARCH_QUERY, startedAt, outcome, 1L, 1, 3, tokensIn, tokensOut, total,
-                "request", null, retryOf);
+        return new ModelCall(UUID.randomUUID(), "provider", model, ModelUsagePort.Operation.EMBEDDING, ModelUsagePort.Purpose.SEARCH_QUERY, startedAt, outcome, 1L, 1, 3, tokensIn, tokensOut, total, "request", null, retryOf, null, null, null, (outcome == ModelUsagePort.Outcome.PREPARED ? null : startedAt), null);
     }
 
     private static ModelCall call(String provider, String model) {
-        return new ModelCall(UUID.randomUUID(), provider, model, ModelUsagePort.Operation.GENERATION,
-                ModelUsagePort.Purpose.SEARCH_QUERY, FROM, ModelUsagePort.Outcome.SUCCEEDED, 1L, 1, null,
-                10L, 2L, 12L, "request", null, null);
+        return new ModelCall(UUID.randomUUID(), provider, model, ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.SEARCH_QUERY, FROM, ModelUsagePort.Outcome.SUCCEEDED, 1L, 1, null, 10L, 2L, 12L, "request", null, null, null, null, null, FROM, null);
     }
 
     private static final class MemoryRepository implements ModelCallRepository {

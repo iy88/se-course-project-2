@@ -10,6 +10,8 @@ import io.github.iy88.project2.qa.generation.GenerationIntake;
 import io.github.iy88.project2.qa.generation.GenerationStreamPort;
 import io.github.iy88.project2.qa.generation.GenerationTimeoutScanner;
 import io.github.iy88.project2.qa.generation.GenerationWorker;
+import io.github.iy88.project2.qa.generation.JpaFrozenGenerationReader;
+import io.github.iy88.project2.qa.generation.QaStagePayloadCleanup;
 import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
@@ -63,9 +65,16 @@ public class QaGenerationConfiguration {
                 optionsPolicies.getIfAvailable(QaGenerationOptions.Policy::providerDefaultOnly));
     }
 
-    GenerationIntake generationIntake(QaGenerationRepository generations,
-            QaGenerationContextRepository contexts, GenerationOutbox outbox) {
-        return new GenerationIntake(generations, contexts, outbox, Clock.systemUTC());
+    @Bean
+    QaPorts.FrozenGenerationReader qaFrozenGenerationReader(QaGenerationRepository generations,
+            QaGenerationContextRepository contexts) {
+        return new JpaFrozenGenerationReader(generations, contexts);
+    }
+
+    @Bean
+    QaStagePayloadCleanup qaStagePayloadCleanup(QaGenerationRepository generations,
+            QaGenerationModelStageRepository stages) {
+        return new QaStagePayloadCleanup(generations, stages);
     }
 
     @Bean
@@ -73,14 +82,21 @@ public class QaGenerationConfiguration {
     GenerationStreamPort generationStreamPort(ObjectProvider<StreamWriter> writers,
             QaGenerationRepository generations, ObjectProvider<QaPorts.QaMutationPort> mutations,
             ObjectProvider<QaPorts.ContentReader> content,
-            ObjectProvider<QaPorts.UsageProjection> usage, GenerationCompletionReceipt.Reader receipts) {
-        StreamWriter writer = writers.getIfAvailable();
-        QaPorts.QaMutationPort mutationPort = mutations.getIfAvailable();
-        if (writer == null || mutationPort == null) {
-            return null;
-        }
-        return new StreamWriterTerminalAdapter(writer, generations, mutationPort,
-                content.getIfAvailable(), usage.getIfAvailable(), receipts);
+            ObjectProvider<QaPorts.UsageProjection> usage, GenerationCompletionReceipt.Reader receipts,
+            ObjectProvider<QaPorts.ContextMeter> contextMeters,
+            ObjectProvider<QaGenerationContextRepository> contexts,
+            ObjectProvider<QaPorts.LlmTracePort> traces) {
+        StreamWriter writer = require(writers.getIfAvailable(), "StreamWriter");
+        QaPorts.QaMutationPort mutationPort =
+                require(mutations.getIfAvailable(), "QaMutationPort");
+        QaPorts.ContentReader contentReader = require(content.getIfAvailable(), "ContentReader");
+        QaPorts.UsageProjection usageProjection = require(usage.getIfAvailable(), "UsageProjection");
+        QaPorts.ContextMeter contextMeter = require(contextMeters.getIfAvailable(), "ContextMeter");
+        QaGenerationContextRepository contextRepository =
+                require(contexts.getIfAvailable(), "QaGenerationContextRepository");
+        return new StreamWriterTerminalAdapter(writer, generations, mutationPort, contentReader,
+                usageProjection, receipts, contextMeter, contextRepository,
+                traces.getIfAvailable());
     }
 
     @Bean
@@ -91,12 +107,10 @@ public class QaGenerationConfiguration {
             ObjectProvider<QaPorts.QaMutationPort> mutations,
             ObjectProvider<GenerationStreamPort> stream,
             ObjectProvider<Clock> clock, Environment environment) {
-        TransactionRunner runner = transactions.getIfAvailable();
-        QaPorts.QaMutationPort mutationPort = mutations.getIfAvailable();
-        GenerationStreamPort streamPort = stream.getIfAvailable();
-        if (runner == null || mutationPort == null || streamPort == null) {
-            return null;
-        }
+        TransactionRunner runner = require(transactions.getIfAvailable(), "TransactionRunner");
+        QaPorts.QaMutationPort mutationPort =
+                require(mutations.getIfAvailable(), "QaMutationPort");
+        GenerationStreamPort streamPort = require(stream.getIfAvailable(), "GenerationStreamPort");
         return new GenerationWorker(runner, generations, contexts, modelStages, outbox, mutationPort,
                 streamPort, clock.getIfAvailable(() -> Clock.systemUTC()),
                 Duration.ofMillis(positiveLong(environment, "QA_GENERATION_DEADLINE_MS", 120_000L)),
@@ -107,8 +121,15 @@ public class QaGenerationConfiguration {
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     GenerationTimeoutScanner generationTimeoutScanner(ObjectProvider<GenerationWorker> worker) {
-        GenerationWorker available = worker.getIfAvailable();
-        return available == null ? null : new GenerationTimeoutScanner(available);
+        GenerationWorker available = require(worker.getIfAvailable(), "GenerationWorker");
+        return new GenerationTimeoutScanner(available);
+    }
+
+    private static <T> T require(T value, String name) {
+        if (value == null) {
+            throw new IllegalStateException("QA worker role requires bean " + name);
+        }
+        return value;
     }
 
     private static int positiveInt(Environment environment, String key, int fallback) {

@@ -17,6 +17,8 @@ public interface QaAttachmentRepository extends JpaRepository<QaAttachmentEntity
 
     Optional<QaAttachmentEntity> findByObjectId(UUID objectId);
 
+    boolean existsByObjectId(UUID objectId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from QaAttachmentEntity a where a.id = :id and a.sessionId = :sessionId")
     Optional<QaAttachmentEntity> findLocked(@Param("id") UUID id, @Param("sessionId") UUID sessionId);

@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.stream;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.github.iy88.project2.qa.QaViews;
 
 import jakarta.persistence.EntityManager;
@@ -7,13 +8,14 @@ import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 /** JPA persistence for stream events, batch credentials, and bounded retention cleanup. */
 public class StreamRepository {
+    private static final int DELTA_FIELD_COUNT = 3;
+
     private final EntityManager em;
     private final StreamPayloadCodec codec = new StreamPayloadCodec();
 
@@ -23,8 +25,42 @@ public class StreamRepository {
 
     public void addEvent(UUID sessionId, long seq, String eventType, UUID answerVersionId,
             String payloadJson, Instant createdAt) {
+        if (sessionId == null || seq <= 0 || eventType == null || eventType.isBlank()
+                || payloadJson == null || payloadJson.isBlank() || createdAt == null) {
+            throw invalid("stream event is invalid");
+        }
+        if (StreamEvents.DELTA.equals(eventType)) {
+            validateDeltaPayload(answerVersionId, payloadJson);
+        }
         em.persist(new StreamEventEntity(sessionId, seq, eventType, answerVersionId, payloadJson,
                 createdAt));
+    }
+
+    private void validateDeltaPayload(UUID answerVersionId, String payloadJson) {
+        JsonNode payload;
+        try {
+            payload = codec.readTree(payloadJson);
+        } catch (RuntimeException failure) {
+            throw invalid("delta payload is invalid");
+        }
+        if (answerVersionId == null || payload == null || !payload.isObject()
+                || payload.size() != DELTA_FIELD_COUNT) {
+            throw invalid("delta payload is invalid");
+        }
+        String answer = payload.path("answerVersionId").textValue();
+        String channel = payload.path("channel").textValue();
+        String text = payload.path("textAppend").textValue();
+        if (!answerVersionId.toString().equals(answer) || text == null || text.isEmpty()) {
+            throw invalid("delta payload is invalid");
+        }
+        if (!StreamEvents.CHANNEL_CONTENT.equals(channel)
+                && !StreamEvents.CHANNEL_THINKING.equals(channel)) {
+            throw invalid("delta channel is invalid");
+        }
+    }
+
+    private static StreamException invalid(String message) {
+        return new StreamException(StreamException.Code.INVALID_REQUEST, message);
     }
 
     List<StreamEventEntity> readAfterEntities(UUID sessionId, long afterSeq, int limit) {
@@ -60,42 +96,40 @@ public class StreamRepository {
     }
 
     void persistSources(StreamEvents.Sources sources) {
-        // Native upserts keep answer-basis deduplication atomic and preserve legacy material_id.
-        for (var source : sources.sourceSummaries()) {
-            validateSource(sources.answerVersionId(), source);
+        if (sources == null) {
+            throw invalid("sources payload is required");
+        }
+        if (sources.answerVersionId() == null) {
+            throw invalid("sources answer version is required");
+        }
+        List<QaViews.CitationView> summaries = sources.sourceSummaries();
+        // Every sent evidence item is retained with its original ordinal and metadata, including
+        // items not referenced by the answer body.
+        persistCitations(sources.answerVersionId(), summaries);
+        // Native upserts keep answer-basis deduplication atomic and current material_id authoritative.
+        for (QaViews.CitationView source : summaries) {
             em.createNativeQuery("""
                     INSERT INTO public.qa_answer_basis (answer_version_id, material_version_id,
                       material_id)
                     VALUES (?, ?, ?)
                     ON CONFLICT (answer_version_id, material_version_id) DO UPDATE
-                    SET material_id = COALESCE(public.qa_answer_basis.material_id,
-                      EXCLUDED.material_id)
+                    SET material_id = EXCLUDED.material_id
                     """).setParameter(1, source.answerVersionId())
                     .setParameter(2, source.materialVersionId()).setParameter(3, source.materialId())
                     .executeUpdate();
         }
     }
 
-    private static void validateSource(UUID answerVersionId, QaViews.CitationView source) {
-        if (source == null || !answerVersionId.equals(source.answerVersionId())
-                || source.materialId() == null || source.materialVersionId() == null) {
-            throw new StreamException(StreamException.Code.INVALID_REQUEST,
-                    "answer basis source is invalid");
-        }
-    }
-
     /**
-     * Inserts metadata only for evidence actually cited by the answer. Existing rows and legacy
-     * null ordinals are preserved; new rows retain the citation number assigned in the prompt.
+     * Inserts metadata for every sent evidence item. Existing rows for the same answer are
+     * preserved; new rows retain the citation number assigned in the prompt.
      */
-    void persistCitations(UUID answerVersionId, List<QaViews.CitationView> citations) {
-        if (citations == null || citations.isEmpty()) {
-            return;
-        }
-        int nextOrdinal = nextCitationOrdinal(answerVersionId);
-        Set<UUID> handled = new LinkedHashSet<>();
+    private void persistCitations(UUID answerVersionId, List<QaViews.CitationView> citations) {
         for (QaViews.CitationView citation : citations) {
             validateCitation(answerVersionId, citation);
+        }
+        Set<UUID> handled = new LinkedHashSet<>();
+        for (QaViews.CitationView citation : citations) {
             if (!handled.add(citation.citationId())) {
                 continue;
             }
@@ -107,28 +141,19 @@ public class StreamRepository {
                 }
                 continue;
             }
-            int ordinal = citation.ordinal() == null ? nextOrdinal : citation.ordinal() - 1;
-            insertCitation(citation, ordinal);
-            nextOrdinal = Math.max(nextOrdinal, ordinal + 1);
+            insertCitation(citation, citation.ordinal() - 1);
         }
     }
 
     private static void validateCitation(UUID answerVersionId, QaViews.CitationView citation) {
-        if (citation == null || citation.citationId() == null
+        if (citation.citationId() == null
                 || !answerVersionId.equals(citation.answerVersionId())
                 || citation.materialId() == null || citation.materialVersionId() == null
                 || citation.materialFileId() == null
-                || citation.ordinal() != null && citation.ordinal() <= 0) {
+                || citation.ordinal() == null || citation.ordinal() <= 0) {
             throw new StreamException(StreamException.Code.INVALID_REQUEST,
                     "citation metadata is invalid");
         }
-    }
-
-    private int nextCitationOrdinal(UUID answerVersionId) {
-        Object value = em.createNativeQuery("SELECT COALESCE(MAX(ordinal), -1)"
-                + " FROM public.qa_citation WHERE answer_version_id = ?")
-                .setParameter(1, answerVersionId).getSingleResult();
-        return value instanceof Number number ? number.intValue() + 1 : 0;
     }
 
     private Optional<UUID> citationAnswer(UUID citationId) {
@@ -167,51 +192,21 @@ public class StreamRepository {
         return value == null ? "" : value;
     }
 
-    void linkCitations(StreamEvents.Delta delta) {
-        Objects.requireNonNull(delta, "delta is required");
-        Set<UUID> seen = new LinkedHashSet<>();
-        int ordinal = 0;
-        for (UUID id : delta.citationIds()) {
-            if (id == null) {
-                throw new StreamException(StreamException.Code.INVALID_REQUEST,
-                        "citation id is required");
-            }
-            if (!seen.add(id)) {
-                continue;
-            }
-            Optional<UUID> answer = citationAnswer(id);
-            if (answer.isEmpty() || !delta.answerVersionId().equals(answer.get())) {
-                throw new StreamException(StreamException.Code.INVALID_REQUEST,
-                        "citation is not stored for this answer");
-            }
-            em.createNativeQuery("""
-                    INSERT INTO public.qa_part_citation (part_id, citation_id, ordinal)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT (part_id, citation_id) DO NOTHING
-                    """).setParameter(1, delta.partId()).setParameter(2, id)
-                    .setParameter(3, ordinal++).executeUpdate();
+    /** Returns sessions that have at least one expired event, bounded for cleanup scheduling. */
+    List<UUID> expiredSessions(Instant cutoff, int limit) {
+        if (cutoff == null) {
+            throw new IllegalArgumentException("cutoff is required");
         }
-    }
-
-    void appendPartDelta(UUID answerVersionId, UUID partId, String kind, String markdownAppend) {
-        AnswerPartEntity existing = em.find(AnswerPartEntity.class, partId);
-        if (existing != null) {
-            if (!existing.answerVersionId().equals(answerVersionId)
-                    || !existing.kind().equals(kind)) {
-                throw new StreamException(StreamException.Code.INVALID_REQUEST,
-                        "answer part identity or kind conflicts with the committed part");
-            }
-            existing.append(markdownAppend);
-            em.flush();
-            return;
+        if (limit < 1) {
+            throw new IllegalArgumentException("limit must be positive");
         }
-        Integer maxOrdinal = em.createQuery("SELECT MAX(p.ordinal) FROM AnswerPartEntity p"
-                + " WHERE p.answerVersionId = :answerVersionId", Integer.class)
-                .setParameter("answerVersionId", answerVersionId)
-                .getSingleResult();
-        int ordinal = maxOrdinal == null ? 0 : maxOrdinal + 1;
-        em.persist(new AnswerPartEntity(partId, answerVersionId, ordinal, kind, markdownAppend));
-        em.flush();
+        return em.createQuery("SELECT DISTINCT e.sessionId FROM StreamEventEntity e"
+                + " WHERE e.createdAt < :cutoff AND e.seq ="
+                + " (SELECT MIN(x.seq) FROM StreamEventEntity x WHERE x.sessionId = e.sessionId)",
+                UUID.class)
+                .setParameter("cutoff", cutoff)
+                .setMaxResults(limit)
+                .getResultList();
     }
 
     /** Removes only a bounded contiguous expired prefix; sequence numbers are never reused. */
@@ -225,7 +220,7 @@ public class StreamRepository {
                 .setParameter("cutoff", cutoff)
                 .getSingleResult();
         var query = em.createQuery("SELECT e FROM StreamEventEntity e WHERE e.sessionId = :sessionId"
-                + " AND e.createdAt < :cutoff", StreamEventEntity.class)
+                + " AND e.createdAt < :cutoff ORDER BY e.seq", StreamEventEntity.class)
                 .setParameter("sessionId", sessionId)
                 .setParameter("cutoff", cutoff)
                 .setMaxResults(maxRows);

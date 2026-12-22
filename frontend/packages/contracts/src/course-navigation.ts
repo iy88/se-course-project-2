@@ -22,15 +22,15 @@ export function sectionReferenceHref(
     materialVersionId?: string;
   },
   visitId: string,
-  materialVersionId?: string,
 ): string {
   const route = courseHref(target.courseId, target.sectionId);
   const query = new URLSearchParams({
     contentId: resourceId(target.contentId),
     visitId: resourceId(visitId),
   });
-  const versionId = target.materialVersionId ?? materialVersionId;
-  if (versionId !== undefined) query.set("versionId", resourceId(versionId));
+  if (target.materialVersionId !== undefined) {
+    query.set("versionId", resourceId(target.materialVersionId));
+  }
   return `/api/v1${route}/references/${resourceId(target.referenceId)}/open?${query}`;
 }
 

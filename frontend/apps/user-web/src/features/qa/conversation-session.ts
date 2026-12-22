@@ -6,9 +6,11 @@ import {
   protectedQueryKey,
   type Identity,
 } from "../../identity";
-import { qaApi, qaErrorMessage } from "./api";
+import { api } from "../../api";
+import { qaErrorMessage } from "./api";
 import { connectQaStream, type QaStreamHandle } from "./sse-client";
 import { applyHttpSnapshot, applyStreamEvent, type QaConversationState } from "./stream";
+import { markQaPerformance, measureQaPerformance } from "./telemetry";
 import type { QaSseStatus } from "./types";
 
 export type Cancellation = { cancelled: boolean };
@@ -65,39 +67,60 @@ export type CallbackArgs = ConversationSetters & {
   onDeleted: () => void;
 };
 
+type StreamEvent = Parameters<NonNullable<Parameters<typeof connectQaStream>[2]["onEvent"]>>[0];
+
+function observeStreamEvent(callbacks: StreamCallbacks, eventName: string) {
+  if (eventName === "completed" || eventName === "failed" || eventName === "query_usage_updated") {
+    callbacks.onTerminal();
+  }
+  if (eventName === "delta") {
+    markQaPerformance("first-visible");
+    measureQaPerformance("accepted-to-first-visible", "generation-accepted", "first-visible");
+  }
+  if (eventName === "snapshot") {
+    markQaPerformance("reconnect-first-screen");
+    measureQaPerformance(
+      "reconnect-start-to-first-screen",
+      "reconnect-start",
+      "reconnect-first-screen",
+    );
+  }
+}
+
+function dispatchStreamEvent(
+  callbacks: StreamCallbacks,
+  current: QaConversationState,
+  event: StreamEvent,
+) {
+  const result = applyStreamEvent(current, event);
+  if (result.result.effect === "reconnect") {
+    callbacks.setStatus("reconnecting");
+    return "reconnect" as const;
+  }
+  if (result.result.effect === "stop") {
+    callbacks.onSubscriptionClosed();
+    return "stop" as const;
+  }
+  const changed = result.state !== current;
+  if (changed) callbacks.update(result.state);
+  if (changed) observeStreamEvent(callbacks, event.event);
+  if (result.result.effect === "deleted") callbacks.setDeleted(true);
+  return "continue" as const;
+}
+
 export function streamEventHandler(
   callbacks: StreamCallbacks,
   conversationRef: { current: QaConversationState | null },
   streamRef: { current: QaStreamHandle | null },
   cancellation: Cancellation,
 ) {
-  return (
-    event: Parameters<NonNullable<Parameters<typeof connectQaStream>[2]["onEvent"]>>[0],
-    generation: number,
-  ) => {
+  return (event: StreamEvent, generation: number) => {
     if (cancellation.cancelled || streamRef.current?.generation() !== generation) {
       return "continue" as const;
     }
     const current = conversationRef.current;
     if (!current) return "continue" as const;
-    const result = applyStreamEvent(current, event);
-    if (result.result.effect === "reconnect") {
-      callbacks.setStatus("reconnecting");
-      return "reconnect" as const;
-    }
-    if (result.result.effect === "stop") {
-      callbacks.onSubscriptionClosed();
-      return "stop" as const;
-    }
-    const changed = result.state !== current;
-    if (changed) callbacks.update(result.state);
-    if (changed && (event.event === "completed" || event.event === "failed")) {
-      callbacks.onTerminal();
-    }
-    if (result.result.effect === "deleted") {
-      callbacks.setDeleted(true);
-    }
-    return "continue" as const;
+    return dispatchStreamEvent(callbacks, current, event);
   };
 }
 
@@ -110,7 +133,7 @@ export async function openSession(
   epochRef: { current: number },
   sessionEpoch: number,
 ) {
-  const snapshot = await qaApi.getSession(sessionId);
+  const snapshot = await api.qa.getSession(sessionId);
   if (cancellation.cancelled || epochRef.current !== sessionEpoch) return;
   const applied = applyHttpSnapshot(conversationRef.current, snapshot);
   const initial = applied.state;
@@ -149,7 +172,7 @@ async function verifyAfterClose(context: VerifyContext) {
       context.onLost();
       return;
     }
-    const snapshot = await qaApi.getSession(context.sessionId);
+    const snapshot = await api.qa.getSession(context.sessionId);
     if (context.cancellation.cancelled || !context.isCurrent()) return;
     const restored = applyHttpSnapshot(context.priorState, snapshot);
     context.onRestore(
@@ -213,9 +236,16 @@ export function createStreamCallbacks(args: CallbackArgs): StreamCallbacks {
       args.queryClient.setQueryData(identityQueryKey, null);
       clearProtectedCaches(args.queryClient);
       args.setReconnectAvailable(false);
+      if (typeof window !== "undefined") {
+        const current = `${window.location.pathname}${window.location.search}`;
+        if (current !== "/login" && !current.startsWith("/login?")) {
+          window.location.assign(`/login?redirect=${encodeURIComponent(current)}`);
+        }
+      }
     },
     onAccessLost: (message) => {
       args.invalidateRequests();
+      clearProtectedCaches(args.queryClient);
       args.clearConversation();
       args.setReconnectAvailable(false);
       args.setStreamStatus("closed");
@@ -226,7 +256,7 @@ export function createStreamCallbacks(args: CallbackArgs): StreamCallbacks {
     },
     onTerminal: () => {
       void args.queryClient.invalidateQueries({
-        queryKey: protectedQueryKey(args.identity, "qa", "quota"),
+        queryKey: protectedQueryKey(args.identity, "llm-quota"),
       });
     },
     onDeleted: () => {

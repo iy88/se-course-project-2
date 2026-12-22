@@ -12,6 +12,7 @@ import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,6 +24,8 @@ import org.junit.jupiter.api.Test;
 class GenerationOutboxTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final UUID EPOCH = UUID.fromString("00000000-0000-4000-8000-000000000119");
+    private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
 
     private final OutboxStore store = mock(OutboxStore.class);
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
@@ -44,8 +47,7 @@ class GenerationOutboxTest {
     @Test
     void dispatchesAllThreeModelRoutesByTaskIdWithFrozenPayload() {
         for (String route : QaGenerationTopology.MODEL_TASK_ROUTES) {
-            GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
-                    UUID.randomUUID(), UUID.randomUUID(), 2);
+            GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 2, FROZEN);
 
             outbox.dispatchModelInTx(route, task, NOW);
 
@@ -72,8 +74,7 @@ class GenerationOutboxTest {
 
     @Test
     void rejectsUnknownModelTaskRoutesAndInvalidArguments() {
-        GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
-                UUID.randomUUID(), UUID.randomUUID(), 1);
+        GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 1, FROZEN);
 
         for (String route : new String[] {null, "", QaGenerationTopology.QA_GENERATION,
                 QaGenerationTopology.MODEL_COMPLETED_QA, "model.other"}) {
@@ -86,8 +87,7 @@ class GenerationOutboxTest {
                 .isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> outbox.completeModelInTx(null, NOW))
                 .isInstanceOf(NullPointerException.class);
-        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
-                UUID.randomUUID(), UUID.randomUUID(), "SUCCEEDED", "result-1");
+        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(UUID.randomUUID(), UUID.randomUUID(), "SUCCEEDED", "result-1");
         assertThatThrownBy(() -> outbox.completeModelInTx(completed, null))
                 .isInstanceOf(NullPointerException.class);
         assertThat(persisted).isEmpty();
@@ -97,8 +97,7 @@ class GenerationOutboxTest {
     void completesByBusinessRefAndDeduplicatesRepeatedReceiptsByTask() {
         UUID businessRef = UUID.randomUUID();
         UUID firstTask = UUID.randomUUID();
-        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
-                firstTask, businessRef, "SUCCEEDED", "result-1");
+        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(firstTask, businessRef, "SUCCEEDED", "result-1");
 
         outbox.completeModelInTx(completed, NOW);
         outbox.completeModelInTx(completed, NOW);
@@ -122,8 +121,7 @@ class GenerationOutboxTest {
         assertThat(duplicate.envelope().dispatchNo()).isEqualTo(envelope.dispatchNo());
 
         UUID secondTask = UUID.randomUUID();
-        GenerationPayloads.ModelCompleted next = new GenerationPayloads.ModelCompleted(
-                secondTask, businessRef, "FAILED", null);
+        GenerationPayloads.ModelCompleted next = new GenerationPayloads.ModelCompleted(secondTask, businessRef, "FAILED", null);
         outbox.completeModelInTx(next, NOW);
         MessageIntent second = persisted.getLast();
         assertThat(second.envelope().eventOrTaskId()).isEqualTo(GenerationOutbox.completionId(secondTask));
@@ -134,8 +132,7 @@ class GenerationOutboxTest {
 
     @Test
     void rejectsWritesWhenRuntimeGateIsNotOpen() {
-        GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
-                UUID.randomUUID(), UUID.randomUUID(), 1);
+        GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 1, FROZEN);
         when(runtime.current()).thenReturn(Optional.of(
                 new AsyncRuntimeState(AsyncRuntimeState.GateState.FENCED, EPOCH, "v1")));
 
@@ -143,8 +140,7 @@ class GenerationOutboxTest {
                 QaGenerationTopology.MODEL_QUERY_EMBEDDING, task, NOW))
                 .isInstanceOf(IllegalStateException.class);
         when(runtime.current()).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> outbox.completeModelInTx(new GenerationPayloads.ModelCompleted(
-                task.taskId(), UUID.randomUUID(), "SUCCEEDED", "result-1"), NOW))
+        assertThatThrownBy(() -> outbox.completeModelInTx(new GenerationPayloads.ModelCompleted(task.taskId(), UUID.randomUUID(), "SUCCEEDED", "result-1"), NOW))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(persisted).isEmpty();
     }

@@ -1,8 +1,10 @@
 package io.github.iy88.project2.account.quota;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.account.QuotaDatabase;
+import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
 
 import io.github.iy88.project2.account.quota.AccountQuotaViews.QuotaWindowState;
 import io.github.iy88.project2.account.quota.AccountQuotaViews.SelfView;
@@ -188,7 +190,8 @@ class OwnAccountQuotaIT {
         assertThat(quota.get(other).sevenDay().quotaWindowState()).isEqualTo(QuotaWindowState.UNSTARTED);
 
         settleAuthorized(other, ModelBudgetPort.Actor.account(other), "1.000000");
-        service.resetAccounts(List.of(student), UUID.randomUUID(), "reset one account");
+        service.resetAccounts(java.util.Map.of(student, 1L),
+                service.currentPolicy().orElseThrow().globalResetEpoch(), UUID.randomUUID(), "reset one account");
         SelfView resetStudent = quota.get(student);
         SelfView activeOther = quota.get(other);
         assertUnstarted(resetStudent, "20.000000", "8.000000");
@@ -230,6 +233,30 @@ class OwnAccountQuotaIT {
                 QuotaWindowState.ACTIVE);
     }
 
+    @Test
+    void allowsPendingTeachersAndRejectsAdminsAndDisabledAccountsWithoutWriting() {
+        UUID pendingTeacher = createAccount("STUDENT", "PENDING", "ENABLED");
+        UUID admin = createAccount("ADMIN", "NONE", "ENABLED");
+        UUID disabled = createAccount("STUDENT", "PENDING", "DISABLED");
+
+        SelfView view = quota.get(pendingTeacher);
+        assertThat(view.quotaMode()).isEqualTo("STUDENT_OR_TEACHER");
+        assertUnstarted(view, "10.000000", "5.000000");
+        assertThatThrownBy(() -> quota.get(admin))
+                .isInstanceOfSatisfying(AccountLifecycleFailure.class, failure -> {
+                    assertThat(failure.statusCode()).isEqualTo(403);
+                    assertThat(failure.code()).isEqualTo("FORBIDDEN");
+                });
+        assertThatThrownBy(() -> quota.get(disabled))
+                .isInstanceOfSatisfying(AccountLifecycleFailure.class, failure -> {
+                    assertThat(failure.statusCode()).isEqualTo(401);
+                    assertThat(failure.code()).isEqualTo("AUTHENTICATION_REQUIRED");
+                });
+        assertThat(count("SELECT count(*) FROM public.account_llm_quota_state")).isZero();
+        assertThat(count("SELECT count(*) FROM public.account_llm_quota_window")).isZero();
+        assertThat(count("SELECT count(*) FROM public.account_llm_budget_reservation")).isZero();
+    }
+
     private ModelBudgetPort.AuthorizationRequest request(UUID attempt, UUID account, long estimatedTokens) {
         Instant now = clock.instant();
         return new ModelBudgetPort.AuthorizationRequest(attempt, ModelBudgetPort.Actor.account(account),
@@ -250,13 +277,17 @@ class OwnAccountQuotaIT {
     }
 
     private UUID createAccount(String role) {
+        return createAccount(role, "TEACHER".equals(role) ? "APPROVED" : "NONE", "ENABLED");
+    }
+
+    private UUID createAccount(String role, String qualification, String status) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO public.account
                 (id, email_normalized, display_name, password_hash, email_verified_at, role,
                  teacher_qualification_status, account_status, credential_version, revision, created_at, updated_at)
-                VALUES (?, ?, 'Own Quota Test', 'synthetic-hash', now(), ?, ?, 'ENABLED', 1, 1, now(), now())
-                """, id, "own-quota-" + id + "@example.test", role, "TEACHER".equals(role) ? "APPROVED" : "NONE");
+                VALUES (?, ?, 'Own Quota Test', 'synthetic-hash', now(), ?, ?, ?, 1, 1, now(), now())
+                """, id, "own-quota-" + id + "@example.test", role, qualification, status);
         accounts.add(id);
         return id;
     }

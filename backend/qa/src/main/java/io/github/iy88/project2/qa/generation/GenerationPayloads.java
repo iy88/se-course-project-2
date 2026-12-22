@@ -16,10 +16,7 @@ public final class GenerationPayloads {
             if (stageRevision < 0 || dispatchNo < 1) {
                 throw new IllegalArgumentException("generation task coordinates are invalid");
             }
-        }
-
-        public GenerationTask(UUID generationId, long stageRevision, int dispatchNo) {
-            this(generationId, stageRevision, dispatchNo, null);
+            Objects.requireNonNull(options, "options");
         }
     }
 
@@ -37,10 +34,7 @@ public final class GenerationPayloads {
             if (dispatchNo < 1) {
                 throw new IllegalArgumentException("model task dispatchNo must be positive");
             }
-        }
-
-        public ModelTask(UUID taskId, UUID itemId, int dispatchNo) {
-            this(taskId, itemId, dispatchNo, null);
+            Objects.requireNonNull(options, "options");
         }
     }
 

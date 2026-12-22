@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,9 +19,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
+import java.util.function.Function;
 
 /** QA-09 application-internal evidence binding and restricted reads for answer/citation feedback. */
 @Service
@@ -54,10 +56,7 @@ public class QaFeedbackService implements QaPorts.FeedbackEvidencePort {
         QaPorts.CitationRecord citationTarget = null;
         UUID answerId = targetId;
         if ("citation".equals(type)) {
-            if (contentReader == null) {
-                throw QaFailure.unavailable();
-            }
-            citationTarget = contentReader.citation(targetId).orElseThrow(QaFailure::notFound);
+            citationTarget = loadCitation(targetId);
             answerId = citationTarget.answerVersionId();
         } else if (!"answer".equals(type)) {
             throw QaFailure.input("targetType");
@@ -87,6 +86,31 @@ public class QaFeedbackService implements QaPorts.FeedbackEvidencePort {
         }
     }
 
+    private QaPorts.CitationRecord loadCitation(UUID targetId) {
+        if (contentReader == null) {
+            throw QaFailure.unavailable();
+        }
+        try {
+            Optional<QaPorts.CitationRecord> found = contentReader.citation(targetId);
+            QaPorts.CitationRecord record = found == null ? null : found.orElse(null);
+            if (record == null) {
+                throw QaFailure.notFound();
+            }
+            if (!targetId.equals(record.citationId())) {
+                throw QaFailure.notFound();
+            }
+            if (record.answerVersionId() == null || record.materialId() == null
+                    || record.materialVersionId() == null || record.materialFileId() == null) {
+                throw QaFailure.targetNotFeedbackable();
+            }
+            return record;
+        } catch (QaFailure failure) {
+            throw failure;
+        } catch (RuntimeException failure) {
+            throw QaFailure.unavailable();
+        }
+    }
+
     private Target lockAndValidateTarget(UUID answerVersionId, UUID actorId) {
         UUID sessionId = repo.findAnswerSessionId(answerVersionId)
                 .orElseThrow(QaFailure::notFound);
@@ -98,14 +122,14 @@ public class QaFeedbackService implements QaPorts.FeedbackEvidencePort {
         if (session.deletedAt != null) {
             throw QaFailure.sessionDeleted();
         }
-        QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(session.id, answerVersionId)
-                .filter(item -> !item.deleted()).orElseThrow(QaFailure::notFound);
-        QaQuestionVersionEntity question = repo.findQuestionIncludingDeleted(session.id,
-                answer.questionVersionId).filter(item -> !item.deleted())
-                .orElseThrow(QaFailure::notFound);
         if (session.archivedAt != null) {
             throw new QaFailure(409, "SESSION_ARCHIVED", "会话已归档，仅可继续阅读。");
         }
+        QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(session.id, answerVersionId)
+                .filter(item -> !item.deleted()).orElseThrow(QaFailure::notFound);
+        QaQuestionVersionEntity question = repo.findQuestionIncludingDeleted(session.id,
+                answer.questionVersionId)
+                .filter(item -> !item.deleted()).orElseThrow(QaFailure::notFound);
         if (!answer.terminal()) {
             throw QaFailure.targetNotFeedbackable();
         }
@@ -118,14 +142,34 @@ public class QaFeedbackService implements QaPorts.FeedbackEvidencePort {
             return List.of(citationTarget);
         }
         if (contentReader == null) {
+            throw QaFailure.unavailable();
+        }
+        List<QaPorts.CitationRecord> citations;
+        try {
+            citations = contentReader.citationsByAnswer(answerId);
+        } catch (RuntimeException failure) {
+            throw QaFailure.unavailable();
+        }
+        if (citations == null) {
             return List.of();
         }
-        List<QaPorts.CitationRecord> citations = contentReader.citationsByAnswer(answerId);
-        return citations == null ? List.of() : citations;
+        List<QaPorts.CitationRecord> valid = new ArrayList<>();
+        Set<UUID> seen = new LinkedHashSet<>();
+        for (QaPorts.CitationRecord citation : citations) {
+            if (citation == null || citation.citationId() == null || citation.materialId() == null
+                    || citation.materialVersionId() == null || citation.materialFileId() == null
+                    || !answerId.equals(citation.answerVersionId())) {
+                throw QaFailure.targetNotFeedbackable();
+            }
+            if (seen.add(citation.citationId())) {
+                valid.add(citation);
+            }
+        }
+        return valid;
     }
 
     private static List<UUID> sortedIds(List<QaPorts.CitationRecord> citations,
-            java.util.function.Function<QaPorts.CitationRecord, UUID> extractor) {
+            Function<QaPorts.CitationRecord, UUID> extractor) {
         return citations.stream().map(extractor).filter(Objects::nonNull).distinct().sorted().toList();
     }
 
@@ -152,7 +196,7 @@ public class QaFeedbackService implements QaPorts.FeedbackEvidencePort {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public QaViews.ReadOnlyEvidence readFeedbackEvidence(UUID feedbackId, UUID viewerId) {
         if (feedbackId == null) {
             throw QaFailure.input("feedbackId");
@@ -163,33 +207,73 @@ public class QaFeedbackService implements QaPorts.FeedbackEvidencePort {
                 evidence.questionVersionId).orElseThrow(QaFailure::notFound);
         QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(evidence.sessionId,
                 evidence.answerVersionId).orElseThrow(QaFailure::notFound);
-        boolean authorized = authorizer != null && viewerId != null
-                && authorizer.canReadEvidence(feedbackId, viewerId);
-        List<UUID> citationIds = parseCitationIds(evidence.citationIds);
-        if (!authorized || contentReader == null) {
-            return new QaViews.ReadOnlyEvidence(authorized, 1, question.id, answer.id, citationIds,
-                    null, null, List.of());
+        boolean authorized;
+        try {
+            authorized = authorizer != null && viewerId != null
+                    && authorizer.canReadEvidence(feedbackId, viewerId);
+        } catch (RuntimeException failure) {
+            throw QaFailure.unavailable();
         }
-        List<QaViews.CitationView> citations = readCitations(citationIds);
-        return new QaViews.ReadOnlyEvidence(true, 1, question.id, answer.id, citationIds,
-                question.promptMarkdown, answerText(answer.id), citations);
+        List<UUID> citationIds = parseCitationIds(evidence.citationIds);
+        if (!authorized) {
+            return new QaViews.ReadOnlyEvidence(false, 0, null, null, List.of(), null, null, List.of());
+        }
+        if (contentReader == null) {
+            throw QaFailure.unavailable();
+        }
+        QaPorts.AnswerContent answerContent = readAnswerContent(answer.id);
+        List<QaPorts.CitationRecord> records = readCitations(citationIds, answer.id);
+        List<UUID> presentIds = records.stream().map(QaPorts.CitationRecord::citationId).toList();
+        Set<UUID> presentSet = new LinkedHashSet<>(presentIds);
+        List<UUID> returnedCitationIds = citationIds.stream().filter(presentSet::contains).toList();
+        List<QaViews.CitationView> citations = records.stream().map(QaPorts.CitationRecord::view).toList();
+        return new QaViews.ReadOnlyEvidence(true, 1, question.id, answer.id, returnedCitationIds,
+                question.promptMarkdown, answerContent.content(), citations);
     }
 
-    private List<QaViews.CitationView> readCitations(List<UUID> citationIds) {
-        List<QaPorts.CitationRecord> records = contentReader.citationsByIds(citationIds);
+    private QaPorts.AnswerContent readAnswerContent(UUID answerVersionId) {
+        try {
+            QaPorts.AnswerContent content = contentReader.readAnswerContent(answerVersionId);
+            if (content == null) {
+                throw QaFailure.unavailable();
+            }
+            return content;
+        } catch (QaFailure failure) {
+            throw failure;
+        } catch (RuntimeException failure) {
+            throw QaFailure.unavailable();
+        }
+    }
+
+    private List<QaPorts.CitationRecord> readCitations(List<UUID> citationIds, UUID answerId) {
+        if (citationIds.isEmpty()) {
+            return List.of();
+        }
+        List<QaPorts.CitationRecord> records;
+        try {
+            records = contentReader.citationsByIds(citationIds);
+        } catch (RuntimeException failure) {
+            throw QaFailure.unavailable();
+        }
         if (records == null) {
             return List.of();
         }
-        return records.stream().map(QaPorts.CitationRecord::view).toList();
-    }
-
-    private String answerText(UUID answerVersionId) {
-        List<QaPorts.AnswerPart> parts = contentReader.parts(answerVersionId);
-        if (parts == null) {
-            return null;
+        Set<UUID> bound = new LinkedHashSet<>(citationIds);
+        Set<UUID> seen = new LinkedHashSet<>();
+        List<QaPorts.CitationRecord> valid = new ArrayList<>();
+        for (QaPorts.CitationRecord record : records) {
+            if (record == null || record.citationId() == null || !bound.contains(record.citationId())
+                    || !seen.add(record.citationId())) {
+                continue;
+            }
+            if (record.answerVersionId() == null || !answerId.equals(record.answerVersionId())
+                    || record.materialId() == null || record.materialVersionId() == null
+                    || record.materialFileId() == null) {
+                throw QaFailure.unavailable();
+            }
+            valid.add(record);
         }
-        return parts.stream().map(QaPorts.AnswerPart::markdown).filter(Objects::nonNull)
-                .collect(Collectors.joining("\n\n"));
+        return valid;
     }
 
     private static String fingerprint(String targetType, UUID targetId, UUID questionId,

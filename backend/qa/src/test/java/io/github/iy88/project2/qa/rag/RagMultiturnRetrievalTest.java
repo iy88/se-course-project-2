@@ -47,7 +47,7 @@ class RagMultiturnRetrievalTest {
         RetrievalPlan plan = new RetrievalPlan("plan-fp", List.of(
                 new RetrievalPlan.QueryPlan("子问题", List.of("事实二")),
                 new RetrievalPlan.QueryPlan("当前问题", List.of("事实一"))), false, null);
-        RetrievalContext context = new RetrievalContext(RetrievalOptions.legacy(), plan, List.of(), null);
+        RetrievalContext context = new RetrievalContext(RetrievalOptions.defaults(), plan, List.of(), null);
         List<String> embedded = new ArrayList<>();
         RagPipeline.Outcome outcome = pipeline.prepare(path(true, true, "当前问题"), request(), query -> {
             embedded.add(query);
@@ -91,7 +91,7 @@ class RagMultiturnRetrievalTest {
         RagPipeline.Outcome outcome = pipeline.prepare(path(false, false, "当前问题"), request(),
                 query -> new float[] {1f, 0f, 0f},
                 (query, candidates) -> List.of(new RagPipeline.RerankScore("e1", 0.9)),
-                evidence -> { }, new RetrievalContext(RetrievalOptions.legacy(), plan, List.of(), null));
+                evidence -> { }, new RetrievalContext(RetrievalOptions.defaults(), plan, List.of(), null));
         assertThat(search.queries).containsExactly("当前问题");
         assertThat(outcome.evidence()).extracting(RagEvidence::evidenceId).containsExactly("e1");
         assertThat(outcome.evidenceStatus()).isEqualTo(RagPipeline.EvidenceStatus.STRONG);
@@ -102,8 +102,7 @@ class RagMultiturnRetrievalTest {
         RecordingSearch weakSearch = new RecordingSearch();
         weakSearch.channels.put("问题", new ChannelResults(List.of(
                 new RankedChannel(Channel.BM25, List.of(hit(evidence("e1", "弱"), 1))))));
-        RagPipeline weakPipeline = new RagPipeline(weakSearch, new EmptyMedia(),
-                new Utf8UpperBoundTokenCounter(10));
+        RagPipeline weakPipeline = new RagPipeline(weakSearch, new EmptyMedia(), new Utf8UpperBoundTokenCounter(10));
         RetrievalOptions threshold = new RetrievalOptions(0.8, false, 0.0);
         RagPipeline.Outcome weak = weakPipeline.prepare(path(false, false, "问题"), request(),
                 query -> new float[] {1f, 0f, 0f},
@@ -115,8 +114,7 @@ class RagMultiturnRetrievalTest {
         assertThat(weak.messages().get(weak.messages().size() - 2).text()).contains("weakly relevant", "general knowledge");
 
         RecordingSearch emptySearch = new RecordingSearch();
-        RagPipeline emptyPipeline = new RagPipeline(emptySearch, new EmptyMedia(),
-                new Utf8UpperBoundTokenCounter(10));
+        RagPipeline emptyPipeline = new RagPipeline(emptySearch, new EmptyMedia(), new Utf8UpperBoundTokenCounter(10));
         RagPipeline.Outcome empty = emptyPipeline.prepare(path(false, false, "问题"), request(),
                 query -> new float[] {1f, 0f, 0f},
                 (query, candidates) -> {
@@ -128,8 +126,7 @@ class RagMultiturnRetrievalTest {
         EvidenceSearchPort unavailable = query -> {
             throw new EvidenceSearchPort.Unavailable("EVIDENCE_DOWN", "search unavailable");
         };
-        RagPipeline failing = new RagPipeline(unavailable, new EmptyMedia(),
-                new Utf8UpperBoundTokenCounter(10));
+        RagPipeline failing = new RagPipeline(unavailable, new EmptyMedia(), new Utf8UpperBoundTokenCounter(10));
         assertThatThrownBy(() -> failing.prepare(path(false, false, "问题"), request(),
                 query -> new float[] {1f, 0f, 0f}, (query, candidates) -> List.of()))
                 .isInstanceOfSatisfying(RagException.class, failure ->
@@ -149,8 +146,7 @@ class RagMultiturnRetrievalTest {
         RagPipeline pipeline = new RagPipeline(search, new EmptyMedia(), new Utf8UpperBoundTokenCounter(10));
         List<HistoryVector> history = List.of(
                 new HistoryVector("历史问题", new float[] {0f, 1f, 0f}, TARGET),
-                new HistoryVector("异代历史", new float[] {0f, 1f, 0f},
-                        new RetrievalTarget("embed-model", 3, "gen-2")),
+                new HistoryVector("异代历史", new float[] {0f, 1f, 0f}, new RetrievalTarget("embed-model", 3, "gen-2")),
                 new HistoryVector("维度不符", new float[] {0f, 1f}, TARGET));
         RetrievalOptions options = new RetrievalOptions(null, true, 1.0);
         RetrievalContext context = new RetrievalContext(options, null, history, TARGET);
@@ -186,8 +182,7 @@ class RagMultiturnRetrievalTest {
         sources.put("e1", List.of(new EvidenceSource("当前问题", "BM25", 1, 0.01, false)));
         sources.put("e2", List.of(new EvidenceSource("子问题", "KNN", 1, 0.02, false)));
         sources.put("e3", List.of(new EvidenceSource("当前问题", "KNN", 2, 0.01, false)));
-        RetrievalContext context = new RetrievalContext(
-                new RetrievalOptions(0.75, false, 0.0), plan, List.of(), null);
+        RetrievalContext context = new RetrievalContext(new RetrievalOptions(0.75, false, 0.0), plan, List.of(), null);
         RagPipeline.Outcome outcome = pipeline.prepareFromCandidates(path(true, true, "当前问题"),
                 request(), List.of(evidence("e1", "一"), evidence("e2", "二"), evidence("e3", "三")),
                 (query, candidates) -> List.of(new RagPipeline.RerankScore("e1", 0.95),
@@ -201,15 +196,11 @@ class RagMultiturnRetrievalTest {
 
     private static QaPorts.FrozenPath path(boolean requestedRewrite, boolean effectiveRewrite,
             String question) {
-        return new QaPorts.FrozenPath(OWNER,
-                new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, TITLES), 1L,
-                List.of(new QaPorts.FrozenMessage("USER", UUID.randomUUID(), question, List.of())),
-                Set.of(), List.of(), requestedRewrite, effectiveRewrite);
+        return new QaPorts.FrozenPath(OWNER, new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, TITLES), 1L, List.of(new QaPorts.FrozenMessage("USER", UUID.randomUUID(), question, List.of())), Set.of(), List.of(), requestedRewrite, effectiveRewrite);
     }
 
     private static RagPipeline.Request request() {
-        return new RagPipeline.Request(SESSION, "系统", LIMITS,
-                new RagPipeline.Budget(4, 1000, 2, 100, 500));
+        return new RagPipeline.Request(SESSION, "系统", LIMITS, new RagPipeline.Budget(4, 1000, 2, 100, 500));
     }
 
     private static ChannelHit hit(Evidence evidence, int rank) {
@@ -217,8 +208,7 @@ class RagMultiturnRetrievalTest {
     }
 
     private static Evidence evidence(String id, String text) {
-        return new Evidence(id, MATERIAL, VERSION, FILE, "chunk-" + id, "scope-m", "gen-1", 2L, 3L,
-                new EvidenceSearchPort.Locator("p=1", 0, text.length()), text, List.of(), 1, "标题-" + id);
+        return new Evidence(id, MATERIAL, VERSION, FILE, "chunk-" + id, "scope-m", "gen-1", 2L, 3L, new EvidenceSearchPort.Locator("p=1", 0, text.length()), text, List.of(), 1, "标题-" + id);
     }
 
     private static final class RecordingSearch implements EvidenceSearchPort {
@@ -226,11 +216,6 @@ class RagMultiturnRetrievalTest {
         private final List<String> queries = new ArrayList<>();
         private EmbeddingTarget target;
         private boolean failOnSearch;
-
-        @Override
-        public List<Evidence> search(Query query) {
-            throw new AssertionError("Channel-aware extraction must use searchByChannel");
-        }
 
         @Override
         public ChannelResults searchByChannel(Query query) {

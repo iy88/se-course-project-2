@@ -63,13 +63,19 @@ public final class PromptAssembler {
 
     public String renderContext(OriginContext origin, RagContext rag,
             AttachmentContext attachments, RagPipeline.EvidenceStatus evidenceStatus) {
+        return renderContext(origin, rag, attachments, evidenceStatus, List.of());
+    }
+
+    public String renderContext(OriginContext origin, RagContext rag,
+            AttachmentContext attachments, RagPipeline.EvidenceStatus evidenceStatus,
+            java.util.List<String> uncoveredFacts) {
         Objects.requireNonNull(origin, "origin");
         Objects.requireNonNull(rag, "rag");
         Objects.requireNonNull(attachments, "attachments");
         StringBuilder out = new StringBuilder();
         out.append("<context version=\"").append(PROMPT_VERSION).append("\">\n");
         appendOrigin(out, origin);
-        appendRag(out, rag, evidenceStatus);
+        appendRag(out, rag, evidenceStatus, uncoveredFacts);
         appendAttachments(out, attachments);
         out.append("</context>");
         return out.toString();
@@ -114,7 +120,8 @@ public final class PromptAssembler {
         out.append("</origin_context>\n");
     }
 
-    private static void appendRag(StringBuilder out, RagContext rag, RagPipeline.EvidenceStatus status) {
+    private static void appendRag(StringBuilder out, RagContext rag, RagPipeline.EvidenceStatus status,
+            java.util.List<String> uncoveredFacts) {
         out.append("<rag_context version=\"").append(rag.version()).append("\">\n");
         if (rag.entries().isEmpty()) {
             if (status == RagPipeline.EvidenceStatus.WEAK_RELEVANCE) {
@@ -143,6 +150,23 @@ public final class PromptAssembler {
                 appendImageNumbers(out, entry.imageNumbers(), "    ");
                 out.append("  </evidence>\n");
             }
+        }
+        if (uncoveredFacts != null && !uncoveredFacts.isEmpty()) {
+            out.append("  <missing_facts>");
+            boolean first = true;
+            for (String fact : uncoveredFacts) {
+                if (fact == null || fact.isBlank()) {
+                    continue;
+                }
+                if (!first) {
+                    out.append(" | ");
+                }
+                out.append(escape(fact));
+                first = false;
+            }
+            out.append("</missing_facts>\n");
+            out.append("  <missing_facts_guidance>State clearly that the listed facts lack ")
+                    .append("supporting course evidence; do not invent citations or evidence.</missing_facts_guidance>\n");
         }
         out.append("</rag_context>\n");
     }

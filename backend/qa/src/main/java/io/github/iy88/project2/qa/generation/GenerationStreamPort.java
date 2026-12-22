@@ -16,17 +16,13 @@ public interface GenerationStreamPort {
      * Returns a committed terminal receipt when the stream slice already finalized this answer.
      * The timeout scanner must prefer this receipt instead of inventing or reviving a terminal.
      */
-    default Optional<CommittedTerminal> committedTerminalInTx(UUID generationId, UUID answerVersionId) {
-        return Optional.empty();
-    }
+    Optional<CommittedTerminal> committedTerminalInTx(UUID generationId, UUID answerVersionId);
 
     /**
      * Returns true only when an immutable model completion receipt exists for the current attempt,
      * execution epoch and committed watermark, allowing timeout recovery to finish successfully.
      */
-    default boolean canCompleteFromReceiptInTx(UUID generationId, UUID answerVersionId) {
-        return false;
-    }
+    boolean canCompleteFromReceiptInTx(UUID generationId, UUID answerVersionId);
 
     /** Raised before any terminal write when no valid immutable completion credential exists. */
     class MissingCompletionCredentialException extends RuntimeException {

@@ -63,28 +63,47 @@ class QaAttachmentOssIT {
         }
         assertTrue(missing.isEmpty(), "QA OSS configuration missing keys: " + missing);
         byte[] content = ("i03-02 qa oss smoke " + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8);
+        byte[] derived = ("i03-02 qa derived smoke " + UUID.randomUUID()).getBytes(StandardCharsets.UTF_8);
         try (OssQaAttachmentStorage storage = new OssQaAttachmentStorage(environment)) {
             String key = storage.allocateKey(UUID.randomUUID());
-            QaAttachmentStorage.SignedUpload upload = storage.signPut(key, "text/plain", content.length,
-                    Instant.now().plusSeconds(120));
-            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(upload.url()))
-                    .timeout(Duration.ofSeconds(30))
-                    .PUT(HttpRequest.BodyPublishers.ofByteArray(content));
-            upload.requiredHeaders().forEach((name, value) -> {
-                if (!name.equalsIgnoreCase("content-length")) {
-                    request.header(name, value);
-                }
-            });
-            HttpResponse<String> response = HttpClient.newHttpClient().send(request.build(),
-                    HttpResponse.BodyHandlers.ofString());
-            assertEquals(200, response.statusCode());
-            QaAttachmentStorage.ObjectStat stat = storage.stat(key).orElseThrow();
-            assertEquals(content.length, stat.sizeBytes());
-            assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)),
-                    stat.checksum());
-            assertArrayEquals(content, storage.read(key, content.length).orElseThrow());
-            storage.delete(key);
+            String derivedKey = storage.allocateDerivedKey(UUID.randomUUID());
+            try {
+                QaAttachmentStorage.SignedUpload upload = storage.signPut(key, "text/plain", content.length,
+                        Instant.now().plusSeconds(120));
+                HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(upload.url()))
+                        .timeout(Duration.ofSeconds(30))
+                        .PUT(HttpRequest.BodyPublishers.ofByteArray(content));
+                upload.requiredHeaders().forEach((name, value) -> {
+                    if (!name.equalsIgnoreCase("content-length")) {
+                        request.header(name, value);
+                    }
+                });
+                HttpResponse<String> response = HttpClient.newHttpClient().send(request.build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertEquals(200, response.statusCode());
+                QaAttachmentStorage.ObjectStat stat = storage.stat(key).orElseThrow();
+                assertEquals(content.length, stat.sizeBytes());
+                assertEquals(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)),
+                        stat.checksum());
+                assertTrue(stat.lastModified() != null, "OSS write time must be available");
+                QaAttachmentStorage.ObjectMeta meta = storage.probe(key).orElseThrow();
+                assertEquals(content.length, meta.sizeBytes());
+                assertTrue(meta.lastModified() != null, "OSS head write time must be available");
+                QaAttachmentStorage.ObjectStat inspected = storage.inspect(key, content.length).orElseThrow();
+                assertArrayEquals(content, inspected.content());
+                assertTrue(storage.probe(key).isPresent());
+                assertArrayEquals(content, storage.read(key, content.length).orElseThrow());
+
+                storage.put(derivedKey, "image/png", derived);
+                assertArrayEquals(derived, storage.read(derivedKey, derived.length).orElseThrow());
+            } finally {
+                storage.delete(derivedKey);
+                storage.delete(key);
+            }
+            assertTrue(storage.stat(derivedKey).isEmpty());
             assertTrue(storage.stat(key).isEmpty());
+            assertTrue(storage.probe(derivedKey).isEmpty());
+            assertTrue(storage.probe(key).isEmpty());
         }
     }
 

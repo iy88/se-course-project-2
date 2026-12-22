@@ -2,7 +2,6 @@
   padding: 0 14px 10px;
 }
 
-.option-toggle,
 .qa-option-toggle {
   display: inline-flex;
   align-items: center;
@@ -60,24 +59,4 @@
   color: #52606d;
   font-size: 0.875rem;
   line-height: 1.5;
-}
-
-.qa-generation-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin-top: 8px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: #f0f4f8;
-  color: #334e68;
-  font-size: 0.8125rem;
-}
-
-.qa-generation-summary-warning {
-  color: #b54708;
-}
-
-.qa-generation-summary-legacy {
-  color: #52606d;
 }

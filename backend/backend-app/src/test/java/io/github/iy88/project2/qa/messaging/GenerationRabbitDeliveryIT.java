@@ -14,6 +14,7 @@ import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
@@ -42,6 +43,8 @@ import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 @EnabledIfSystemProperty(named = "it.testRabbitPort", matches = "[0-9]+")
 class GenerationRabbitDeliveryIT {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+    private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
 
     @Test
     void publishesAndConsumesAllModelRoutesAndDuplicateCompletionReceipts() throws Exception {
@@ -92,12 +95,12 @@ class GenerationRabbitDeliveryIT {
                 List<GenerationPayloads.ModelTask> tasks = new ArrayList<>();
                 for (String route : QaGenerationTopology.MODEL_TASK_ROUTES) {
                     GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
-                            UUID.randomUUID(), UUID.randomUUID(), 1);
+                            UUID.randomUUID(), UUID.randomUUID(), 1, FROZEN);
                     tasks.add(task);
                     outbox.dispatchModelInTx(route, task, NOW);
                 }
                 GenerationPayloads.ModelTask retryTask = new GenerationPayloads.ModelTask(
-                        flakyTaskId, UUID.randomUUID(), 1);
+                        flakyTaskId, UUID.randomUUID(), 1, FROZEN);
                 tasks.add(retryTask);
                 outbox.dispatchModelInTx(QaGenerationTopology.MODEL_RERANK, retryTask, NOW);
 

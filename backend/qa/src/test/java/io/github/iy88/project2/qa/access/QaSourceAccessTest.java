@@ -36,9 +36,7 @@ class QaSourceAccessTest {
     @BeforeEach
     void setup() {
         access = new QaSourceAccess(courses, titles, materials);
-        when(courses.activeProjection(List.of(COURSE), List.of())).thenReturn(new CoursePorts.ActiveProjection(
-                List.of(new CoursePorts.ActiveCourse(COURSE, UUID.randomUUID(), 1, NOW, null, List.of())),
-                List.of(), List.of(), List.of()));
+        when(courses.activeProjection(List.of(COURSE), List.of())).thenReturn(new CoursePorts.ActiveProjection(List.of(new CoursePorts.ActiveCourse(COURSE, UUID.randomUUID(), 1, NOW, null, List.of())), List.of(), List.of(), List.of()));
         when(titles.readCurrentTitles(ACTOR, List.of(COURSE), List.of()))
                 .thenReturn(new LearningPorts.CourseTitles(Map.of(COURSE, "数据结构"), Map.of()));
     }
@@ -73,15 +71,11 @@ class QaSourceAccessTest {
 
     @Test
     void materialOriginRequiresCurrentOpenabilityAndOptionalCourseBinding() {
-        var snapshot = new MaterialSourcePorts.VersionSnapshot(MATERIAL, VERSION, FILE, "notes.pdf",
-                "application/pdf", OBJECT, "线性表讲义", "v1", NOW, "AVAILABLE", "fingerprint", 2L,
-                "hash", true);
+        var snapshot = new MaterialSourcePorts.VersionSnapshot(MATERIAL, VERSION, FILE, "notes.pdf", "application/pdf", OBJECT, "线性表讲义", "v1", NOW, "AVAILABLE", "fingerprint", 2L, "hash", true);
         when(materials.findVersionSnapshot(VERSION)).thenReturn(Optional.of(snapshot));
         when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
         when(courses.activeProjection(List.of(COURSE), List.of(MATERIAL))).thenReturn(
-                new CoursePorts.ActiveProjection(List.of(), List.of(new CoursePorts.Binding(UUID.randomUUID(),
-                        new CoursePorts.SectionContext(COURSE, UUID.randomUUID(), SECTION), MATERIAL)),
-                        List.of(), List.of()));
+                new CoursePorts.ActiveProjection(List.of(), List.of(new CoursePorts.Binding(UUID.randomUUID(), new CoursePorts.SectionContext(COURSE, UUID.randomUUID(), SECTION), MATERIAL)), List.of(), List.of()));
 
         var origin = access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, COURSE, null, VERSION);
         assertThat(origin.materialVersionId()).isEqualTo(VERSION);
@@ -93,6 +87,31 @@ class QaSourceAccessTest {
         assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, null, null, VERSION))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
                         failure -> assertThat(failure.statusCode()).isEqualTo(404));
+    }
+
+    @Test
+    void materialOriginRejectsUnboundCourseAndMapsUnknownMaterialStateToUnavailable() {
+        var snapshot = new MaterialSourcePorts.VersionSnapshot(MATERIAL, VERSION, FILE, "notes.pdf", "application/pdf", OBJECT, "线性表讲义", "v1", NOW, "AVAILABLE", "fingerprint", 2L, "hash", true);
+        when(materials.findVersionSnapshot(VERSION)).thenReturn(Optional.of(snapshot));
+        when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
+        when(courses.activeProjection(List.of(COURSE), List.of(MATERIAL))).thenReturn(
+                new CoursePorts.ActiveProjection(List.of(), List.of(), List.of(), List.of()));
+        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, COURSE, null, VERSION))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(404));
+
+        when(materials.isOpenable(VERSION)).thenThrow(new IllegalStateException("lookup down"));
+        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, null, null, VERSION))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(503));
+
+        org.mockito.Mockito.doReturn(new MaterialSourcePorts.Openable(true, null))
+                .when(materials).isOpenable(VERSION);
+        org.mockito.Mockito.doThrow(new IllegalStateException("lookup down"))
+                .when(materials).findVersionSnapshot(VERSION);
+        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, null, null, VERSION))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(503));
     }
 
     @Test

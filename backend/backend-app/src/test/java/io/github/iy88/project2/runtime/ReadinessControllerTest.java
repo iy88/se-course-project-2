@@ -49,7 +49,7 @@ class ReadinessControllerTest {
         when(migrationState.getBoolean(1)).thenReturn(true);
         when(redisConnection.sync()).thenReturn(redisCommands);
         when(redisCommands.ping()).thenReturn("PONG");
-        controller = new ReadinessController(readiness, dataSource, redisConnection);
+        controller = new ReadinessController(readiness, dataSource, redisConnection, List.of());
     }
 
     @Test

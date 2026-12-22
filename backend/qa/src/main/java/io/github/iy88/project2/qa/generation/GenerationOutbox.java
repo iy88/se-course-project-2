@@ -36,14 +36,10 @@ public final class GenerationOutbox {
     }
 
     public void dispatchGenerationInTx(UUID generationId, long stageRevision, int dispatchNo,
-            Instant availableAt) {
-        dispatchGenerationInTx(generationId, stageRevision, dispatchNo, availableAt, null);
-    }
-
-    public void dispatchGenerationInTx(UUID generationId, long stageRevision, int dispatchNo,
             Instant availableAt, QaGenerationOptions.Frozen options) {
         Objects.requireNonNull(generationId, "generationId");
         Objects.requireNonNull(availableAt, "availableAt");
+        Objects.requireNonNull(options, "options");
         String payloadRef = codec.encodeTask(new GenerationPayloads.GenerationTask(
                 generationId, stageRevision, dispatchNo, options));
         persist(QaGenerationTopology.QA_GENERATION_TYPE, QaGenerationTopology.QA_GENERATION,

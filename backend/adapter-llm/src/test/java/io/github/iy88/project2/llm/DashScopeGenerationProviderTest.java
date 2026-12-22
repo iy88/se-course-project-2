@@ -2,7 +2,9 @@ package io.github.iy88.project2.llm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -38,8 +40,10 @@ import io.github.iy88.project2.course.contracts.model.GenerationProvider.RerankR
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.Usage;
 import io.reactivex.Flowable;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -70,7 +74,7 @@ class DashScopeGenerationProviderTest {
     }
 
     @Test
-    void streamsTextWithInlineImagesDoesNotExposeRawReasoningAndReportsFullUsage() throws Exception {
+    void streamsThinkingAndTextIndependentlyWithInlineImagesAndReportsFullUsage() throws Exception {
         try (var conversations = mockConstruction(MultiModalConversation.class);
                 var rerankers = mockConstruction(TextReRank.class)) {
             var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture-key", 5000);
@@ -89,13 +93,16 @@ class DashScopeGenerationProviderTest {
             List<GenerationDelta> deltas = new ArrayList<>();
             var result = provider.stream(request, deltas::add);
 
-            assertEquals(List.of(new GenerationDelta(DeltaKind.TEXT, "Answer"),
-                    new GenerationDelta(DeltaKind.TEXT, "!")), deltas);
+            assertEquals(List.of(new GenerationDelta(DeltaKind.THINKING, "plan "),
+                    new GenerationDelta(DeltaKind.CONTENT, "Answer"),
+                    new GenerationDelta(DeltaKind.CONTENT, "!")), deltas);
             assertEquals("dashscope", provider.provider());
             assertEquals("req-1", result.providerRequestId());
             assertEquals("stop", result.finishReason());
             assertEquals("Answer!", result.text());
-            assertEquals("", result.reasoningSummary());
+            assertEquals("Answer!", result.content());
+            assertEquals("plan ", result.reasoningSummary());
+            assertEquals("plan ", result.thinking());
             assertEquals(new Usage(100L, 20L, 120L, 40L, 7L, 5L), result.usage());
             assertTrue(result.metadata() != null);
             assertEquals("dashscope", result.metadata().provider());
@@ -352,12 +359,369 @@ class DashScopeGenerationProviderTest {
             List<GenerationDelta> deltas = new ArrayList<>();
 
             var thrown = assertThrows(CallFailure.class, () -> provider.stream(request(), deltas::add));
-            assertEquals(List.of(new GenerationDelta(DeltaKind.TEXT, "visible")), deltas);
+            assertEquals(List.of(new GenerationDelta(DeltaKind.CONTENT, "visible")), deltas);
             assertEquals("GENERATION_RATE_LIMITED", thrown.errorCode());
             assertTrue(thrown.retryable());
             assertEquals(new Usage(50L, 10L, 60L, 0L, 0L, 0L), thrown.usage());
             assertEquals("req-mid", thrown.providerRequestId());
             assertEquals(429, thrown.httpStatusCode().intValue());
+        }
+    }
+
+    @Test
+    void deliversThinkingBeforeContentForMixedFrameAndHandlesEmptyAndUsageOnlyFrames()
+            throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var mixed = chunk("req-mixed", "Answer", "plan ", null, null);
+            var empty = emptyFrame("req-mixed");
+            var usageOnly = usageFrame("req-mixed", usage(10, 5, 15, 0, 0, 0));
+            var completion = chunk("req-mixed", "!", null, "stop", null);
+            var lateUsage = usageFrame("req-mixed", usage(10, 5, 15, 0, 0, 0));
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(mixed, empty, usageOnly, completion, lateUsage));
+            List<GenerationDelta> deltas = new ArrayList<>();
+            var request = new GenerationRequest(List.of(Message.user("hi")), "qwen3.8-flash",
+                    64, null, null, true);
+
+            var result = provider.stream(request, deltas::add);
+
+            assertEquals(List.of(new GenerationDelta(DeltaKind.THINKING, "plan "),
+                    new GenerationDelta(DeltaKind.CONTENT, "Answer"),
+                    new GenerationDelta(DeltaKind.CONTENT, "!")), deltas);
+            assertEquals("Answer!", result.content());
+            assertEquals("plan ", result.thinking());
+            assertEquals("stop", result.finishReason());
+            assertEquals(new Usage(10L, 5L, 15L, 0L, 0L, 0L), result.usage());
+        }
+    }
+
+    @Test
+    void reconcilesNonIncrementalReceiptsWithoutDuplicateAppends() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var first = chunk("req-cumulative", "A", "T", null, null);
+            var second = chunk("req-cumulative", "AB", "T plan", null, null);
+            var repeated = chunk("req-cumulative", "AB", "T plan", null, null);
+            var last = chunk("req-cumulative", "ABC", "T plan done", "stop", null);
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(first, second, repeated, last));
+            List<GenerationDelta> deltas = new ArrayList<>();
+            var request = new GenerationRequest(List.of(Message.user("hi")), "qwen3.8-flash",
+                    64, null, null, true);
+
+            var result = provider.stream(request, deltas::add);
+
+            assertEquals(List.of(new GenerationDelta(DeltaKind.THINKING, "T"),
+                    new GenerationDelta(DeltaKind.CONTENT, "A"),
+                    new GenerationDelta(DeltaKind.THINKING, " plan"),
+                    new GenerationDelta(DeltaKind.CONTENT, "B"),
+                    new GenerationDelta(DeltaKind.THINKING, " done"),
+                    new GenerationDelta(DeltaKind.CONTENT, "C")), deltas);
+            assertEquals("ABC", result.content());
+            assertEquals("T plan done", result.thinking());
+        }
+    }
+
+    @Test
+    void ignoresDuplicateFullReceiptOnFinalIncrementalFrame() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var first = chunk("req-final", "Hello", "why", null, null);
+            var last = chunk("req-final", "Hello", "why", "stop", null);
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(first, last));
+            List<GenerationDelta> deltas = new ArrayList<>();
+            var request = new GenerationRequest(List.of(Message.user("hi")), "qwen3.8-flash",
+                    64, null, null, true);
+
+            var result = provider.stream(request, deltas::add);
+
+            assertEquals(List.of(new GenerationDelta(DeltaKind.THINKING, "why"),
+                    new GenerationDelta(DeltaKind.CONTENT, "Hello")), deltas);
+            assertEquals("Hello", result.content());
+            assertEquals("why", result.thinking());
+        }
+    }
+
+    @Test
+    void suppressesThinkingWhenExplicitlyDisabled() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var frame = chunk("req-off", "Visible", "hidden", "stop", null);
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(frame));
+            List<GenerationDelta> deltas = new ArrayList<>();
+            var request = new GenerationRequest(List.of(Message.user("hi")), "qwen3.8-flash",
+                    64, null, null, false);
+
+            var result = provider.stream(request, deltas::add);
+
+            assertEquals(List.of(new GenerationDelta(DeltaKind.CONTENT, "Visible")), deltas);
+            assertEquals("Visible", result.content());
+            assertNull(result.thinking());
+            assertEquals("", result.reasoningSummary());
+            var captor = ArgumentCaptor.forClass(MultiModalConversationParam.class);
+            verify(client).streamCall(captor.capture());
+            assertEquals(Boolean.FALSE, captor.getValue().getEnableThinking());
+        }
+    }
+
+    @Test
+    void replaysExactCharactersAcrossFramesForThinkingAndContent() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var frames = List.of(
+                    chunk("req-replay", "Line 1\r", "先想\r\n", null, null),
+                    chunk("req-replay", "\nLine 2  \n\n", null, null, null),
+                    chunk("req-replay", "e", "再", null, null),
+                    chunk("req-replay", "\u0301", "\u0301", null, null),
+                    chunk("req-replay", "\uD83E\uDDD1\u200D\uD83D\uDCBB\n```md\r\n", "想 ",
+                            null, null),
+                    chunk("req-replay", "```\r\n[ci", "\uD83D\uDE00", null, null),
+                    chunk("req-replay", "te:1]\n", null, "stop", null));
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.fromIterable(frames));
+            List<GenerationDelta> deltas = new ArrayList<>();
+            var request = new GenerationRequest(List.of(Message.user("hi")), "qwen3.8-flash",
+                    64, null, null, true);
+
+            var result = provider.stream(request, deltas::add);
+
+            assertEquals(List.of(
+                    new GenerationDelta(DeltaKind.THINKING, "先想\r\n"),
+                    new GenerationDelta(DeltaKind.CONTENT, "Line 1\r"),
+                    new GenerationDelta(DeltaKind.CONTENT, "\nLine 2  \n\n"),
+                    new GenerationDelta(DeltaKind.THINKING, "再"),
+                    new GenerationDelta(DeltaKind.CONTENT, "e"),
+                    new GenerationDelta(DeltaKind.THINKING, "\u0301"),
+                    new GenerationDelta(DeltaKind.CONTENT, "\u0301"),
+                    new GenerationDelta(DeltaKind.THINKING, "想 "),
+                    new GenerationDelta(DeltaKind.CONTENT,
+                            "\uD83E\uDDD1\u200D\uD83D\uDCBB\n```md\r\n"),
+                    new GenerationDelta(DeltaKind.THINKING, "\uD83D\uDE00"),
+                    new GenerationDelta(DeltaKind.CONTENT, "```\r\n[ci"),
+                    new GenerationDelta(DeltaKind.CONTENT, "te:1]\n")), deltas);
+            assertEquals("Line 1\r\nLine 2  \n\ne\u0301\uD83E\uDDD1\u200D\uD83D\uDCBB"
+                    + "\n```md\r\n```\r\n[cite:1]\n", result.content());
+            assertEquals("先想\r\n再\u0301想 \uD83D\uDE00", result.thinking());
+        }
+    }
+
+    @Test
+    void acceptsOnlyWhitelistedResponseFields() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var parts = new ArrayList<Map<String, Object>>();
+            parts.add(null);
+            var mixed = new LinkedHashMap<String, Object>();
+            mixed.put("image", "data:image/png;base64,AAAA");
+            mixed.put("text", "Allowed");
+            mixed.put("audio", "secret");
+            parts.add(mixed);
+            parts.add(Map.<String, Object>of("image", "data:image/png;base64,BBBB"));
+            parts.add(Map.<String, Object>of("text", 42));
+            var trailing = new LinkedHashMap<String, Object>();
+            trailing.put("text", "  ");
+            trailing.put("video", "ignored");
+            parts.add(trailing);
+            var frame = chunkWithParts("req-fields", "Reason\r\n", "stop", null, parts);
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(frame));
+            List<GenerationDelta> deltas = new ArrayList<>();
+            var request = new GenerationRequest(List.of(Message.user("hi")), "qwen3.8-flash",
+                    64, null, null, true);
+
+            var result = provider.stream(request, deltas::add);
+
+            assertEquals(List.of(new GenerationDelta(DeltaKind.THINKING, "Reason\r\n"),
+                    new GenerationDelta(DeltaKind.CONTENT, "Allowed"),
+                    new GenerationDelta(DeltaKind.CONTENT, "  ")), deltas);
+            assertEquals("Allowed  ", result.content());
+            assertEquals("Reason\r\n", result.thinking());
+            assertFalse(result.content().contains("data:"));
+            assertFalse(result.thinking().contains("secret"));
+        }
+    }
+
+    @Test
+    void returnsEmptyContentAndNullThinkingForCompletedEmptyResponse() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var frame = chunk("req-empty", null, null, "stop", usage(4, 0, 4, 0, 0, 0));
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(frame));
+            List<GenerationDelta> deltas = new ArrayList<>();
+
+            var result = provider.stream(request(), deltas::add);
+
+            assertTrue(deltas.isEmpty());
+            assertEquals("", result.content());
+            assertEquals("", result.text());
+            assertNull(result.thinking());
+            assertEquals("", result.reasoningSummary());
+            assertEquals(new Usage(4L, 0L, 4L, 0L, 0L, 0L), result.usage());
+        }
+    }
+
+    @Test
+    void failsMidStreamAfterDeliveringThinkingAndContentPrefixes() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var prefix = chunk("req-prefix", "half\r\nline", "think\r\n", null,
+                    usage(20, 2, 22, 0, 0, 1));
+            var failure = mock(MultiModalConversationResult.class);
+            when(failure.getRequestId()).thenReturn("req-prefix");
+            when(failure.getStatusCode()).thenReturn(503);
+            when(failure.getCode()).thenReturn("ServiceUnavailable");
+            when(failure.getUsage()).thenReturn(usage(20, 3, 23, 0, 0, 1));
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(prefix, failure));
+            List<GenerationDelta> deltas = new ArrayList<>();
+            var request = new GenerationRequest(List.of(Message.user("hi")), "qwen3.8-flash",
+                    64, null, null, true);
+
+            var thrown = assertThrows(CallFailure.class, () -> provider.stream(request, deltas::add));
+
+            assertEquals(List.of(new GenerationDelta(DeltaKind.THINKING, "think\r\n"),
+                    new GenerationDelta(DeltaKind.CONTENT, "half\r\nline")), deltas);
+            assertEquals("GENERATION_UNAVAILABLE", thrown.errorCode());
+            assertTrue(thrown.retryable());
+            assertTrue(thrown.sent());
+            assertFalse(thrown.unknownOutcome());
+            assertEquals(new Usage(20L, 3L, 23L, 0L, 0L, 1L), thrown.usage());
+            assertEquals("req-prefix", thrown.providerRequestId());
+        }
+    }
+
+    @Test
+    void propagatesCallbackFailureWithoutReclassification() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var first = chunk("req-cb", "A", null, null, null);
+            var second = chunk("req-cb", "B", null, "stop", null);
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(first, second));
+            var boom = new IllegalStateException("consumer stopped");
+            var calls = new AtomicInteger();
+
+            var thrown = assertThrows(IllegalStateException.class,
+                    () -> provider.stream(request(), delta -> {
+                        calls.incrementAndGet();
+                        throw boom;
+                    }));
+
+            assertSame(boom, thrown);
+            assertEquals(1, calls.get());
+        }
+    }
+
+    @Test
+    void classifiesMissingStatusAndNullStreamAsUnknownOutcome() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var missingStatus = Status.builder().requestId("req-null-status").build();
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenThrow(new ApiException(missingStatus))
+                    .thenReturn(null);
+
+            var unknownStatus = assertThrows(CallFailure.class,
+                    () -> provider.stream(request(), ignored -> { }));
+            var nullStream = assertThrows(CallFailure.class,
+                    () -> provider.stream(request(), ignored -> { }));
+
+            assertEquals("GENERATION_RESULT_UNKNOWN", unknownStatus.errorCode());
+            assertTrue(unknownStatus.sent());
+            assertTrue(unknownStatus.unknownOutcome());
+            assertFalse(unknownStatus.retryable());
+            assertEquals("req-null-status", unknownStatus.providerRequestId());
+            assertEquals("GENERATION_RESULT_UNKNOWN", nullStream.errorCode());
+            assertTrue(nullStream.sent());
+            assertTrue(nullStream.unknownOutcome());
+            assertFalse(nullStream.retryable());
+        }
+    }
+
+    @Test
+    void aggregatesTerminalUsageSnapshotsWithoutDerivingFromOutputLength() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var partial = new MultiModalConversationUsage();
+            partial.setInputTokens(30);
+            var partialDetails = new MultiModalConversationTokensDetails();
+            partialDetails.setCachedTokens(4);
+            partialDetails.setImageTokens(2);
+            partial.setPromptTokensDetails(partialDetails);
+            var frames = List.of(
+                    chunk("req-usage", "0123456789", "thinking-longer-than-output-tokens",
+                            null, null),
+                    usageFrame("req-usage", partial),
+                    chunk("req-usage", null, null, "stop", usage(30, 8, 38, 4, 2, 3)),
+                    usageFrame("req-usage", usage(30, 8, 38, 4, 2, 3)));
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.fromIterable(frames));
+            List<GenerationDelta> deltas = new ArrayList<>();
+            var request = new GenerationRequest(List.of(Message.user("hi")), "qwen3.8-flash",
+                    64, null, null, true);
+
+            var result = provider.stream(request, deltas::add);
+
+            assertEquals("0123456789", result.content());
+            assertEquals("thinking-longer-than-output-tokens", result.thinking());
+            assertEquals(new Usage(30L, 8L, 38L, 4L, 2L, 3L), result.usage());
+            assertNotNull(result.metadata());
+        }
+    }
+
+    @Test
+    void mergesPartialUsageAcrossFramesAndKeepsMissingFieldsNull() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var partial = new MultiModalConversationUsage();
+            partial.setInputTokens(30);
+            var details = new MultiModalConversationTokensDetails();
+            details.setCachedTokens(4);
+            details.setImageTokens(2);
+            partial.setPromptTokensDetails(details);
+            var tail = new MultiModalConversationUsage();
+            tail.setOutputTokens(5);
+            tail.setTotalTokens(35);
+            var outputDetails = new MultiModalConversationTokensDetails();
+            outputDetails.setReasoningTokens(3);
+            tail.setOutputTokensDetails(outputDetails);
+            var partialFrame = usageFrame("req-merge-usage", partial);
+            var tailFrame = chunk("req-merge-usage", "ok", null, "stop", tail);
+            when(client.streamCall(any(MultiModalConversationParam.class)))
+                    .thenReturn(Flowable.just(partialFrame, tailFrame));
+
+            var result = provider.stream(request(), ignored -> { });
+
+            assertEquals(new Usage(30L, 5L, 35L, 4L, 2L, 3L), result.usage());
+            assertEquals("ok", result.content());
         }
     }
 
@@ -492,6 +856,48 @@ class DashScopeGenerationProviderTest {
 
     private static GenerationRequest request() {
         return new GenerationRequest(List.of(Message.user("hi")), "qwen-vl-max", 64);
+    }
+
+    private static MultiModalConversationResult emptyFrame(String requestId) {
+        var frame = mock(MultiModalConversationResult.class);
+        if (requestId != null) {
+            when(frame.getRequestId()).thenReturn(requestId);
+        }
+        return frame;
+    }
+
+    private static MultiModalConversationResult usageFrame(String requestId,
+            MultiModalConversationUsage usage) {
+        var frame = mock(MultiModalConversationResult.class);
+        if (requestId != null) {
+            when(frame.getRequestId()).thenReturn(requestId);
+        }
+        when(frame.getUsage()).thenReturn(usage);
+        return frame;
+    }
+
+    private static MultiModalConversationResult chunkWithParts(String requestId, String reasoning,
+            String finishReason, MultiModalConversationUsage usage,
+            List<Map<String, Object>> parts) {
+        var message = new MultiModalMessage();
+        message.setRole("assistant");
+        message.setContent(parts);
+        message.setReasoningContent(reasoning);
+        message.setAnnotations(List.of(Map.of("secret", "annotation")));
+        var choice = new MultiModalConversationOutput.Choice();
+        choice.setMessage(message);
+        choice.setFinishReason(finishReason);
+        var output = new MultiModalConversationOutput();
+        output.setChoices(List.of(choice));
+        var chunk = mock(MultiModalConversationResult.class);
+        if (requestId != null) {
+            when(chunk.getRequestId()).thenReturn(requestId);
+        }
+        when(chunk.getOutput()).thenReturn(output);
+        if (usage != null) {
+            when(chunk.getUsage()).thenReturn(usage);
+        }
+        return chunk;
     }
 
     private static MultiModalConversationResult chunk(String requestId, String text, String reasoning,

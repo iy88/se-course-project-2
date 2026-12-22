@@ -153,7 +153,8 @@ class AccountLifecycleHttpTest {
                 """;
         mvc.perform(write(post(API + "/admin/llm-quota-resets"), "admin", reset).header("Idempotency-Key", "reset"))
                 .andExpect(status().isOk());
-        verify(policies).reset(ADMIN, "reset", new AdminQuotaViews.Reset("ALL", null, 2L, "again", "RESET_ALL_USERS"));
+        verify(policies).reset(ADMIN, "reset", new AdminQuotaViews.Reset("ALL", null, 2L, null, "again",
+                "RESET_ALL_USERS"));
         mvc.perform(get(ADMIN_ACCOUNTS).cookie(session("admin")).param("quotaState", "UNKNOWN"))
                 .andExpect(status().isUnprocessableContent());
     }
@@ -176,6 +177,58 @@ class AccountLifecycleHttpTest {
                     .andExpect(jsonPath("$.rawUsage.inputTokens").value(org.hamcrest.Matchers.nullValue()))
                     .andExpect(jsonPath("$.rawUsage.totalTokens").value(org.hamcrest.Matchers.nullValue()));
         }
+    }
+
+    @Test
+    void adminQuotaResetAcceptsD7SelectedBaselineAndReturnsReceipt() throws Exception {
+        var input = new AdminQuotaViews.Reset("SELECTED",
+                List.of(new AdminQuotaViews.SelectedAccount(STUDENT, 2L),
+                        new AdminQuotaViews.SelectedAccount(RECORD, 5L)), 3L, 8L, "调整额度");
+        var receipt = new AdminQuotaViews.ResetResult(RECORD, "SELECTED", 2, 8,
+                Map.of(STUDENT, 3L, RECORD, 6L), NOW.toString());
+        when(policies.reset(ADMIN, "selected-key", input)).thenReturn(receipt);
+        var body = """
+                {"scope":"SELECTED","selectedAccounts":[
+                  {"accountId":"%s","expectedAccountResetEpoch":2},
+                  {"accountId":"%s","expectedAccountResetEpoch":5}],
+                 "expectedPolicyRevision":3,"expectedGlobalResetEpoch":8,"reason":"调整额度"}
+                """.formatted(STUDENT, RECORD);
+        mvc.perform(write(post(API + "/admin/llm-quota-resets"), "admin", body)
+                        .header("Idempotency-Key", "selected-key"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.resetId").value(RECORD.toString()))
+                .andExpect(jsonPath("$.scope").value("SELECTED"))
+                .andExpect(jsonPath("$.affectedAccounts").value(2))
+                .andExpect(jsonPath("$.globalResetEpoch").value(8))
+                .andExpect(jsonPath("$.accountResetEpochs['" + STUDENT + "']").value(3))
+                .andExpect(jsonPath("$.accountResetEpochs['" + RECORD + "']").value(6))
+                .andExpect(jsonPath("$.effectiveAt").value(NOW.toString()));
+        verify(policies).reset(ADMIN, "selected-key", input);
+    }
+
+    @Test
+    void adminQuotaAllResetAndBootstrapPolicyExposePublishedNullableFields() throws Exception {
+        var bootstrap = new AdminQuotaViews.Policy(1, BigDecimal.TEN, new BigDecimal("0.002"), "CREDIT", "p1",
+                1, NOW.toString(), null, "BOOTSTRAP_ENV");
+        when(policies.policy()).thenReturn(bootstrap);
+        mvc.perform(get(API + "/admin/llm-quota-policy").cookie(session("admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.revision").value(1))
+                .andExpect(jsonPath("$.updatedBy").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.source").value("BOOTSTRAP_ENV"));
+
+        var all = new AdminQuotaViews.Reset("ALL", null, 1L, null, "全员", "RESET_ALL_USERS");
+        var receipt = new AdminQuotaViews.ResetResult(RECORD, "ALL", null, 2, null, NOW.toString());
+        when(policies.reset(ADMIN, "all-key", all)).thenReturn(receipt);
+        mvc.perform(write(post(API + "/admin/llm-quota-resets"), "admin", """
+                        {"scope":"ALL","expectedPolicyRevision":1,"reason":"全员","confirmation":"RESET_ALL_USERS"}
+                        """).header("Idempotency-Key", "all-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.affectedAccounts").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.scope").value("ALL"))
+                .andExpect(jsonPath("$.globalResetEpoch").value(2))
+                .andExpect(jsonPath("$.effectiveAt").value(NOW.toString()));
     }
 
     @Test
@@ -256,17 +309,23 @@ class AccountLifecycleHttpTest {
     void accountListAndDetailReturnConsumptionTimeWhileSortingByActivity() throws Exception {
         var window = new AdminWindow(BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.valueOf(9),
                 NOW, NOW.plusSeconds(18_000), "ACTIVE");
-        var summary = new QuotaSummary("STUDENT_OR_TEACHER", QuotaState.ACTIVE, window, window, NOW);
+        var summary = new QuotaSummary("STUDENT_OR_TEACHER", QuotaState.ACTIVE, window, window, NOW,
+                3L, 2L, 1L);
         var view = new AdminAccount(STUDENT, EMAIL, "Student", Role.STUDENT, TeacherQualificationStatus.NONE,
-                AccountStatus.ENABLED, "STUDENT", false, 1, NOW, NOW, summary);
+                AccountStatus.ENABLED, "STUDENT", false, 1, NOW, NOW, summary, 3L, 2L, 1L);
         when(accounts.search(any(), any(), any(), any(), any())).thenReturn(new ResultPage<>(List.of(view), 1, 20, 1));
         when(accounts.get(STUDENT)).thenReturn(view);
         mvc.perform(get(ADMIN_ACCOUNTS).cookie(session("admin")).param("sort", "lastActivityAt,desc"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].quotaSummary.lastConsumedAt").value(NOW.toString()))
+                .andExpect(jsonPath("$.items[0].quotaSummary.policyRevision").value(3))
+                .andExpect(jsonPath("$.items[0].quotaSummary.globalResetEpoch").value(2))
+                .andExpect(jsonPath("$.items[0].quotaSummary.accountResetEpoch").value(1))
                 .andExpect(jsonPath("$.items[0].quotaSummary.lastActivityAt").doesNotExist());
         mvc.perform(get(ADMIN_ACCOUNTS + "/" + STUDENT).cookie(session("admin")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.quotaSummary.lastConsumedAt").value(NOW.toString()));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.quotaSummary.lastConsumedAt").value(NOW.toString()))
+                .andExpect(jsonPath("$.quotaSummary.policyRevision").value(3));
     }
 
     @Test
@@ -386,8 +445,12 @@ class AccountLifecycleHttpTest {
     }
 
     private static AdminAccount account() {
+        var window = new AdminWindow(BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN,
+                null, null, "UNSTARTED");
+        var summary = new QuotaSummary("STUDENT_OR_TEACHER", QuotaState.UNSTARTED, window, window, null,
+                1L, 1L, 1L);
         return new AdminAccount(STUDENT, EMAIL, "Student", Role.STUDENT, TeacherQualificationStatus.NONE,
-                AccountStatus.ENABLED, "STUDENT", false, 1, NOW, NOW);
+                AccountStatus.ENABLED, "STUDENT", false, 1, NOW, NOW, summary, 1L, 1L, 1L);
     }
 
     private static MockHttpServletRequestBuilder entry(MockHttpServletRequestBuilder request, String json) {

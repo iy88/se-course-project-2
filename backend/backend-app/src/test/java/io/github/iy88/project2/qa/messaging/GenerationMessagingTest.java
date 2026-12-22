@@ -23,6 +23,7 @@ import io.github.iy88.project2.qa.generation.GenerationWorker;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
 import java.time.Instant;
@@ -39,6 +40,8 @@ import org.springframework.mock.env.MockEnvironment;
 class GenerationMessagingTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final UUID EPOCH = UUID.fromString("00000000-0000-4000-8000-000000000119");
+    private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
 
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final GenerationWorker worker = mock(GenerationWorker.class);
@@ -56,7 +59,8 @@ class GenerationMessagingTest {
     @Test
     void consumesGenerationTaskAndMapsWorkerOutcomes() {
         UUID generationId = UUID.randomUUID();
-        GenerationPayloads.GenerationTask task = new GenerationPayloads.GenerationTask(generationId, 3, 2);
+        GenerationPayloads.GenerationTask task = new GenerationPayloads.GenerationTask(generationId, 3, 2,
+                FROZEN);
         when(worker.processTask(task)).thenReturn(GenerationWorker.ProcessingOutcome.PROCESSED);
         GenerationMessaging messaging = messaging(worker);
 
@@ -79,14 +83,16 @@ class GenerationMessagingTest {
     void rejectsMismatchedOrMalformedGenerationEnvelopesWithoutCallingWorker() {
         UUID generationId = UUID.randomUUID();
         GenerationMessaging messaging = messaging(worker);
-        GenerationPayloads.GenerationTask task = new GenerationPayloads.GenerationTask(generationId, 1, 1);
+        GenerationPayloads.GenerationTask task = new GenerationPayloads.GenerationTask(generationId, 1, 1,
+                FROZEN);
         MessageEnvelope valid = generationEnvelope(generationId, 1, 1);
         MessageEnvelope tamperedPayload = new MessageEnvelope(valid.messageId(), EPOCH, MessageKind.TASK,
                 QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
                 QaGenerationTopology.QA_GENERATION_TYPE, generationId, 1, generationId,
                 QaGenerationTopology.TASK_EXCHANGE,
                 topology.taskRoutingKey(QaGenerationTopology.QA_GENERATION, generationId), 1,
-                payloads.encodeTask(new GenerationPayloads.GenerationTask(UUID.randomUUID(), 1, 1)), null, null);
+                payloads.encodeTask(new GenerationPayloads.GenerationTask(UUID.randomUUID(), 1, 1, FROZEN)),
+                null, null);
         MessageEnvelope wrongRoute = new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK,
                 QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
                 QaGenerationTopology.QA_GENERATION_TYPE, generationId, 1, generationId,
@@ -140,7 +146,7 @@ class GenerationMessagingTest {
         GenerationMessaging messaging = messaging(null, modelHandler);
         for (String route : QaGenerationTopology.MODEL_TASK_ROUTES) {
             GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
-                    UUID.randomUUID(), UUID.randomUUID(), 2);
+                    UUID.randomUUID(), UUID.randomUUID(), 2, FROZEN);
 
             assertThat(messaging.processModel(route, received(modelEnvelope(route, task))))
                     .isEqualTo(DeliveryDisposition.PROCESSED);
@@ -165,7 +171,7 @@ class GenerationMessagingTest {
     void rejectsMalformedOrMismatchedModelAndCompletionEnvelopes() {
         GenerationMessaging messaging = messaging(null, modelHandler);
         GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
-                UUID.randomUUID(), UUID.randomUUID(), 1);
+                UUID.randomUUID(), UUID.randomUUID(), 1, FROZEN);
         String route = QaGenerationTopology.MODEL_RERANK;
         MessageEnvelope model = modelEnvelope(route, task);
         MessageEnvelope wrongPayload = new MessageEnvelope(model.messageId(), EPOCH, MessageKind.TASK,
@@ -174,7 +180,7 @@ class GenerationMessagingTest {
                 QaGenerationTopology.TASK_EXCHANGE,
                 topology.taskRoutingKey(route, task.taskId()), 1,
                 payloads.encodeModelTask(new GenerationPayloads.ModelTask(
-                        UUID.randomUUID(), task.itemId(), 1)), null, null);
+                        UUID.randomUUID(), task.itemId(), 1, FROZEN)), null, null);
         MessageEnvelope wrongRoute = new MessageEnvelope(model.messageId(), EPOCH, MessageKind.TASK,
                 QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
                 QaGenerationTopology.MODEL_TASK_TYPE, task.taskId(), 1, task.taskId(),
@@ -207,7 +213,7 @@ class GenerationMessagingTest {
     void defersModelAndCompletionFailuresForBrokerRetry() {
         String route = QaGenerationTopology.MODEL_GENERATE;
         GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
-                UUID.randomUUID(), UUID.randomUUID(), 1);
+                UUID.randomUUID(), UUID.randomUUID(), 1, FROZEN);
         GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
                 UUID.randomUUID(), UUID.randomUUID(), "SUCCEEDED", "result-1");
         doThrow(new IllegalStateException("transient")).when(modelHandler).processModel(route, task);
@@ -224,7 +230,7 @@ class GenerationMessagingTest {
     void defersModelDeliveriesWithoutAHandlerAndAppliesRuntimeGate() {
         String route = QaGenerationTopology.MODEL_QUERY_EMBEDDING;
         GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
-                UUID.randomUUID(), UUID.randomUUID(), 1);
+                UUID.randomUUID(), UUID.randomUUID(), 1, FROZEN);
         GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
                 UUID.randomUUID(), UUID.randomUUID(), "FAILED", null);
         GenerationMessaging disabled = messaging(null, null);
@@ -269,22 +275,25 @@ class GenerationMessagingTest {
     }
 
     @Test
-    void configurationDisablesConsumptionWithoutTheProvidedWorkerBean() {
+    void configurationRequiresWorkerAndModelHandlerBeans() {
         var configuration = new GenerationMessagingConfiguration();
         var environment = rabbitEnvironment();
-        GenerationMessaging withWorker = configuration.generationMessaging(runtime, topology,
-                environment, provider(worker), provider(null));
-        GenerationMessaging withoutWorker = configuration.generationMessaging(runtime, topology,
-                environment, provider(null), provider(null));
-        GenerationMessaging withModelHandler = configuration.generationMessaging(runtime, topology,
-                environment, provider(null), provider(modelHandler));
+        GenerationMessaging messaging = configuration.generationMessaging(runtime, topology,
+                environment, provider(worker), provider(modelHandler));
+        assertThat(messaging.consumerEnabled()).isTrue();
+        messaging.close();
 
-        assertThat(withWorker.consumerEnabled()).isTrue();
-        assertThat(withoutWorker.consumerEnabled()).isFalse();
-        assertThat(withModelHandler.consumerEnabled()).isTrue();
-        withWorker.close();
-        withoutWorker.close();
-        withModelHandler.close();
+        assertThatThrownBy(() -> configuration.generationMessaging(runtime, topology,
+                environment, provider(null), provider(modelHandler)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("GenerationWorker");
+        assertThatThrownBy(() -> configuration.generationMessaging(runtime, topology,
+                environment, provider(worker), provider(null)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ModelStageHandler");
+        assertThatThrownBy(() -> configuration.qaGenerationRecovery(provider(null), environment))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("GenerationTimeoutScanner");
     }
 
     @Test
@@ -298,21 +307,34 @@ class GenerationMessagingTest {
             assertThat(context).doesNotHaveBean(QaGenerationRecovery.class);
         });
 
-        var worker = new ApplicationContextRunner()
+        var workerContext = new ApplicationContextRunner()
+                .withUserConfiguration(GenerationMessagingConfiguration.class)
+                .withBean(RuntimeStateStore.class, () -> runtime)
+                .withBean(QaGenerationTopology.class, () -> topology)
+                .withBean(GenerationWorker.class, () -> this.worker)
+                .withBean(ModelStageHandler.class, () -> modelHandler)
+                .withBean(GenerationTimeoutScanner.class, () -> mock(GenerationTimeoutScanner.class))
+                .withPropertyValues("APP_ROLE=worker",
+                        "RABBITMQ_HOST=127.0.0.1", "RABBITMQ_PORT=5672",
+                        "RABBITMQ_VHOST=/synthetic", "RABBITMQ_CONSUMER_USERNAME=synthetic-consumer",
+                        "RABBITMQ_CONSUMER_PASSWORD=synthetic-password");
+        workerContext.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(GenerationMessaging.class);
+            assertThat(context).hasSingleBean(QaGenerationRecovery.class);
+            assertThat(context).doesNotHaveBean(io.github.iy88.project2.core.async.outbox.OutboxPublisher.class);
+            assertThat(context).doesNotHaveBean(io.github.iy88.project2.core.async.outbox.OutboxPublishLauncher.class);
+            assertThat(context).doesNotHaveBean(io.github.iy88.project2.postgresql.PostgresNotificationListener.class);
+        });
+        new ApplicationContextRunner()
                 .withUserConfiguration(GenerationMessagingConfiguration.class)
                 .withBean(RuntimeStateStore.class, () -> runtime)
                 .withBean(QaGenerationTopology.class, () -> topology)
                 .withPropertyValues("APP_ROLE=worker",
                         "RABBITMQ_HOST=127.0.0.1", "RABBITMQ_PORT=5672",
                         "RABBITMQ_VHOST=/synthetic", "RABBITMQ_CONSUMER_USERNAME=synthetic-consumer",
-                        "RABBITMQ_CONSUMER_PASSWORD=synthetic-password");
-        worker.run(context -> {
-            assertThat(context).hasNotFailed();
-            assertThat(context).hasSingleBean(GenerationMessaging.class);
-            assertThat(context).doesNotHaveBean(io.github.iy88.project2.core.async.outbox.OutboxPublisher.class);
-            assertThat(context).doesNotHaveBean(io.github.iy88.project2.core.async.outbox.OutboxPublishLauncher.class);
-            assertThat(context).doesNotHaveBean(io.github.iy88.project2.postgresql.PostgresNotificationListener.class);
-        });
+                        "RABBITMQ_CONSUMER_PASSWORD=synthetic-password")
+                .run(context -> assertThat(context).hasFailed());
     }
 
     private GenerationMessaging messaging(GenerationWorker generationWorker) {
@@ -333,7 +355,7 @@ class GenerationMessagingTest {
 
     private MessageEnvelope generationEnvelope(UUID generationId, long stageRevision, int dispatchNo) {
         String payload = payloads.encodeTask(
-                new GenerationPayloads.GenerationTask(generationId, stageRevision, dispatchNo));
+                new GenerationPayloads.GenerationTask(generationId, stageRevision, dispatchNo, FROZEN));
         return new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK,
                 QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
                 QaGenerationTopology.QA_GENERATION_TYPE, generationId, stageRevision, generationId,

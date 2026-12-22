@@ -95,6 +95,7 @@ class ModelAttemptPersistenceIT {
         String providerRequestId = randomRef("provider-request");
         ModelCompletionReceipt[] receipt = new ModelCompletionReceipt[1];
         provider.respond(invocation -> {
+            invocation.verifySendWindow();
             receipt[0] = new ModelCompletionReceipt(generationId, invocation.taskId(), invocation.callId(), 1L, 7L);
             return new QaModelCalls.ProviderReply(true,
                     new ModelBudgetPort.Usage(1000L, 500L, 1500L, null, null, null, 100L),
@@ -126,7 +127,8 @@ class ModelAttemptPersistenceIT {
         assertThat(limiter.requests).hasSize(1);
         assertThat(limiter.requests.getFirst().callId()).isEqualTo(callId);
         assertThat(limiter.requests.getFirst().quotaGroup()).isEqualTo("qa-test");
-        assertThat(limiter.verified).containsExactly(callId.toString());
+        // Check once at admission and once directly before provider send.
+        assertThat(limiter.verified).containsExactly(callId.toString(), callId.toString());
         assertThat(limiter.released).containsExactly(callId.toString());
         assertThat(budget.authorizationRequests).hasSize(1);
         var authorizationRequest = budget.authorizationRequests.getFirst();
@@ -333,9 +335,10 @@ class ModelAttemptPersistenceIT {
         UUID accountId = UUID.randomUUID();
         var callRates = new ModelCosting.Rates(new BigDecimal("2"), new BigDecimal("3"), new BigDecimal("1"));
 
-        var expiredCall = new QaModelCalls.QaCall(UUID.randomUUID(), "dashscope", "qwen",
-                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION,
-                ModelBudgetPort.Actor.account(accountId), "pricing-v1", callRates, 100L, BASE);
+        var expiredCall = new QaModelCalls.QaCall(null, null, UUID.randomUUID(), null, 0L, null, null,
+                null, null, null, "dashscope", "qwen", ModelUsagePort.Operation.GENERATION,
+                ModelUsagePort.Purpose.QA_GENERATION, ModelBudgetPort.Actor.account(accountId),
+                "pricing-v1", callRates, 100L, BASE, null, null, null);
         var deadlineResult = callService.call(expiredCall, provider);
         assertThat(deadlineResult.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
         assertThat(deadlineResult.errorCode()).isEqualTo("MODEL_DEADLINE_EXPIRED");
@@ -353,9 +356,9 @@ class ModelAttemptPersistenceIT {
         provider.reset();
         limiter.window(BASE.plusSeconds(30), BASE.plusSeconds(60));
         provider.respond(invocation -> {
-            clock.reset(BASE.plusSeconds(31));
             invocation.verifySendWindow();
-            return QaModelCalls.ProviderReply.success("never", ModelBudgetPort.Usage.EMPTY);
+            clock.reset(BASE.plusSeconds(31));
+            throw new IllegalStateException("provider timed out after dispatch");
         });
         String timeoutKey = randomRef("timeout-key");
         var timeoutRequest = qaCall(timeoutKey, UUID.randomUUID(), callRates, BASE.plusSeconds(120));
@@ -408,6 +411,146 @@ class ModelAttemptPersistenceIT {
         assertThat(count("SELECT count(*) FROM public.model_attempt WHERE task_id = ?", timeoutTaskId)).isOne();
 
         verifyUnsentRecovery(tasks, attempts, accountId, callRates, budget, calls, limiter, provider);
+    }
+
+    @Test
+    void preSendRejectionFinalizesPreparedWithoutSentRecordOrBudgetLeak() {
+        var calls = context.getBean(TaskModelCalls.class);
+        var attempts = context.getBean(ModelAttemptStore.class);
+        var budget = context.getBean(RecordingBudget.class);
+        var limiter = context.getBean(RecordingLimiter.class);
+        var provider = context.getBean(RecordingProvider.class);
+        var callRates = new ModelCosting.Rates(new BigDecimal("2"), new BigDecimal("3"), new BigDecimal("1"));
+        limiter.window(BASE.plusSeconds(30), BASE.plusSeconds(60));
+        provider.respond(invocation -> {
+            clock.reset(BASE.plusSeconds(31));
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.success("never", ModelBudgetPort.Usage.EMPTY);
+        });
+        String requestKey = randomRef("pre-send-key");
+        var request = qaCall(requestKey, UUID.randomUUID(), callRates, BASE.plusSeconds(120));
+
+        QaModelCalls.CallResult result = calls.call(request, provider);
+
+        UUID callId = UUID.nameUUIDFromBytes(requestKey.getBytes(StandardCharsets.UTF_8));
+        UUID taskId = provider.invocations.getFirst().taskId();
+        assertThat(result.callId()).isEqualTo(callId);
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
+        assertThat(result.outcome()).isEqualTo(ModelUsagePort.Outcome.PREPARED);
+        assertThat(result.sent()).isFalse();
+        assertThat(result.providerInvoked()).isFalse();
+        assertThat(result.errorCode()).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");
+        assertThat(result.costPoints()).isNull();
+        Map<String, Object> row = attemptRow(callId);
+        assertThat(row.get("outcome")).isEqualTo("PREPARED");
+        assertThat(row.get("outbound_state")).isEqualTo("AUTHORIZED");
+        assertThat(row.get("sent_at")).isNull();
+        assertThat(instant(row, "ended_at")).isEqualTo(BASE.plusSeconds(31));
+        assertThat(row.get("error_code")).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");
+        assertThat(row.get("tokens_in")).isNull();
+        assertThat(row.get("actual_cost")).isNull();
+        assertThat(budget.authorizationRequests).hasSize(1);
+        assertThat(budget.settlements).isEmpty();
+        assertThat(budget.releases).singleElement().satisfies(release -> {
+            assertThat(release.attemptId()).isEqualTo(callId);
+            assertThat(release.basis().kind()).isEqualTo(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE);
+            assertThat(release.basis().proofRef()).isEqualTo("PRE_SEND_CANCELLED");
+            assertThat(release.basis().reason()).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");
+        });
+        assertThat(limiter.released).containsExactly(callId.toString());
+        assertThat(attempts.confirmDispatch(callId, BASE.plusSeconds(32))).isFalse();
+        var taskRow = jdbc.queryForMap(
+                "SELECT state, ended_at, result_ref FROM public.model_task WHERE id = ?", taskId);
+        assertThat(taskRow.get("state")).isEqualTo("FAILED");
+        assertThat(instant(taskRow, "ended_at")).isEqualTo(BASE.plusSeconds(31));
+        assertThat(taskRow.get("result_ref")).isEqualTo(callId.toString());
+        var itemRow = jdbc.queryForMap(
+                "SELECT state, attempt_count, result_ref FROM public.model_task_item WHERE task_id = ?", taskId);
+        assertThat(itemRow.get("state")).isEqualTo("FAILED");
+        assertThat(itemRow.get("attempt_count")).isEqualTo(1);
+        assertThat(itemRow.get("result_ref")).isEqualTo(callId.toString());
+        assertThat(budget.releases).hasSize(1);
+    }
+
+    @Test
+    void recoveryRollsBackFailedReleaseThenDistinguishesUnconfirmedFromSentAttempts() {
+        var calls = context.getBean(TaskModelCalls.class);
+        var tasks = context.getBean(ModelTaskService.class);
+        var attempts = context.getBean(ModelAttemptStore.class);
+        var budget = context.getBean(RecordingBudget.class);
+        var limiter = context.getBean(RecordingLimiter.class);
+        var provider = context.getBean(RecordingProvider.class);
+        UUID accountId = UUID.randomUUID();
+        var callRates = new ModelCosting.Rates(new BigDecimal("2"), new BigDecimal("3"), new BigDecimal("1"));
+
+        var unsentTask = submitAndClaim(tasks, "recover-unsent");
+        UUID unsentCall = UUID.randomUUID();
+        attempts.prepareAuthorized(preparedCall(unsentCall, unsentTask.id(),
+                unsentTask.items().getFirst().id(), unsentTask.executionEpoch(), BASE, unsentCall,
+                BASE.plusSeconds(20), callRates, randomRef("unsent-key")),
+                authorizationRequest(unsentCall, accountId, "pricing-unsent", BASE.plusSeconds(10),
+                        BASE.plusSeconds(20), BASE.plusSeconds(120)), budget);
+
+        var sentTask = submitAndClaim(tasks, "recover-sent");
+        UUID sentCall = UUID.randomUUID();
+        attempts.prepareAuthorized(preparedCall(sentCall, sentTask.id(), sentTask.items().getFirst().id(),
+                sentTask.executionEpoch(), BASE, sentCall, BASE.plusSeconds(20), callRates,
+                randomRef("sent-key")), authorizationRequest(sentCall, accountId, "pricing-sent",
+                        BASE.plusSeconds(10), BASE.plusSeconds(20), BASE.plusSeconds(120)), budget);
+        assertThat(attempts.confirmDispatch(sentCall, BASE)).isTrue();
+
+        var sentStateTask = submitAndClaim(tasks, "recover-sent-state");
+        UUID sentStateCall = UUID.randomUUID();
+        attempts.prepareAuthorized(preparedCall(sentStateCall, sentStateTask.id(),
+                sentStateTask.items().getFirst().id(), sentStateTask.executionEpoch(), BASE, sentStateCall,
+                BASE.plusSeconds(20), callRates, randomRef("sent-state-key")),
+                authorizationRequest(sentStateCall, accountId, "pricing-sent-state", BASE.plusSeconds(10),
+                        BASE.plusSeconds(20), BASE.plusSeconds(120)), budget);
+        jdbc.update("UPDATE public.model_attempt SET outbound_state = 'SENT' WHERE call_id = ?", sentStateCall);
+
+        clock.reset(BASE.plusSeconds(120));
+        budget.failNextRelease = true;
+        assertThatThrownBy(calls::recoverExpired).isInstanceOf(IllegalStateException.class)
+                .hasMessage("release rollback");
+        assertThat(attemptRow(unsentCall).get("outcome")).isEqualTo("PREPARED");
+        assertThat(attemptRow(unsentCall).get("ended_at")).isNull();
+        assertThat(attemptRow(sentCall).get("outcome")).isEqualTo("PREPARED");
+        assertThat(budget.releases).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT state FROM public.model_task WHERE id = ?", String.class,
+                unsentTask.id())).isEqualTo("RUNNING");
+
+        assertThat(calls.recoverExpired()).isGreaterThanOrEqualTo(3);
+        Map<String, Object> unsent = attemptRow(unsentCall);
+        assertThat(unsent.get("outcome")).isEqualTo("UNKNOWN");
+        assertThat(unsent.get("error_code")).isEqualTo("MODEL_RECOVERY_UNCONFIRMED");
+        assertThat(unsent.get("outbound_state")).isEqualTo("AUTHORIZED");
+        assertThat(unsent.get("sent_at")).isNull();
+        assertThat(instant(unsent, "ended_at")).isEqualTo(BASE.plusSeconds(120));
+        Map<String, Object> sent = attemptRow(sentCall);
+        assertThat(sent.get("outcome")).isEqualTo("UNKNOWN");
+        assertThat(sent.get("error_code")).isEqualTo("MODEL_RECOVERY_UNKNOWN");
+        assertThat(sent.get("outbound_state")).isEqualTo("SENT");
+        assertThat(instant(sent, "sent_at")).isEqualTo(BASE);
+        Map<String, Object> sentState = attemptRow(sentStateCall);
+        assertThat(sentState.get("outcome")).isEqualTo("UNKNOWN");
+        assertThat(sentState.get("error_code")).isEqualTo("MODEL_RECOVERY_UNKNOWN");
+        assertThat(sentState.get("sent_at")).isNull();
+        assertThat(budget.releases).filteredOn(release -> release.attemptId().equals(unsentCall))
+                .singleElement().satisfies(release -> {
+                    assertThat(release.basis().proofRef()).isEqualTo("EXPIRED_UNCONFIRMED_SEND");
+                    assertThat(release.basis().reason()).isEqualTo("MODEL_RECOVERY_UNCONFIRMED");
+                });
+        assertThat(budget.releases).filteredOn(release -> release.attemptId().equals(sentCall))
+                .singleElement().satisfies(release -> {
+                    assertThat(release.basis().proofRef()).isEqualTo("EXPIRED_EXECUTION");
+                    assertThat(release.basis().reason()).isEqualTo("MODEL_RECOVERY_UNKNOWN");
+                });
+        assertThat(budget.settlements).isEmpty();
+        assertThat(provider.invocations).isEmpty();
+        assertThat(limiter.requests).isEmpty();
+        int releasesAfterRecovery = budget.releases.size();
+        calls.recoverExpired();
+        assertThat(budget.releases).hasSize(releasesAfterRecovery);
     }
 
     private void verifyUnsentRecovery(ModelTaskService tasks, ModelAttemptStore attempts, UUID accountId,
@@ -620,6 +763,7 @@ class ModelAttemptPersistenceIT {
         private final List<AuthorizationRequest> authorizationRequests = new ArrayList<>();
         private final List<Settlement> settlements = new ArrayList<>();
         private final List<ReleaseCall> releases = new ArrayList<>();
+        private volatile boolean failNextRelease;
 
         RecordingBudget(Clock clock) {
             this.clock = clock;
@@ -629,6 +773,7 @@ class ModelAttemptPersistenceIT {
             authorizationRequests.clear();
             settlements.clear();
             releases.clear();
+            failNextRelease = false;
         }
 
         @Override
@@ -648,6 +793,10 @@ class ModelAttemptPersistenceIT {
 
         @Override
         public void release(UUID attemptId, ReleaseBasis basis) {
+            if (failNextRelease) {
+                failNextRelease = false;
+                throw new IllegalStateException("release rollback");
+            }
             releases.add(new ReleaseCall(attemptId, basis));
         }
     }
@@ -689,7 +838,12 @@ class ModelAttemptPersistenceIT {
         @Override
         public boolean verify(Permit permit, Instant now) {
             verified.add(permit.permitRef());
-            return ModelProviderLimiter.super.verify(permit, now);
+            return now.isBefore(permit.sendBefore()) && now.isBefore(permit.expiresAt());
+        }
+
+        @Override
+        public void release(Permit permit) {
+            release(permit.permitRef());
         }
 
         @Override

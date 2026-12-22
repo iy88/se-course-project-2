@@ -58,7 +58,7 @@ class FeedbackQueriesTest {
         assertThatThrownBy(() -> queries.detail(STRANGER, AccessLevel.STUDENT, feedback.id()))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(404);
-                    assertThat(failure.code()).isEqualTo("FEEDBACK_NOT_FOUND");
+                    assertThat(failure.code()).isEqualTo("FB-4404");
                 });
     }
 
@@ -92,7 +92,7 @@ class FeedbackQueriesTest {
         assertThatThrownBy(() -> queries.inbox(SUBMITTER, AccessLevel.PENDING_TEACHER, null, 1, 20))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(403);
-                    assertThat(failure.code()).isEqualTo("FEEDBACK_FORBIDDEN");
+                    assertThat(failure.code()).isEqualTo("FB-4403");
                 });
         verify(revisions, org.mockito.Mockito.never()).studentVisibleRevisions(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());

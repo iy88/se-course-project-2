@@ -14,7 +14,7 @@ class NotificationMigrationContractTest {
     void createsNotificationOutboxWithSubjectEventAndTransferChecks() throws IOException {
         String sql;
         try (InputStream input = Objects.requireNonNull(getClass().getClassLoader()
-                .getResourceAsStream("db/migration/V47__notification_create_tables.sql"))) {
+                .getResourceAsStream("db/migration/V9__notification_baseline.sql"))) {
             sql = new String(input.readAllBytes(), StandardCharsets.UTF_8);
         }
 

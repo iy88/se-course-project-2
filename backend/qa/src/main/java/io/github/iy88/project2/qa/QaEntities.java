@@ -13,7 +13,7 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
-/** V60 QA session tables. Enum-like columns stay text so migration checks remain authoritative. */
+/** QA session tables. Enum-like columns stay text so migration checks remain authoritative. */
 final class QaEntities {
     private QaEntities() {
     }

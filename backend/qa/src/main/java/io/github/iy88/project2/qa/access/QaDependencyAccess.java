@@ -62,7 +62,8 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
             Resolution resolution = inspect(dependencies, now, true);
             String fingerprint = fingerprint(resolution.digest());
             if (resolution.storageMissing()) {
-                return new QaPorts.ProbeStamp("missing:" + fingerprint);
+                return new QaPorts.ProbeStamp("missing:" + fingerprint + ":"
+                        + fingerprint(resolution.bindingDigest()));
             }
             return new QaPorts.ProbeStamp(fingerprint);
         } catch (RuntimeException unavailable) {
@@ -94,15 +95,35 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
             return new QaPorts.DependencyResult(QaPorts.DependencyState.UNAVAILABLE,
                     "DEPENDENCY_STAMP_MISSING");
         }
-        if (stamp.fingerprint().startsWith("missing:")) {
-            return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "DEPENDENCY_MISSING");
+        boolean missingStamp = stamp.fingerprint().startsWith("missing:");
+        String expected = missingStamp ? stamp.fingerprint().substring("missing:".length())
+                : stamp.fingerprint();
+        String expectedNormal = expected;
+        String expectedBinding = null;
+        if (missingStamp) {
+            int separator = expected.indexOf(':');
+            if (separator > 0 && separator < expected.length() - 1) {
+                expectedNormal = expected.substring(0, separator);
+                expectedBinding = expected.substring(separator + 1);
+            } else {
+                expectedNormal = null;
+            }
         }
         try {
             Resolution resolution = inspect(dependencies, clock.instant(), false);
             if (resolution.invalid()) {
                 return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, resolution.reason());
             }
-            if (!fingerprint(resolution.digest()).equals(stamp.fingerprint())) {
+            if (missingStamp) {
+                if (expectedBinding == null
+                        || !fingerprint(resolution.bindingDigest()).equals(expectedBinding)) {
+                    return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                            "DEPENDENCY_CHANGED");
+                }
+                return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                        "DEPENDENCY_MISSING");
+            }
+            if (!fingerprint(resolution.digest()).equals(expectedNormal)) {
                 return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "DEPENDENCY_CHANGED");
             }
             return QaPorts.DependencyResult.valid();
@@ -113,20 +134,12 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
 
     private Resolution inspect(QaPorts.DependencySet dependencies, Instant now, boolean probeStorage) {
         StringBuilder digest = new StringBuilder();
-        boolean invalid = false;
-        boolean storageMissing = false;
-        String reason = null;
-        Set<UUID> materialVersions = materialVersions(dependencies);
-        List<UUID> sortedMaterials = new ArrayList<>(materialVersions);
+        StringBuilder bindingDigest = new StringBuilder();
+        List<UUID> sortedMaterials = new ArrayList<>(materialVersions(dependencies));
         sortedMaterials.sort(UUID::compareTo);
-        for (UUID versionId : sortedMaterials) {
-            MaterialSourcePorts.Openable openable = materials.isOpenable(versionId);
-            if (!openable.openable()) {
-                invalid = true;
-                reason = openable.reasonCode();
-            }
-            digest.append("m:").append(versionId).append(':').append(openable.openable()).append(';');
-        }
+        MaterialScan materialScan = scanMaterials(sortedMaterials, digest, bindingDigest);
+        String reason = materialScan.reason();
+
         List<UUID> attachmentIds = new ArrayList<>(new LinkedHashSet<>(dependencies.attachmentIds()));
         attachmentIds.sort(UUID::compareTo);
         Map<UUID, QaAttachmentEntity> rows = new HashMap<>();
@@ -136,40 +149,74 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
                 rows.put(row.id(), row);
             }
         }
+        boolean invalid = materialScan.invalid();
+        boolean storageMissing = false;
         for (UUID attachmentId : attachmentIds) {
-            QaAttachmentEntity row = rows.get(attachmentId);
-            boolean available = row != null && row.availableAt(now);
-            String checksum = null;
-            if (available) {
-                QaAttachmentObjectEntity object = objects.findById(row.objectId()).orElse(null);
-                if (object == null || object.objectState() != QaAttachmentObjectState.CONFIRMED
-                        || object.checksum() == null) {
-                    available = false;
-                } else {
-                    checksum = object.checksum();
-                    if (probeStorage) {
-                        try {
-                            if (storage.stat(object.immutableKey()).isEmpty()) {
-                                storageMissing = true;
-                                available = false;
-                            }
-                        } catch (IOException unavailable) {
-                            throw QaAttachmentFailure.storageUnavailable();
-                        }
-                    }
-                }
-            }
-            if (!available) {
+            AttachmentProbe probe = probeAttachment(rows.get(attachmentId), now, probeStorage);
+            digest.append("a:").append(attachmentId).append(':').append(probe.available()).append(':')
+                    .append(probe.checksum()).append(';');
+            bindingDigest.append("a:").append(attachmentId).append(':').append(probe.binding()).append(';');
+            if (!probe.available()) {
                 invalid = true;
+                storageMissing |= probe.storageMissing();
                 if (reason == null) {
                     reason = "ATTACHMENT_UNAVAILABLE";
                 }
             }
-            digest.append("a:").append(attachmentId).append(':').append(available).append(':')
-                    .append(checksum).append(';');
         }
-        return new Resolution(invalid, storageMissing, reason, digest.toString());
+        return new Resolution(invalid, storageMissing, reason, digest.toString(), bindingDigest.toString());
     }
+
+    private MaterialScan scanMaterials(List<UUID> sortedMaterials, StringBuilder digest,
+            StringBuilder bindingDigest) {
+        String reason = null;
+        boolean invalid = false;
+        for (UUID versionId : sortedMaterials) {
+            MaterialSourcePorts.Openable openable = materials.isOpenable(versionId);
+            if (!openable.openable()) {
+                invalid = true;
+                if (reason == null) {
+                    reason = openable.reasonCode();
+                }
+            }
+            digest.append("m:").append(versionId).append(':').append(openable.openable()).append(';');
+            bindingDigest.append("m:").append(versionId).append(':').append(openable.openable()).append(';');
+        }
+        return new MaterialScan(reason, invalid);
+    }
+
+    private record MaterialScan(String reason, boolean invalid) { }
+
+    private AttachmentProbe probeAttachment(QaAttachmentEntity row, Instant now, boolean probeStorage) {
+        if (row == null) {
+            return new AttachmentProbe(false, false, null, "none");
+        }
+        String binding = row.objectId() + ":" + row.expiresAt();
+        if (!row.availableAt(now)) {
+            return new AttachmentProbe(false, false, null, binding);
+        }
+        QaAttachmentObjectEntity object = row.objectId() == null ? null
+                : objects.findById(row.objectId()).orElse(null);
+        if (object == null || object.objectState() != QaAttachmentObjectState.CONFIRMED
+                || object.checksum() == null) {
+            return new AttachmentProbe(false, false, null, binding + ":object:missing");
+        }
+        String bound = binding + ":object:" + object.checksum() + ":" + object.objectState();
+        if (probeStorage && isObjectMissingInStorage(object)) {
+            return new AttachmentProbe(false, true, object.checksum(), bound);
+        }
+        return new AttachmentProbe(true, false, object.checksum(), bound);
+    }
+
+    private boolean isObjectMissingInStorage(QaAttachmentObjectEntity object) {
+        try {
+            return storage.stat(object.immutableKey()).isEmpty();
+        } catch (IOException unavailable) {
+            throw QaAttachmentFailure.storageUnavailable();
+        }
+    }
+
+    private record AttachmentProbe(boolean available, boolean storageMissing, String checksum, String binding) { }
 
     private Set<UUID> materialVersions(QaPorts.DependencySet dependencies) {
         Set<UUID> versions = new LinkedHashSet<>();
@@ -177,7 +224,11 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
             if (ref == null || !"ASSISTANT".equals(ref.role())) {
                 continue;
             }
-            for (QaPorts.CitationRecord citation : contentReader.citationsByAnswer(ref.versionId())) {
+            List<QaPorts.CitationRecord> sources = contentReader.sentSources(ref.versionId());
+            if (sources == null) {
+                continue;
+            }
+            for (QaPorts.CitationRecord citation : sources) {
                 if (citation != null && citation.materialVersionId() != null) {
                     versions.add(citation.materialVersionId());
                 }
@@ -195,5 +246,6 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         }
     }
 
-    private record Resolution(boolean invalid, boolean storageMissing, String reason, String digest) { }
+    private record Resolution(boolean invalid, boolean storageMissing, String reason, String digest,
+            String bindingDigest) { }
 }

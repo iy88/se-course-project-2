@@ -16,20 +16,5 @@ record QaStageClaim(UUID taskId, UUID itemId, UUID generationId, UUID sessionId,
         Instant generationDeadline, Instant executionDeadline,
         QaGenerationOptions.Resolved generationOptions) {
     QaStageClaim {
-        generationOptions = generationOptions == null
-                ? QaGenerationOptions.defaultResolved() : generationOptions;
-    }
-
-    QaStageClaim(UUID taskId, UUID itemId, UUID generationId, UUID sessionId, UUID actorId,
-            AccessLevel accessLevel, UUID questionVersionId, UUID answerVersionId, UUID requestId,
-            List<QaPorts.MessageRef> orderedContext, GenerationStage stage, long stageRevision,
-            int generationDispatchNo, int executionEpoch, UUID streamAttemptId,
-            long streamProducerExecutionEpoch, long committedBatchNo, Instant acceptedAt,
-            Instant generationDeadline, Instant executionDeadline) {
-        this(taskId, itemId, generationId, sessionId, actorId, accessLevel, questionVersionId,
-                answerVersionId, requestId, orderedContext, stage, stageRevision,
-                generationDispatchNo, executionEpoch, streamAttemptId, streamProducerExecutionEpoch,
-                committedBatchNo, acceptedAt, generationDeadline, executionDeadline,
-                QaGenerationOptions.defaultResolved());
     }
 }

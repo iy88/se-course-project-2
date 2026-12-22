@@ -1,13 +1,28 @@
+import { useEffect, useState } from "react";
 import type { AttachmentCardProps } from "@project2/api-client";
 import { qaAttachmentOpenHref } from "@project2/api-client";
 import { formatExpiry, formatFileSize, mediaLabel } from "./qa-component-utils";
 
+function useExpired(expiresAt: string, serverExpired: boolean): boolean {
+  const expiresMs = Date.parse(expiresAt);
+  const valid = Number.isFinite(expiresMs);
+  const [expired, setExpired] = useState(() => serverExpired || (valid && Date.now() >= expiresMs));
+  useEffect(() => {
+    setExpired(serverExpired || (valid && Date.now() >= expiresMs));
+    if (serverExpired || !valid || Date.now() >= expiresMs) return;
+    const delay = Math.min(expiresMs - Date.now(), 2_147_483_647);
+    const timer = window.setTimeout(() => setExpired(true), delay);
+    return () => window.clearTimeout(timer);
+  }, [expiresAt, expiresMs, serverExpired, valid]);
+  return expired;
+}
+
 /**
- * One confirmed temporary attachment. Opening uses the shared same-origin route; expired
- * attachments remain visible as history but cannot be opened again.
+ * One confirmed temporary attachment. Expiry is enforced locally at the frozen deadline and
+ * the server remains authoritative for 410/503 outcomes.
  */
 export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: AttachmentCardProps) {
-  const expired = attachment.availability === "EXPIRED";
+  const expired = useExpired(attachment.expiresAt, attachment.availability === "EXPIRED");
   const href =
     !expired && sessionId
       ? qaAttachmentOpenHref({ sessionId, attachmentId: attachment.attachmentId })

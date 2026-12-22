@@ -162,7 +162,7 @@ class ModelTaskPersistenceIT {
         var first = service.claim(task.id()).orElseThrow();
 
         clock.reset(BASE.plusSeconds(5));
-        assertThat(service.markRetryWait(task.id(), first.executionEpoch())).isTrue();
+        assertThat(service.markRetryWait(task.id(), first.executionEpoch(), clock.instant())).isTrue();
         var waiting = store.find(task.id()).orElseThrow();
         assertThat(waiting.state()).isEqualTo(ModelTask.State.RETRY_WAIT);
         assertThat(waiting.executionDeadline()).isEqualTo(BASE.plusSeconds(5));
@@ -177,7 +177,7 @@ class ModelTaskPersistenceIT {
         assertThat(service.verifyExecution(task.id(), first.executionEpoch())).isFalse();
         assertThat(service.complete(task.id(), first.executionEpoch(), ModelTask.State.FAILED,
                 randomRef("stale"))).isFalse();
-        assertThat(service.markRetryWait(task.id(), first.executionEpoch())).isFalse();
+        assertThat(service.markRetryWait(task.id(), first.executionEpoch(), clock.instant())).isFalse();
 
         String failureRef = randomRef("failure");
         assertThat(service.complete(task.id(), second.executionEpoch(), ModelTask.State.FAILED, failureRef))
@@ -229,6 +229,41 @@ class ModelTaskPersistenceIT {
         clock.reset(BASE.plusSeconds(20));
         assertThat(service.verifyExecution(expiring.id(), claimed.executionEpoch())).isFalse();
         assertThat(service.claim(expiring.id())).isEmpty();
+    }
+
+    @Test
+    void retryWaitIsNotClaimableEarlyAndLateCompletionIsFencedByLease() {
+        var service = context.getBean(ModelTaskService.class);
+        var task = service.submit(request(randomRef("fence-caller"), UUID.randomUUID(),
+                randomRef("fence-business"), randomRef("hash"), BASE.plusSeconds(120), "input-a"));
+        var first = service.claim(task.id()).orElseThrow();
+
+        clock.reset(BASE.plusSeconds(1));
+        assertThat(service.markRetryWait(task.id(), first.executionEpoch(), BASE.plusSeconds(20)))
+                .isTrue();
+        assertThat(service.status(task.id()).orElseThrow().nextRetryAt())
+                .isEqualTo(BASE.plusSeconds(20));
+        assertThat(service.claim(task.id())).isEmpty();
+        clock.reset(BASE.plusSeconds(19));
+        assertThat(service.claim(task.id())).isEmpty();
+
+        clock.reset(BASE.plusSeconds(20));
+        var second = service.claim(task.id()).orElseThrow();
+        assertThat(second.executionEpoch()).isEqualTo(2L);
+        assertThat(second.executionDeadline()).isEqualTo(BASE.plusSeconds(50));
+        clock.reset(BASE.plusSeconds(51));
+        assertThat(service.complete(task.id(), second.executionEpoch(), ModelTask.State.SUCCEEDED,
+                randomRef("late"))).isFalse();
+
+        String resultRef = randomRef("on-time");
+        clock.reset(BASE.plusSeconds(21));
+        assertThat(service.complete(task.id(), second.executionEpoch(), ModelTask.State.SUCCEEDED,
+                resultRef)).isTrue();
+        clock.reset(BASE.plusSeconds(500));
+        assertThat(service.complete(task.id(), second.executionEpoch(), ModelTask.State.SUCCEEDED,
+                resultRef)).isTrue();
+        assertThat(service.complete(task.id(), second.executionEpoch(), ModelTask.State.FAILED,
+                resultRef)).isFalse();
     }
 
     @Test

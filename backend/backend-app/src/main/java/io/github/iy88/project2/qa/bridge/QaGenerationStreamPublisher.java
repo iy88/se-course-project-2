@@ -7,10 +7,10 @@ import io.github.iy88.project2.qa.rag.RagEvidence;
 import io.github.iy88.project2.qa.stream.QaBasisChange;
 import io.github.iy88.project2.qa.stream.QaBasisEntry;
 import io.github.iy88.project2.qa.stream.QaCitationLocators;
-import io.github.iy88.project2.qa.stream.QaCitationMarkdownParser;
 import io.github.iy88.project2.qa.stream.StreamBatchCredentials;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
 import io.github.iy88.project2.qa.stream.StreamEvents;
+import io.github.iy88.project2.qa.stream.StreamException;
 import io.github.iy88.project2.qa.stream.StreamPayloadCodec;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import java.nio.charset.StandardCharsets;
@@ -20,22 +20,19 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
- * Writes sources and incremental delta batches through the stream slice's transactional writer.
- * Body paragraphs follow the model citation protocol: a trailing independent {@code [cite:1,2]}
- * line binds that paragraph to this turn's actually sent 1-based evidence numbers. Paragraphs are
- * buffered until their boundary so the first visible delta already has its final kind and ordered
- * citations.
+ * Publishes sent sources once and raw two-channel model output through the transactional stream
+ * writer. Body and thinking text are appended byte-for-character without paragraph parsing or
+ * server-side rendering state. The first visible delta commits immediately; later deltas batch by
+ * time, UTF-8 bytes, item count, channel switch, or final flush.
  */
 public final class QaGenerationStreamPublisher {
-    private static final String PART_ID_PREFIX = "qa-answer-part:";
     private final StreamWriter writer;
     private final StreamPayloadCodec codec;
     private final UUID generationId;
@@ -46,27 +43,18 @@ public final class QaGenerationStreamPublisher {
     private final Instant generationDeadline;
     private final StreamBatchPolicy policy;
     private final Clock clock;
-    private final QaCitationMarkdownParser parser;
-    private final StringBuilder pendingReasoning = new StringBuilder();
+    private final StringBuilder pendingText = new StringBuilder();
+    private final StringBuilder contentSoFar = new StringBuilder();
     private long nextBatchNo;
     private List<QaBasisEntry> previousBasis = List.of();
     private QaBasisChange basisChange = QaBasisChange.compare(List.of(), List.of());
-    private Map<Integer, EvidenceCitation> citationsByNumber = Map.of();
-    private int nextPartOrdinal;
-    private boolean publishedDelta;
-    private UUID reasoningPartId;
-    private int pendingReasoningItems;
-    private int pendingReasoningBytes;
-    private long pendingReasoningStartedAtMillis;
-
-    private record EvidenceCitation(RagEvidence evidence, QaViews.CitationView view) { }
-
-    public QaGenerationStreamPublisher(StreamWriter writer, UUID generationId, UUID sessionId,
-            UUID answerVersionId, UUID attemptId, long producerExecutionEpoch, long committedBatchNo,
-            Instant generationDeadline, StreamBatchPolicy policy, Clock clock) {
-        this(writer, generationId, sessionId, answerVersionId, attemptId, producerExecutionEpoch,
-                committedBatchNo, generationDeadline, policy, clock, List.of());
-    }
+    private StreamWriter.WriteResult sourcesResult;
+    private StreamEvents.Channel pendingChannel;
+    private int pendingItems;
+    private int pendingBytes;
+    private long pendingStartedAtMillis;
+    private boolean sourcesPublished;
+    private boolean deltaPublished;
 
     public QaGenerationStreamPublisher(StreamWriter writer, UUID generationId, UUID sessionId,
             UUID answerVersionId, UUID attemptId, long producerExecutionEpoch, long committedBatchNo,
@@ -89,22 +77,18 @@ public final class QaGenerationStreamPublisher {
         this.generationDeadline = generationDeadline;
         this.policy = Objects.requireNonNull(policy, "policy");
         this.clock = Objects.requireNonNull(clock, "clock");
-        this.previousBasis = copyBasis(previousBasis);
-        this.parser = new QaCitationMarkdownParser(this::emitParagraph);
+        this.previousBasis = List.copyOf(previousBasis);
+        this.sourcesPublished = committedBatchNo > 0;
+        this.deltaPublished = committedBatchNo > 1;
     }
 
     public long committedBatchNo() {
         return nextBatchNo - 1;
     }
 
-    /** Retained for existing generation callers; kind is now determined only by parsed citations. */
-    public void noteEvidenceBasis(boolean hasEvidence) {
-        // The evidence flag is intentionally not used for classification.
-    }
-
     /** Supplies the previous complete selected answer basis before sources are published. */
     public void notePreviousBasis(List<QaBasisEntry> previousBasis) {
-        this.previousBasis = copyBasis(previousBasis);
+        this.previousBasis = List.copyOf(previousBasis);
     }
 
     /** Basis comparison computed by the last sources publication. */
@@ -139,155 +123,129 @@ public final class QaGenerationStreamPublisher {
     }
 
     public StreamWriter.WriteResult publishSources(List<RagEvidence> evidence) {
+        if (sourcesPublished) {
+            return sourcesResult != null ? sourcesResult
+                    : new StreamWriter.WriteResult(0, 0, committedBatchNo(), true);
+        }
         List<RagEvidence> sent = evidence == null ? List.of() : List.copyOf(evidence);
-        Map<Integer, EvidenceCitation> indexed = new LinkedHashMap<>();
         List<QaViews.CitationView> summaries = new ArrayList<>();
         List<QaBasisEntry> currentBasis = new ArrayList<>();
-        for (int index = 0; index < sent.size(); index++) {
-            RagEvidence item = sent.get(index);
+        int ordinal = 1;
+        for (RagEvidence item : sent) {
             if (item == null) {
                 continue;
             }
-            QaViews.CitationView view = citationView(item, index + 1);
-            indexed.put(index + 1, new EvidenceCitation(item, view));
+            QaViews.CitationView view = citationView(item, ordinal++);
             summaries.add(view);
             currentBasis.add(new QaBasisEntry(view.materialId(), view.materialVersionId()));
         }
-        this.citationsByNumber = Map.copyOf(indexed);
-        this.basisChange = QaBasisChange.compare(previousBasis, currentBasis);
+        basisChange = QaBasisChange.compare(previousBasis, currentBasis);
+        List<QaViews.BasisReplacement> replaced = basisChange.replaced().stream()
+                .map(item -> new QaViews.BasisReplacement(item.materialId(),
+                        item.previousVersionId(), item.currentVersionId()))
+                .toList();
         StreamEvents.Sources payload = new StreamEvents.Sources(answerVersionId,
                 basisChange.basisChanged(), basisChange.addedVersionIds(),
-                basisChange.removedVersionIds(), summaries);
-        return writeContent(StreamEvents.SOURCES, payload, null, List.of());
+                basisChange.removedVersionIds(), summaries, replaced);
+        StreamWriter.WriteResult result = writeBatch(StreamEvents.SOURCES, payload,
+                credentials -> writer.sources(credentials, payload));
+        sourcesResult = result;
+        sourcesPublished = true;
+        return result;
     }
 
     public void accept(GenerationProvider.GenerationDelta delta) {
         Objects.requireNonNull(delta, "delta");
-        if (delta.kind() == GenerationProvider.DeltaKind.REASONING_SUMMARY) {
-            acceptReasoning(delta.text());
+        if (!sourcesPublished) {
+            throw new StreamException(StreamException.Code.INVALID_REQUEST,
+                    "sources must commit before the first delta");
+        }
+        GenerationProvider.DeltaKind kind = delta.kind();
+        StreamEvents.Channel channel;
+        if (kind == null) {
+            throw new StreamException(StreamException.Code.INVALID_REQUEST, "delta kind is required");
+        } else if (kind.isThinking()) {
+            channel = StreamEvents.Channel.THINKING;
+        } else if (kind.isContent()) {
+            channel = StreamEvents.Channel.CONTENT;
+        } else {
+            throw new StreamException(StreamException.Code.INVALID_REQUEST, "unsupported delta kind");
+        }
+        String text = delta.text();
+        if (text == null || text.isEmpty()) {
             return;
         }
-        if ("NOTICE".equals(delta.kind().name())) {
-            acceptNotice(delta.text());
+        if (kind == GenerationProvider.DeltaKind.CONTENT && contentSoFar.length() > 0
+                && text.contentEquals(contentSoFar)) {
+            // A non-incremental final receipt must not duplicate already streamed content.
             return;
         }
-        acceptText(delta.text());
+        acceptChannel(channel, text);
     }
 
-    /** Emits a controlled system notice segment without citation parsing or kind changes. */
-    public void acceptNotice(String markdown) {
-        if (markdown == null || markdown.isEmpty()) {
-            return;
+    private void acceptChannel(StreamEvents.Channel channel, String text) {
+        if (pendingChannel != null && pendingChannel != channel) {
+            flushPending();
         }
-        parser.flush();
-        flushReasoning();
-        reasoningPartId = null;
-        emitNewPart(QaPorts.PartKind.NOTICE, markdown, List.of(), List.of());
+        if (pendingChannel == null) {
+            pendingChannel = channel;
+            pendingStartedAtMillis = clock.millis();
+            pendingItems = 0;
+            pendingBytes = 0;
+        }
+        pendingText.append(text);
+        if (channel == StreamEvents.Channel.CONTENT) {
+            contentSoFar.append(text);
+        }
+        pendingItems++;
+        pendingBytes = Math.addExact(pendingBytes, text.getBytes(StandardCharsets.UTF_8).length);
+        long elapsed = Math.max(0L, clock.millis() - pendingStartedAtMillis);
+        if (!deltaPublished || policy.shouldFlush(elapsed, pendingBytes, pendingItems)) {
+            flushPending();
+        }
     }
 
+    /** Flushes any pending channel text at channel/terminal boundaries. */
     public void flush() {
-        parser.flush();
-        flushReasoning();
-        reasoningPartId = null;
-    }
-
-    private void acceptText(String text) {
-        if (reasoningPartId != null || pendingReasoning.length() > 0) {
-            flushReasoning();
-            reasoningPartId = null;
-        }
-        parser.accept(text);
-    }
-
-    private void acceptReasoning(String text) {
-        parser.flush();
-        if (pendingReasoning.length() == 0) {
-            pendingReasoningStartedAtMillis = clock.millis();
-            pendingReasoningItems = 0;
-            pendingReasoningBytes = 0;
-        }
-        pendingReasoning.append(text);
-        pendingReasoningItems++;
-        pendingReasoningBytes = Math.addExact(pendingReasoningBytes,
-                text.getBytes(StandardCharsets.UTF_8).length);
-        long elapsed = Math.max(0L, clock.millis() - pendingReasoningStartedAtMillis);
-        if (!publishedDelta || policy.shouldFlush(elapsed, pendingReasoningBytes,
-                pendingReasoningItems)) {
-            flushReasoning();
+        if (pendingChannel != null) {
+            flushPending();
         }
     }
 
-    private void flushReasoning() {
-        if (pendingReasoning.length() == 0) {
+    private void flushPending() {
+        if (pendingChannel == null) {
+            pendingText.setLength(0);
+            pendingItems = 0;
+            pendingBytes = 0;
             return;
         }
-        if (reasoningPartId == null) {
-            reasoningPartId = partId(nextPartOrdinal++);
-        }
-        String text = pendingReasoning.toString();
-        pendingReasoning.setLength(0);
-        pendingReasoningItems = 0;
-        pendingReasoningBytes = 0;
-        writeDelta(reasoningPartId, QaPorts.PartKind.REASONING_SUMMARY, text, List.of(), List.of());
-        publishedDelta = true;
-    }
-
-    private void emitParagraph(String markdown, List<String> citationTokens) {
-        if (markdown == null || markdown.isEmpty()) {
+        String text = pendingText.toString();
+        if (text.isEmpty()) {
+            pendingChannel = null;
+            pendingItems = 0;
+            pendingBytes = 0;
             return;
         }
-        List<QaViews.CitationView> cited = resolveCitations(citationTokens);
-        List<UUID> citationIds = cited.stream().map(QaViews.CitationView::citationId).toList();
-        QaPorts.PartKind kind = cited.isEmpty() ? QaPorts.PartKind.GENERAL : QaPorts.PartKind.MATERIAL;
-        reasoningPartId = null;
-        emitNewPart(kind, markdown, citationIds, cited);
+        StreamEvents.Channel channel = pendingChannel;
+        StreamEvents.Delta payload = new StreamEvents.Delta(answerVersionId, channel.wireValue(), text);
+        writeBatch(StreamEvents.DELTA, payload, credentials -> writer.delta(credentials, payload));
+        pendingText.setLength(0);
+        pendingChannel = null;
+        pendingItems = 0;
+        pendingBytes = 0;
+        deltaPublished = true;
     }
 
-    private void emitNewPart(QaPorts.PartKind kind, String markdown, List<UUID> citationIds,
-            List<QaViews.CitationView> citations) {
-        UUID partId = partId(nextPartOrdinal++);
-        writeDelta(partId, kind, markdown, citationIds, citations);
-        publishedDelta = true;
-    }
-
-    private List<QaViews.CitationView> resolveCitations(List<String> tokens) {
-        if (tokens == null || tokens.isEmpty()) {
-            return List.of();
-        }
-        Map<UUID, QaViews.CitationView> resolved = new LinkedHashMap<>();
-        for (String token : tokens) {
-            Integer number = citationNumber(token);
-            if (number == null) {
-                continue;
-            }
-            EvidenceCitation entry = citationsByNumber.get(number);
-            if (entry != null) {
-                resolved.putIfAbsent(entry.view().citationId(), entry.view());
-            }
-        }
-        return List.copyOf(resolved.values());
-    }
-
-    private void writeDelta(UUID partId, QaPorts.PartKind kind, String markdown,
-            List<UUID> citationIds, List<QaViews.CitationView> citations) {
-        StreamEvents.Delta payload = new StreamEvents.Delta(answerVersionId, partId, kind.name(),
-                markdown, citationIds);
-        writeContent(StreamEvents.DELTA, payload, payload, citations);
-    }
-
-    private StreamWriter.WriteResult writeContent(String eventType, Object payload,
-            StreamEvents.Delta delta, List<QaViews.CitationView> citations) {
+    private StreamWriter.WriteResult writeBatch(String eventType, Object payload,
+            Function<StreamBatchCredentials, StreamWriter.WriteResult> action) {
         String json = codec.write(payload);
         String hash = sha256(eventType + "\n" + json);
         StreamBatchCredentials credentials = new StreamBatchCredentials(generationId, sessionId,
                 answerVersionId, attemptId, producerExecutionEpoch, nextBatchNo, hash);
-        StreamWriter.WriteResult result;
-        if (delta == null) {
-            result = writer.sources(credentials, (StreamEvents.Sources) payload);
-        } else if (citations == null || citations.isEmpty()) {
-            result = writer.delta(credentials, delta);
-        } else {
-            result = writer.delta(credentials, delta, citations);
+        StreamWriter.WriteResult result = action.apply(credentials);
+        if (result == null) {
+            throw new StreamException(StreamException.Code.INVALID_REQUEST,
+                    "stream writer returned no result");
         }
         nextBatchNo = Math.max(nextBatchNo, result.committedBatchNo()) + 1;
         return result;
@@ -302,41 +260,6 @@ public final class QaGenerationStreamPublisher {
     private UUID citationId(RagEvidence item) {
         return UUID.nameUUIDFromBytes(("qa-citation:" + answerVersionId + ":" + item.evidenceId())
                 .getBytes(StandardCharsets.UTF_8));
-    }
-
-    private UUID partId(int ordinal) {
-        return UUID.nameUUIDFromBytes((PART_ID_PREFIX + answerVersionId + ":" + ordinal)
-                .getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static Integer citationNumber(String token) {
-        if (token == null || token.isEmpty() || token.charAt(0) == '0') {
-            return null;
-        }
-        for (int index = 0; index < token.length(); index++) {
-            if (!Character.isDigit(token.charAt(index))) {
-                return null;
-            }
-        }
-        try {
-            int number = Integer.parseInt(token);
-            return number > 0 ? number : null;
-        } catch (NumberFormatException failure) {
-            return null;
-        }
-    }
-
-    private static List<QaBasisEntry> copyBasis(List<QaBasisEntry> basis) {
-        if (basis == null || basis.isEmpty()) {
-            return List.of();
-        }
-        List<QaBasisEntry> copy = new ArrayList<>(basis.size());
-        for (QaBasisEntry entry : basis) {
-            if (entry != null) {
-                copy.add(entry);
-            }
-        }
-        return List.copyOf(copy);
     }
 
     private static String sha256(String value) {

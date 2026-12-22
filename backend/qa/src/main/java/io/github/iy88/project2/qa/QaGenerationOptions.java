@@ -132,11 +132,6 @@ public final class QaGenerationOptions {
                     fingerprint);
         }
 
-        /** True when the normalized request and effective values equal the legacy defaults. */
-        public boolean defaultFreeze() {
-            return requested.equals(Request.defaults()) && effective.equals(Effective.defaults())
-                    && OPTIONS_VERSION.equals(version);
-        }
     }
 
     /** Compact frozen projection carried by task payloads; never contains prompts or secrets. */
@@ -215,11 +210,6 @@ public final class QaGenerationOptions {
                 level == null ? PROVIDER_DEFAULT : level.name());
         String fingerprint = fingerprint(normalized, effective, policy.version());
         return new Resolved(normalized, effective, policy.version(), fingerprint);
-    }
-
-    /** Frozen defaults used by legacy rows and old constructor entry points. */
-    public static Resolved defaultResolved() {
-        return resolve(Request.defaults(), Policy.providerDefaultOnly());
     }
 
     public static String fingerprint(Request requested, Effective effective, String version) {

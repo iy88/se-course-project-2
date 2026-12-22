@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Channel;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelHit;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelResults;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.RankedChannel;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import java.time.Instant;
@@ -82,18 +86,18 @@ class RagBoundaryTest {
                 RagException.SEARCH_UNAVAILABLE);
         assertRagFailure(() -> pipelineFor(query -> null).prepare(directPath("问题"),
                 request, embedder, reranker), RagException.SEARCH_UNAVAILABLE);
-        assertRagFailure(() -> pipelineFor(query ->
-                Arrays.asList((EvidenceSearchPort.Evidence) null)).prepare(directPath("问题"),
-                request, embedder, reranker), RagException.SEARCH_UNAVAILABLE);
+        assertRagFailure(() -> pipelineFor(query -> new ChannelResults(List.of(
+                new RankedChannel(Channel.BM25, Arrays.asList((ChannelHit) null)))))
+                .prepare(directPath("问题"), request, embedder, reranker),
+                RagException.SEARCH_UNAVAILABLE);
 
         List<EvidenceSearchPort.Query> searched = new ArrayList<>();
         RagPipeline pipeline = pipelineFor(query -> {
             searched.add(query);
-            return List.of();
+            return results(List.of());
         });
         RagPipeline.Outcome outcome = pipeline.prepare(directPath("问题"),
-                new RagPipeline.Request(SESSION, "系统", LIMITS,
-                        new RagPipeline.Budget(20, 100, 0, 0, 0)), embedder, reranker);
+                new RagPipeline.Request(SESSION, "系统", LIMITS, new RagPipeline.Budget(20, 100, 0, 0, 0)), embedder, reranker);
         assertThat(searched).hasSize(1);
         assertThat(searched.getFirst().limit()).isEqualTo(100);
         assertThat(outcome.generalKnowledgeOnly()).isTrue();
@@ -103,10 +107,9 @@ class RagBoundaryTest {
     void deduplicatesRepeatedCandidatesWithinAndAcrossQueries() {
         List<RagPipeline.RerankCandidate> reranked = new ArrayList<>();
         EvidenceSearchPort search = query -> query.text().equals("一")
-                ? List.of(evidence("e2", "二", "p=2"), evidence("e2", "二", "p=2"))
-                : List.of(evidence("e1", "一", "p=1"), evidence("e2", "二", "p=2"));
-        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS,
-                List.of("一", "二"));
+                ? results(List.of(evidence("e2", "二", "p=2"), evidence("e2", "二", "p=2")))
+                : results(List.of(evidence("e1", "一", "p=1"), evidence("e2", "二", "p=2")));
+        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS, List.of("一", "二"));
         RagPipeline.Outcome outcome = pipelineFor(search).prepare(directPath("原问题"), request,
                 query -> new float[] {1f}, (question, candidates) -> {
                     reranked.addAll(candidates);
@@ -122,8 +125,8 @@ class RagBoundaryTest {
 
     @Test
     void rejectsMalformedOrDuplicateRerankScores() {
-        RagPipeline pipeline = pipelineFor(query -> List.of(evidence("e1", "一", "p=1"),
-                evidence("e2", "二", "p=2")));
+        RagPipeline pipeline = pipelineFor(query -> results(List.of(evidence("e1", "一", "p=1"),
+                evidence("e2", "二", "p=2"))));
         RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS);
         RagPipeline.QueryEmbedder embedder = query -> new float[] {1f};
         QaPorts.FrozenPath path = directPath("问题");
@@ -141,8 +144,7 @@ class RagBoundaryTest {
                 (q, candidates) -> List.of(new RagPipeline.RerankScore("e1", Double.NaN))),
                 RagException.RERANK_INVALID);
         assertRagFailure(() -> pipeline.prepare(path, request, embedder,
-                (q, candidates) -> List.of(new RagPipeline.RerankScore("e1",
-                        Double.POSITIVE_INFINITY))), RagException.RERANK_INVALID);
+                (q, candidates) -> List.of(new RagPipeline.RerankScore("e1", Double.POSITIVE_INFINITY))), RagException.RERANK_INVALID);
     }
 
     @Test
@@ -150,12 +152,9 @@ class RagBoundaryTest {
         CountingCounter counter = new CountingCounter();
         counter.imageCount = new TokenCounter.Count(50, QaPorts.CountKind.UPPER_BOUND);
         FakeMedia media = new FakeMedia();
-        media.evidence = new QaMediaPort.PreparedMedia(
-                List.of(image(IMAGE_ONE, "p=1", 3)), List.of(), List.of());
+        media.evidence = new QaMediaPort.PreparedMedia(List.of(image(IMAGE_ONE, "p=1", 3)), List.of(), List.of());
         RagPipeline pipeline = new RagPipeline(searchForEvidenceWithMedia(), media, counter);
-        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统",
-                new RagPipeline.ModelLimits(100000, 90000, 1000),
-                new RagPipeline.Budget(1, 1000, 2, 100, 100));
+        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", new RagPipeline.ModelLimits(100000, 90000, 1000), new RagPipeline.Budget(1, 1000, 2, 100, 100));
         RagPipeline.Reranker reranker = (question, candidates) ->
                 List.of(new RagPipeline.RerankScore("e1", 1.0));
         RagPipeline.Outcome initial = pipeline.prepare(directPath("问题"), request,
@@ -163,14 +162,12 @@ class RagBoundaryTest {
         assertThat(initial.contextUsage().countKind()).isEqualTo("UPPER_BOUND");
         assertThat(initial.images()).hasSize(1);
         long used = initial.contextUsage().usedInputTokens();
-        RagPipeline.ModelLimits exact = new RagPipeline.ModelLimits((int) used + 10,
-                (int) used, 10);
+        RagPipeline.ModelLimits exact = new RagPipeline.ModelLimits((int) used + 10, (int) used, 10);
         RagPipeline.Outcome atLimit = pipeline.prepare(directPath("问题"),
                 new RagPipeline.Request(SESSION, "系统", exact), query -> new float[] {1f},
                 reranker);
         assertThat(atLimit.contextUsage().remainingInputTokens()).isZero();
-        RagPipeline.ModelLimits tooSmall = new RagPipeline.ModelLimits((int) used + 9,
-                (int) used - 1, 10);
+        RagPipeline.ModelLimits tooSmall = new RagPipeline.ModelLimits((int) used + 9, (int) used - 1, 10);
         assertRagFailure(() -> pipeline.prepare(directPath("问题"),
                 new RagPipeline.Request(SESSION, "系统", tooSmall), query -> new float[] {1f},
                 reranker), RagException.CONTEXT_LIMIT_EXCEEDED);
@@ -189,7 +186,7 @@ class RagBoundaryTest {
                 RagException.CONTEXT_COUNT_UNAVAILABLE);
         CountingCounter overflow = new CountingCounter();
         overflow.textCount = new TokenCounter.Count(Long.MAX_VALUE, QaPorts.CountKind.EXACT);
-        assertRagFailure(() -> new RagPipeline(query -> List.of(), new FakeMedia(), overflow)
+        assertRagFailure(() -> new RagPipeline(query -> results(List.of()), new FakeMedia(), overflow)
                 .prepare(directPath("问题"), new RagPipeline.Request(SESSION, "系统", LIMITS),
                         query -> new float[] {1f}, reranker),
                 RagException.CONTEXT_COUNT_UNAVAILABLE);
@@ -203,18 +200,15 @@ class RagBoundaryTest {
                 List.of(new RagPipeline.RerankScore("e1", 1.0));
         FakeMedia throwing = new FakeMedia();
         throwing.evidenceFailure = new IllegalStateException("media storage down");
-        assertRagFailure(() -> new RagPipeline(searchForEvidenceWithMedia(), throwing,
-                new CountingCounter()).prepare(directPath("问题"), request, embedder, reranker),
+        assertRagFailure(() -> new RagPipeline(searchForEvidenceWithMedia(), throwing, new CountingCounter()).prepare(directPath("问题"), request, embedder, reranker),
                 RagException.MEDIA_UNAVAILABLE);
         FakeMedia nullResult = new FakeMedia();
         nullResult.returnNullEvidence = true;
-        assertRagFailure(() -> new RagPipeline(searchForEvidenceWithMedia(), nullResult,
-                new CountingCounter()).prepare(directPath("问题"), request, embedder, reranker),
+        assertRagFailure(() -> new RagPipeline(searchForEvidenceWithMedia(), nullResult, new CountingCounter()).prepare(directPath("问题"), request, embedder, reranker),
                 RagException.MEDIA_UNAVAILABLE);
         FakeMedia explicit = new FakeMedia();
         explicit.evidenceFailure = new RagException(RagException.MEDIA_UNAVAILABLE, "denied");
-        assertThatThrownBy(() -> new RagPipeline(searchForEvidenceWithMedia(), explicit,
-                new CountingCounter()).prepare(directPath("问题"), request, embedder, reranker))
+        assertThatThrownBy(() -> new RagPipeline(searchForEvidenceWithMedia(), explicit, new CountingCounter()).prepare(directPath("问题"), request, embedder, reranker))
                 .isInstanceOfSatisfying(RagException.class, failure -> {
                     assertThat(failure.code()).isEqualTo(RagException.MEDIA_UNAVAILABLE);
                     assertThat(failure.getMessage()).isEqualTo("denied");
@@ -222,8 +216,7 @@ class RagBoundaryTest {
         FakeMedia attachmentFailure = new FakeMedia();
         attachmentFailure.attachmentFailure = new IllegalStateException("attachment down");
         QaPorts.FrozenPath path = path(direct(), List.of(currentUserWithAttachment("问题")));
-        assertRagFailure(() -> new RagPipeline(query -> List.of(), attachmentFailure,
-                new CountingCounter()).prepare(path, request, embedder,
+        assertRagFailure(() -> new RagPipeline(query -> results(List.of()), attachmentFailure, new CountingCounter()).prepare(path, request, embedder,
                         (question, candidates) -> List.of()), RagException.MEDIA_UNAVAILABLE);
     }
 
@@ -232,16 +225,13 @@ class RagBoundaryTest {
         FakeMedia media = new FakeMedia();
         media.evidence = new QaMediaPort.PreparedMedia(List.of(
                 image(IMAGE_ONE, "p=1", 3), image(IMAGE_THREE, "p=2", 4)), List.of(), List.of());
-        media.attachments = new QaMediaPort.PreparedMedia(List.of(),
-                List.of(new QaMediaPort.TextSegment(ATTACHMENT, "notes.txt", "不应发送")),
-                List.of());
-        EvidenceSearchPort search = query -> List.of(
+        media.attachments = new QaMediaPort.PreparedMedia(List.of(), List.of(new QaMediaPort.TextSegment(ATTACHMENT, null, "notes.txt", "不应发送")), List.of());
+        EvidenceSearchPort search = query -> results(List.of(
                 evidence("e1", "证据一", "p=1", VERSION, FILE,
                         List.of(mediaRef(IMAGE_ONE, "p=1"), mediaRef(IMAGE_ONE, "p=1"),
                                 mediaRef(IMAGE_TWO, "p=9"))),
-                evidence("e2", "证据二", "p=2", VERSION, FILE, List.of()));
-        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS,
-                new RagPipeline.Budget(2, 1000, 2, 100, 100));
+                evidence("e2", "证据二", "p=2", VERSION, FILE, List.of())));
+        RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS, new RagPipeline.Budget(2, 1000, 2, 100, 100));
         QaPorts.FrozenPath path = path(direct(), List.of(currentUserWithAttachment("问题")));
         RagPipeline.Outcome outcome = new RagPipeline(search, media, new CountingCounter())
                 .prepare(path, request, query -> new float[] {1f}, (question, candidates) ->
@@ -267,7 +257,7 @@ class RagBoundaryTest {
 
     @Test
     void rejectsMalformedFrozenPaths() {
-        RagPipeline pipeline = pipelineFor(query -> List.of());
+        RagPipeline pipeline = pipelineFor(query -> results(List.of()));
         RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS);
         RagPipeline.QueryEmbedder embedder = query -> {
             throw new AssertionError("embedding must not run");
@@ -275,16 +265,13 @@ class RagBoundaryTest {
         RagPipeline.Reranker reranker = (question, candidates) -> List.of();
         assertRagFailure(() -> pipeline.prepare(null, request, embedder, reranker),
                 RagException.INVALID_PATH);
-        assertRagFailure(() -> pipeline.prepare(new QaPorts.FrozenPath(null, direct(), 3L,
-                List.of(userMessage("问题")), Set.of(), List.of()), request, embedder, reranker),
+        assertRagFailure(() -> pipeline.prepare(new QaPorts.FrozenPath(null, direct(), 3L, List.of(userMessage("问题")), Set.of(), List.of(), false, false), request, embedder, reranker),
                 RagException.INVALID_PATH);
-        assertRagFailure(() -> pipeline.prepare(new QaPorts.FrozenPath(OWNER, direct(), 3L,
-                null, Set.of(), List.of()), request, embedder, reranker),
+        assertRagFailure(() -> pipeline.prepare(new QaPorts.FrozenPath(OWNER, direct(), 3L, null, Set.of(), List.of(), false, false), request, embedder, reranker),
                 RagException.INVALID_PATH);
         assertRagFailure(() -> pipeline.prepare(path(direct(), List.of()), request,
                 embedder, reranker), RagException.INVALID_PATH);
-        assertRagFailure(() -> pipeline.prepare(path(direct(), List.of(new QaPorts.FrozenMessage(
-                "ASSISTANT", UUID.randomUUID(), "回答", List.of()))), request, embedder, reranker),
+        assertRagFailure(() -> pipeline.prepare(path(direct(), List.of(new QaPorts.FrozenMessage("ASSISTANT", UUID.randomUUID(), "回答", List.of()))), request, embedder, reranker),
                 RagException.INVALID_PATH);
         assertRagFailure(() -> pipeline.prepare(path(direct(), List.of(
                 new QaPorts.FrozenMessage("SYSTEM", UUID.randomUUID(), "系统", List.of()),
@@ -293,7 +280,7 @@ class RagBoundaryTest {
 
     @Test
     void rejectsMissingOriginIdentityAndScopeRequirements() {
-        RagPipeline pipeline = pipelineFor(query -> List.of());
+        RagPipeline pipeline = pipelineFor(query -> results(List.of()));
         RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS);
         RagPipeline.QueryEmbedder embedder = query -> {
             throw new AssertionError("embedding must not run");
@@ -302,16 +289,12 @@ class RagBoundaryTest {
         List<QaPorts.FrozenMessage> messages = List.of(userMessage("问题"));
         assertRagFailure(() -> pipeline.prepare(path(null, messages), request,
                 embedder, reranker), RagException.INVALID_PATH);
-        assertRagFailure(() -> pipeline.prepare(path(new QaPorts.OriginSnapshot(null, null, null,
-                null, TITLES), messages), request, embedder, reranker), RagException.INVALID_PATH);
-        assertRagFailure(() -> pipeline.prepare(path(new QaPorts.OriginSnapshot(
-                QaPorts.OriginType.COURSE, null, null, null, TITLES), messages), request,
+        assertRagFailure(() -> pipeline.prepare(path(new QaPorts.OriginSnapshot(null, null, null, null, TITLES), messages), request, embedder, reranker), RagException.INVALID_PATH);
+        assertRagFailure(() -> pipeline.prepare(path(new QaPorts.OriginSnapshot(QaPorts.OriginType.COURSE, null, null, null, TITLES), messages), request,
                 embedder, reranker), RagException.INVALID_PATH);
-        assertRagFailure(() -> pipeline.prepare(path(new QaPorts.OriginSnapshot(
-                QaPorts.OriginType.SECTION, COURSE, null, null, TITLES), messages), request,
+        assertRagFailure(() -> pipeline.prepare(path(new QaPorts.OriginSnapshot(QaPorts.OriginType.SECTION, COURSE, null, null, TITLES), messages), request,
                 embedder, reranker), RagException.INVALID_PATH);
-        assertRagFailure(() -> pipeline.prepare(path(new QaPorts.OriginSnapshot(
-                QaPorts.OriginType.MATERIAL, COURSE, null, null, TITLES), messages), request,
+        assertRagFailure(() -> pipeline.prepare(path(new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, COURSE, null, null, TITLES), messages), request,
                 embedder, reranker), RagException.INVALID_PATH);
         assertRagFailure(() -> RagPipeline.currentQuestion(null), RagException.INVALID_PATH);
         assertRagFailure(() -> pipeline.generationRevalidation(path(null, messages), List.of()),
@@ -320,14 +303,10 @@ class RagBoundaryTest {
 
     @Test
     void mapsCourseSectionAndMaterialOriginsToScopes() {
-        assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.COURSE, COURSE, null, null,
-                TITLES), new EvidenceSearchPort.Scope(COURSE, null, null));
-        assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.SECTION, COURSE, SECTION, null,
-                TITLES), new EvidenceSearchPort.Scope(COURSE, SECTION, null));
-        assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, COURSE, SECTION,
-                VERSION, TITLES), new EvidenceSearchPort.Scope(COURSE, SECTION, VERSION));
-        assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, null, null, VERSION,
-                TITLES), new EvidenceSearchPort.Scope(null, null, VERSION));
+        assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.COURSE, COURSE, null, null, TITLES), new EvidenceSearchPort.Scope(COURSE, null, null));
+        assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.SECTION, COURSE, SECTION, null, TITLES), new EvidenceSearchPort.Scope(COURSE, SECTION, null));
+        assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, COURSE, SECTION, VERSION, TITLES), new EvidenceSearchPort.Scope(COURSE, SECTION, VERSION));
+        assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, null, null, VERSION, TITLES), new EvidenceSearchPort.Scope(null, null, VERSION));
     }
 
     @Test
@@ -336,8 +315,8 @@ class RagBoundaryTest {
         List<EvidenceSearchPort.Revalidation> validated = new ArrayList<>();
         EvidenceSearchPort search = new EvidenceSearchPort() {
             @Override
-            public List<EvidenceSearchPort.Evidence> search(EvidenceSearchPort.Query query) {
-                return List.of();
+            public ChannelResults searchByChannel(EvidenceSearchPort.Query query) {
+                return new ChannelResults(List.of());
             }
 
             @Override
@@ -353,8 +332,7 @@ class RagBoundaryTest {
             }
         };
         RagPipeline pipeline = new RagPipeline(search, new FakeMedia(), new CountingCounter());
-        EvidenceSearchPort.Revalidation request = new EvidenceSearchPort.Revalidation(
-                EvidenceSearchPort.Scope.all(), List.of(evidence("e1", "证据", "p=1")));
+        EvidenceSearchPort.Revalidation request = new EvidenceSearchPort.Revalidation(EvidenceSearchPort.Scope.all(), List.of(evidence("e1", "证据", "p=1")));
         EvidenceSearchPort.ValidationResult lockResult = pipeline.lockEvidenceInTx(request);
         assertThat(lockResult.state()).isEqualTo(EvidenceSearchPort.ValidationState.INVALID);
         assertThat(lockResult.reason()).isEqualTo("evidence changed");
@@ -366,7 +344,7 @@ class RagBoundaryTest {
         assertThat(validateResult.reason()).isEqualTo("database down");
         assertThat(validated).containsExactly(request);
 
-        EvidenceSearchPort defaults = query -> List.of();
+        EvidenceSearchPort defaults = query -> new ChannelResults(List.of());
         assertThat(defaults.lockEvidenceInTx(null).state())
                 .isEqualTo(EvidenceSearchPort.ValidationState.UNAVAILABLE);
         assertThat(defaults.validateLockedEvidenceInTx(null).state())
@@ -386,8 +364,8 @@ class RagBoundaryTest {
         AtomicBoolean rerankerCalled = new AtomicBoolean();
         AtomicBoolean gateCalled = new AtomicBoolean();
         FakeMedia media = new FakeMedia();
-        EvidenceSearchPort search = query -> List.of(evidence("e1", "证据", "p=1",
-                List.of(mediaRef(IMAGE_ONE, "p=1"))));
+        EvidenceSearchPort search = query -> results(List.of(evidence("e1", "证据", "p=1",
+                List.of(mediaRef(IMAGE_ONE, "p=1")))));
         RagPipeline pipeline = new RagPipeline(search, media, new CountingCounter());
         RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS);
         assertThatThrownBy(() -> pipeline.prepare(directPath("问题"), request,
@@ -406,7 +384,7 @@ class RagBoundaryTest {
         assertThat(media.attachmentCalls).isZero();
 
         AtomicBoolean emptyGateCalled = new AtomicBoolean();
-        RagPipeline empty = new RagPipeline(query -> List.of(), media, new CountingCounter());
+        RagPipeline empty = new RagPipeline(query -> new ChannelResults(List.of()), media, new CountingCounter());
         RagPipeline.Outcome outcome = empty.prepare(directPath("问题"), request,
                 query -> new float[] {1f}, (question, candidates) -> List.of(),
                 check -> emptyGateCalled.set(true));
@@ -423,64 +401,45 @@ class RagBoundaryTest {
         assertThatThrownBy(() -> new EvidenceSearchPort.Locator("p=1", 2, 1))
                 .isInstanceOf(IllegalArgumentException.class);
         EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator("p=1", 0, 1);
-        assertThatThrownBy(() -> new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, null,
-                "image/png", locator)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE,
-                IMAGE_ONE, " ", locator)).isInstanceOf(IllegalArgumentException.class);
-        assertThat(new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE,
-                "image/png", locator).mediaId()).isEqualTo(IMAGE_ONE);
+        assertThatThrownBy(() -> new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, null, "image/png", locator)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE, " ", locator)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, IMAGE_ONE, "image/png", locator).mediaId()).isEqualTo(IMAGE_ONE);
         float[] vector = {1f, 2f};
-        EvidenceSearchPort.Query query = new EvidenceSearchPort.Query("文本", vector,
-                EvidenceSearchPort.Scope.all(), 100);
+        EvidenceSearchPort.Query query = new EvidenceSearchPort.Query("文本", vector, EvidenceSearchPort.Scope.all(), 100);
         vector[0] = 9f;
         assertThat(query.queryVector()).containsExactly(1f, 2f);
         float[] copy = query.queryVector();
         copy[1] = 9f;
         assertThat(query.queryVector()).containsExactly(1f, 2f);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Query(" ", new float[] {1f},
-                EvidenceSearchPort.Scope.all(), 1)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Query("文本", new float[0],
-                EvidenceSearchPort.Scope.all(), 1)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Query("文本", new float[] {1f},
-                null, 1)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Query("文本", new float[] {1f},
-                EvidenceSearchPort.Scope.all(), 0)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Query("文本", new float[] {1f},
-                EvidenceSearchPort.Scope.all(), 101)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new EvidenceSearchPort.Query(" ", new float[] {1f}, EvidenceSearchPort.Scope.all(), 1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new EvidenceSearchPort.Query("文本", new float[0], EvidenceSearchPort.Scope.all(), 1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new EvidenceSearchPort.Query("文本", new float[] {1f}, null, 1)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new EvidenceSearchPort.Query("文本", new float[] {1f}, EvidenceSearchPort.Scope.all(), 0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new EvidenceSearchPort.Query("文本", new float[] {1f}, EvidenceSearchPort.Scope.all(), 101)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void validatesEvidenceValidationAndRevalidationContracts() {
         EvidenceSearchPort.Locator locator = new EvidenceSearchPort.Locator("p=1", 0, 1);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence(" ", MATERIAL, VERSION, FILE,
-                "chunk", "scope", "gen", 1L, 1L, locator, "text", List.of(), 1, "title"))
+        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence(" ", MATERIAL, VERSION, FILE, "chunk", "scope", "gen", 1L, 1L, locator, "text", List.of(), 1, "title"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", null, VERSION, FILE,
-                "chunk", "scope", "gen", 1L, 1L, locator, "text", List.of(), 1, "title"))
+        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", null, VERSION, FILE, "chunk", "scope", "gen", 1L, 1L, locator, "text", List.of(), 1, "title"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, null, FILE,
-                "chunk", "scope", "gen", 1L, 1L, locator, "text", List.of(), 1, "title"))
+        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, null, FILE, "chunk", "scope", "gen", 1L, 1L, locator, "text", List.of(), 1, "title"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE,
-                " ", "scope", "gen", 1L, 1L, locator, "text", List.of(), 1, "title"))
+        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE, " ", "scope", "gen", 1L, 1L, locator, "text", List.of(), 1, "title"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE,
-                "chunk", " ", "gen", 1L, 1L, locator, "text", List.of(), 1, "title"))
+        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE, "chunk", " ", "gen", 1L, 1L, locator, "text", List.of(), 1, "title"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE,
-                "chunk", "scope", " ", 1L, 1L, locator, "text", List.of(), 1, "title"))
+        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE, "chunk", "scope", " ", 1L, 1L, locator, "text", List.of(), 1, "title"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE,
-                "chunk", "scope", "gen", 1L, 1L, null, "text", List.of(), 1, "title"))
+        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE, "chunk", "scope", "gen", 1L, 1L, null, "text", List.of(), 1, "title"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE,
-                "chunk", "scope", "gen", 1L, 1L, locator, null, List.of(), 1, "title"))
+        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE, "chunk", "scope", "gen", 1L, 1L, locator, null, List.of(), 1, "title"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE,
-                "chunk", "scope", "gen", 1L, 1L, locator, "text", List.of(), 0, "title"))
+        assertThatThrownBy(() -> new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE, "chunk", "scope", "gen", 1L, 1L, locator, "text", List.of(), 0, "title"))
                 .isInstanceOf(IllegalArgumentException.class);
-        EvidenceSearchPort.Evidence normalized = new EvidenceSearchPort.Evidence("e1", MATERIAL,
-                VERSION, FILE, "chunk", "scope", "gen", 1L, 1L, locator, "text", null, 1, null);
+        EvidenceSearchPort.Evidence normalized = new EvidenceSearchPort.Evidence("e1", MATERIAL, VERSION, FILE, "chunk", "scope", "gen", 1L, 1L, locator, "text", null, 1, null);
         assertThat(normalized.mediaRefs()).isEmpty();
         assertThat(normalized.title()).isEmpty();
         assertThatThrownBy(() -> new EvidenceSearchPort.ValidationResult(null, "reason"))
@@ -500,13 +459,11 @@ class RagBoundaryTest {
                 .evidence()).isEmpty();
         List<EvidenceSearchPort.Evidence> mutable = new ArrayList<>();
         mutable.add(normalized);
-        EvidenceSearchPort.Revalidation copied = new EvidenceSearchPort.Revalidation(
-                EvidenceSearchPort.Scope.all(), mutable);
+        EvidenceSearchPort.Revalidation copied = new EvidenceSearchPort.Revalidation(EvidenceSearchPort.Scope.all(), mutable);
         mutable.clear();
         assertThat(copied.evidence()).containsExactly(normalized);
         Throwable cause = new IllegalStateException("root");
-        EvidenceSearchPort.Unavailable unavailable = new EvidenceSearchPort.Unavailable(
-                "EVIDENCE_DOWN", "down", cause);
+        EvidenceSearchPort.Unavailable unavailable = new EvidenceSearchPort.Unavailable("EVIDENCE_DOWN", "down", cause);
         assertThat(unavailable.code()).isEqualTo("EVIDENCE_DOWN");
         assertThat(unavailable).hasMessage("down").hasCause(cause);
         assertThatThrownBy(() -> new TokenCounter.Count(-1, QaPorts.CountKind.EXACT))
@@ -521,8 +478,7 @@ class RagBoundaryTest {
 
     @Test
     void validatesRequestModelLimitAndBudgetContracts() {
-        assertThat(RagPipeline.Budget.defaults()).isEqualTo(new RagPipeline.Budget(4, 4000, 8,
-                5L * 1024 * 1024, 12L * 1024 * 1024));
+        assertThat(RagPipeline.Budget.defaults()).isEqualTo(new RagPipeline.Budget(4, 4000, 8, 5L * 1024 * 1024, 12L * 1024 * 1024));
         assertThatThrownBy(() -> new RagPipeline.Budget(0, 100, 0, 0, 0))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new RagPipeline.Budget(21, 100, 0, 0, 0))
@@ -549,23 +505,17 @@ class RagBoundaryTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new RagPipeline.Request(SESSION, "系统", null))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new RagPipeline.Request(SESSION, "系统", LIMITS,
-                null, null)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new RagPipeline.Request(SESSION, "系统", LIMITS,
-                Arrays.asList("有效", null))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new RagPipeline.Request(SESSION, "系统", LIMITS,
-                List.of("有效", " "))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RagPipeline.Request(SESSION, "系统", LIMITS, null, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RagPipeline.Request(SESSION, "系统", LIMITS, Arrays.asList("有效", null))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RagPipeline.Request(SESSION, "系统", LIMITS, List.of("有效", " "))).isInstanceOf(IllegalArgumentException.class);
         RagPipeline.Request defaults = new RagPipeline.Request(SESSION, "系统", LIMITS);
         assertThat(defaults.retrievalQueries()).isEmpty();
         assertThat(defaults.budget()).isEqualTo(RagPipeline.Budget.defaults());
-        RagPipeline.Request defaultQueries = new RagPipeline.Request(SESSION, "系统", LIMITS,
-                RagPipeline.Budget.defaults());
+        RagPipeline.Request defaultQueries = new RagPipeline.Request(SESSION, "系统", LIMITS, RagPipeline.Budget.defaults());
         assertThat(defaultQueries.retrievalQueries()).isEmpty();
-        RagPipeline.Request normalized = new RagPipeline.Request(SESSION, "系统", LIMITS,
-                (List<String>) null, RagPipeline.Budget.defaults());
+        RagPipeline.Request normalized = new RagPipeline.Request(SESSION, "系统", LIMITS, (List<String>) null, RagPipeline.Budget.defaults());
         assertThat(normalized.retrievalQueries()).isEmpty();
-        assertThatThrownBy(() -> new RagPipeline.Outcome(List.of(), List.of(), List.of(),
-                List.of(), null, true)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new RagPipeline.Outcome(List.of(), List.of(), List.of(), List.of(), null, true)).isInstanceOf(IllegalArgumentException.class);
     }
 
     private static void assertScope(QaPorts.OriginSnapshot origin,
@@ -573,7 +523,7 @@ class RagBoundaryTest {
         List<EvidenceSearchPort.Query> searched = new ArrayList<>();
         EvidenceSearchPort search = query -> {
             searched.add(query);
-            return List.of();
+            return new ChannelResults(List.of());
         };
         RagPipeline pipeline = pipelineFor(search);
         RagPipeline.Request request = new RagPipeline.Request(SESSION, "系统", LIMITS);
@@ -594,8 +544,8 @@ class RagBoundaryTest {
     }
 
     private static EvidenceSearchPort searchForEvidenceWithMedia() {
-        return query -> List.of(evidence("e1", "证据", "p=1",
-                List.of(mediaRef(IMAGE_ONE, "p=1"))));
+        return query -> results(List.of(evidence("e1", "证据", "p=1",
+                List.of(mediaRef(IMAGE_ONE, "p=1")))));
     }
 
     private static void assertRagFailure(ThrowingCallable call, String code) {
@@ -613,7 +563,7 @@ class RagBoundaryTest {
 
     private static QaPorts.FrozenPath path(QaPorts.OriginSnapshot origin,
             List<QaPorts.FrozenMessage> messages) {
-        return new QaPorts.FrozenPath(OWNER, origin, 3L, messages, Set.of(), List.of());
+        return new QaPorts.FrozenPath(OWNER, origin, 3L, messages, Set.of(), List.of(), false, false);
     }
 
     private static QaPorts.FrozenMessage userMessage(String text) {
@@ -622,8 +572,7 @@ class RagBoundaryTest {
 
     private static QaPorts.FrozenMessage currentUserWithAttachment(String text) {
         return new QaPorts.FrozenMessage("USER", UUID.randomUUID(), text, List.of(
-                new QaPorts.AttachmentRef(ATTACHMENT, "notes.txt", "text/plain", 10L,
-                        NOW.plusSeconds(3600), true)));
+                new QaPorts.AttachmentRef(ATTACHMENT, "notes.txt", "text/plain", 10L, NOW.plusSeconds(3600), true, UUID.randomUUID())));
     }
 
     private static EvidenceSearchPort.Evidence evidence(String id, String text, String unitRef) {
@@ -637,19 +586,24 @@ class RagBoundaryTest {
 
     private static EvidenceSearchPort.Evidence evidence(String id, String text, String unitRef,
             UUID versionId, UUID fileId, List<EvidenceSearchPort.MediaRef> mediaRefs) {
-        return new EvidenceSearchPort.Evidence(id, MATERIAL, versionId, fileId, "chunk-" + id,
-                "scope-m", "gen-1", 2L, 3L, new EvidenceSearchPort.Locator(unitRef, 0,
-                        text.length()), text, mediaRefs, 1, "标题-" + id);
+        return new EvidenceSearchPort.Evidence(id, MATERIAL, versionId, fileId, "chunk-" + id, "scope-m", "gen-1", 2L, 3L, new EvidenceSearchPort.Locator(unitRef, 0, text.length()), text, mediaRefs, 1, "标题-" + id);
     }
 
     private static EvidenceSearchPort.MediaRef mediaRef(UUID mediaId, String unitRef) {
-        return new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, mediaId, "image/png",
-                new EvidenceSearchPort.Locator(unitRef, 0, 1));
+        return new EvidenceSearchPort.MediaRef(MATERIAL, VERSION, FILE, mediaId, "image/png", new EvidenceSearchPort.Locator(unitRef, 0, 1));
+    }
+
+    private static ChannelResults results(List<EvidenceSearchPort.Evidence> evidence) {
+        List<ChannelHit> hits = new ArrayList<>();
+        int rank = 0;
+        for (EvidenceSearchPort.Evidence item : evidence) {
+            hits.add(new ChannelHit(item, ++rank));
+        }
+        return new ChannelResults(List.of(new RankedChannel(Channel.BM25, hits)));
     }
 
     private static QaMediaPort.InlineMedia image(UUID imageId, String locator, int size) {
-        return new QaMediaPort.InlineMedia(imageId, null, null, VERSION, FILE, "image/png",
-                locator, new byte[size]);
+        return new QaMediaPort.InlineMedia(imageId, null, null, null, VERSION, FILE, "image/png", locator, new byte[size]);
     }
 
     private static final class CountingCounter implements TokenCounter {

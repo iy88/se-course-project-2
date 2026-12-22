@@ -481,7 +481,8 @@ class AccountQuotaServiceIT {
                 assertThat(service.authorizeInTx(input)).isInstanceOf(ModelBudgetPort.Authorized.class);
                 var pending = pool.submit(() -> {
                     resetStarted.countDown();
-                    return service.resetAccounts(List.of(student), admin, "reset during send");
+                    return service.resetAccounts(java.util.Map.of(student, 1L), 1L, admin,
+                            "reset during send");
                 });
                 try {
                     assertThat(resetStarted.await(5, TimeUnit.SECONDS)).isTrue();

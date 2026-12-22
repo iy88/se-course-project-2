@@ -25,8 +25,13 @@ class GenerationMessagingConfiguration {
         var limits = new GenerationMessaging.Limits(
                 positive(environment, "QA_GENERATION_MQ_CONSUMER_CONCURRENCY", 1),
                 positive(environment, "QA_GENERATION_MQ_CONSUMER_PREFETCH", 1));
-        return new GenerationMessaging(runtime, topology, consume, limits,
-                workers.getIfAvailable(), modelHandlers.getIfAvailable());
+        GenerationWorker worker = workers.getIfAvailable();
+        ModelStageHandler modelHandler = modelHandlers.getIfAvailable();
+        if (worker == null || modelHandler == null) {
+            throw new IllegalStateException(
+                    "QA worker role requires GenerationWorker and ModelStageHandler");
+        }
+        return new GenerationMessaging(runtime, topology, consume, limits, worker, modelHandler);
     }
 
     @Bean
@@ -34,7 +39,7 @@ class GenerationMessagingConfiguration {
             Environment environment) {
         GenerationTimeoutScanner scanner = scanners.getIfAvailable();
         if (scanner == null) {
-            return null;
+            throw new IllegalStateException("QA worker role requires GenerationTimeoutScanner");
         }
         return new QaGenerationRecovery(scanner,
                 bounded(environment, "QA_GENERATION_RECOVERY_SCAN_LIMIT", 100, 1000));

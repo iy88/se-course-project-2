@@ -37,7 +37,7 @@ export function MobileNavigation({ teacher, signedIn }: { teacher: boolean; sign
           <Link to="/courses" search={{}} onClick={close}>
             搜索课程
           </Link>
-          <Link to="/questions" onClick={close}>
+          <Link to={signedIn ? "/qa" : "/questions"} onClick={close}>
             问答
           </Link>
           {teacher ? (

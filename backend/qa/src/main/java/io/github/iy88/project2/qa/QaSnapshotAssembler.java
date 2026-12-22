@@ -1,7 +1,5 @@
 package io.github.iy88.project2.qa;
 
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -28,27 +26,27 @@ class QaSnapshotAssembler {
     private final QaPorts.UsageProjection usageProjection;
     private final QaPorts.ContextMeter contextMeter;
     private final QaPorts.Attachments attachments;
-
-    @Autowired
-    QaSnapshotAssembler(QaRepository repo, ObjectProvider<QaPorts.ContentReader> contentReaders,
-            ObjectProvider<QaPorts.UsageProjection> usageProjections,
-            ObjectProvider<QaPorts.ContextMeter> contextMeters,
-            ObjectProvider<QaPorts.Attachments> attachments) {
-        this(repo, contentReaders.getIfAvailable(), usageProjections.getIfAvailable(),
-                contextMeters.getIfAvailable(), attachments.getIfAvailable());
-    }
+    private final QaPorts.GenerationOptionsReader generationOptionsReader;
 
     QaSnapshotAssembler(QaRepository repo, QaPorts.ContentReader contentReader,
             QaPorts.UsageProjection usageProjection, QaPorts.ContextMeter contextMeter,
-            QaPorts.Attachments attachments) {
-        this.repo = repo;
-        this.contentReader = contentReader;
-        this.usageProjection = usageProjection;
-        this.contextMeter = contextMeter;
-        this.attachments = attachments;
+            QaPorts.Attachments attachments,
+            QaPorts.GenerationOptionsReader generationOptionsReader) {
+        this.repo = Objects.requireNonNull(repo, "repo");
+        this.contentReader = Objects.requireNonNull(contentReader, "contentReader");
+        this.usageProjection = Objects.requireNonNull(usageProjection, "usageProjection");
+        this.contextMeter = Objects.requireNonNull(contextMeter, "contextMeter");
+        this.attachments = Objects.requireNonNull(attachments, "attachments");
+        this.generationOptionsReader = Objects.requireNonNull(generationOptionsReader,
+                "generationOptionsReader");
     }
 
     QaViews.SessionSnapshot snapshot(QaSessionEntity session, UUID answerVersionId, UUID actorId) {
+        return snapshot(session, answerVersionId, actorId, null, null);
+    }
+
+    QaViews.SessionSnapshot snapshot(QaSessionEntity session, UUID answerVersionId, UUID actorId,
+            UUID recoveryOperationId, String recoveryConfirmation) {
         QaPath path = pathFor(session, answerVersionId);
         Map<UUID, List<QaQuestionAttachmentEntity>> bindings = new HashMap<>();
         for (QaQuestionAttachmentEntity binding : repo.attachments(path.questionIds())) {
@@ -56,8 +54,10 @@ class QaSnapshotAssembler {
         }
         Map<UUID, QaPorts.AttachmentRef> attachmentViews = readAttachments(actorId, session.id,
                 bindings.values().stream().flatMap(List::stream)
-                        .map(binding -> binding.attachmentId).toList(), true);
+                        .map(binding -> binding.attachmentId).toList());
         Instant now = Instant.now();
+        Map<UUID, QaViews.GenerationOptionsView> optionsByAnswer = requireProjection(
+                generationOptionsReader.readByAnswers(path.answerIds()));
         List<QaViews.MessageView> messages = new ArrayList<>();
         List<QaPorts.MessageRef> meterPath = new ArrayList<>();
         List<QaViews.CitationView> sourceSummaries = new ArrayList<>();
@@ -66,31 +66,32 @@ class QaSnapshotAssembler {
             QaAnswerVersionEntity answer = entry.answer();
             List<QaViews.AttachmentView> questionAttachments = attachmentsOf(
                     bindings.getOrDefault(question.id, List.of()), attachmentViews, now);
-            messages.add(new QaViews.UserMessageView(question.id, question.parentAnswerId,
+            messages.add(new QaViews.UserMessageView(question.id, question.parentAnswerId, "USER",
                     question.promptMarkdown, questionAttachments, question.createdAt));
             meterPath.add(QaPorts.MessageRef.user(question.id));
-            List<QaViews.PartView> parts = parts(answer);
-            QaViews.QueryTokenUsage usage = usageProjection == null ? null
-                    : usageProjection.readAnswerUsage(answer.id);
-            messages.add(new QaViews.AssistantMessageView(answer.id, question.id, answer.state,
-                    parts, usage == null ? QaViews.QueryTokenUsage.unknown() : usage,
-                    answer.createdAt, answer.endedAt, answer.failureCode));
+            QaPorts.AnswerContent content = requireProjection(
+                    contentReader.readAnswerContent(answer.id));
+            QaViews.QueryTokenUsage usage = requireProjection(
+                    usageProjection.readAnswerUsage(answer.id));
+            messages.add(new QaViews.AssistantMessageView(answer.id, question.id, "ASSISTANT",
+                    answer.state, content.thinking(), content.content(), usage,
+                    answer.createdAt, answer.endedAt, answer.failureCode,
+                    requireProjection(optionsByAnswer.get(answer.id))));
             if ("COMPLETED".equals(answer.state)) {
                 meterPath.add(QaPorts.MessageRef.assistant(answer.id));
             }
-            sourceSummaries.addAll(citations(answer.id));
+            requireProjection(contentReader.sentSources(answer.id)).stream()
+                    .map(QaPorts.CitationRecord::view).forEach(sourceSummaries::add);
         }
         List<QaViews.SiblingNavigation> siblings = siblings(session.id, path.entries());
-        QaViews.ContextUsage contextUsage = contextMeter == null
-                ? QaViews.ContextUsage.unavailable()
-                : contextMeter.measure(session.id, meterPath, null, List.of());
-        if (contextUsage == null) {
-            contextUsage = QaViews.ContextUsage.unavailable();
-        }
+        QaViews.ContextUsage contextUsage = requireProjection(
+                contextMeter.measure(session.id, meterPath, null, List.of()));
         return new QaViews.SessionSnapshot(session.id, QaOriginCodec.decode(session),
                 Long.toString(session.historyRevision), Long.toString(session.streamSeq),
                 tailOf(session, path), activeGeneration(session), session.archivedAt,
-                session.archiveReason, messages, sourceSummaries, contextUsage, siblings);
+                session.archiveReason, messages, sourceSummaries, contextUsage, siblings,
+                requireProjection(generationOptionsReader.capabilities()),
+                recoveryOperationId, recoveryConfirmation);
     }
 
     QaViews.SessionListItem listItem(QaSessionEntity session) {
@@ -167,29 +168,11 @@ class QaSnapshotAssembler {
         return path.entries().getLast().answer().id;
     }
 
-    private List<QaViews.PartView> parts(QaAnswerVersionEntity answer) {
-        if (contentReader == null) {
-            return List.of();
+    private static <T> T requireProjection(T value) {
+        if (value == null) {
+            throw QaFailure.unavailable();
         }
-        List<QaPorts.AnswerPart> parts = contentReader.parts(answer.id);
-        if (parts == null) {
-            return List.of();
-        }
-        return parts.stream()
-                .map(part -> new QaViews.PartView(part.partId(), part.kind().name(),
-                        part.markdown() == null ? "" : part.markdown(), part.citationIds()))
-                .toList();
-    }
-
-    private List<QaViews.CitationView> citations(UUID answerVersionId) {
-        if (contentReader == null) {
-            return List.of();
-        }
-        List<QaPorts.CitationRecord> records = contentReader.citationsByAnswer(answerVersionId);
-        if (records == null) {
-            return List.of();
-        }
-        return records.stream().map(QaPorts.CitationRecord::view).toList();
+        return value;
     }
 
     private List<QaViews.SiblingNavigation> siblings(UUID sessionId,
@@ -291,7 +274,7 @@ class QaSnapshotAssembler {
         List<QaQuestionAttachmentEntity> bindings = repo.attachments(List.of(first.id));
         if (!bindings.isEmpty()) {
             QaPorts.AttachmentRef attachment = readAttachments(session.ownerId, session.id,
-                    List.of(bindings.getFirst().attachmentId), false)
+                    List.of(bindings.getFirst().attachmentId))
                     .get(bindings.getFirst().attachmentId);
             if (attachment != null && attachment.filename() != null
                     && !attachment.filename().isBlank()) {
@@ -302,22 +285,15 @@ class QaSnapshotAssembler {
     }
 
     private Map<UUID, QaPorts.AttachmentRef> readAttachments(UUID actorId, UUID sessionId,
-            Collection<UUID> attachmentIds, boolean strict) {
+            Collection<UUID> attachmentIds) {
         if (attachmentIds.isEmpty()) {
             return Map.of();
         }
-        if (attachments == null) {
-            if (strict) {
-                throw QaFailure.unavailable();
-            }
-            return Map.of();
-        }
-        List<QaPorts.AttachmentRef> refs = attachments.readForSnapshot(actorId, sessionId, attachmentIds);
+        List<QaPorts.AttachmentRef> refs = requireProjection(
+                attachments.readForSnapshot(actorId, sessionId, attachmentIds));
         Map<UUID, QaPorts.AttachmentRef> result = new HashMap<>();
-        if (refs != null) {
-            for (QaPorts.AttachmentRef ref : refs) {
-                result.put(ref.attachmentId(), ref);
-            }
+        for (QaPorts.AttachmentRef ref : refs) {
+            result.put(ref.attachmentId(), ref);
         }
         return result;
     }

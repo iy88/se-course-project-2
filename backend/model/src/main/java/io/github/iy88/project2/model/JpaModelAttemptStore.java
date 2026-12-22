@@ -142,12 +142,22 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
     @Transactional
     public boolean confirmDispatch(UUID callId, Instant now) {
         return entities.createNativeQuery("""
-                UPDATE public.model_attempt
+                UPDATE public.model_attempt a
                 SET outbound_state = 'SENT', sent_at = :now
-                WHERE call_id = :callId AND outbound_state = 'AUTHORIZED' AND outcome = 'PREPARED'
-                  AND sent_at IS NULL AND ended_at IS NULL
-                  AND (send_before IS NULL OR send_before > :now)
-                  AND (provider_permit_expires_at IS NULL OR provider_permit_expires_at > :now)
+                WHERE a.call_id = :callId AND a.outbound_state = 'AUTHORIZED' AND a.outcome = 'PREPARED'
+                  AND a.sent_at IS NULL AND a.ended_at IS NULL
+                  AND (a.send_before IS NULL OR a.send_before > :now)
+                  AND (a.provider_permit_expires_at IS NULL OR a.provider_permit_expires_at > :now)
+                  AND (a.task_id IS NULL OR EXISTS (
+                      SELECT 1 FROM public.model_task t
+                      WHERE t.id = a.task_id AND t.execution_epoch = a.execution_epoch
+                        AND t.state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT')
+                        AND t.deadline > :now
+                        AND (t.execution_deadline IS NULL OR t.execution_deadline > :now)))
+                  AND (a.item_id IS NULL OR EXISTS (
+                      SELECT 1 FROM public.model_task_item i
+                      WHERE i.id = a.item_id AND i.task_id = a.task_id
+                        AND i.state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT')))
                 """).setParameter("now", now).setParameter("callId", callId).executeUpdate() > 0;
     }
 
@@ -306,6 +316,7 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                     cache_hit_input_tokens = :cacheHit, provider_request_id = :requestId,
                     error_code = :errorCode, actual_cost = :actualCost
                 WHERE call_id = :callId AND outcome = 'PREPARED' AND ended_at IS NULL
+                  AND outbound_state = 'SENT' AND sent_at IS NOT NULL
                 """)
                 .setParameter("outcome", outcome.name())
                 .setParameter("latency", latencyMs)
@@ -336,7 +347,10 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
         entities.createNativeQuery("""
                 UPDATE public.model_task_item i SET state = :terminal, attempt_count = attempt_count + 1,
                     result_ref = CAST(a.call_id AS text)
-                FROM public.model_attempt a WHERE a.call_id = :callId AND a.item_id = i.id
+                FROM public.model_attempt a JOIN public.model_task t ON t.id = a.task_id
+                WHERE a.call_id = :callId AND a.item_id = i.id
+                  AND t.execution_epoch = a.execution_epoch
+                  AND i.state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT')
                 """).setParameter("terminal", terminal).setParameter("callId", callId).executeUpdate();
     }
 
@@ -348,10 +362,14 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                 UPDATE public.model_attempt
                 SET latency_ms = :latency, error_code = :errorCode, ended_at = :endedAt
                 WHERE call_id = :callId AND outcome = 'PREPARED' AND sent_at IS NULL AND ended_at IS NULL
+                  AND outbound_state <> 'SENT'
                 """).setParameter("latency", latencyMs).setParameter("errorCode", errorCode)
                 .setParameter("endedAt", endedAt).setParameter("callId", callId).executeUpdate() > 0;
-        if (updated && basis != null) {
-            budget.release(callId, basis);
+        if (updated) {
+            finishTask(callId, endedAt, "FAILED");
+            if (basis != null) {
+                budget.release(callId, basis);
+            }
         }
     }
 
@@ -360,8 +378,8 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
     public int recoverExpired(Instant now, Duration grace, ModelBudgetPort budget) {
         Instant cutoff = now.minus(grace);
         List<?> rows = entities.createNativeQuery("""
-                SELECT call_id, sent_at FROM public.model_attempt
-                WHERE purpose IN ('QA_RERANK', 'QA_GENERATION', 'QA_PLAN')
+                SELECT call_id, sent_at, outbound_state FROM public.model_attempt
+                WHERE purpose IN ('QA_QUERY', 'QA_RERANK', 'QA_GENERATION', 'QA_PLAN')
                   AND outbound_state IN ('AUTHORIZED', 'SENT') AND outcome = 'PREPARED'
                   AND ended_at IS NULL
                   AND COALESCE(send_before, authorized_at, started_at) < :cutoff
@@ -371,7 +389,7 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
         for (Object item : rows) {
             Object[] row = (Object[]) item;
             UUID callId = (UUID) row[0];
-            boolean sent = row[1] != null;
+            boolean sent = row[1] != null || "SENT".equals(row[2]);
             int updated = entities.createNativeQuery("""
                     UPDATE public.model_attempt
                     SET outcome = 'UNKNOWN', ended_at = :now, error_code = :errorCode

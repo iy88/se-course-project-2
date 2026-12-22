@@ -156,9 +156,7 @@ class IndexExecutorBatchRetryTest {
                 Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
                 String errorCode) {
             ModelCall call = calls.get(callId);
-            calls.put(callId, new ModelCall(call.callId(), call.provider(), call.model(), call.operation(),
-                    call.purpose(), call.startedAt(), outcome, latencyMs, call.inputCount(), dimensions, tokensIn,
-                    tokensOut, totalTokens, providerRequestId, errorCode, call.retryOfCallId(), call.requestKey()));
+            calls.put(callId, new ModelCall(call.callId(), call.provider(), call.model(), call.operation(), call.purpose(), call.startedAt(), outcome, latencyMs, call.inputCount(), dimensions, tokensIn, tokensOut, totalTokens, providerRequestId, errorCode, call.retryOfCallId(), call.requestKey(), null, null, (outcome == ModelUsagePort.Outcome.PREPARED ? null : call.startedAt()), null));
         }
 
         @Override
@@ -181,7 +179,7 @@ class IndexExecutorBatchRetryTest {
 
         @Override
         public ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter) {
-            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L);
         }
 
         @Override

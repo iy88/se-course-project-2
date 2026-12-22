@@ -1,331 +1,6 @@
-export const ids = {
-  session: "10000000-0000-4000-8000-000000000001",
-  question: "20000000-0000-4000-8000-000000000001",
-  answer: "30000000-0000-4000-8000-000000000001",
-  request: "40000000-0000-4000-8000-000000000001",
-  attachment: "50000000-0000-4000-8000-000000000001",
-  citation: "60000000-0000-4000-8000-000000000001",
-  attempt: "70000000-0000-4000-8000-000000000001",
-  upload: "80000000-0000-4000-8000-000000000001",
-  part: "81000000-0000-4000-8000-000000000001",
-  course: "82000000-0000-4000-8000-000000000001",
-  section: "83000000-0000-4000-8000-000000000001",
-  material: "84000000-0000-4000-8000-000000000001",
-  materialVersion: "85000000-0000-4000-8000-000000000001",
-  materialFile: "86000000-0000-4000-8000-000000000001",
-  student: "90000000-0000-4000-8000-000000000002",
-  admin: "90000000-0000-4000-8000-000000000001",
-  feedback: "91000000-0000-4000-8000-000000000001",
-  reset: "92000000-0000-4000-8000-000000000001",
-};
+import { ids, later, now } from "./i03-qa-fixtures.mjs";
 
-const now = "2026-12-19T00:00:00Z";
-const later = "2026-12-19T01:00:00Z";
-
-export const knownUsage = {
-  inputTokens: 30,
-  outputTokens: 12,
-  cacheHitInputTokens: 4,
-  inputStatus: "KNOWN",
-  outputStatus: "KNOWN",
-  cacheHitStatus: "KNOWN",
-};
-
-export const contextUsage = {
-  usedInputTokens: 18000,
-  contextLimitTokens: 128000,
-  effectiveInputLimitTokens: 120000,
-  remainingInputTokens: 102000,
-  maxOutputTokens: 8000,
-  countKind: "UPPER_BOUND",
-};
-
-export const generationOptions = {
-  requested: {
-    queryRewriteEnabled: true,
-    thinkingLevel: "OFF",
-  },
-  effective: {
-    queryRewriteEnabled: true,
-    thinkingLevel: "OFF",
-  },
-  version: "qa-generation-options-v1",
-};
-
-export const generationOptionsDefault = {
-  requested: {
-    queryRewriteEnabled: false,
-    thinkingLevel: null,
-  },
-  effective: {
-    queryRewriteEnabled: false,
-    thinkingLevel: "PROVIDER_DEFAULT",
-  },
-  version: "qa-generation-options-v1",
-};
-
-export const generationCapabilities = {
-  queryRewriteEnabledSupported: true,
-  queryRewriteEnabledDefault: false,
-  supportedThinkingLevels: ["OFF"],
-  defaultThinkingLevel: "PROVIDER_DEFAULT",
-  optionsVersion: "qa-generation-options-v1",
-};
-
-export const attachmentView = {
-  attachmentId: ids.attachment,
-  filename: "sample.pdf",
-  mediaType: "application/pdf",
-  sizeBytes: 1234,
-  expiresAt: later,
-  availability: "AVAILABLE",
-};
-
-export const citationView = {
-  citationId: ids.citation,
-  answerVersionId: ids.answer,
-  materialId: ids.material,
-  materialVersionId: ids.materialVersion,
-  materialFileId: ids.materialFile,
-  titleSnapshot: "信号与系统",
-  fileNameSnapshot: "chapter-3.pdf",
-  courseTitleSnapshot: "数据结构",
-  locators: [{ unitRef: "PAGE/p=3", start: null, end: null }],
-  availability: "AVAILABLE",
-};
-
-const userMessage = {
-  messageId: ids.question,
-  parentMessageId: null,
-  role: "USER",
-  text: "解释低通滤波",
-  attachments: [attachmentView],
-  createdAt: now,
-};
-
-const assistantMessage = {
-  messageId: ids.answer,
-  parentMessageId: ids.question,
-  role: "ASSISTANT",
-  status: "COMPLETED",
-  parts: [
-    {
-      partId: ids.part,
-      kind: "REASONING_SUMMARY",
-      markdown: "先核对定义。",
-      citationIds: [],
-    },
-    {
-      partId: "81000000-0000-4000-8000-000000000002",
-      kind: "MATERIAL",
-      markdown: "低通滤波保留低频。",
-      citationIds: [ids.citation],
-    },
-  ],
-  queryTokenUsage: knownUsage,
-  generationOptions,
-  createdAt: now,
-  endedAt: now,
-};
-
-export const snapshot = {
-  sessionId: ids.session,
-  origin: {
-    type: "COURSE",
-    courseId: ids.course,
-    sectionId: null,
-    materialVersionId: null,
-    titleSnapshots: { courseTitle: "数据结构", sectionTitle: null, materialTitle: null },
-  },
-  historyRevision: "2",
-  throughSeq: "42",
-  tailAnswerVersionId: ids.answer,
-  activeGeneration: null,
-  archivedAt: null,
-  archiveReason: null,
-  messages: [userMessage, assistantMessage],
-  sourceSummaries: [citationView],
-  contextUsage,
-  generationOptionsCapabilities: generationCapabilities,
-  siblings: [
-    {
-      messageId: ids.question,
-      siblingIds: [ids.question, "20000000-0000-4000-8000-000000000002"],
-      selectedIndex: 0,
-      siblingAnswerIds: [ids.answer],
-    },
-  ],
-};
-
-export const snapshotWithRecovery = {
-  ...snapshot,
-  recoveryOperationId: "93000000-0000-4000-8000-000000000001",
-  recoveryConfirmation: "CONFIRMED",
-};
-
-export const legacySnapshot = (() => {
-  const copy = structuredClone(snapshot);
-  delete copy.generationOptionsCapabilities;
-  delete copy.messages[1].generationOptions;
-  return copy;
-})();
-
-export const sessionPage = {
-  items: [
-    {
-      sessionId: ids.session,
-      title: "解释低通滤波",
-      origin: { type: "DIRECT" },
-      lastActivityAt: now,
-      activeGeneration: null,
-      archivedAt: null,
-    },
-  ],
-  page: 1,
-  size: 20,
-  total: 1,
-};
-
-export const generationAccepted = {
-  questionVersionId: ids.question,
-  answerVersionId: ids.answer,
-  historyRevision: "3",
-  requestId: ids.request,
-  sync: "CURRENT",
-  streamUrl: "/api/v1/qa/sessions/" + ids.session + "/events",
-};
-
-export const generationAcceptedWithSnapshot = {
-  ...generationAccepted,
-  sync: "REFRESH_REQUIRED",
-  snapshot,
-};
-
-export const generationAcceptedWithOptions = {
-  ...generationAccepted,
-  generationOptions,
-};
-
-export const askRequest = {
-  requestId: ids.request,
-  operation: "ASK",
-  text: "解释低通滤波",
-  base: { tailAnswerVersionId: null, historyRevision: "0" },
-};
-
-export const askRequestWithOptions = {
-  ...askRequest,
-  options: { queryRewriteEnabled: true, thinkingLevel: "OFF" },
-};
-
-export const editRequestWithOptions = {
-  requestId: ids.request,
-  operation: "EDIT",
-  targetMessageId: ids.question,
-  text: "修改问题",
-  attachmentIds: [],
-  options: { queryRewriteEnabled: true, thinkingLevel: "OFF" },
-};
-
-export const regenerateRequestWithOptions = {
-  requestId: ids.request,
-  operation: "REGENERATE",
-  targetMessageId: ids.answer,
-  options: { queryRewriteEnabled: false, thinkingLevel: "OFF" },
-};
-
-export const uploadRequest = {
-  requestId: ids.request,
-  filename: "sample.pdf",
-  fileSpec: {
-    mediaType: "application/pdf",
-    sizeBytes: 1234,
-    checksumAlgorithm: "SHA256",
-    checksum: "synthetic-checksum",
-  },
-};
-
-export const uploadTicket = {
-  uploadId: ids.upload,
-  putUrl: "https://oss.example.test/qa-temp/upload?signature=synthetic",
-  requiredHeaders: { "Content-Type": "application/pdf" },
-  uploadExpiresAt: later,
-};
-
-export const activateAnswerRequest = {
-  answerVersionId: ids.answer,
-  expectedHistoryRevision: "2",
-};
-
-export const readOnlyEvidence = {
-  contentAuthorized: true,
-  evidenceCount: 1,
-  questionVersionId: ids.question,
-  answerVersionId: ids.answer,
-  citationIds: [ids.citation],
-  questionText: "解释低通滤波",
-  answerText: "低通滤波保留低频。",
-  citations: [citationView],
-};
-
-export const sseEvents = {
-  snapshot: { id: "42", event: "snapshot", data: snapshot },
-  path_changed: { id: "43", event: "path_changed", data: snapshot },
-  sources: {
-    id: "41",
-    event: "sources",
-    data: {
-      answerVersionId: ids.answer,
-      basisChanged: false,
-      addedVersionIds: [],
-      removedVersionIds: [],
-      sourceSummaries: [],
-    },
-  },
-  delta: {
-    id: "42",
-    event: "delta",
-    data: {
-      answerVersionId: ids.answer,
-      partId: ids.part,
-      kind: "GENERAL",
-      markdownAppend: "低通滤波保留低频。",
-      citationIds: [],
-    },
-  },
-  completed: {
-    id: "43",
-    event: "completed",
-    data: {
-      answerVersionId: ids.answer,
-      state: "COMPLETED",
-      historyRevision: "2",
-      finalCitations: [citationView],
-      queryTokenUsage: knownUsage,
-      contextUsage,
-    },
-  },
-  failed: {
-    id: "43",
-    event: "failed",
-    data: {
-      answerVersionId: ids.answer,
-      state: "FAILED",
-      historyRevision: "2",
-      finalCitations: [],
-      code: "MODEL_FAILURE",
-      message: "生成失败",
-      retryable: true,
-    },
-  },
-  query_usage_updated: {
-    id: "44",
-    event: "query_usage_updated",
-    data: { answerVersionId: ids.answer, queryTokenUsage: knownUsage },
-  },
-  session_deleted: { id: "45", event: "session_deleted", data: { sessionId: ids.session } },
-  subscription_closed: { event: "subscription_closed", data: {} },
-};
+export * from "./i03-qa-fixtures.mjs";
 
 export const adminQuotaWindow = {
   limit: 100,
@@ -334,7 +9,7 @@ export const adminQuotaWindow = {
   remainingCost: 75,
   windowStartedAt: now,
   windowEndsAt: later,
-  state: "ACTIVE",
+  quotaWindowState: "ACTIVE",
 };
 
 export const unstartedQuotaWindow = {
@@ -344,7 +19,7 @@ export const unstartedQuotaWindow = {
   remainingCost: 20,
   windowStartedAt: null,
   windowEndsAt: null,
-  state: "UNSTARTED",
+  quotaWindowState: "UNSTARTED",
 };
 
 export const rawUsage = {
@@ -391,6 +66,14 @@ export const resetReceiptAll = {
   effectiveAt: now,
 };
 
+export const recentReset = {
+  resetId: ids.reset,
+  scope: "SELECTED",
+  actorId: ids.admin,
+  reason: "重置测试账号",
+  effectiveAt: now,
+};
+
 export const accountQuotaDetail = {
   accountId: ids.student,
   quotaMode: "STUDENT_OR_TEACHER",
@@ -405,7 +88,7 @@ export const accountQuotaDetail = {
   usageByModel: [modelUsage],
   debtCost: 0,
   lastConsumedAt: now,
-  recentResets: [resetReceiptSelected],
+  recentResets: [recentReset],
 };
 
 export const quotaPolicy = {
@@ -436,16 +119,243 @@ export const policyUpdateResult = {
 
 export const resetSelectedRequest = {
   scope: "SELECTED",
-  accountIds: [ids.student],
+  selectedAccounts: [{ accountId: ids.student, expectedAccountResetEpoch: 2 }],
   expectedPolicyRevision: 8,
+  expectedGlobalResetEpoch: 4,
   reason: "重置测试账号",
 };
+
+export const resetSelectedMultiRequest = {
+  scope: "SELECTED",
+  selectedAccounts: [
+    { accountId: ids.teacher, expectedAccountResetEpoch: 5 },
+    { accountId: ids.student, expectedAccountResetEpoch: 2 },
+  ],
+  expectedPolicyRevision: 8,
+  expectedGlobalResetEpoch: 4,
+  reason: "教学额度调整",
+};
+
+export const resetSelectedCanonicalAccounts = [
+  { accountId: ids.student, expectedAccountResetEpoch: 2 },
+  { accountId: ids.teacher, expectedAccountResetEpoch: 5 },
+];
 
 export const resetAllRequest = {
   scope: "ALL",
   expectedPolicyRevision: 8,
   reason: "全量重置",
   confirmation: "RESET_ALL_USERS",
+};
+
+export const quotaResetScenarios = {
+  disabledAccountAllowed: {
+    request: {
+      ...resetSelectedRequest,
+      selectedAccounts: [{ accountId: ids.teacher, expectedAccountResetEpoch: 5 }],
+    },
+    expect: { status: 200, scope: "SELECTED" },
+  },
+  stalePolicy: {
+    request: { ...resetSelectedRequest, expectedPolicyRevision: 7 },
+    expect: { status: 409, code: "QUOTA_POLICY_REVISION_CONFLICT" },
+  },
+  staleGlobalEpoch: {
+    request: { ...resetSelectedRequest, expectedGlobalResetEpoch: 3 },
+    expect: { status: 409, code: "ACCOUNT_SELECTION_STALE" },
+  },
+  staleAccountEpoch: {
+    request: {
+      ...resetSelectedRequest,
+      selectedAccounts: [{ accountId: ids.student, expectedAccountResetEpoch: 1 }],
+    },
+    expect: { status: 409, code: "ACCOUNT_SELECTION_STALE" },
+  },
+  deletedAccount: {
+    request: {
+      ...resetSelectedRequest,
+      selectedAccounts: [
+        { accountId: "90000000-0000-4000-8000-000000000099", expectedAccountResetEpoch: 2 },
+      ],
+    },
+    expect: { status: 409, code: "ACCOUNT_SELECTION_STALE" },
+  },
+  noLongerApplicable: {
+    request: {
+      ...resetSelectedRequest,
+      selectedAccounts: [{ accountId: ids.admin, expectedAccountResetEpoch: 0 }],
+    },
+    expect: { status: 409, code: "ACCOUNT_SELECTION_STALE" },
+  },
+  consumptionOnly: {
+    request: resetSelectedMultiRequest,
+    expect: { status: 200, rowVersionIgnored: true, wholeBatchAtomic: true },
+  },
+  roleTransitionAllowed: {
+    request: resetSelectedRequest,
+    expect: { status: 200, statusChangeDoesNotStaleSelection: true },
+  },
+  sameKeyReplay: {
+    request: resetSelectedMultiRequest,
+    expect: { status: 200, sameReceipt: true, noSecondReset: true },
+  },
+  sameKeyDifferentPayload: {
+    request: { ...resetSelectedMultiRequest, reason: "同键异负载" },
+    expect: { status: 409, code: "IDEMPOTENCY_CONFLICT" },
+  },
+  legacyAccountIds: {
+    request: {
+      scope: "SELECTED",
+      accountIds: [ids.student],
+      expectedPolicyRevision: 8,
+      reason: "旧请求",
+    },
+    expect: { status: 422, code: "INPUT_INVALID" },
+  },
+  duplicateAccount: {
+    request: {
+      ...resetSelectedRequest,
+      selectedAccounts: [
+        { accountId: ids.student, expectedAccountResetEpoch: 2 },
+        { accountId: ids.student, expectedAccountResetEpoch: 2 },
+      ],
+    },
+    expect: { status: 422, code: "INPUT_INVALID" },
+  },
+  duplicateAccountDifferentEpoch: {
+    request: {
+      ...resetSelectedRequest,
+      selectedAccounts: [
+        { accountId: ids.student, expectedAccountResetEpoch: 2 },
+        { accountId: ids.student, expectedAccountResetEpoch: 3 },
+      ],
+    },
+    expect: { status: 422, code: "INPUT_INVALID", serverValidation: true },
+  },
+  missingEpoch: {
+    request: {
+      ...resetSelectedRequest,
+      selectedAccounts: [{ accountId: ids.student }],
+    },
+    expect: { status: 422, code: "INPUT_INVALID" },
+  },
+  emptySelection: {
+    request: { ...resetSelectedRequest, selectedAccounts: [] },
+    expect: { status: 422, code: "INPUT_INVALID" },
+  },
+  tooManyAccounts: {
+    request: {
+      ...resetSelectedRequest,
+      selectedAccounts: Array.from({ length: 101 }, (_, index) => ({
+        accountId: "00000000-0000-4000-8000-" + String(index + 1).padStart(12, "0"),
+        expectedAccountResetEpoch: 0,
+      })),
+    },
+    expect: { status: 422, code: "INPUT_INVALID" },
+  },
+};
+
+export const quotaResetFingerprint = {
+  canonical: {
+    scope: "SELECTED",
+    selectedAccounts: resetSelectedCanonicalAccounts,
+    expectedPolicyRevision: 8,
+    expectedGlobalResetEpoch: 4,
+    reason: "教学额度调整",
+  },
+  reorderedSame: resetSelectedMultiRequest,
+  changedAccountEpoch: {
+    ...resetSelectedMultiRequest,
+    selectedAccounts: [
+      { accountId: ids.teacher, expectedAccountResetEpoch: 6 },
+      { accountId: ids.student, expectedAccountResetEpoch: 2 },
+    ],
+  },
+  changedPolicy: { ...resetSelectedMultiRequest, expectedPolicyRevision: 9 },
+  changedGlobal: { ...resetSelectedMultiRequest, expectedGlobalResetEpoch: 5 },
+  changedReason: { ...resetSelectedMultiRequest, reason: "另一个原因" },
+};
+
+export const quotaSelectionBaseline = {
+  policyRevision: quotaPolicy.revision,
+  globalResetEpoch: quotaPolicy.globalResetEpoch,
+  selectedAccounts: [
+    { accountId: ids.student, expectedAccountResetEpoch: accountQuotaDetail.accountResetEpoch },
+    { accountId: ids.teacher, expectedAccountResetEpoch: 5 },
+  ],
+  refreshRule:
+    "refresh after conflict must show fresh epochs and require explicit new confirmation",
+};
+
+export const modelTaskStatus = {
+  state: "PARTIAL_FAILED",
+  total: 3,
+  succeeded: 2,
+  failed: 1,
+  remaining: 0,
+  nextRetryAt: null,
+  failureCode: "MODEL_FAILURE",
+};
+
+export const modelTaskStates = [
+  "QUEUED",
+  "RUNNING",
+  "RETRY_WAIT",
+  "SUCCEEDED",
+  "PARTIAL_FAILED",
+  "FAILED",
+  "CANCELLED",
+];
+
+export const sseConnectionLimit = {
+  status: 429,
+  code: "QA_SSE_CONNECTION_LIMITED",
+  retryAfterSeconds: 5,
+  lastEventId: "41",
+  expect: { hasId: false, privatePayloadExcluded: true },
+};
+
+export const contractErrors = [
+  { name: "qa-reused", status: 409, code: "REQUEST_ID_REUSED" },
+  { name: "qa-busy", status: 409, code: "GENERATION_IN_PROGRESS" },
+  { name: "qa-archived", status: 409, code: "SESSION_ARCHIVED" },
+  { name: "qa-history-changed", status: 409, code: "HISTORY_CHANGED" },
+  { name: "qa-context-limit", status: 422, code: "QA_CONTEXT_LIMIT_EXCEEDED" },
+  { name: "qa-context-unavailable", status: 503, code: "QA_CONTEXT_COUNT_UNAVAILABLE" },
+  { name: "qa-model-option-unsupported", status: 422, code: "QA_MODEL_OPTION_UNSUPPORTED" },
+  { name: "qa-budget-exceeded", status: 429, code: "MODEL_BUDGET_EXCEEDED" },
+  { name: "qa-budget-concurrency", status: 429, code: "MODEL_BUDGET_CONCURRENCY_LIMITED" },
+  { name: "qa-attachment-expired", status: 410, code: "ATTACHMENT_EXPIRED" },
+  { name: "qa-attachment-unknown", status: 503, code: null },
+  { name: "qa-citation-source-unavailable", status: 409, code: "SOURCE_UNAVAILABLE" },
+  { name: "qa-citation-visit-conflict", status: 409, code: "VISIT_TARGET_CONFLICT" },
+  { name: "qa-sse-connection-limited", status: 429, code: "QA_SSE_CONNECTION_LIMITED" },
+  { name: "quota-policy-conflict", status: 409, code: "QUOTA_POLICY_REVISION_CONFLICT" },
+  { name: "quota-selection-stale", status: 409, code: "ACCOUNT_SELECTION_STALE" },
+  { name: "quota-limit-invalid", status: 422, code: "QUOTA_LIMIT_INVALID" },
+  { name: "quota-confirmation-required", status: 422, code: "QUOTA_RESET_CONFIRMATION_REQUIRED" },
+  { name: "quota-input-invalid", status: 422, code: "INPUT_INVALID" },
+  { name: "quota-idempotency-conflict", status: 409, code: "IDEMPOTENCY_CONFLICT" },
+];
+
+export const citationMarkerCases = {
+  valid: [
+    { name: "single", content: "结论。\n[cite:1]\n", expected: [1] },
+    { name: "multiple", content: "结论。\n[cite:1,3]\n", expected: [1, 3] },
+    { name: "crlf-spaces", content: "结论。\r\n  [cite:2]  \r\n", expected: [2] },
+  ],
+  invalid: [
+    { name: "fenced", content: "```text\n[cite:1]\n```\n正文。", expected: [] },
+    { name: "tilde-fenced", content: "~~~\n[cite:1]\n~~~\n", expected: [] },
+    { name: "inline", content: "行内示例 [cite:1] 不激活。", expected: [] },
+    { name: "zero", content: "\n[cite:0]\n", expected: [] },
+    { name: "leading-zero", content: "\n[cite:01]\n", expected: [] },
+    { name: "negative", content: "\n[cite:-1]\n", expected: [] },
+    { name: "trailing-comma", content: "\n[cite:1,]\n", expected: [] },
+    { name: "empty", content: "\n[cite:]\n", expected: [] },
+    { name: "blockquote", content: "> [cite:1]\n", expected: [] },
+    { name: "forged-extra", content: "[cite:1] 伪造链接", expected: [] },
+  ],
 };
 
 export const adminAccount = {
@@ -463,6 +373,9 @@ export const adminAccount = {
   quotaSummary: {
     quotaMode: "STUDENT_OR_TEACHER",
     quotaState: "ACTIVE",
+    policyRevision: 8,
+    globalResetEpoch: 4,
+    accountResetEpoch: 2,
     sevenDay: adminQuotaWindow,
     fiveHour: unstartedQuotaWindow,
     lastConsumedAt: now,
@@ -604,7 +517,7 @@ export const handlerFeedbackDetail = {
       questionVersionId: ids.question,
       answerVersionId: ids.answer,
       citationId: null,
-      text: "低通滤波保留低频。",
+      text: "低通滤波保留低频。\n[cite:1]",
     },
   ],
 };

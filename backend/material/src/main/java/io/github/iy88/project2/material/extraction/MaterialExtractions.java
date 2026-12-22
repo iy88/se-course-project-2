@@ -49,14 +49,20 @@ public class MaterialExtractions {
     private final MaterialObjectStorage storage;
     private final MaterialTextExtractor extractor;
     private final MaterialImageExtractor imageExtractor;
+    private static final Duration DERIVED_CLEANUP_GRACE = Duration.ofMinutes(30);
+
     private final MaterialTasks tasks;
     private final MaterialExtractionLimits limits;
+    private final org.springframework.transaction.support.TransactionTemplate requiresNewTx;
+    private final org.springframework.transaction.support.TransactionTemplate notSupportedTx;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public MaterialExtractions(MaterialExtractionRepository extractions, MaterialExtractionBlockRepository blocks,
             MaterialExtractionImageRepository images, MaterialExtractionBlockImageRepository blockImages,
             MaterialFileRepository files, MaterialVersionRepository versions, MaterialObjectRepository objects,
             MaterialObjectStorage storage, MaterialTextExtractor extractor, MaterialImageExtractor imageExtractor,
-            MaterialTasks tasks, MaterialExtractionLimits limits) {
+            MaterialTasks tasks, MaterialExtractionLimits limits,
+            org.springframework.transaction.PlatformTransactionManager transactionManager) {
         this.extractions = extractions;
         this.blocks = blocks;
         this.images = images;
@@ -69,6 +75,26 @@ public class MaterialExtractions {
         this.imageExtractor = imageExtractor;
         this.tasks = tasks;
         this.limits = limits;
+        this.requiresNewTx = transactionManager == null ? null : newTemplate(transactionManager,
+                org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.notSupportedTx = transactionManager == null ? null : newTemplate(transactionManager,
+                org.springframework.transaction.TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+    }
+
+    public MaterialExtractions(MaterialExtractionRepository extractions, MaterialExtractionBlockRepository blocks,
+            MaterialExtractionImageRepository images, MaterialExtractionBlockImageRepository blockImages,
+            MaterialFileRepository files, MaterialVersionRepository versions, MaterialObjectRepository objects,
+            MaterialObjectStorage storage, MaterialTextExtractor extractor, MaterialImageExtractor imageExtractor,
+            MaterialTasks tasks, MaterialExtractionLimits limits) {
+        this(extractions, blocks, images, blockImages, files, versions, objects, storage, extractor, imageExtractor,
+                tasks, limits, null);
+    }
+
+    private static org.springframework.transaction.support.TransactionTemplate newTemplate(
+            org.springframework.transaction.PlatformTransactionManager manager, int propagation) {
+        var template = new org.springframework.transaction.support.TransactionTemplate(manager);
+        template.setPropagationBehavior(propagation);
+        return template;
     }
 
     /** Creates the next extraction attempt for the frozen file set and registers its task. */
@@ -120,6 +146,11 @@ public class MaterialExtractions {
                 || (extraction.startedAt() != null && extraction.startedAt().isAfter(now.minus(claimTimeout)))) {
             return false;
         }
+        MaterialExtractionEntity latest = extractions.latest(versionId).orElse(null);
+        if (latest != null && !latest.id().equals(extraction.id())) {
+            extraction.failed("The extraction attempt was superseded.", now);
+            return false;
+        }
         MaterialVersionEntity version = versions.find(versionId, false).orElse(null);
         MaterialFileEntity file = files.active(versionId, true).orElse(null);
         if (version == null || !eligibleVersion(version) || file == null
@@ -153,9 +184,9 @@ public class MaterialExtractions {
                     }
                 });
             }
+            blockImages.deleteByExtraction(extraction.id());
             blocks.deleteByExtraction(extraction.id());
             images.deleteByExtraction(extraction.id());
-            blockImages.deleteByExtraction(extraction.id());
         }
     }
 
@@ -199,6 +230,11 @@ public class MaterialExtractions {
         if (extraction == null || extraction.status() != MaterialExtractionState.WAITING) {
             return;
         }
+        MaterialExtractionEntity latest = extractions.latest(versionId).orElse(null);
+        if (latest != null && !latest.id().equals(extraction.id())) {
+            extraction.failed("The extraction attempt was superseded.", now);
+            return;
+        }
         MaterialVersionEntity version = versions.find(versionId, false).orElse(null);
         MaterialFileEntity file = files.active(versionId, true).orElse(null);
         if (version == null || file == null || file.objectId() == null) {
@@ -209,64 +245,95 @@ public class MaterialExtractions {
             return;
         }
         extraction.start(now, "project2-material-text", "1");
+        PreparedExtraction prepared;
         try {
-            byte[] content = read(file);
-            if (content == null) {
-                failOrRetry(extraction, version, file, "The original object could not be read.", now);
-                return;
-            }
-            if (content.length != file.sizeBytes()) {
-                throw new PermanentExtractionException(
-                        "The original object size does not match the confirmed size.");
-            }
-            MaterialTextExtractor.Result result = extractor.extract(file.fileName(), file.mediaType(), content);
-            MaterialImageExtractor.Result imageResult = imageExtractor == null
-                    ? new MaterialImageExtractor.Result(List.of())
-                    : imageExtractor.extract(file.fileName(), file.mediaType(), content);
-            if (imageResult == null) {
-                imageResult = new MaterialImageExtractor.Result(List.of());
-            }
-            List<MaterialTextExtractor.Unit> units = new ArrayList<>(result.units());
-            Set<String> locators = new HashSet<>();
-            for (MaterialTextExtractor.Unit unit : units) {
-                locators.add(unit.unitType() + "|" + unit.unitRef());
-            }
-            for (MaterialImageExtractor.ExtractedImage image : imageResult.images()) {
-                if (image != null && locators.add(image.unitType() + "|" + image.unitRef())) {
-                    units.add(new MaterialTextExtractor.Unit(image.unitType(), image.unitRef(),
-                            file.fileName() + " " + image.unitRef()));
-                }
-            }
-            blocks.deleteByExtraction(extraction.id());
-            images.deleteByExtraction(extraction.id());
-            blockImages.deleteByExtraction(extraction.id());
-            int ordinal = 1;
-            long chars = 0;
-            Map<String, MaterialExtractionBlockEntity> byLocator = new HashMap<>();
-            for (MaterialTextExtractor.Unit unit : units) {
-                MaterialExtractionBlockEntity block = new MaterialExtractionBlockEntity(extraction.id(), ordinal,
-                        unit.unitType(), unit.unitRef(), file.id(), file.objectId(), unit.text());
-                blocks.persist(block);
-                byLocator.putIfAbsent(unit.unitType() + "|" + unit.unitRef(), block);
-                chars += unit.text().length();
-                ordinal++;
-            }
-            blocks.flush();
-            persistImages(extraction, file, imageResult, byLocator, now);
-            extraction.ready(units.size(), (int) Math.min(Integer.MAX_VALUE, chars), contentHash(units), now);
-            file.extraction(MaterialExtractionState.READY);
+            prepared = prepareExtraction(file, now);
         } catch (PermanentExtractionException permanent) {
             extraction.failed(permanent.getMessage(), now);
             file.extraction(MaterialExtractionState.FAILED);
+            return;
         } catch (RuntimeException unexpected) {
             LOG.warn("Material extraction failed ({})", unexpected.getClass().getSimpleName());
             failOrRetry(extraction, version, file, "Extraction failed.", now);
+            return;
         }
+        if (prepared == null) {
+            failOrRetry(extraction, version, file, "The original object could not be read.", now);
+            return;
+        }
+        // Manifest rows commit only after all external object writes have succeeded.
+        persistExtraction(extraction, file, prepared, now);
+    }
+
+    private PreparedExtraction prepareExtraction(MaterialFileEntity file, Instant now) {
+        byte[] content = read(file);
+        if (content == null) {
+            return null;
+        }
+        if (content.length != file.sizeBytes()) {
+            throw new PermanentExtractionException(
+                    "The original object size does not match the confirmed size.");
+        }
+        MaterialTextExtractor.Result result = extractor.extract(file.fileName(), file.mediaType(), content);
+        MaterialImageExtractor.Result imageResult = imageResult(file, content);
+        List<MaterialTextExtractor.Unit> units = mergeUnits(file, result, imageResult);
+        List<StagedDerivedImage> staged = stageDerivedImages(file, imageResult, now);
+        return new PreparedExtraction(units, staged);
+    }
+
+    private void persistExtraction(MaterialExtractionEntity extraction, MaterialFileEntity file,
+            PreparedExtraction prepared, Instant now) {
+        List<MaterialTextExtractor.Unit> units = prepared.units();
+        Map<String, MaterialExtractionBlockEntity> byLocator = writeBlocks(extraction, file, units);
+        persistImages(extraction, file, prepared.staged(), byLocator);
+        long chars = units.stream().mapToLong(unit -> unit.text().length()).sum();
+        extraction.ready(units.size(), (int) Math.min(Integer.MAX_VALUE, chars), contentHash(units), now);
+        file.extraction(MaterialExtractionState.READY);
+    }
+
+    private MaterialImageExtractor.Result imageResult(MaterialFileEntity file, byte[] content) {
+        MaterialImageExtractor.Result extracted = imageExtractor == null
+                ? new MaterialImageExtractor.Result(List.of())
+                : imageExtractor.extract(file.fileName(), file.mediaType(), content);
+        return extracted == null ? new MaterialImageExtractor.Result(List.of()) : extracted;
+    }
+
+    private List<MaterialTextExtractor.Unit> mergeUnits(MaterialFileEntity file,
+            MaterialTextExtractor.Result result, MaterialImageExtractor.Result imageResult) {
+        List<MaterialTextExtractor.Unit> units = new ArrayList<>(result.units());
+        Set<String> locators = new HashSet<>();
+        for (MaterialTextExtractor.Unit unit : units) {
+            locators.add(unit.unitType() + "|" + unit.unitRef());
+        }
+        for (MaterialImageExtractor.ExtractedImage image : imageResult.images()) {
+            if (image != null && locators.add(image.unitType() + "|" + image.unitRef())) {
+                units.add(new MaterialTextExtractor.Unit(image.unitType(), image.unitRef(),
+                        file.fileName() + " " + image.unitRef()));
+            }
+        }
+        return units;
+    }
+
+    private Map<String, MaterialExtractionBlockEntity> writeBlocks(MaterialExtractionEntity extraction,
+            MaterialFileEntity file, List<MaterialTextExtractor.Unit> units) {
+        blocks.deleteByExtraction(extraction.id());
+        images.deleteByExtraction(extraction.id());
+        blockImages.deleteByExtraction(extraction.id());
+        int ordinal = 1;
+        Map<String, MaterialExtractionBlockEntity> byLocator = new HashMap<>();
+        for (MaterialTextExtractor.Unit unit : units) {
+            MaterialExtractionBlockEntity block = new MaterialExtractionBlockEntity(extraction.id(), ordinal,
+                    unit.unitType(), unit.unitRef(), file.id(), file.objectId(), unit.text());
+            blocks.persist(block);
+            byLocator.putIfAbsent(unit.unitType() + "|" + unit.unitRef(), block);
+            ordinal++;
+        }
+        blocks.flush();
+        return byLocator;
     }
 
     private void persistImages(MaterialExtractionEntity extraction, MaterialFileEntity file,
-            MaterialImageExtractor.Result imageResult, Map<String, MaterialExtractionBlockEntity> byLocator,
-            Instant now) {
+            List<StagedDerivedImage> staged, Map<String, MaterialExtractionBlockEntity> byLocator) {
         if (file.mediaType() != null && file.mediaType().startsWith("image/")) {
             MaterialExtractionBlockEntity block = byLocator.get("FILE_NAME|file=" + file.fileName());
             MaterialObjectEntity original = objects.find(file.objectId(), false).orElse(null);
@@ -278,31 +345,96 @@ public class MaterialExtractions {
                 linkBlockImage(extraction, block, image, file, "LOCATION", 1);
             }
         }
-        for (MaterialImageExtractor.ExtractedImage derived : imageResult.images()) {
-            if (derived == null) {
-                continue;
-            }
-            UUID objectId = UUID.randomUUID();
-            String objectKey = storage.allocateKey(objectId);
-            MaterialObjectEntity object = new MaterialObjectEntity(objectId, objectKey, derived.mediaType(), now);
-            object.confirm(derived.content().length, derived.checksum(), "SHA-256", derived.mediaType());
-            objects.persist(object);
-            try {
-                storage.put(objectKey, derived.mediaType(), derived.content());
-            } catch (IOException unavailable) {
-                throw new IllegalStateException("Derived material image storage failed.", unavailable);
-            }
+        for (StagedDerivedImage item : staged) {
+            MaterialObjectEntity managed = objects.find(item.objectId(), true)
+                    .orElseThrow(() -> new IllegalStateException("Staged derived object row is missing."));
+            managed.confirm(item.image().content().length, item.image().checksum(), "SHA-256",
+                    item.image().mediaType());
             MaterialExtractionImageEntity image = new MaterialExtractionImageEntity(UUID.randomUUID(),
-                    extraction.id(), extraction.attempt(), file.id(), file.objectId(), objectId,
-                    derived.unitType(), derived.unitRef(), derived.imageOrdinal(), "DERIVED",
-                    derived.mediaType(), derived.checksum());
+                    extraction.id(), extraction.attempt(), file.id(), file.objectId(), item.objectId(),
+                    item.image().unitType(), item.image().unitRef(), item.image().imageOrdinal(), "DERIVED",
+                    item.image().mediaType(), item.image().checksum());
             images.persist(image);
-            MaterialExtractionBlockEntity block = byLocator.get(derived.unitType() + "|" + derived.unitRef());
+            MaterialExtractionBlockEntity block = byLocator.get(
+                    item.image().unitType() + "|" + item.image().unitRef());
             if (block != null) {
-                linkBlockImage(extraction, block, image, file, "LOCATION", derived.imageOrdinal());
+                linkBlockImage(extraction, block, image, file, "LOCATION", item.image().imageOrdinal());
             }
         }
     }
+
+    private List<StagedDerivedImage> stageDerivedImages(MaterialFileEntity file,
+            MaterialImageExtractor.Result imageResult, Instant now) {
+        List<StagedDerivedImage> staged = new ArrayList<>();
+        try {
+            for (MaterialImageExtractor.ExtractedImage derived : imageResult.images()) {
+                if (derived == null || derived.content().length == 0) {
+                    continue;
+                }
+                UUID objectId = UUID.randomUUID();
+                String objectKey = storage.allocateKey(objectId);
+                MaterialObjectEntity object = new MaterialObjectEntity(objectId, objectKey, derived.mediaType(), now);
+                object.cleanupPending();
+                runNewTx(() -> {
+                    objects.persist(object);
+                    // Pre-committed cleanup stays pending until publish confirms the object; a rollback
+                    // or crash leaves a durable row and cleanup task for later collection.
+                    tasks.cleanup(objectId, objectKey, now.plus(DERIVED_CLEANUP_GRACE));
+                    return null;
+                });
+                staged.add(new StagedDerivedImage(objectId, objectKey, derived));
+            }
+            runWithoutTx(() -> {
+                try {
+                    for (StagedDerivedImage item : staged) {
+                        storage.put(item.objectKey(), item.image().mediaType(), item.image().content());
+                    }
+                } catch (IOException unavailable) {
+                    throw new IllegalStateException("Derived material image storage failed.", unavailable);
+                }
+                return null;
+            });
+        } catch (RuntimeException failure) {
+            deleteUploadedQuietly(staged);
+            throw failure;
+        }
+        return staged;
+    }
+
+    private void deleteUploadedQuietly(List<StagedDerivedImage> staged) {
+        if (staged.isEmpty()) {
+            return;
+        }
+        try {
+            runWithoutTx(() -> {
+                for (StagedDerivedImage item : staged) {
+                    try {
+                        storage.delete(item.objectKey());
+                    } catch (IOException | RuntimeException failure) {
+                        LOG.debug("Derived object cleanup deferred to scheduled task ({})",
+                                failure.getClass().getSimpleName());
+                    }
+                }
+                return null;
+            });
+        } catch (RuntimeException failure) {
+            LOG.debug("Derived object cleanup suspension deferred ({})", failure.getClass().getSimpleName());
+        }
+    }
+
+    private <T> T runNewTx(java.util.function.Supplier<T> work) {
+        return requiresNewTx == null ? work.get() : requiresNewTx.execute(status -> work.get());
+    }
+
+    private <T> T runWithoutTx(java.util.function.Supplier<T> work) {
+        return notSupportedTx == null ? work.get() : notSupportedTx.execute(status -> work.get());
+    }
+
+    private record StagedDerivedImage(UUID objectId, String objectKey,
+            MaterialImageExtractor.ExtractedImage image) { }
+
+    private record PreparedExtraction(List<MaterialTextExtractor.Unit> units,
+            List<StagedDerivedImage> staged) { }
 
     private void linkBlockImage(MaterialExtractionEntity extraction, MaterialExtractionBlockEntity block,
             MaterialExtractionImageEntity image, MaterialFileEntity file, String relationType, int ordinal) {

@@ -35,46 +35,74 @@ public class QaAttachmentMediaPort implements QaMediaPort {
             if (locator == null) {
                 continue;
             }
-            MaterialSourcePorts.Openable openable = materials.isOpenable(locator.materialVersionId());
-            MaterialSourcePorts.VersionSnapshot snapshot = materials.findVersionSnapshot(locator.materialVersionId())
-                    .orElse(null);
-            if (!openable.openable() || snapshot == null
-                    || (locator.materialId() != null && !locator.materialId().equals(snapshot.materialId()))
-                    || (locator.materialFileId() != null && !locator.materialFileId().equals(snapshot.fileId()))) {
-                throw QaAttachmentFailure.unavailable();
-            }
-            String unitRef = locator.locator() == null ? null : locator.locator().unitRef();
-            for (MaterialSourcePorts.EvidenceImage image : materials.evidenceImages(locator.materialVersionId(),
-                    locator.materialFileId(), unitRef)) {
-                if (image.sizeBytes() > budget.maxItemBytes()) {
-                    missing.add(new MissingMedia(null, locator.evidenceId(), image.imageId(),
-                            "MEDIA_ITEM_TOO_LARGE"));
-                    continue;
-                }
-                if (images.size() >= budget.maxItems() || totalBytes + image.sizeBytes() > budget.maxTotalBytes()) {
-                    missing.add(new MissingMedia(null, locator.evidenceId(), image.imageId(),
-                            "MEDIA_BUDGET_EXCEEDED"));
-                    continue;
-                }
-                byte[] content;
-                try {
-                    content = materials.readImage(locator.materialVersionId(), locator.materialFileId(),
-                            image.objectId(), image.sizeBytes()).orElse(null);
-                } catch (IOException unavailable) {
-                    throw QaAttachmentFailure.storageUnavailable();
-                }
-                if (content == null || content.length == 0
-                        || !checksum(content).equalsIgnoreCase(image.checksum())) {
-                    missing.add(new MissingMedia(null, locator.evidenceId(), image.imageId(),
-                            "MEDIA_IMAGE_MISSING"));
-                    continue;
-                }
-                images.add(new InlineMedia(image.imageId(), null, image.materialId(), image.materialVersionId(),
-                        image.materialFileId(), image.mediaType(), image.locator(), content));
-                totalBytes += content.length;
-            }
+            requireLocatorSource(locator);
+            totalBytes = appendLocatorImages(locator, budget, totalBytes, images, missing);
         }
         return new PreparedMedia(images, List.of(), missing);
+    }
+
+    private void requireLocatorSource(EvidenceLocator locator) {
+        MaterialSourcePorts.Openable openable = materials.isOpenable(locator.materialVersionId());
+        MaterialSourcePorts.VersionSnapshot snapshot = materials.findVersionSnapshot(locator.materialVersionId())
+                .orElse(null);
+        if (!openable.openable() || snapshot == null
+                || (locator.materialId() != null && !locator.materialId().equals(snapshot.materialId()))
+                || (locator.materialFileId() != null
+                        && !locator.materialFileId().equals(snapshot.fileId()))) {
+            throw QaAttachmentFailure.unavailable();
+        }
+    }
+
+    private long appendLocatorImages(EvidenceLocator locator, MediaBudget budget, long totalBytes,
+            List<InlineMedia> images, List<MissingMedia> missing) {
+        String unitRef = locator.locator() == null ? null : locator.locator().unitRef();
+        for (MaterialSourcePorts.EvidenceImage image : materials.evidenceImages(locator.materialVersionId(),
+                locator.materialFileId(), unitRef)) {
+            if (image.sizeBytes() > budget.maxItemBytes()) {
+                missing.add(new MissingMedia(null, locator.evidenceId(), image.imageId(),
+                        "MEDIA_ITEM_TOO_LARGE"));
+                continue;
+            }
+            if (images.size() >= budget.maxItems()
+                    || totalBytes + image.sizeBytes() > budget.maxTotalBytes()) {
+                missing.add(new MissingMedia(null, locator.evidenceId(), image.imageId(),
+                        "MEDIA_BUDGET_EXCEEDED"));
+                continue;
+            }
+            byte[] content = readVerifiedEvidenceImage(locator, image);
+            if (content == null) {
+                missing.add(new MissingMedia(null, locator.evidenceId(), image.imageId(),
+                        "MEDIA_IMAGE_MISSING"));
+                continue;
+            }
+            if (content.length > budget.maxItemBytes()
+                    || images.size() >= budget.maxItems()
+                    || totalBytes + content.length > budget.maxTotalBytes()) {
+                missing.add(new MissingMedia(null, locator.evidenceId(), image.imageId(),
+                        images.size() >= budget.maxItems() || totalBytes + content.length > budget.maxTotalBytes()
+                                ? "MEDIA_BUDGET_EXCEEDED" : "MEDIA_ITEM_TOO_LARGE"));
+                continue;
+            }
+            images.add(new InlineMedia(image.imageId(), image.objectId(), null, image.materialId(),
+                    image.materialVersionId(), image.materialFileId(), image.mediaType(), image.locator(), content));
+            totalBytes += content.length;
+        }
+        return totalBytes;
+    }
+
+    private byte[] readVerifiedEvidenceImage(EvidenceLocator locator, MaterialSourcePorts.EvidenceImage image) {
+        byte[] content;
+        try {
+            content = materials.readImage(locator.materialVersionId(), locator.materialFileId(),
+                    image.objectId(), image.sizeBytes()).orElse(null);
+        } catch (IOException unavailable) {
+            throw QaAttachmentFailure.storageUnavailable();
+        }
+        if (content == null || content.length != image.sizeBytes() || content.length == 0
+                || !checksum(content).equalsIgnoreCase(image.checksum())) {
+            return null;
+        }
+        return content;
     }
 
     @Override

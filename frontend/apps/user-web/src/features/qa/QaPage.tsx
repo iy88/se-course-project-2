@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { qaCreateSessionRequest, type QaRouteSearch } from "@project2/api-client";
 import { LoadingScreen } from "../../components/StatusPanel";
 import { sessionIdentity, useSessionState } from "../../session";
 import { isUuid } from "./api";
@@ -6,30 +7,10 @@ import { QaWorkspace, type QaWorkspaceProps } from "./QaWorkspace";
 import type { QaCreateSessionRequest } from "./types";
 import "./qa.css";
 
-export type QaRouteSearch = {
-  courseId?: string;
-  sectionId?: string;
-  materialVersionId?: string;
-};
+export type { QaRouteSearch };
 
 export function buildInitialOrigin(search: QaRouteSearch): QaCreateSessionRequest {
-  const courseId = isUuid(search.courseId) ? search.courseId : undefined;
-  const sectionId = isUuid(search.sectionId) ? search.sectionId : undefined;
-  const materialVersionId = isUuid(search.materialVersionId) ? search.materialVersionId : undefined;
-  if (materialVersionId) {
-    return {
-      origin: "MATERIAL",
-      materialVersionId,
-      ...(courseId ? { courseId } : {}),
-    };
-  }
-  if (courseId && sectionId) {
-    return { origin: "SECTION", courseId, sectionId };
-  }
-  if (courseId) {
-    return { origin: "COURSE", courseId };
-  }
-  return { origin: "DIRECT" };
+  return qaCreateSessionRequest(search);
 }
 
 export function QaPage({

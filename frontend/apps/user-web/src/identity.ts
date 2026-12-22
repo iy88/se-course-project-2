@@ -1,5 +1,5 @@
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
-import { ApiError, type components } from "@project2/api-client";
+import { ApiError, parseQaRouteSearch, qaEntryHref, type components } from "@project2/api-client";
 import { api } from "./api";
 
 export type Identity = components["schemas"]["IdentityView"];
@@ -15,6 +15,7 @@ export type AppPath =
   | "/account"
   | "/notifications"
   | "/feedback"
+  | "/qa"
   | "/teacher/maintenance"
   | `/feedback/${string}`
   | `/teacher/maintenance/${string}`
@@ -116,7 +117,9 @@ export function isProtectedPath(pathname: string): boolean {
     parseFeedbackDetailPath(normalized) !== undefined ||
     parseMaintenanceDetailPath(normalized) !== undefined ||
     normalized.startsWith("/feedback/") ||
-    normalized.startsWith("/teacher/maintenance/")
+    normalized.startsWith("/teacher/maintenance/") ||
+    normalized === "/qa" ||
+    normalized.startsWith("/qa/")
   );
 }
 
@@ -132,6 +135,26 @@ export function hasFullAccess(identity: Identity): boolean {
   return canUse(identity, "student") && canUse(identity, "teacher");
 }
 
+const studentEntry = (identity: Identity) => canUse(identity, "student");
+const teacherEntry = (identity: Identity) => canUse(identity, "teacher");
+const allowAnyAuthenticated = () => true;
+
+const exactEntryRules: Record<string, (identity: Identity) => boolean> = {
+  "/dashboard": studentEntry,
+  "/recent-browsing": studentEntry,
+  "/teacher-qualification-applications": studentEntry,
+  "/feedback": studentEntry,
+  "/teacher/maintenance": teacherEntry,
+  "/teacher": teacherEntry,
+  "/account": allowAnyAuthenticated,
+  "/notifications": allowAnyAuthenticated,
+  "/forbidden": allowAnyAuthenticated,
+};
+
+function isQaEntryPath(normalized: string): boolean {
+  return normalized === "/qa" || normalized.startsWith("/qa/");
+}
+
 export function canEnter(identity: Identity, path: string): boolean {
   const normalized = normalizeEntryPath(path.split(/[?#]/u)[0] ?? "");
   if (parseTeacherCoursePath(normalized)) {
@@ -140,28 +163,12 @@ export function canEnter(identity: Identity, path: string): boolean {
   if (parseFeedbackDetailPath(normalized)) {
     return canUse(identity, "student");
   }
-  if (parseMaintenanceDetailPath(normalized)) {
+  if (parseMaintenanceDetailPath(normalized) || isQaEntryPath(normalized)) {
     return true;
   }
-  switch (normalized) {
-    case "/dashboard":
-    case "/recent-browsing":
-      return canUse(identity, "student");
-    case "/teacher-qualification-applications":
-      return canUse(identity, "student");
-    case "/feedback":
-      return canUse(identity, "student");
-    case "/teacher/maintenance":
-      return canUse(identity, "teacher");
-    case "/teacher":
-      return canUse(identity, "teacher");
-    case "/account":
-    case "/notifications":
-    case "/forbidden":
-      return true;
-    default:
-      return publicPaths.includes(normalized);
-  }
+  const rule = exactEntryRules[normalized];
+  if (rule) return rule(identity);
+  return publicPaths.includes(normalized);
 }
 
 /**
@@ -177,6 +184,10 @@ export function resolvePostLoginPath(identity: Identity, requested: string | und
       : normalizeEntryPath(withoutHash.slice(0, queryIndex));
   if (target && isProtectedPath(target)) {
     if (!canEnter(identity, target)) return "/forbidden";
+    if (target === "/qa" && queryIndex >= 0) {
+      const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
+      return qaEntryHref(parseQaRouteSearch(Object.fromEntries(params.entries())));
+    }
     if (parseMaintenanceDetailPath(target) && queryIndex >= 0) {
       const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
       const transferId = params.get("transferId");

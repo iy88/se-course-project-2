@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { qaApi, qaErrorMessage, snapshotFromError } from "./api";
+import { api } from "../../api";
+import { qaErrorMessage, snapshotFromError } from "./api";
 import type { QaUserMessage } from "./types";
 import { copyAnswerText } from "./workspace-requests";
 import type { useQaGateway } from "./useQaGateway";
@@ -31,7 +32,7 @@ export function useConversationActions(
     setActionError(null);
     setNotice(null);
     try {
-      const updated = await qaApi.activateAnswer(gateway.activeSessionId, {
+      const updated = await api.qa.activateAnswer(gateway.activeSessionId, {
         answerVersionId,
         expectedHistoryRevision: gateway.snapshot.historyRevision,
       });
@@ -48,7 +49,7 @@ export function useConversationActions(
     setActionError(null);
     setNotice(null);
     try {
-      const updated = await qaApi.deleteMessage(
+      const updated = await api.qa.deleteUserMessage(
         gateway.activeSessionId,
         pendingDelete.messageId,
         gateway.snapshot.historyRevision,

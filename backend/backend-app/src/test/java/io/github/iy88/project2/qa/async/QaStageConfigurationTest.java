@@ -2,12 +2,21 @@ package io.github.iy88.project2.qa.async;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.QaModelCalls;
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.bridge.QaGenerationStreamPublisher;
+import io.github.iy88.project2.qa.bridge.QaModelCallGateway;
+import io.github.iy88.project2.qa.call.QaCallConfiguration;
+import io.github.iy88.project2.qa.call.QaLlmTrace;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationStreamPort;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
@@ -17,13 +26,19 @@ import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.stream.QaAnswerBasisReader;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
+import io.github.iy88.project2.qa.stream.StreamEvents;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
+import jakarta.persistence.EntityManager;
+import java.lang.reflect.Field;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.mock.env.MockEnvironment;
@@ -35,7 +50,7 @@ class QaStageConfigurationTest {
             mock(PlatformTransactionManager.class);
 
     @Test
-    void returnsNullWhenAnyRequiredDependencyIsMissing() {
+    void failsStartupWhenAnyRequiredWorkerDependencyIsMissing() {
         List<Class<?>> required = List.of(
                 RagPipeline.class,
                 QaPorts.QaReadPort.class,
@@ -52,14 +67,62 @@ class QaStageConfigurationTest {
                 StreamWriter.class,
                 StreamBatchPolicy.class,
                 GenerationStreamPort.class,
-                GenerationOutbox.class);
+                GenerationOutbox.class,
+                QaModelCallGateway.class,
+                QaPorts.LlmTracePort.class,
+                QaPorts.OutputMessageStore.class);
 
         for (Class<?> missing : required) {
-            assertThat(handler(beansWithAllExcept(missing), validEnvironment()))
+            assertThatThrownBy(() -> handler(beansWithAllExcept(missing), validEnvironment()))
                     .as("missing " + missing.getSimpleName())
-                    .isNull();
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(missing.getSimpleName());
         }
-        assertThat(handler(beansWithAllExcept(RagPipeline.class), new MockEnvironment())).isNull();
+        assertThatThrownBy(() -> handler(beansWithAllExcept(Object.class), new MockEnvironment()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("DASHSCOPE_GENERAL_MODEL");
+    }
+
+    @Test
+    void workerRoleContextRequiresAllPortsWhileApiRoleDoesNotLoadWorkerBeans() {
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withUserConfiguration(QaStageConfiguration.class)
+                .withPropertyValues("APP_ROLE=api")
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(ModelStageHandler.class);
+                });
+        var runner = new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withUserConfiguration(QaStageConfiguration.class)
+                .withBean(PlatformTransactionManager.class, () -> transactionManager)
+                .withPropertyValues("APP_ROLE=worker")
+                .withPropertyValues(
+                        "DASHSCOPE_GENERAL_MODEL=qwen3.8-flash",
+                        "DASHSCOPE_RERANKER_MODEL=rerank-test",
+                        "LLM_CONTEXT_LIMIT_TOKENS=32000",
+                        "LLM_INPUT_LIMIT_TOKENS=24000",
+                        "LLM_MAX_OUTPUT_TOKENS=4000",
+                        "LLM_VERIFIED_IMAGE_TOKEN_BOUND=2562",
+                        "APP_LLM_QUOTA_PRICING_VERSION=price-test");
+        for (Class<?> type : List.of(
+                RagPipeline.class, QaPorts.QaReadPort.class, QaPorts.DependencyAccess.class,
+                QaPorts.QaMutationPort.class, QaGenerationRepository.class,
+                QaGenerationContextRepository.class, QaGenerationModelStageRepository.class,
+                QaModelCalls.class, GenerationProvider.class, EmbeddingService.class,
+                EvidenceSearchPort.class, QaAnswerBasisReader.class, StreamWriter.class,
+                StreamBatchPolicy.class, GenerationStreamPort.class, GenerationOutbox.class,
+                QaModelCallGateway.class, QaPorts.LlmTracePort.class,
+                QaPorts.OutputMessageStore.class)) {
+            runner = withMockBean(runner, type);
+        }
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(ModelStageHandler.class);
+        });
+        new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withUserConfiguration(QaStageConfiguration.class)
+                .withPropertyValues("APP_ROLE=worker")
+                .run(context -> assertThat(context).hasFailed());
     }
 
     @Test
@@ -68,6 +131,67 @@ class QaStageConfigurationTest {
                 .isInstanceOf(QaModelStageWorker.class);
         assertThat(handler(beansWithAllExcept(Clock.class), validEnvironment()))
                 .isInstanceOf(QaModelStageWorker.class);
+    }
+
+    @Test
+    void callConfigurationProvidesSingleTracedGatewayOnlyToWorkerRole() {
+        callConfigurationRunner(null, "worker").run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(QaLlmTrace.class);
+            assertThat(context).hasSingleBean(QaPorts.LlmTracePort.class);
+            assertThat(context).hasSingleBean(QaModelCallGateway.class);
+            Object gateway = context.getBean(QaModelCallGateway.class);
+            Field traceField = QaModelCallGateway.class.getDeclaredField("trace");
+            traceField.setAccessible(true);
+            Object traceFacade = traceField.get(gateway);
+            assertThat(traceFacade).isNotNull();
+            Field delegateField = traceFacade.getClass().getDeclaredField("trace");
+            delegateField.setAccessible(true);
+            assertThat(delegateField.get(traceFacade)).isSameAs(context.getBean(QaLlmTrace.class));
+        });
+        for (String role : List.of("api", "scheduler")) {
+            new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                    .withUserConfiguration(QaCallConfiguration.class)
+                    .withPropertyValues("APP_ROLE=" + role)
+                    .run(context -> {
+                        assertThat(context).hasNotFailed();
+                        assertThat(context).doesNotHaveBean(QaLlmTrace.class);
+                        assertThat(context).doesNotHaveBean(QaModelCallGateway.class);
+                    });
+        }
+        for (Class<?> missing : List.of(GenerationProvider.class, QaModelCalls.class,
+                EntityManager.class, PlatformTransactionManager.class)) {
+            callConfigurationRunner(missing, "worker").run(context -> {
+                assertThat(context).as("missing " + missing.getSimpleName()).hasFailed();
+            });
+        }
+    }
+
+    @Test
+    void workerContextUsesOneTracedGatewayFromCallConfiguration() {
+        var runner = new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withUserConfiguration(QaStageConfiguration.class, QaCallConfiguration.class)
+                .withPropertyValues("APP_ROLE=worker")
+                .withPropertyValues(validEnvironmentProperties())
+                .withBean(EntityManager.class, () -> mock(EntityManager.class))
+                .withBean(PlatformTransactionManager.class, () -> transactionManager);
+        for (Class<?> type : List.of(
+                RagPipeline.class, QaPorts.QaReadPort.class, QaPorts.DependencyAccess.class,
+                QaPorts.QaMutationPort.class, QaGenerationRepository.class,
+                QaGenerationContextRepository.class, QaGenerationModelStageRepository.class,
+                QaModelCalls.class, GenerationProvider.class, EmbeddingService.class,
+                EvidenceSearchPort.class, QaAnswerBasisReader.class, StreamWriter.class,
+                StreamBatchPolicy.class, GenerationStreamPort.class, GenerationOutbox.class,
+                QaPorts.OutputMessageStore.class)) {
+            runner = withMockBean(runner, type);
+        }
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(ModelStageHandler.class);
+            assertThat(context).hasSingleBean(QaModelCallGateway.class);
+            assertThat(context).hasSingleBean(QaLlmTrace.class);
+            assertThat(context).hasSingleBean(QaPorts.LlmTracePort.class);
+        });
     }
 
     @Test
@@ -99,6 +223,49 @@ class QaStageConfigurationTest {
                 .hasMessageContaining("LLM_MAX_OUTPUT_TOKENS");
     }
 
+    @Test
+    void finalAggregatePublishesMissingChannelsOnceWithoutProviderDuplicates() {
+        GenerationProvider.GenerationResult reply = new GenerationProvider.GenerationResult(
+                "provider-request", "stop", GenerationProvider.Usage.EMPTY, "answer body", "thought");
+
+        assertThat(completionDeltas(reply, false, false))
+                .extracting(StreamEvents.Delta::channel, StreamEvents.Delta::textAppend)
+                .containsExactly(tuple("THINKING", "thought"), tuple("CONTENT", "answer body"));
+        assertThat(completionDeltas(reply, true, false))
+                .extracting(StreamEvents.Delta::channel, StreamEvents.Delta::textAppend)
+                .containsExactly(tuple("THINKING", "thought"));
+        assertThat(completionDeltas(reply, false, true))
+                .extracting(StreamEvents.Delta::channel, StreamEvents.Delta::textAppend)
+                .containsExactly(tuple("CONTENT", "answer body"));
+        assertThat(completionDeltas(reply, true, true)).isEmpty();
+    }
+
+    private static List<StreamEvents.Delta> completionDeltas(
+            GenerationProvider.GenerationResult reply, boolean contentSeen, boolean thinkingSeen) {
+        StreamWriter writer = mock(StreamWriter.class);
+        AtomicLong sequence = new AtomicLong();
+        when(writer.sources(any(), any())).thenAnswer(invocation -> {
+            long value = sequence.incrementAndGet();
+            return new StreamWriter.WriteResult(value, value, value, false);
+        });
+        when(writer.delta(any(), any())).thenAnswer(invocation -> {
+            long value = sequence.incrementAndGet();
+            return new StreamWriter.WriteResult(value, value, value, false);
+        });
+        QaGenerationStreamPublisher publisher = new QaGenerationStreamPublisher(writer,
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1L, 0L,
+                Instant.parse("2026-12-20T00:00:00Z").plusSeconds(60),
+                new StreamBatchPolicy(10_000, 10_000, 100),
+                Clock.fixed(Instant.parse("2026-12-20T00:00:00Z"), ZoneOffset.UTC), List.of());
+        publisher.publishSources(List.of());
+        QaStageExecution.publishFinalAggregate(publisher, reply, contentSeen, thinkingSeen);
+        publisher.flush();
+        ArgumentCaptor<StreamEvents.Delta> captor =
+                ArgumentCaptor.forClass(StreamEvents.Delta.class);
+        verify(writer, atLeast(0)).delta(any(), captor.capture());
+        return captor.getAllValues();
+    }
+
     private ModelStageHandler handler(StaticListableBeanFactory beans, Environment environment) {
         return configuration.qaModelStageHandler(
                 beans.getBeanProvider(RagPipeline.class),
@@ -117,9 +284,52 @@ class QaStageConfigurationTest {
                 beans.getBeanProvider(StreamBatchPolicy.class),
                 beans.getBeanProvider(GenerationStreamPort.class),
                 beans.getBeanProvider(GenerationOutbox.class),
+                beans.getBeanProvider(QaModelCallGateway.class),
+                beans.getBeanProvider(QaPorts.LlmTracePort.class),
+                beans.getBeanProvider(QaPorts.OutputMessageStore.class),
                 beans.getBeanProvider(Clock.class),
                 transactionManager,
                 environment);
+    }
+
+    private static <T> org.springframework.boot.test.context.runner.ApplicationContextRunner
+            withMockBean(org.springframework.boot.test.context.runner.ApplicationContextRunner runner,
+                    Class<T> type) {
+        return runner.withBean(type, () -> mock(type));
+    }
+
+    private static org.springframework.boot.test.context.runner.ApplicationContextRunner
+            callConfigurationRunner(Class<?> missing, String role) {
+        var runner = new org.springframework.boot.test.context.runner.ApplicationContextRunner()
+                .withUserConfiguration(QaCallConfiguration.class)
+                .withPropertyValues("APP_ROLE=" + role)
+                .withPropertyValues(validEnvironmentProperties());
+        if (missing != EntityManager.class) {
+            runner = runner.withBean(EntityManager.class, () -> mock(EntityManager.class));
+        }
+        if (missing != PlatformTransactionManager.class) {
+            runner = runner.withBean(PlatformTransactionManager.class,
+                    () -> mock(PlatformTransactionManager.class));
+        }
+        if (missing != GenerationProvider.class) {
+            runner = withMockBean(runner, GenerationProvider.class);
+        }
+        if (missing != QaModelCalls.class) {
+            runner = withMockBean(runner, QaModelCalls.class);
+        }
+        return runner;
+    }
+
+    private static String[] validEnvironmentProperties() {
+        return new String[] {
+                "DASHSCOPE_GENERAL_MODEL=qwen3.8-flash",
+                "DASHSCOPE_RERANKER_MODEL=rerank-test",
+                "LLM_CONTEXT_LIMIT_TOKENS=32000",
+                "LLM_INPUT_LIMIT_TOKENS=24000",
+                "LLM_MAX_OUTPUT_TOKENS=4000",
+                "LLM_VERIFIED_IMAGE_TOKEN_BOUND=2562",
+                "APP_LLM_QUOTA_PRICING_VERSION=price-test"
+        };
     }
 
     private static StaticListableBeanFactory beansWithAllExcept(Class<?> missing) {
@@ -140,7 +350,10 @@ class QaStageConfigurationTest {
                 StreamWriter.class,
                 StreamBatchPolicy.class,
                 GenerationStreamPort.class,
-                GenerationOutbox.class)) {
+                GenerationOutbox.class,
+                QaModelCallGateway.class,
+                QaPorts.LlmTracePort.class,
+                QaPorts.OutputMessageStore.class)) {
             if (type != missing) {
                 beans.addBean(type.getName(), mock(type));
             }

@@ -24,9 +24,10 @@ export function QaCitationOverlay({
   CitationPanel: QaComponents["CitationPanel"];
 }) {
   if (!citationPanel) return null;
-  const matching = (snapshot?.sourceSummaries ?? []).filter(
-    (citation) => citation.answerVersionId === citationPanel.answerVersionId,
-  );
+  const matching = (snapshot?.sourceSummaries ?? [])
+    .filter((citation) => citation.answerVersionId === citationPanel.answerVersionId)
+    .slice()
+    .sort((left, right) => left.ordinal - right.ordinal);
   return (
     <>
       {isMobile ? (

@@ -68,16 +68,13 @@ class RetrievalPlanParserTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new RetrievalOptions(null, false, 1.5))
                 .isInstanceOf(IllegalArgumentException.class);
-        QaPorts.FrozenPath legacy = new QaPorts.FrozenPath(UUID.randomUUID(), null, 0L, java.util.List.of(),
-                Set.of(), java.util.List.of());
-        assertThat(legacy.requestedQueryRewriteEnabled()).isFalse();
-        assertThat(legacy.effectiveQueryRewriteEnabled()).isFalse();
-        QaPorts.FrozenPath denied = new QaPorts.FrozenPath(UUID.randomUUID(), null, 0L,
-                java.util.List.of(), Set.of(), java.util.List.of(), false, true);
+        QaPorts.FrozenPath defaulted = new QaPorts.FrozenPath(UUID.randomUUID(), null, 0L,
+                java.util.List.of(), Set.of(), java.util.List.of(), false, false);
+        assertThat(defaulted.requestedQueryRewriteEnabled()).isFalse();
+        assertThat(defaulted.effectiveQueryRewriteEnabled()).isFalse();
+        QaPorts.FrozenPath denied = new QaPorts.FrozenPath(UUID.randomUUID(), null, 0L, java.util.List.of(), Set.of(), java.util.List.of(), false, true);
         assertThat(denied.effectiveQueryRewriteEnabled()).isFalse();
-        assertThat(denied.queryRewriteEnabled()).isFalse();
-        QaPorts.FrozenPath enabled = new QaPorts.FrozenPath(UUID.randomUUID(), null, 0L,
-                java.util.List.of(), Set.of(), java.util.List.of(), true, true);
+        QaPorts.FrozenPath enabled = new QaPorts.FrozenPath(UUID.randomUUID(), null, 0L, java.util.List.of(), Set.of(), java.util.List.of(), true, true);
         assertThat(enabled.effectiveQueryRewriteEnabled()).isTrue();
     }
 

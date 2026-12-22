@@ -22,6 +22,11 @@ const ROUTES = [
     "confirmUpload",
   ],
   ["GET", /^\/api\/v1\/qa\/sessions\/([^/]+)\/attachments\/([^/]+)\/open$/u, "openAttachment"],
+  [
+    "GET",
+    /^\/api\/v1\/qa\/sessions\/([^/]+)\/answers\/([^/]+)\/citations\/([^/]+)\/open$/u,
+    "openCitation",
+  ],
   ["GET", /^\/api\/v1\/qa\/sessions\/([^/]+)$/u, "getSession"],
   ["DELETE", /^\/api\/v1\/qa\/sessions\/([^/]+)$/u, "deleteSession"],
 ];
@@ -58,7 +63,12 @@ class QaFakeServer {
       streamConnections: new Map(),
       failNextGeneration: null,
       failNextUpload: false,
+      failNextPut: null,
+      failNextConfirm: null,
       uploadGate: null,
+      uploadByRequest: new Map(),
+      confirmRequests: [],
+      putRequests: [],
       getSessionGate: null,
       answerSwitch: {},
       historicalSnapshot: {},
@@ -180,7 +190,8 @@ class QaFakeServer {
   }
 
   async attach(page) {
-    await page.route("**/api/v1/qa/**", async (route, request) => {
+    const context = page.context();
+    await context.route("**/api/v1/qa/**", async (route, request) => {
       try {
         await this.dispatch(route, request);
       } catch (failure) {
@@ -192,8 +203,29 @@ class QaFakeServer {
     });
     await page.route("**/upload/**", async (route, request) => {
       this.record(request);
+      const cors = {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "PUT, GET, OPTIONS",
+        "access-control-allow-headers": "*",
+      };
+      if (request.method() === "OPTIONS") {
+        return route.fulfill({ status: 204, headers: cors });
+      }
+      const uploadId = new URL(request.url()).pathname.split("/").pop();
+      this.state.putRequests.push({ uploadId, method: request.method() });
       if (this.state.uploadGate) await this.state.uploadGate.promise;
-      return route.fulfill({ status: 200, body: "" });
+      if (this.state.failNextPut) {
+        const failure = this.state.failNextPut;
+        this.state.failNextPut = null;
+        return route.fulfill({
+          status: failure.status,
+          headers: { ...cors, "content-type": "application/xml" },
+          body: `<Error><Code>${failure.code ?? "SimulatedPutFailure"}</Code></Error>`,
+        });
+      }
+      const upload = this.state.uploads.get(uploadId);
+      if (upload) upload.putSucceeded = true;
+      return route.fulfill({ status: 200, headers: cors, body: "" });
     });
     await page.route("**/api/v1/feedbacks", async (route, request) => {
       if (request.method() !== "POST") return json(route, 404, { code: "NOT_FOUND" });
@@ -370,7 +402,8 @@ class QaFakeServer {
       parentMessageId: questionId,
       role: "ASSISTANT",
       status: "QUEUED",
-      parts: [],
+      thinking: null,
+      content: "",
       queryTokenUsage: unknownUsage(),
       createdAt: timestamp,
     };
@@ -432,14 +465,8 @@ class QaFakeServer {
       parentMessageId: questionId,
       role: "ASSISTANT",
       status: "COMPLETED",
-      parts: [
-        {
-          partId: randomUUID(),
-          kind: "GENERAL",
-          markdown: "修改后的回答：低通滤波用于保留低频信号。",
-          citationIds: [],
-        },
-      ],
+      thinking: null,
+      content: "修改后的回答：低通滤波用于保留低频信号。",
       queryTokenUsage: knownUsage(20, 8, 0),
       createdAt: timestamp,
       endedAt: timestamp,
@@ -511,7 +538,8 @@ class QaFakeServer {
       parentMessageId: question.messageId,
       role: "ASSISTANT",
       status: "QUEUED",
-      parts: [],
+      thinking: null,
+      content: "",
       queryTokenUsage: unknownUsage(),
       createdAt: timestamp,
     };
@@ -625,36 +653,57 @@ class QaFakeServer {
         message: "附件服务暂不可用，请稍后重试。",
       });
     }
-    const uploadId = randomUUID();
-    this.state.uploads.set(uploadId, {
-      sessionId: match[1],
-      filename: body?.filename ?? "attachment.pdf",
-      mediaType: body?.fileSpec?.mediaType ?? "application/pdf",
-      sizeBytes: body?.fileSpec?.sizeBytes ?? 128,
-    });
+    const requestKey = `${match[1]}:${body?.requestId ?? ""}`;
+    const existingId = this.state.uploadByRequest.get(requestKey);
+    const existing = existingId ? this.state.uploads.get(existingId) : undefined;
+    const uploadId = existing ? existingId : randomUUID();
+    if (!existing) {
+      this.state.uploadByRequest.set(requestKey, uploadId);
+      this.state.uploads.set(uploadId, {
+        sessionId: match[1],
+        requestId: body?.requestId,
+        filename: body?.filename ?? "attachment.pdf",
+        mediaType: body?.fileSpec?.mediaType ?? "application/pdf",
+        sizeBytes: body?.fileSpec?.sizeBytes ?? 128,
+        putSucceeded: false,
+        confirmedView: null,
+      });
+    }
     return json(route, 201, {
       uploadId,
       putUrl: `https://oss.example.test/upload/${uploadId}`,
-      requiredHeaders: { "content-type": body?.fileSpec?.mediaType ?? "application/pdf" },
+      requiredHeaders: { "Content-Type": body?.fileSpec?.mediaType ?? "application/pdf" },
       uploadExpiresAt: new Date(Date.now() + 60_000).toISOString(),
     });
   }
 
   confirmUpload({ route, match }) {
+    this.state.confirmRequests.push(match[2]);
+    if (this.state.failNextConfirm) {
+      const failure = this.state.failNextConfirm;
+      this.state.failNextConfirm = null;
+      return json(route, failure.status, {
+        code: failure.code ?? "STORAGE_UNAVAILABLE",
+        message: "附件服务暂不可用，请稍后重试。",
+      });
+    }
     const upload = this.state.uploads.get(match[2]);
-    if (!upload) {
+    if (!upload || !upload.putSucceeded) {
       return json(route, 404, { code: "QA_NOT_FOUND", message: "对象不存在或不可见。" });
     }
-    const attachmentId = randomUUID();
-    const view = {
-      attachmentId,
-      filename: upload.filename,
-      mediaType: upload.mediaType,
-      sizeBytes: upload.sizeBytes,
-      expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-      availability: "AVAILABLE",
-    };
-    this.state.attachments.set(attachmentId, view);
+    if (!upload.confirmedView) {
+      const attachmentId = randomUUID();
+      upload.confirmedView = {
+        attachmentId,
+        filename: upload.filename,
+        mediaType: upload.mediaType,
+        sizeBytes: upload.sizeBytes,
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        availability: "AVAILABLE",
+      };
+      this.state.attachments.set(attachmentId, upload.confirmedView);
+    }
+    const view = upload.confirmedView;
     return json(route, 200, view);
   }
 
@@ -662,6 +711,14 @@ class QaFakeServer {
     return route.fulfill({
       status: 302,
       headers: { location: "https://oss.example.test/object/sample.pdf" },
+    });
+  }
+
+  openCitation({ route }) {
+    return route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<title>citation-opened</title><p>citation opened</p>",
     });
   }
 }
@@ -702,6 +759,12 @@ export function createQaDouble() {
     },
     failNextUpload: () => {
       state.failNextUpload = true;
+    },
+    failNextPut: (status = 503, code = "SimulatedPutFailure") => {
+      state.failNextPut = { status, code };
+    },
+    failNextConfirm: (status = 503, code = "STORAGE_UNAVAILABLE") => {
+      state.failNextConfirm = { status, code };
     },
     answerSwitch: (sessionId, map) => {
       state.answerSwitch = { ...state.answerSwitch, [sessionId]: map };

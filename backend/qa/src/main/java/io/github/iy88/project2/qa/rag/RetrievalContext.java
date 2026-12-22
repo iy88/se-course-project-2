@@ -11,8 +11,8 @@ public record RetrievalContext(RetrievalOptions options, RetrievalPlan plan,
         historyVectors = historyVectors == null ? List.of() : List.copyOf(historyVectors);
     }
 
-    public static RetrievalContext legacy() {
-        return new RetrievalContext(RetrievalOptions.legacy(), null, List.of(), null);
+    public static RetrievalContext defaults() {
+        return new RetrievalContext(RetrievalOptions.defaults(), null, List.of(), null);
     }
 
     public static RetrievalContext of(RetrievalOptions options) {

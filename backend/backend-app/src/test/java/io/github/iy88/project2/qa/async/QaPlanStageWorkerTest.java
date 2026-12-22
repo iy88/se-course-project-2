@@ -41,9 +41,11 @@ import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity.TaskSt
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
+import io.github.iy88.project2.qa.rag.PlanSettings;
 import io.github.iy88.project2.qa.rag.QaMediaPort;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.rag.RetrievalOptions;
 import io.github.iy88.project2.qa.rag.RetrievalPlan;
 import io.github.iy88.project2.qa.rag.RetrievalTarget;
 import io.github.iy88.project2.qa.rag.Utf8UpperBoundTokenCounter;
@@ -140,8 +142,10 @@ class QaPlanStageWorkerTest {
                 .thenReturn(new StreamWriter.WriteResult(1L, 1L, 1L, false));
         when(streams.delta(any(), any()))
                 .thenReturn(new StreamWriter.WriteResult(2L, 2L, 2L, false));
+        RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(10_000, 8_000, 200);
         settings = new QaGenerationBridgeSettings("general-model", "rerank-model",
-                new RagPipeline.ModelLimits(10_000, 8_000, 200), RagPipeline.Budget.defaults(), "price", 100L);
+                limits, RagPipeline.Budget.defaults(), "price", 100L,
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
         search = new FakeSearch();
         pipeline = new RagPipeline(search, new EmptyMedia(), new Utf8UpperBoundTokenCounter(100L));
         QaQueryEmbedding embedding = new QaQueryEmbedding() {
@@ -208,7 +212,7 @@ class QaPlanStageWorkerTest {
                             new GenerationProvider.GenerationResult("provider-request", "stop",
                                     new GenerationProvider.Usage(10L, 5L, 15L, 0L), "", "");
                     onDelta.accept(new GenerationProvider.GenerationDelta(
-                            GenerationProvider.DeltaKind.TEXT, "Generated answer"));
+                            GenerationProvider.DeltaKind.CONTENT, "Generated answer"));
                     seal.applyAsLong(result);
                     return result;
                 });
@@ -395,7 +399,8 @@ class QaPlanStageWorkerTest {
                 AccessLevel.STUDENT, questionId, answerId, generation.requestId(), List.of(),
                 row.stage(), row.stageRevision(), generation.dispatchNo(), row.executionEpoch(),
                 generation.streamAttemptId(), 1L, 0L, generation.acceptedAt(),
-                generation.generationDeadline(), generation.executionDeadline());
+                generation.generationDeadline(), generation.executionDeadline(),
+                generation.generationOptions());
     }
 
     private void usePath(boolean requested, boolean effective, List<QaPorts.FrozenMessage> messages) {
@@ -417,8 +422,9 @@ class QaPlanStageWorkerTest {
         return new QaPorts.FrozenMessage("USER", UUID.randomUUID(), text, List.of());
     }
 
-    private static GenerationPayloads.ModelTask modelTask(QaGenerationModelStageEntity row) {
-        return new GenerationPayloads.ModelTask(row.taskId(), row.itemId(), row.dispatchNo());
+    private GenerationPayloads.ModelTask modelTask(QaGenerationModelStageEntity row) {
+        return new GenerationPayloads.ModelTask(row.taskId(), row.itemId(), row.dispatchNo(),
+                generation.generationOptions().frozen());
     }
 
     private GenerationPayloads.ModelCompleted receipt(QaGenerationModelStageEntity row) {
@@ -431,11 +437,6 @@ class QaPlanStageWorkerTest {
         private int restoreCalls;
         private int lockCalls;
         private int validateCalls;
-
-        @Override
-        public List<Evidence> search(Query query) {
-            throw new AssertionError("channel search expected");
-        }
 
         @Override
         public ChannelResults searchByChannel(Query query) {

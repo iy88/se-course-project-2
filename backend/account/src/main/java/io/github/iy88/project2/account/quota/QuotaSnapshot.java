@@ -48,7 +48,8 @@ public class QuotaSnapshot {
         String mode = quotaState == QuotaState.EXEMPT ? "ADMIN_EXEMPT" : "STUDENT_OR_TEACHER";
         return new QuotaSummary(mode, quotaState,
                 window(weekLimit, weekUsed, weekReserved, weekStart, weekEnd),
-                window(shortLimit, shortUsed, shortReserved, shortStart, shortEnd), lastConsumedAt);
+                window(shortLimit, shortUsed, shortReserved, shortStart, shortEnd), lastConsumedAt,
+                configRevision, globalResetEpoch, accountResetEpoch);
     }
 
     UUID usageWindow() {

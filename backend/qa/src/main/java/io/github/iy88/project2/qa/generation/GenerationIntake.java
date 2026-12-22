@@ -26,11 +26,6 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
     private final QaGenerationOptions.Policy optionsPolicy;
 
     public GenerationIntake(QaGenerationRepository generations, QaGenerationContextRepository contexts,
-            GenerationOutbox outbox, Clock clock) {
-        this(generations, contexts, outbox, clock, QaGenerationOptions.Policy.providerDefaultOnly());
-    }
-
-    public GenerationIntake(QaGenerationRepository generations, QaGenerationContextRepository contexts,
             GenerationOutbox outbox, Clock clock, QaGenerationOptions.Policy optionsPolicy) {
         this.generations = Objects.requireNonNull(generations);
         this.contexts = Objects.requireNonNull(contexts);
@@ -47,7 +42,8 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
                 request.sessionId(), request.requestId());
         if (existing.isPresent()) {
             QaGenerationEntity generation = existing.get();
-            if (!sameGeneration(generation, request)) {
+            if (!sameGeneration(generation, request)
+                    || !sameStoredContext(generation.id(), request.orderedContext())) {
                 throw new QaGenerationOptions.RequestConflictException();
             }
             return handle(generation);
@@ -123,6 +119,29 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
                     null, reference.versionId());
             default -> throw new IllegalArgumentException("unknown context role " + reference.role());
         };
+    }
+
+    private boolean sameStoredContext(UUID generationId, List<QaPorts.MessageRef> requested) {
+        List<QaGenerationContextEntity> stored =
+                contexts.findByIdGenerationIdOrderByIdOrdinalAsc(generationId);
+        if (stored == null || stored.isEmpty()) {
+            return requested == null || requested.isEmpty();
+        }
+        if (requested == null || stored.size() != requested.size()) {
+            return false;
+        }
+        for (int index = 0; index < stored.size(); index++) {
+            QaGenerationContextEntity row = stored.get(index);
+            QaPorts.MessageRef ref = requested.get(index);
+            if (row == null || ref == null || row.ordinal() != index || !generationId.equals(row.generationId())
+                    || !Objects.equals(row.questionVersionId(),
+                            "USER".equals(ref.role()) ? ref.versionId() : null)
+                    || !Objects.equals(row.answerVersionId(),
+                            "ASSISTANT".equals(ref.role()) ? ref.versionId() : null)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean sameGeneration(QaGenerationEntity generation, QaPorts.NewGeneration request) {

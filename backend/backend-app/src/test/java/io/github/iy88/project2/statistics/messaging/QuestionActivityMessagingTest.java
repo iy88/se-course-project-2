@@ -223,25 +223,11 @@ class QuestionActivityMessagingTest {
     }
 
     @Test
-    void staysIdleWithoutFactsAndStillClosesConnection() {
-        var push = mock(RabbitPushConsumer.class);
-        var connection = mock(CachingConnectionFactory.class);
-        var messaging = new QuestionActivityMessaging(runtime, receipts, transactions, null, projector, clock,
-                connection, push, 2, new QuestionActivityMessaging.Limits(1, 1));
-
-        messaging.start();
-
-        verifyNoInteractions(push, runtime, receipts, connection);
-        when(push.queueSubscriptions()).thenReturn(Map.of());
-        assertThat(messaging.queueSubscriptions()).isEmpty();
-        verify(push).queueSubscriptions();
-
-        messaging.close();
-
-        verify(connection).destroy();
-        verifyNoMoreInteractions(connection);
-        verifyNoInteractions(runtime, receipts, facts, projector);
-        verify(push, never()).start(any(), anyInt(), anyInt(), any());
+    void rejectsMissingQuestionActivityReaderInsteadOfStartingIdle() {
+        assertThatThrownBy(() -> new QuestionActivityMessaging(runtime, receipts, transactions, null, projector,
+                clock, mock(CachingConnectionFactory.class), 1, new QuestionActivityMessaging.Limits(1, 1)))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("facts");
     }
 
     @Test

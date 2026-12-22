@@ -1,14 +1,12 @@
 import { MessagePrimitive } from "@assistant-ui/react";
 import { useQaMessageView, useThreadQaMessage } from "./QaMessageContext";
-import { QaReasoningPart, QaTextPart } from "./QaMessageParts";
+import { QaAnswerBody, QaThinkingPanel } from "./QaMessageParts";
 import {
   AssistantActions,
   BranchNavigation,
   FailureBox,
   TokenUsageToggle,
 } from "./message-components";
-
-const PART_COMPONENTS = { Text: QaTextPart, Reasoning: QaReasoningPart };
 
 export function QaAssistantThreadMessage() {
   const message = useThreadQaMessage();
@@ -21,10 +19,8 @@ export function QaAssistantThreadMessage() {
   return (
     <MessagePrimitive.Root className="qa-message qa-message-assistant">
       <div className="qa-answer-parts">
-        <MessagePrimitive.Parts
-          components={PART_COMPONENTS}
-          unstable_showEmptyOnNonTextEnd={false}
-        />
+        <QaThinkingPanel message={message} />
+        <QaAnswerBody message={message} />
       </div>
       {message.status === "FAILED" ? (
         <FailureBox

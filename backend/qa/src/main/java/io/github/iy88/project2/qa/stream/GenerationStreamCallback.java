@@ -7,10 +7,6 @@ import java.util.UUID;
 public interface GenerationStreamCallback {
     GenerationStreamLock lockStreamStateInTx(UUID sessionId, UUID generationId, UUID answerVersionId);
 
-    /** Applies public part accumulation for a delta while the generation row is locked. */
-    default void appendDeltaInTx(UUID answerVersionId, StreamEvents.Delta delta) {
-    }
-
     void updateCommittedBatchInTx(UUID generationId, UUID attemptId, long producerExecutionEpoch,
             long batchNo);
 

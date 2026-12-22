@@ -23,6 +23,8 @@ import io.github.iy88.project2.qa.stream.StreamWriter;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -43,34 +45,71 @@ public class QaStageConfiguration {
             ObjectProvider<QaGenerationModelStageRepository> stageStore,
             ObjectProvider<QaModelCalls> modelCalls, ObjectProvider<GenerationProvider> providers,
             ObjectProvider<EmbeddingService> embeddings, ObjectProvider<EvidenceSearchPort> search,
-            ObjectProvider<QaAnswerBasisReader> basisReaders, ObjectProvider<StreamWriter> streams, ObjectProvider<StreamBatchPolicy> batchPolicies,
+            ObjectProvider<QaAnswerBasisReader> basisReaders, ObjectProvider<StreamWriter> streams,
+            ObjectProvider<StreamBatchPolicy> batchPolicies,
             ObjectProvider<GenerationStreamPort> streamPorts, ObjectProvider<GenerationOutbox> outboxes,
+            ObjectProvider<QaModelCallGateway> gateways,
+            ObjectProvider<QaPorts.LlmTracePort> tracePorts,
+            ObjectProvider<QaPorts.OutputMessageStore> outputStores,
             ObjectProvider<Clock> clocks, PlatformTransactionManager transactionManager,
             Environment environment) {
-        RagPipeline pipeline = ragPipelines.getIfAvailable();
-        QaPorts.QaReadPort readPort = reads.getIfAvailable();
-        QaPorts.DependencyAccess dependencyAccess = dependencies.getIfAvailable();
-        QaPorts.QaMutationPort mutationPort = mutations.getIfAvailable();
-        QaGenerationRepository repository = generations.getIfAvailable();
-        QaGenerationContextRepository contextRepository = contexts.getIfAvailable();
-        QaGenerationModelStageRepository stages = stageStore.getIfAvailable();
-        QaModelCalls calls = modelCalls.getIfAvailable();
-        GenerationProvider provider = providers.getIfAvailable();
-        EmbeddingService embedding = embeddings.getIfAvailable();
-        EvidenceSearchPort evidenceSearch = search.getIfAvailable();
-        QaAnswerBasisReader basisReader = basisReaders.getIfAvailable();
-        StreamWriter streamWriter = streams.getIfAvailable();
-        StreamBatchPolicy batchPolicy = batchPolicies.getIfAvailable();
-        GenerationStreamPort streamPort = streamPorts.getIfAvailable();
-        GenerationOutbox outbox = outboxes.getIfAvailable();
-        if (java.util.stream.Stream.of(pipeline, readPort, dependencyAccess, mutationPort, repository,
-                contextRepository, stages, calls, provider, embedding, evidenceSearch, streamWriter,
-                batchPolicy, streamPort, outbox, basisReader).anyMatch(java.util.Objects::isNull)) {
-            return null;
+        List<String> missing = new ArrayList<>();
+        RagPipeline pipeline = required(ragPipelines, RagPipeline.class, missing);
+        QaPorts.QaReadPort readPort = required(reads, QaPorts.QaReadPort.class, missing);
+        QaPorts.DependencyAccess dependencyAccess =
+                required(dependencies, QaPorts.DependencyAccess.class, missing);
+        QaPorts.QaMutationPort mutationPort =
+                required(mutations, QaPorts.QaMutationPort.class, missing);
+        QaGenerationRepository repository = required(generations, QaGenerationRepository.class, missing);
+        QaGenerationContextRepository contextRepository =
+                required(contexts, QaGenerationContextRepository.class, missing);
+        QaGenerationModelStageRepository stages =
+                required(stageStore, QaGenerationModelStageRepository.class, missing);
+        QaModelCalls calls = required(modelCalls, QaModelCalls.class, missing);
+        GenerationProvider provider = required(providers, GenerationProvider.class, missing);
+        EmbeddingService embedding = required(embeddings, EmbeddingService.class, missing);
+        EvidenceSearchPort evidenceSearch = required(search, EvidenceSearchPort.class, missing);
+        QaAnswerBasisReader basisReader =
+                required(basisReaders, QaAnswerBasisReader.class, missing);
+        StreamWriter streamWriter = required(streams, StreamWriter.class, missing);
+        StreamBatchPolicy batchPolicy = required(batchPolicies, StreamBatchPolicy.class, missing);
+        GenerationStreamPort streamPort = required(streamPorts, GenerationStreamPort.class, missing);
+        GenerationOutbox outbox = required(outboxes, GenerationOutbox.class, missing);
+        QaModelCallGateway gateway = required(gateways, QaModelCallGateway.class, missing);
+        required(tracePorts, QaPorts.LlmTracePort.class, missing);
+        required(outputStores, QaPorts.OutputMessageStore.class, missing);
+        if (transactionManager == null) {
+            missing.add(PlatformTransactionManager.class.getSimpleName());
         }
+        if (!missing.isEmpty()) {
+            throw new IllegalStateException("QA worker role requires missing beans: "
+                    + String.join(", ", missing));
+        }
+        return assemble(pipeline, readPort, dependencyAccess, mutationPort, repository,
+                contextRepository, stages, calls, provider, embedding, evidenceSearch, streamWriter,
+                batchPolicy, streamPort, outbox, gateway, clocks, transactionManager, environment,
+                basisReader);
+    }
+
+    private static <T> T required(ObjectProvider<T> provider, Class<T> type, List<String> missing) {
+        T value = provider.getIfAvailable();
+        if (value == null) {
+            missing.add(type.getSimpleName());
+        }
+        return value;
+    }
+
+    private ModelStageHandler assemble(RagPipeline pipeline, QaPorts.QaReadPort readPort,
+            QaPorts.DependencyAccess dependencyAccess, QaPorts.QaMutationPort mutationPort,
+            QaGenerationRepository repository, QaGenerationContextRepository contextRepository,
+            QaGenerationModelStageRepository stages, QaModelCalls calls, GenerationProvider provider,
+            EmbeddingService embedding, EvidenceSearchPort evidenceSearch, StreamWriter streamWriter,
+            StreamBatchPolicy batchPolicy, GenerationStreamPort streamPort, GenerationOutbox outbox,
+            QaModelCallGateway gateway, ObjectProvider<Clock> clocks,
+            PlatformTransactionManager transactionManager, Environment environment,
+            QaAnswerBasisReader basisReader) {
         QaGenerationBridgeSettings settings = QaGenerationBridgeSettings.fromEnvironment(environment);
         TransactionRunner transactions = new SpringTransactionRunner(transactionManager);
-        QaModelCallGateway gateway = new QaModelCallGateway(provider, calls, settings);
         QaQueryEmbedding queryEmbedding = new EmbeddingServiceQueryEmbedding(embedding);
         return new QaModelStageWorker(transactions, repository, contextRepository, stages, mutationPort,
                 readPort, dependencyAccess, evidenceSearch, pipeline, queryEmbedding, gateway, streamWriter,

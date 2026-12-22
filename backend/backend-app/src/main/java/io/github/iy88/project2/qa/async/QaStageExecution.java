@@ -98,7 +98,7 @@ final class QaStageExecution {
     private QaStageOutcome embed(QaStageClaim claim, QaPorts.FrozenPath path, Instant deadline) {
         String question = RagPipeline.currentQuestion(path);
         if (!path.effectiveQueryRewriteEnabled()) {
-            return embedLegacy(claim, question, deadline);
+            return embedWithoutRewrite(claim, question, deadline);
         }
         String planFingerprint = QaStageSupport.planFingerprint(claim, path, settings);
         PersistedPlan plan = results.loadPlan(claim, planFingerprint);
@@ -113,13 +113,14 @@ final class QaStageExecution {
         return QaStageOutcome.succeeded(fingerprint, fingerprint, payload);
     }
 
-    private QaStageOutcome embedLegacy(QaStageClaim claim, String question, Instant deadline) {
+    private QaStageOutcome embedWithoutRewrite(QaStageClaim claim, String question,
+            Instant deadline) {
         String fingerprint = GenerationStageFingerprints.embedding(question, claim.actorId(),
                 claim.answerVersionId());
         float[] vector = question.isBlank() ? new float[0] : embedOne(claim, question, deadline);
         QaStageSupport.validateVector(vector);
         String payload = resultCodec.encodeEmbedding(
-                new GenerationStageResultCodec.QueryEmbedding(fingerprint, vector));
+                new GenerationStageResultCodec.QueryEmbedding(fingerprint, vector, List.of(), null, null));
         return QaStageOutcome.succeeded(fingerprint, fingerprint, payload);
     }
 
@@ -223,15 +224,15 @@ final class QaStageExecution {
         QaGenerationStreamPublisher publisher = new QaGenerationStreamPublisher(streams,
                 claim.generationId(), claim.sessionId(), claim.answerVersionId(), claim.streamAttemptId(),
                 claim.streamProducerExecutionEpoch(), claim.committedBatchNo(), deadline, batchPolicy,
-                clock);
-        publisher.noteEvidenceBasis(!outcome.evidence().isEmpty());
+                clock, List.of());
         QaPorts.DependencySet generateDependencies = dependencies(claim, path);
         EvidenceSearchPort.Revalidation revalidation =
                 ragPipeline.generationRevalidation(path, outcome.evidence());
         guard.lockAndValidate(claim, generateDependencies, guard.probe(generateDependencies),
                 revalidation);
         guard.checkDeadline(deadline);
-        AtomicBoolean textDeltaSeen = new AtomicBoolean();
+        AtomicBoolean contentDeltaSeen = new AtomicBoolean();
+        AtomicBoolean thinkingDeltaSeen = new AtomicBoolean();
         boolean publishSources = claim.committedBatchNo() == 0;
         modelGateway.generate(context, outcome.messages(), outcome.contextUsage().usedInputTokens(),
                 deadline, () -> {
@@ -247,21 +248,35 @@ final class QaStageExecution {
                         publisher.publishSources(outcome.evidence());
                     }
                 }, delta -> {
-                    if (delta.kind() == GenerationProvider.DeltaKind.TEXT) {
-                        textDeltaSeen.set(true);
+                    if (delta.kind().isContent()) {
+                        contentDeltaSeen.set(true);
+                    } else if (delta.kind().isThinking()) {
+                        thinkingDeltaSeen.set(true);
                     }
                     publisher.accept(delta);
                 }, reply -> {
-                    if (!reply.text().isEmpty() && !textDeltaSeen.get()) {
-                        publisher.accept(new GenerationProvider.GenerationDelta(
-                                GenerationProvider.DeltaKind.TEXT, reply.text()));
-                    }
+                    publishFinalAggregate(publisher, reply, contentDeltaSeen.get(),
+                            thinkingDeltaSeen.get());
                     publisher.flush();
                     return publisher.committedBatchNo();
                 }, claim.taskId());
         String fingerprint = GenerationStageFingerprints.generate(claim.generationId(),
                 claim.stageRevision(), claim.executionEpoch(), publisher.committedBatchNo());
         return QaStageOutcome.succeeded(fingerprint, fingerprint, null);
+    }
+
+    /** Publishes aggregate reply channels only when streaming did not already deliver them. */
+    static void publishFinalAggregate(QaGenerationStreamPublisher publisher,
+            GenerationProvider.GenerationResult reply, boolean contentDeltaSeen,
+            boolean thinkingDeltaSeen) {
+        Objects.requireNonNull(publisher, "publisher");
+        Objects.requireNonNull(reply, "reply");
+        if (reply.thinking() != null && !thinkingDeltaSeen) {
+            publisher.accept(GenerationProvider.GenerationDelta.thinking(reply.thinking()));
+        }
+        if (!reply.text().isEmpty() && !contentDeltaSeen) {
+            publisher.accept(GenerationProvider.GenerationDelta.content(reply.text()));
+        }
     }
 
     private static String rerankQuery(String question, PersistedPlan plan) {

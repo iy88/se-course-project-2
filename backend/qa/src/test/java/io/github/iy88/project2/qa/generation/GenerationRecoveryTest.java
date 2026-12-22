@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.generation;
 
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -36,6 +37,9 @@ import org.springframework.data.domain.Pageable;
 
 class GenerationRecoveryTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+    private static final QaGenerationOptions.Frozen DEFAULT_FROZEN = DEFAULT_OPTIONS.frozen();
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaGenerationContextRepository contexts = mock(QaGenerationContextRepository.class);
     private final QaGenerationModelStageRepository modelStages =
@@ -111,12 +115,10 @@ class GenerationRecoveryTest {
         bind(entity);
         Instant ended = NOW.minusSeconds(4);
         when(stream.committedTerminalInTx(entity.id(), entity.answerVersionId()))
-                .thenReturn(Optional.of(new GenerationStreamPort.CommittedTerminal(
-                        "FAILED", "QA_MODEL_TIMEOUT", ended)));
+                .thenReturn(Optional.of(new GenerationStreamPort.CommittedTerminal("FAILED", "QA_MODEL_TIMEOUT", ended)));
         GenerationWorker worker = worker();
 
-        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(entity.id(),
-                entity.generationDeadline().toEpochMilli())))
+        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(entity.id(), entity.generationDeadline().toEpochMilli())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.TIMED_OUT);
 
         assertThat(entity.state()).isEqualTo(GenerationState.FAILED);
@@ -136,8 +138,7 @@ class GenerationRecoveryTest {
                 .thenReturn(true);
         GenerationWorker worker = worker();
 
-        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(entity.id(),
-                entity.generationDeadline().toEpochMilli())))
+        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(entity.id(), entity.generationDeadline().toEpochMilli())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.TIMED_OUT);
 
         assertThat(entity.state()).isEqualTo(GenerationState.COMPLETED);
@@ -165,8 +166,7 @@ class GenerationRecoveryTest {
                 any(), any(), any());
         GenerationWorker worker = worker();
 
-        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(entity.id(),
-                entity.generationDeadline().toEpochMilli())))
+        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(entity.id(), entity.generationDeadline().toEpochMilli())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.TIMED_OUT);
 
         assertThat(entity.state()).isEqualTo(GenerationState.FAILED);
@@ -181,7 +181,7 @@ class GenerationRecoveryTest {
         GenerationWorker worker = worker();
         UUID unknown = UUID.randomUUID();
         when(generations.findById(unknown)).thenReturn(Optional.empty());
-        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(unknown, 0, 1)))
+        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(unknown, 0, 1, DEFAULT_FROZEN)))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.SKIPPED);
         verify(mutations, never()).lockForGeneration(any(), any(), any());
 
@@ -189,12 +189,12 @@ class GenerationRecoveryTest {
         when(generations.findById(lockLost.id())).thenReturn(Optional.of(lockLost));
         when(mutations.lockForGeneration(lockLost.sessionId(), lockLost.id(),
                 lockLost.answerVersionId())).thenReturn(null);
-        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(lockLost.id(), 0, 1)))
+        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(lockLost.id(), 0, 1, DEFAULT_FROZEN)))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.STALE);
 
         QaGenerationEntity stale = queued(NOW.plusSeconds(60), NOW.minusSeconds(30));
         bind(stale);
-        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(stale.id(), 0, 2)))
+        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(stale.id(), 0, 2, DEFAULT_FROZEN)))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.STALE);
         assertThat(stale.state()).isEqualTo(GenerationState.QUEUED);
 
@@ -202,14 +202,14 @@ class GenerationRecoveryTest {
         assertThat(wrongStage.advanceStage(GenerationStage.QUERY_EMBEDDING, UUID.randomUUID(),
                 0, null)).isTrue();
         bind(wrongStage);
-        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(wrongStage.id(), 1, 1)))
+        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(wrongStage.id(), 1, 1, DEFAULT_FROZEN)))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.STALE);
 
         QaGenerationEntity terminal = queued(NOW.plusSeconds(60), NOW.minusSeconds(30));
         assertThat(terminal.markTerminalFromStream("COMPLETED", null, NOW.minusSeconds(1)))
                 .isTrue();
         bind(terminal);
-        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(terminal.id(), 0, 1)))
+        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(terminal.id(), 0, 1, DEFAULT_FROZEN)))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.SKIPPED);
 
         QaGenerationEntity lockedMissing = queued(NOW.plusSeconds(60), NOW.minusSeconds(30));
@@ -218,7 +218,7 @@ class GenerationRecoveryTest {
                 lockedMissing.answerVersionId())).thenReturn(new QaPorts.LockedQa(1, 0, null));
         when(generations.findLocked(lockedMissing.id(), lockedMissing.sessionId()))
                 .thenReturn(Optional.empty());
-        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(lockedMissing.id(), 0, 1)))
+        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(lockedMissing.id(), 0, 1, DEFAULT_FROZEN)))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.SKIPPED);
 
         verifyNoInteractions(outbox, modelStages);
@@ -243,28 +243,24 @@ class GenerationRecoveryTest {
                 lockLost.answerVersionId())).thenReturn(null);
         when(generations.findLocked(lockLost.id(), lockLost.sessionId()))
                 .thenReturn(Optional.of(lockLost));
-        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(lockLost.id(),
-                lockLost.generationDeadline().toEpochMilli())))
+        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(lockLost.id(), lockLost.generationDeadline().toEpochMilli())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.SKIPPED);
 
         QaGenerationEntity mismatched = queued(NOW.minusSeconds(1), NOW.minusSeconds(30));
         bind(mismatched);
-        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(mismatched.id(),
-                mismatched.generationDeadline().toEpochMilli() + 1)))
+        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(mismatched.id(), mismatched.generationDeadline().toEpochMilli() + 1)))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.STALE);
 
         QaGenerationEntity early = queued(NOW.plusSeconds(30), NOW.minusSeconds(30));
         bind(early);
-        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(early.id(),
-                early.generationDeadline().toEpochMilli())))
+        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(early.id(), early.generationDeadline().toEpochMilli())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.SKIPPED);
 
         QaGenerationEntity terminal = queued(NOW.minusSeconds(1), NOW.minusSeconds(30));
         assertThat(terminal.markTerminalFromStream("FAILED", "QA_FAILED", NOW.minusSeconds(1)))
                 .isTrue();
         bind(terminal);
-        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(terminal.id(),
-                terminal.generationDeadline().toEpochMilli())))
+        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(terminal.id(), terminal.generationDeadline().toEpochMilli())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.SKIPPED);
 
         verify(stream, never()).appendTerminalInTx(any(), any(), any(), any(), any());
@@ -292,21 +288,18 @@ class GenerationRecoveryTest {
         doReturn(rows(new Object[] {"completed", null, ended}))
                 .when(repository).findTerminalStreamEventRows(session, answer);
         assertThat(repository.findTerminalStreamEvent(session, answer))
-                .contains(new QaGenerationRepository.CommittedStreamTerminal(
-                        "COMPLETED", null, ended));
+                .contains(new QaGenerationRepository.CommittedStreamTerminal("COMPLETED", null, ended));
 
         doReturn(rows(new Object[] {"failed", "QA_FAILED", Timestamp.from(ended)}))
                 .when(repository).findTerminalStreamEventRows(session, answer);
         assertThat(repository.findTerminalStreamEvent(session, answer))
-                .contains(new QaGenerationRepository.CommittedStreamTerminal(
-                        "FAILED", "QA_FAILED", ended));
+                .contains(new QaGenerationRepository.CommittedStreamTerminal("FAILED", "QA_FAILED", ended));
 
         doReturn(rows(new Object[] {"failed", 42,
                 OffsetDateTime.ofInstant(ended, ZoneOffset.UTC)}))
                 .when(repository).findTerminalStreamEventRows(session, answer);
         assertThat(repository.findTerminalStreamEvent(session, answer))
-                .contains(new QaGenerationRepository.CommittedStreamTerminal(
-                        "FAILED", "42", ended));
+                .contains(new QaGenerationRepository.CommittedStreamTerminal("FAILED", "42", ended));
 
         doReturn(rows(new Object[] {"completed", null, null}))
                 .when(repository).findTerminalStreamEventRows(session, answer);
@@ -319,8 +312,7 @@ class GenerationRecoveryTest {
                 new Object[] {"failed", "LATE", NOW}))
                 .when(repository).findTerminalStreamEventRows(session, answer);
         assertThat(repository.findTerminalStreamEvent(session, answer))
-                .contains(new QaGenerationRepository.CommittedStreamTerminal(
-                        "COMPLETED", null, ended));
+                .contains(new QaGenerationRepository.CommittedStreamTerminal("COMPLETED", null, ended));
     }
 
     @Test
@@ -433,7 +425,7 @@ class GenerationRecoveryTest {
     private QaGenerationEntity queued(Instant deadline, Instant acceptedAt) {
         return QaGenerationEntity.queued(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(),
-                "hash", deadline, acceptedAt);
+                "hash", deadline, acceptedAt, DEFAULT_OPTIONS);
     }
 
     private void bind(QaGenerationEntity entity) {
@@ -449,7 +441,6 @@ class GenerationRecoveryTest {
     }
 
     private GenerationWorker worker() {
-        return new GenerationWorker(transactions, generations, contexts, modelStages, outbox,
-                mutations, stream, clock, Duration.ofSeconds(10), Duration.ofSeconds(5), 3);
+        return new GenerationWorker(transactions, generations, contexts, modelStages, outbox, mutations, stream, clock, Duration.ofSeconds(10), Duration.ofSeconds(5), 3);
     }
 }

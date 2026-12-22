@@ -8,7 +8,6 @@ import io.github.iy88.project2.statistics.QuestionActivityProjector;
 
 import java.time.Clock;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -21,7 +20,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 class QuestionActivityMessagingConfiguration {
     @Bean(destroyMethod = "close")
     QuestionActivityMessaging questionActivityMessaging(RuntimeStateStore runtime, ConsumerReceiptStore receipts,
-            PlatformTransactionManager transactions, ObjectProvider<QuestionActivityPort> facts,
+            PlatformTransactionManager transactions, QuestionActivityPort facts,
             QuestionActivityProjector projector, Clock clock, Environment environment) {
         var client = new com.rabbitmq.client.ConnectionFactory();
         client.setHost(required(environment, "RABBITMQ_HOST"));
@@ -41,7 +40,7 @@ class QuestionActivityMessagingConfiguration {
         }
         var connection = new CachingConnectionFactory(client);
         return new QuestionActivityMessaging(runtime, receipts, new SpringTransactionRunner(transactions),
-                facts.getIfAvailable(), projector, clock, connection, shardCount, limits);
+                facts, projector, clock, connection, shardCount, limits);
     }
 
     private static int positive(Environment environment, String key, int fallback) {

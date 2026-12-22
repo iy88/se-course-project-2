@@ -110,21 +110,31 @@ class EvidenceSearchServiceTest {
         when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-2"))
                 .thenReturn(Optional.of(second));
 
-        List<EvidenceSearchPort.Evidence> result = service.search(new EvidenceSearchPort.Query("问题",
+        EvidenceSearchPort.ChannelResults result = service.searchByChannel(new EvidenceSearchPort.Query("问题",
                 new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10));
 
-        assertThat(result).hasSize(2);
-        assertThat(result).allSatisfy(evidence -> {
-            assertThat(evidence.modelGeneration()).isEqualTo(GENERATION);
-            assertThat(evidence.scopeKey()).isEqualTo(SCOPE);
-            assertThat(evidence.publicationEpoch()).isEqualTo(2L);
-            assertThat(evidence.sourceRevision()).isEqualTo(3L);
-            assertThat(evidence.materialFileId()).isEqualTo(FILE);
+        List<EvidenceSearchPort.Evidence> evidence = result.channels().stream()
+                .flatMap(channel -> channel.hits().stream())
+                .map(EvidenceSearchPort.ChannelHit::evidence).distinct().toList();
+        assertThat(evidence).hasSize(2);
+        assertThat(evidence).allSatisfy(item -> {
+            assertThat(item.modelGeneration()).isEqualTo(GENERATION);
+            assertThat(item.scopeKey()).isEqualTo(SCOPE);
+            assertThat(item.publicationEpoch()).isEqualTo(2L);
+            assertThat(item.sourceRevision()).isEqualTo(3L);
+            assertThat(item.materialFileId()).isEqualTo(FILE);
         });
-        assertThat(result).extracting(EvidenceSearchPort.Evidence::text)
+        assertThat(evidence).extracting(EvidenceSearchPort.Evidence::text)
                 .containsExactlyInAnyOrder("PG 正文一", "PG 正文二");
-        assertThat(result).extracting(EvidenceSearchPort.Evidence::rank).containsExactly(1, 2);
-        assertThat(result.getFirst().locator().unitRef()).isEqualTo("p=3");
+        EvidenceSearchPort.RankedChannel bm25 = result.channels().get(0);
+        assertThat(bm25.channel()).isEqualTo(EvidenceSearchPort.Channel.BM25);
+        assertThat(bm25.hits()).extracting(EvidenceSearchPort.ChannelHit::rank).containsExactly(1);
+        assertThat(bm25.hits().getFirst().evidence().locator().unitRef()).isEqualTo("p=3");
+        EvidenceSearchPort.RankedChannel knn = result.channels().get(1);
+        assertThat(knn.channel()).isEqualTo(EvidenceSearchPort.Channel.KNN);
+        assertThat(knn.hits()).extracting(hit -> hit.evidence().chunkKey())
+                .containsExactly("chunk-1", "chunk-2");
+        assertThat(knn.hits()).extracting(EvidenceSearchPort.ChannelHit::rank).containsExactly(1, 2);
 
         ArgumentCaptor<SearchProjection.Query> captured = ArgumentCaptor.forClass(
                 SearchProjection.Query.class);
@@ -141,7 +151,7 @@ class EvidenceSearchServiceTest {
         when(projection.knn(eq("idx"), any(SearchProjection.Query.class))).thenReturn(List.of());
         when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
                 .thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
+        assertThatThrownBy(() -> service.searchByChannel(new EvidenceSearchPort.Query("问题",
                 new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10)))
                 .isInstanceOf(EvidenceSearchPort.Unavailable.class)
                 .hasMessageContaining("snapshot");
@@ -201,7 +211,7 @@ class EvidenceSearchServiceTest {
             }
         };
         service = new EvidenceSearchService(courses, materials, projection, generations, scopes, snapshots);
-        assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
+        assertThatThrownBy(() -> service.searchByChannel(new EvidenceSearchPort.Query("问题",
                 new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10)))
                 .isInstanceOf(EvidenceSearchPort.Unavailable.class)
                 .hasMessageContaining("scope");
@@ -209,15 +219,15 @@ class EvidenceSearchServiceTest {
 
     @Test
     void unfilteredSectionWithoutBindingsReturnsEmptyNotSyntheticEvidence() {
-        List<EvidenceSearchPort.Evidence> result = service.search(new EvidenceSearchPort.Query("问题",
+        EvidenceSearchPort.ChannelResults result = service.searchByChannel(new EvidenceSearchPort.Query("问题",
                 new float[] {1f, 0f, 0f},
                 new EvidenceSearchPort.Scope(COURSE, UUID.randomUUID(), null), 10));
-        assertThat(result).isEmpty();
+        assertThat(result.channels()).allSatisfy(channel -> assertThat(channel.hits()).isEmpty());
     }
 
     @Test
     void explicitMaterialVersionMustStillBeActive() {
-        assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
+        assertThatThrownBy(() -> service.searchByChannel(new EvidenceSearchPort.Query("问题",
                 new float[] {1f, 0f, 0f},
                 new EvidenceSearchPort.Scope(null, null, UUID.randomUUID()), 10)))
                 .isInstanceOf(EvidenceSearchPort.Unavailable.class)
@@ -232,7 +242,7 @@ class EvidenceSearchServiceTest {
         when(snapshots.findMaterialSnapshot(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"))
                 .thenReturn(Optional.of(new EvidenceSnapshotStore.Row(MATERIAL, UUID.randomUUID(), FILE, 3L,
                         "chunk-1", "t", "body", new EvidenceSearchPort.Locator("p=1", 0, 1), List.of())));
-        assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
+        assertThatThrownBy(() -> service.searchByChannel(new EvidenceSearchPort.Query("问题",
                 new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10)))
                 .isInstanceOf(EvidenceSearchPort.Unavailable.class)
                 .hasMessageContaining("snapshot");
@@ -242,7 +252,7 @@ class EvidenceSearchServiceTest {
     void projectionFailureFailsClosed() {
         when(projection.bm25(eq("idx"), any(SearchProjection.Query.class)))
                 .thenThrow(new IllegalStateException("es down"));
-        assertThatThrownBy(() -> service.search(new EvidenceSearchPort.Query("问题",
+        assertThatThrownBy(() -> service.searchByChannel(new EvidenceSearchPort.Query("问题",
                 new float[] {1f, 0f, 0f}, EvidenceSearchPort.Scope.all(), 10)))
                 .isInstanceOf(EvidenceSearchPort.Unavailable.class);
     }
@@ -364,7 +374,14 @@ class EvidenceSearchServiceTest {
         assertThat(ref.sourceRevision()).isEqualTo(evidence.sourceRevision());
         assertThat(ref.rank()).isEqualTo(evidence.rank());
 
-        EvidenceSearchPort defaults = query -> List.of();
+        EvidenceSearchPort defaults = new EvidenceSearchPort() {
+            @Override
+            public ChannelResults searchByChannel(Query query) {
+                return new ChannelResults(List.of(
+                        new RankedChannel(Channel.BM25, List.of()),
+                        new RankedChannel(Channel.KNN, List.of())));
+            }
+        };
         assertThat(defaults.restore(List.of())).isEmpty();
         assertThatThrownBy(() -> defaults.restore(List.of(ref)))
                 .isInstanceOf(EvidenceSearchPort.Unavailable.class);

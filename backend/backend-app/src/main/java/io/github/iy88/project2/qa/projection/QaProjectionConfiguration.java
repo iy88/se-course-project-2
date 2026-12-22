@@ -43,7 +43,7 @@ public class QaProjectionConfiguration {
             if (read == null) {
                 throw new IllegalStateException("QA current-path read port is unavailable");
             }
-            return read.readFrozenPath(null, sessionId, orderedRefs);
+            return read.readCurrentPath(sessionId, orderedRefs);
         };
     }
 

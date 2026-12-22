@@ -36,6 +36,11 @@ function CourseQuestionsPreview({ standalone = false }: { standalone?: boolean }
         <p className="feature-kicker">课程问答 · 功能预览</p>
         <Heading>看不懂的地方，直接问</Heading>
         <p>回答会附上相关章节，方便回看原文。</p>
+        <p>
+          <a href="/qa" className="button button-primary">
+            进入问答工作区
+          </a>
+        </p>
       </div>
       <img
         className="feature-example"

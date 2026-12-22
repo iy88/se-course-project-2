@@ -1,5 +1,6 @@
 package io.github.iy88.project2.account.testsupport;
 
+import io.github.iy88.project2.account.admin.AdminAccountRepository;
 import io.github.iy88.project2.account.enrollment.AccountEnrollment;
 import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
 import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
@@ -147,7 +148,7 @@ public final class SessionTestFixture implements AutoCloseable {
         context.registerBean(AccountVerificationCrypto.class, () -> crypto);
         context.register(LifecycleAccountIdentity.class, SessionAccessAdapter.class, ApiSecurity.class,
                 AccountLifecycleRepository.class, AccountIdentityEvents.class, TeacherApplicationRepository.class,
-                TeacherApplications.class, AccountEnrollment.class,
+                AdminAccountRepository.class, TeacherApplications.class, AccountEnrollment.class,
                 AccountSessionService.class, AccountSessionRevocation.class, AccountVerificationStore.class,
                 AccountVerificationOutbox.class, AccountLifecycleTestConfiguration.class,
                 AccountLifecycleSecurityController.class, OwnAccountProfile.class, AvatarUploads.class,
@@ -211,6 +212,9 @@ public final class SessionTestFixture implements AutoCloseable {
         owner.execute("GRANT SELECT, INSERT, UPDATE ON public.account_invitation, "
                 + "public.teacher_qualification_application, public.identity_change, "
                 + "public.identity_change_delivery TO " + role);
+        owner.execute("GRANT SELECT ON public.llm_quota_policy, public.account_llm_quota_state, "
+                + "public.account_llm_quota_window, public.account_llm_budget_reservation, "
+                + "public.account_llm_quota_consumption TO " + role);
         owner.execute("GRANT SELECT, INSERT, UPDATE ON public.event_consumer_receipt TO " + role);
         owner.execute("GRANT SELECT, INSERT, UPDATE, DELETE ON public.account_avatar_upload, "
                 + "public.account_avatar_cleanup TO " + role);

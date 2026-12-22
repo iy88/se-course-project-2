@@ -84,7 +84,7 @@ public final class GenerationWorker {
         }
         if (generation.stageRevision() != task.stageRevision()
                 || generation.dispatchNo() != task.dispatchNo()
-                || task.options() != null && !task.options().equals(generation.generationOptions().frozen())) {
+                || !task.options().equals(generation.generationOptions().frozen())) {
             return ProcessingOutcome.STALE;
         }
         if (!dispatchableStage(generation)) {
@@ -225,14 +225,16 @@ public final class GenerationWorker {
                     generation.executionEpoch())) {
                 throw new IllegalStateException("generation terminal CAS failed after timeout receipt");
             }
+            modelStages.clearResultPayloads(generation.id(), now);
             return;
         }
         if (stream.canCompleteFromReceiptInTx(generation.id(), generation.answerVersionId())) {
             GenerationTerminalFinalizer.completeInTx(generation, GenerationState.COMPLETED, null, now,
                     stream, mutations);
-            return;
+        } else {
+            GenerationTerminalFinalizer.completeInTx(generation, GenerationState.FAILED,
+                    GenerationTerminalFinalizer.TIMEOUT_CODE, now, stream, mutations);
         }
-        GenerationTerminalFinalizer.completeInTx(generation, GenerationState.FAILED,
-                GenerationTerminalFinalizer.TIMEOUT_CODE, now, stream, mutations);
+        modelStages.clearResultPayloads(generation.id(), now);
     }
 }

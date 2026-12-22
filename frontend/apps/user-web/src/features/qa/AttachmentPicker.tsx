@@ -69,6 +69,14 @@ function PendingUploadItem({
       >
         {status}
       </span>
+      {entry.status === "uploading" ? (
+        <progress
+          className="qa-upload-progress"
+          max={100}
+          value={entry.progress ?? 0}
+          aria-label={`${entry.file.name} 上传进度`}
+        />
+      ) : null}
       {entry.status === "error" ? (
         <span className="qa-upload-actions">
           <button type="button" className="link-button" onClick={() => onRetry(entry)}>

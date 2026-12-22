@@ -42,7 +42,7 @@ class SlidingWindowModelProviderLimiterTest {
     void enforcesInflightRateAndTokenLimitsAndReleasesSlot() {
         var clock = new MutableClock();
         var limiter = new SlidingWindowModelProviderLimiter(clock, "group", 5, 100, 1,
-                Duration.ofSeconds(5));
+                Duration.ofSeconds(5), Duration.ofSeconds(1));
         var callId = UUID.randomUUID();
         var request = new ModelProviderLimiter.PermitRequest(callId, "group", "dashscope", "qwen",
                 ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION, 40, NOW.plusSeconds(60));
@@ -78,5 +78,44 @@ class SlidingWindowModelProviderLimiterTest {
                 ModelUsagePort.Purpose.QA_GENERATION, 40, NOW.plusSeconds(120)));
         assertThat(afterWindow).isNotNull();
         limiter.release(afterWindow.permitRef());
+    }
+
+    @Test
+    void isolatesQuotaPerProviderAndModelWhileSharingSameModelBucket() {
+        var clock = new MutableClock();
+        var limiter = new SlidingWindowModelProviderLimiter(clock, "group", 1, 100, 5,
+                Duration.ofSeconds(5), Duration.ofSeconds(1));
+        var modelA = new ModelProviderLimiter.PermitRequest(UUID.randomUUID(), "group", "dashscope", "model-a",
+                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION, 40,
+                NOW.plusSeconds(60));
+        var modelB = new ModelProviderLimiter.PermitRequest(UUID.randomUUID(), "group", "dashscope", "model-b",
+                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION, 40,
+                NOW.plusSeconds(60));
+
+        var permitA = (ModelProviderLimiter.Permit) limiter.acquire(modelA);
+        var sameModelOtherPurpose = new ModelProviderLimiter.PermitRequest(UUID.randomUUID(), "group",
+                "dashscope", "model-a", ModelUsagePort.Operation.RERANK, ModelUsagePort.Purpose.QA_RERANK, 40,
+                NOW.plusSeconds(60));
+        assertThat(limiter.acquire(sameModelOtherPurpose))
+                .isInstanceOfSatisfying(ModelProviderLimiter.Denied.class, denied ->
+                        assertThat(denied.reason()).isEqualTo(ModelProviderLimiter.DenialReason.REQUEST_LIMIT));
+
+        var permitB = (ModelProviderLimiter.Permit) limiter.acquire(modelB);
+        assertThat(limiter.verify(permitA, NOW)).isTrue();
+        assertThat(limiter.verify(permitB, NOW)).isTrue();
+        assertThat(permitA.quotaGroup()).isNotEqualTo(permitB.quotaGroup());
+
+        limiter.release(permitA.permitRef());
+        assertThat(limiter.verify(permitB, NOW)).isTrue();
+        clock.advance(Duration.ofSeconds(61));
+        var sameModelAgain = new ModelProviderLimiter.PermitRequest(UUID.randomUUID(), "group", "dashscope",
+                "model-a", ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION, 40,
+                NOW.plusSeconds(180));
+        var nextA = (ModelProviderLimiter.Permit) limiter.acquire(sameModelAgain);
+        assertThat(nextA.permitId()).isEqualTo(sameModelAgain.callId());
+        var sameModelDifferentProvider = new ModelProviderLimiter.PermitRequest(UUID.randomUUID(), "group",
+                "other-provider", "model-b", ModelUsagePort.Operation.GENERATION,
+                ModelUsagePort.Purpose.QA_GENERATION, 40, NOW.plusSeconds(180));
+        assertThat(limiter.acquire(sameModelDifferentProvider)).isInstanceOf(ModelProviderLimiter.Permit.class);
     }
 }

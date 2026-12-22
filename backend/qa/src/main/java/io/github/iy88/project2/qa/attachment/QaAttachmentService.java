@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.attachment;
 
+import io.github.iy88.project2.qa.QaFailure;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import java.io.IOException;
@@ -7,14 +8,15 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -22,14 +24,14 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Issues, confirms, opens and expires temporary QA attachments. Provider calls (storage stat and
- * signing) stay outside database transactions; each state change revalidates the ticket, object
- * and expiry under row locks.
+ * Issues, confirms, opens and expires temporary QA attachments. Provider calls (storage reads and
+ * signing) stay outside database transactions; state changes revalidate the ticket, object, expiry
+ * and session under row locks.
  */
 @Service
 public class QaAttachmentService {
-    private static final Duration UPLOAD_SIGNATURE_TTL = Duration.ofMinutes(15);
-    private static final Duration READ_URL_TTL = Duration.ofMinutes(5);
+    static final long DEFAULT_UPLOAD_URL_TTL_SECONDS = 900;
+    static final long DEFAULT_READ_URL_TTL_SECONDS = 300;
     private static final int FILE_NAME_MAX_CHARS = 255;
 
     private static final Set<String> SUPPORTED_MEDIA_TYPES = Set.of(
@@ -49,17 +51,39 @@ public class QaAttachmentService {
     private final QaAttachmentStorage storage;
     private final QaAttachmentTasks tasks;
     private final ObjectProvider<QaPorts.QaReadPort> readPorts;
+    private final QaAttachmentSessionGuard sessionGuard;
     private final TransactionTemplate transactions;
     private final Clock clock;
     private final long ttlSeconds;
     private final long maxBytes;
+    private final long uploadUrlTtlSeconds;
+    private final long readUrlTtlSeconds;
+    private final QaAttachmentLimits limits;
+    private final QaAttachmentContentValidator validator;
 
+    @Autowired
     public QaAttachmentService(QaAttachmentUploadRepository uploads, QaAttachmentObjectRepository objects,
             QaAttachmentRepository attachments, QaAttachmentStorage storage, QaAttachmentTasks tasks,
             ObjectProvider<QaPorts.QaReadPort> readPorts, PlatformTransactionManager transactionManager,
             Clock clock, @Value("${QA_ATTACHMENT_TTL_SECONDS:86400}") long ttlSeconds,
-            @Value("${QA_ATTACHMENT_MAX_BYTES:10485760}") long maxBytes) {
-        if (ttlSeconds < 1 || maxBytes < 1) {
+            @Value("${QA_ATTACHMENT_MAX_BYTES:10485760}") long maxBytes,
+            @Value("${QA_ATTACHMENT_UPLOAD_URL_TTL_SECONDS:900}") long uploadUrlTtlSeconds,
+            @Value("${QA_ATTACHMENT_READ_URL_TTL_SECONDS:300}") long readUrlTtlSeconds,
+            ObjectProvider<QaAttachmentSessionGuard> sessionGuards,
+            ObjectProvider<QaAttachmentPdfInspector> pdfInspectors) {
+        this(uploads, objects, attachments, storage, tasks, readPorts, transactionManager, clock, ttlSeconds,
+                maxBytes, uploadUrlTtlSeconds, readUrlTtlSeconds,
+                sessionGuards == null ? null : sessionGuards.getIfAvailable(),
+                pdfInspectors == null ? null : pdfInspectors.getIfAvailable(), QaAttachmentLimits.defaults());
+    }
+
+    QaAttachmentService(QaAttachmentUploadRepository uploads, QaAttachmentObjectRepository objects,
+            QaAttachmentRepository attachments, QaAttachmentStorage storage, QaAttachmentTasks tasks,
+            ObjectProvider<QaPorts.QaReadPort> readPorts, PlatformTransactionManager transactionManager,
+            Clock clock, long ttlSeconds, long maxBytes, long uploadUrlTtlSeconds, long readUrlTtlSeconds,
+            QaAttachmentSessionGuard sessionGuard, QaAttachmentPdfInspector pdfInspector,
+            QaAttachmentLimits limits) {
+        if (ttlSeconds < 1 || maxBytes < 1 || uploadUrlTtlSeconds < 1 || readUrlTtlSeconds < 1) {
             throw new IllegalArgumentException("QA attachment limits must be positive.");
         }
         this.uploads = uploads;
@@ -68,10 +92,15 @@ public class QaAttachmentService {
         this.storage = storage;
         this.tasks = tasks;
         this.readPorts = readPorts;
+        this.sessionGuard = sessionGuard;
         this.transactions = new TransactionTemplate(transactionManager);
         this.clock = clock;
         this.ttlSeconds = ttlSeconds;
         this.maxBytes = maxBytes;
+        this.uploadUrlTtlSeconds = uploadUrlTtlSeconds;
+        this.readUrlTtlSeconds = readUrlTtlSeconds;
+        this.limits = Objects.requireNonNull(limits, "limits");
+        this.validator = new QaAttachmentContentValidator(pdfInspector);
     }
 
     public record FileSpec(String mediaType, long sizeBytes, String checksumAlgorithm, String checksum) { }
@@ -81,19 +110,21 @@ public class QaAttachmentService {
     public record UploadTicket(UUID uploadId, String putUrl, Map<String, String> requiredHeaders,
             Instant uploadExpiresAt) { }
 
+    private record ValidatedStoredObject(long sizeBytes, String checksum, Instant storedAt,
+            Instant expiresAt) { }
+
     public UploadTicket beginUpload(UUID actorId, UUID sessionId, BeginUpload request) {
         Validated validated = validate(request);
-        QaViews.SessionSnapshot session = ownedSession(actorId, sessionId);
-        if (session.archivedAt() != null) {
-            throw QaAttachmentFailure.sessionArchived();
-        }
+        requireWritableSession(ownedSession(actorId, sessionId));
         String specHash = specHash(validated);
         Instant now = clock.instant();
         try {
             return require(transactions.execute(status -> beginInTx(actorId, sessionId, validated, specHash, now)));
         } catch (DataIntegrityViolationException race) {
             try {
-                return require(transactions.execute(status -> beginInTx(actorId, sessionId, validated, specHash, now)));
+                Instant retryNow = clock.instant();
+                return require(transactions.execute(status -> beginInTx(actorId, sessionId, validated, specHash,
+                        retryNow)));
             } catch (DataIntegrityViolationException conflict) {
                 throw QaAttachmentFailure.unavailable();
             }
@@ -104,10 +135,7 @@ public class QaAttachmentService {
         if (uploadId == null) {
             throw QaAttachmentFailure.notFound();
         }
-        QaViews.SessionSnapshot session = ownedSession(actorId, sessionId);
-        if (session.archivedAt() != null) {
-            throw QaAttachmentFailure.sessionArchived();
-        }
+        requireWritableSession(ownedSession(actorId, sessionId));
         Instant now = clock.instant();
         QaAttachmentUploadEntity ticket = uploads.findByIdAndSessionId(uploadId, sessionId)
                 .filter(upload -> upload.issuerId().equals(actorId))
@@ -125,16 +153,17 @@ public class QaAttachmentService {
         }
         QaAttachmentStorage.ObjectStat stat;
         try {
-            stat = storage.stat(object.immutableKey()).orElseThrow(QaAttachmentFailure::uploadNotFound);
+            stat = storage.inspect(object.immutableKey(), ticket.declaredSize())
+                    .orElseThrow(QaAttachmentFailure::uploadNotFound);
         } catch (IOException unavailable) {
             throw QaAttachmentFailure.storageUnavailable();
         }
-        validateStoredObject(ticket, stat);
+        ValidatedStoredObject validated = validateStoredObject(ticket, stat, now);
         try {
-            return require(transactions.execute(status -> confirmInTx(actorId, sessionId, uploadId, stat, now)));
+            return require(transactions.execute(status -> confirmInTx(actorId, sessionId, uploadId, validated)));
         } catch (DataIntegrityViolationException race) {
             QaViews.AttachmentView existing = transactions.execute(status -> confirmedRaceView(actorId, sessionId,
-                    uploadId, now));
+                    uploadId, clock.instant()));
             if (existing != null) {
                 return existing;
             }
@@ -158,29 +187,38 @@ public class QaAttachmentService {
         if (object.objectState() != QaAttachmentObjectState.CONFIRMED) {
             throw QaAttachmentFailure.attachmentExpired();
         }
-        QaAttachmentStorage.ObjectStat stat;
+        QaAttachmentStorage.ObjectMeta meta;
         try {
-            var found = storage.stat(object.immutableKey());
+            var found = storage.probe(object.immutableKey());
             if (found.isEmpty()) {
-                markMissing(actorId, sessionId, attachmentId, now);
+                markMissing(sessionId, attachmentId, now);
                 throw QaAttachmentFailure.attachmentExpired();
             }
-            stat = found.get();
+            meta = found.get();
         } catch (IOException unavailable) {
             throw QaAttachmentFailure.storageUnavailable();
         }
-        if (stat.sizeBytes() != attachment.sizeBytes() || object.checksum() == null
-                || !object.checksum().equalsIgnoreCase(stat.checksum())) {
-            markMissing(actorId, sessionId, attachmentId, now);
+        if (!storedObjectMatches(attachment, meta)) {
+            markMissing(sessionId, attachmentId, now);
             throw QaAttachmentFailure.attachmentExpired();
         }
-        Instant signedExpiry = now.plus(READ_URL_TTL);
+        Instant signedExpiry = now.plusSeconds(readUrlTtlSeconds);
         if (signedExpiry.isAfter(attachment.expiresAt())) {
             signedExpiry = attachment.expiresAt();
         }
         if (!signedExpiry.isAfter(now)) {
             throw QaAttachmentFailure.attachmentExpired();
         }
+        return signRead(object, signedExpiry);
+    }
+
+    private static boolean storedObjectMatches(QaAttachmentEntity attachment,
+            QaAttachmentStorage.ObjectMeta meta) {
+        return meta.sizeBytes() == attachment.sizeBytes()
+                && contentTypeCompatible(meta.contentType(), attachment.mediaType());
+    }
+
+    private String signRead(QaAttachmentObjectEntity object, Instant signedExpiry) {
         try {
             String url = storage.signGet(object.immutableKey(), signedExpiry);
             if (url == null || url.isBlank()) {
@@ -195,7 +233,10 @@ public class QaAttachmentService {
         }
     }
 
-    private UploadTicket beginInTx(UUID actorId, UUID sessionId, Validated validated, String specHash, Instant now) {
+    private UploadTicket beginInTx(UUID actorId, UUID sessionId, Validated validated, String specHash,
+            Instant now) {
+        revalidateSessionInTx(actorId, sessionId);
+        Instant txNow = clock.instant();
         QaAttachmentUploadEntity existing = uploads
                 .findByIssuerIdAndSessionIdAndRequestId(actorId, sessionId, validated.requestId())
                 .orElse(null);
@@ -211,17 +252,24 @@ public class QaAttachmentService {
             if (!object.issued()) {
                 throw QaAttachmentFailure.uploadMismatch("The upload has expired.");
             }
-            return reissue(existing, object, now);
+            Instant expiry = issueExpiry(txNow, existing.createdAt());
+            if (!expiry.isAfter(txNow)) {
+                throw QaAttachmentFailure.uploadMismatch("The upload has expired.");
+            }
+            return reissue(existing, object, txNow, expiry);
         }
         UUID objectId = UUID.randomUUID();
         String objectKey = storage.allocateKey(objectId);
-        Instant expiry = now.plus(UPLOAD_SIGNATURE_TTL);
+        Instant expiry = issueExpiry(txNow, txNow);
+        if (!expiry.isAfter(txNow)) {
+            throw QaAttachmentFailure.uploadMismatch("The upload has expired.");
+        }
         QaAttachmentObjectEntity object = new QaAttachmentObjectEntity(objectId, objectKey, validated.mediaType(),
-                now);
+                txNow);
         objects.save(object);
         QaAttachmentUploadEntity ticket = new QaAttachmentUploadEntity(UUID.randomUUID(), sessionId, actorId,
                 validated.requestId(), objectId, validated.sizeBytes(), validated.filename(), validated.mediaType(),
-                "SHA-256", validated.checksum(), specHash, expiry, now);
+                "SHA-256", validated.checksum(), specHash, expiry, txNow);
         uploads.save(ticket);
         tasks.cleanupUpload(ticket.id(), expiry.plus(QaAttachmentCleanup.UPLOAD_CLEANUP_GRACE));
         QaAttachmentStorage.SignedUpload signed = signPut(objectKey, validated.mediaType(), validated.sizeBytes(),
@@ -229,8 +277,8 @@ public class QaAttachmentService {
         return new UploadTicket(ticket.id(), signed.url(), signed.requiredHeaders(), expiry);
     }
 
-    private UploadTicket reissue(QaAttachmentUploadEntity ticket, QaAttachmentObjectEntity object, Instant now) {
-        Instant expiry = now.plus(UPLOAD_SIGNATURE_TTL);
+    private UploadTicket reissue(QaAttachmentUploadEntity ticket, QaAttachmentObjectEntity object, Instant now,
+            Instant expiry) {
         QaAttachmentStorage.SignedUpload signed = signPut(object.immutableKey(), ticket.mediaType(),
                 ticket.declaredSize(), expiry);
         ticket.renew(expiry);
@@ -239,15 +287,22 @@ public class QaAttachmentService {
         return new UploadTicket(ticket.id(), signed.url(), signed.requiredHeaders(), expiry);
     }
 
+    private Instant issueExpiry(Instant now, Instant windowStart) {
+        Instant signatureExpiry = now.plusSeconds(uploadUrlTtlSeconds);
+        Instant windowEnd = windowStart.plusSeconds(ttlSeconds);
+        return signatureExpiry.isBefore(windowEnd) ? signatureExpiry : windowEnd;
+    }
+
     private QaViews.AttachmentView confirmInTx(UUID actorId, UUID sessionId, UUID uploadId,
-            QaAttachmentStorage.ObjectStat stat, Instant now) {
+            ValidatedStoredObject validated) {
         QaAttachmentUploadEntity ticket = uploads.findLocked(uploadId, sessionId)
                 .filter(upload -> upload.issuerId().equals(actorId))
                 .orElseThrow(QaAttachmentFailure::notFound);
+        Instant txNow = clock.instant();
         if (ticket.confirmedAttachmentId() != null) {
-            return existingView(ticket, now);
+            return existingView(ticket, txNow);
         }
-        if (!ticket.latestSignatureExpiry().isAfter(now)) {
+        if (!ticket.latestSignatureExpiry().isAfter(txNow)) {
             throw QaAttachmentFailure.uploadMismatch("The upload ticket has expired.");
         }
         QaAttachmentObjectEntity object = objects.findLocked(ticket.objectId())
@@ -255,22 +310,29 @@ public class QaAttachmentService {
         if (!object.issued()) {
             QaAttachmentEntity existing = attachments.findByObjectId(object.id()).orElse(null);
             if (existing != null && existing.sessionId().equals(sessionId)) {
-                return view(existing, now);
+                return view(existing, txNow);
             }
             throw QaAttachmentFailure.uploadNotFound();
         }
-        validateStoredObject(ticket, stat);
+        revalidateSessionInTx(actorId, sessionId);
+        txNow = clock.instant();
+        if (!ticket.latestSignatureExpiry().isAfter(txNow)) {
+            throw QaAttachmentFailure.uploadMismatch("The upload ticket has expired.");
+        }
+        if (!validated.expiresAt().isAfter(txNow)) {
+            throw QaAttachmentFailure.uploadMismatch("The uploaded attachment has expired.");
+        }
         UUID attachmentId = UUID.randomUUID();
-        Instant expiresAt = now.plusSeconds(ttlSeconds);
         QaAttachmentEntity attachment = new QaAttachmentEntity(attachmentId, sessionId, object.id(),
-                ticket.filename(), ticket.mediaType(), stat.sizeBytes(), now, expiresAt);
+                ticket.filename(), ticket.mediaType(), validated.sizeBytes(), validated.storedAt(),
+                validated.expiresAt());
         attachments.save(attachment);
-        object.confirm(stat.sizeBytes(), stat.checksum(), ticket.mediaType());
+        object.confirm(validated.sizeBytes(), validated.checksum(), ticket.mediaType());
         objects.save(object);
         ticket.confirm(attachmentId);
         uploads.save(ticket);
-        tasks.cleanupAttachment(attachmentId, expiresAt);
-        return view(attachment, now);
+        tasks.cleanupAttachment(attachmentId, validated.expiresAt());
+        return view(attachment, txNow);
     }
 
     private QaViews.AttachmentView confirmedRaceView(UUID actorId, UUID sessionId, UUID uploadId, Instant now) {
@@ -306,30 +368,77 @@ public class QaAttachmentService {
         return view(attachment, now);
     }
 
-    private void markMissing(UUID actorId, UUID sessionId, UUID attachmentId, Instant now) {
+    private void markMissing(UUID sessionId, UUID attachmentId, Instant now) {
         transactions.executeWithoutResult(status -> {
             QaAttachmentEntity attachment = attachments.findLocked(attachmentId, sessionId).orElse(null);
             if (attachment == null) {
                 return;
             }
-            QaAttachmentObjectEntity object = objects.findLocked(attachment.objectId()).orElse(null);
+            boolean changed = attachment.objectMissingAt() == null;
             attachment.markObjectMissing(now);
+            QaAttachmentObjectEntity object = objects.findLocked(attachment.objectId()).orElse(null);
             if (object != null && object.objectState() == QaAttachmentObjectState.CONFIRMED) {
                 object.deleted();
+                objects.save(object);
+            }
+            if (changed && tasks != null) {
+                tasks.cleanupAttachment(attachmentId, now);
             }
         });
     }
 
     private QaViews.SessionSnapshot ownedSession(UUID actorId, UUID sessionId) {
-        QaPorts.QaReadPort reads = readPorts.getIfAvailable();
+        if (actorId == null || sessionId == null) {
+            throw QaAttachmentFailure.notFound();
+        }
+        QaPorts.QaReadPort reads = readPorts == null ? null : readPorts.getIfAvailable();
         if (reads == null) {
             throw QaAttachmentFailure.unavailable();
         }
-        QaViews.SessionSnapshot snapshot = reads.readOwnedSnapshot(actorId, sessionId, null);
+        QaViews.SessionSnapshot snapshot;
+        try {
+            snapshot = reads.readOwnedSnapshot(actorId, sessionId, null);
+        } catch (QaFailure failure) {
+            throw mapSessionFailure(failure);
+        }
         if (snapshot == null) {
             throw QaAttachmentFailure.notFound();
         }
         return snapshot;
+    }
+
+    private static RuntimeException mapSessionFailure(QaFailure failure) {
+        if (failure.status() == 404) {
+            return QaAttachmentFailure.notFound();
+        }
+        if ("SESSION_ARCHIVED".equals(failure.code())) {
+            return QaAttachmentFailure.sessionArchived();
+        }
+        if (failure.status() >= 500) {
+            return QaAttachmentFailure.unavailable();
+        }
+        return failure;
+    }
+
+    private static void requireWritableSession(QaViews.SessionSnapshot session) {
+        if (session.archivedAt() != null) {
+            throw QaAttachmentFailure.sessionArchived();
+        }
+    }
+
+    private void revalidateSessionInTx(UUID actorId, UUID sessionId) {
+        if (sessionGuard != null) {
+            QaAttachmentSessionGuard.SessionWriteState state =
+                    sessionGuard.lockOwnedForAttachmentWriteInTx(actorId, sessionId);
+            if (state == null || state == QaAttachmentSessionGuard.SessionWriteState.MISSING) {
+                throw QaAttachmentFailure.notFound();
+            }
+            if (state == QaAttachmentSessionGuard.SessionWriteState.ARCHIVED) {
+                throw QaAttachmentFailure.sessionArchived();
+            }
+            return;
+        }
+        requireWritableSession(ownedSession(actorId, sessionId));
     }
 
     private QaAttachmentStorage.SignedUpload signPut(String objectKey, String mediaType, long sizeBytes,
@@ -348,19 +457,34 @@ public class QaAttachmentService {
         }
     }
 
-    private void validateStoredObject(QaAttachmentUploadEntity ticket, QaAttachmentStorage.ObjectStat stat) {
+    private ValidatedStoredObject validateStoredObject(QaAttachmentUploadEntity ticket,
+            QaAttachmentStorage.ObjectStat stat, Instant now) {
         if (stat.sizeBytes() != ticket.declaredSize() || stat.sizeBytes() > maxBytes) {
             throw QaAttachmentFailure.uploadMismatch("The uploaded size does not match.");
         }
+        if (stat.lastModified() == null) {
+            throw QaAttachmentFailure.storageUnavailable();
+        }
+        byte[] content = stat.content();
+        if (content.length != stat.sizeBytes()) {
+            throw QaAttachmentFailure.storageUnavailable();
+        }
         if (stat.checksum() == null || !ticket.checksum().equalsIgnoreCase(stat.checksum())) {
+            throw QaAttachmentFailure.uploadMismatch("The uploaded checksum does not match.");
+        }
+        if (!ticket.checksum().equalsIgnoreCase(sha256Hex(content))) {
             throw QaAttachmentFailure.uploadMismatch("The uploaded checksum does not match.");
         }
         if (!contentTypeCompatible(stat.contentType(), ticket.mediaType())) {
             throw QaAttachmentFailure.uploadMismatch("The uploaded content type does not match.");
         }
-        if (!magicMatches(ticket.mediaType(), stat.header())) {
-            throw QaAttachmentFailure.uploadMismatch("The uploaded file type does not match.");
+        validator.validate(ticket.mediaType(), content, limits);
+        Instant storedAt = stat.lastModified();
+        Instant expiresAt = storedAt.plusSeconds(ttlSeconds);
+        if (!expiresAt.isAfter(now)) {
+            throw QaAttachmentFailure.uploadMismatch("The uploaded attachment has expired.");
         }
+        return new ValidatedStoredObject(stat.sizeBytes(), stat.checksum(), storedAt, expiresAt);
     }
 
     private Validated validate(BeginUpload request) {
@@ -410,49 +534,7 @@ public class QaAttachmentService {
         if (stored == null || stored.isBlank()) {
             return true;
         }
-        String normalized = normalizeMediaType(stored);
-        return normalized.equals(declared)
-                || (declared.startsWith("image/") && normalized.startsWith("image/"));
-    }
-
-    private static boolean magicMatches(String mediaType, byte[] header) {
-        if (header == null || header.length == 0) {
-            return false;
-        }
-        return switch (mediaType) {
-            case "application/pdf" -> startsWith(header, new byte[] {'%', 'P', 'D', 'F', '-'});
-            case "image/png" -> startsWith(header, new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
-            case "image/jpeg" -> startsWith(header, new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF});
-            case "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ->
-                startsWith(header, new byte[] {'P', 'K', 0x03, 0x04})
-                        || startsWith(header, new byte[] {'P', 'K', 0x05, 0x06})
-                        || startsWith(header, new byte[] {'P', 'K', 0x07, 0x08});
-            case "text/plain", "text/markdown", "text/csv" -> !containsNul(header);
-            default -> false;
-        };
-    }
-
-    private static boolean startsWith(byte[] value, byte[] prefix) {
-        if (value.length < prefix.length) {
-            return false;
-        }
-        for (int index = 0; index < prefix.length; index++) {
-            if (value[index] != prefix[index]) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static boolean containsNul(byte[] value) {
-        for (byte item : value) {
-            if (item == 0) {
-                return true;
-            }
-        }
-        return false;
+        return normalizeMediaType(stored).equals(declared);
     }
 
     private static String specHash(Validated validated) {

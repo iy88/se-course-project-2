@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 
@@ -25,7 +26,7 @@ import org.springframework.orm.jpa.JpaTransactionManager;
 import org.springframework.orm.jpa.SharedEntityManagerCreator;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Real PostgreSQL coverage for stream events, batches, answer parts, and content reads. */
+/** Real PostgreSQL coverage for raw stream output, sent basis, legal citations and pruning. */
 class StreamPersistenceIT {
     private static final StreamPayloadCodec CODEC = new StreamPayloadCodec();
 
@@ -33,6 +34,7 @@ class StreamPersistenceIT {
     private static EntityManager entityManager;
     private static StreamRepository repository;
     private static JpaContentReader contentReader;
+    private static JpaOutputMessageStore outputStore;
     private static TransactionTemplate transactions;
 
     @BeforeAll
@@ -48,15 +50,14 @@ class StreamPersistenceIT {
         var config = new Configuration()
                 .addAnnotatedClass(StreamEventEntity.class)
                 .addAnnotatedClass(StreamBatchEntity.class)
-                .addAnnotatedClass(AnswerPartEntity.class)
                 .addAnnotatedClass(CitationEntity.class)
-                .addAnnotatedClass(PartCitationEntity.class)
                 .addAnnotatedClass(AnswerBasisEntity.class);
         config.getProperties().put("hibernate.connection.datasource", source);
         sessionFactory = config.buildSessionFactory();
         entityManager = SharedEntityManagerCreator.createSharedEntityManager(sessionFactory);
         repository = new StreamRepository(entityManager);
-        contentReader = new JpaContentReader(entityManager, CODEC);
+        contentReader = new JpaContentReader(entityManager, new JpaAnswerBasisRepository(entityManager, CODEC));
+        outputStore = new JpaOutputMessageStore(entityManager);
         transactions = new TransactionTemplate(new JpaTransactionManager(sessionFactory));
     }
 
@@ -69,332 +70,290 @@ class StreamPersistenceIT {
     }
 
     @Test
-    void persistsAndReadsBatchesPartsCitationsWithDeduplication() {
+    void persistsBatchesWithGenerationAndActualAttemptReferences() {
+        UUID session = UUID.randomUUID();
+        UUID question = UUID.randomUUID();
+        UUID answer = UUID.randomUUID();
         UUID generation = UUID.randomUUID();
-        UUID attempt = UUID.randomUUID();
-        UUID otherAttempt = UUID.randomUUID();
+        UUID task = UUID.randomUUID();
+        UUID item = UUID.randomUUID();
+        UUID callId = UUID.randomUUID();
+        UUID retryCallId = UUID.randomUUID();
+        UUID streamAttempt = UUID.randomUUID();
+        UUID nextStreamAttempt = UUID.randomUUID();
         Instant batchAt = Instant.parse("2026-12-19T00:00:00Z");
+        transactions.executeWithoutResult(status -> {
+            fixtureSession(session, question, answer);
+            fixtureGeneration(session, question, answer, generation, streamAttempt, 1);
+            fixtureAttempt(task, item, answer, callId, generation);
+            fixtureAttempt(task, item, answer, retryCallId, generation);
+            repository.addBatch(generation, streamAttempt, 1L, 1L, "hash-1", batchAt);
+        });
+        assertThat(streamAttempt).isNotEqualTo(callId).isNotEqualTo(retryCallId);
+        Optional<String> firstHash = transactions.execute(status ->
+                repository.findBatchHash(generation, streamAttempt, 1L));
+        Optional<String> missingHash = transactions.execute(status ->
+                repository.findBatchHash(generation, streamAttempt, 2L));
+        assertThat(firstHash).contains("hash-1");
+        assertThat(missingHash).isEmpty();
+        var stored = transactions.execute(status -> entityManager.find(StreamBatchEntity.class,
+                new StreamBatchEntity.Key(generation, streamAttempt, 1L)));
+        assertThat(stored.producerExecutionEpoch()).isEqualTo(1L);
+        assertThat(stored.payloadHash()).isEqualTo("hash-1");
 
         transactions.executeWithoutResult(status -> {
-            repository.addBatch(generation, attempt, 4L, 1L, "hash-1", batchAt);
-            repository.addBatch(generation, otherAttempt, 5L, 1L, "hash-other",
+            entityManager.createNativeQuery("""
+                    UPDATE public.qa_generation
+                    SET stream_attempt_id = ?, stream_producer_execution_epoch = 2
+                    WHERE id = ?
+                    """).setParameter(1, nextStreamAttempt).setParameter(2, generation)
+                    .executeUpdate();
+            repository.addBatch(generation, nextStreamAttempt, 2L, 1L, "hash-other",
                     batchAt.plusSeconds(1));
         });
-        var firstHash = transactions.execute(status ->
-                repository.findBatchHash(generation, attempt, 1L));
-        assertThat(firstHash).contains("hash-1");
-        var otherHash = transactions.execute(status ->
-                repository.findBatchHash(generation, otherAttempt, 1L));
+        Optional<String> otherHash = transactions.execute(status ->
+                repository.findBatchHash(generation, nextStreamAttempt, 1L));
         assertThat(otherHash).contains("hash-other");
-        var missingBatch = transactions.execute(status ->
-                repository.findBatchHash(generation, attempt, 2L));
-        assertThat(missingBatch).isEmpty();
-        var missingGeneration = transactions.execute(status ->
-                repository.findBatchHash(UUID.randomUUID(), attempt, 1L));
-        assertThat(missingGeneration).isEmpty();
-        transactions.executeWithoutResult(status -> {
-            var stored = entityManager.find(StreamBatchEntity.class,
-                    new StreamBatchEntity.Key(generation, attempt, 1L));
-            assertThat(stored).isNotNull();
-            assertThat(stored.generationId()).isEqualTo(generation);
-            assertThat(stored.attemptId()).isEqualTo(attempt);
-            assertThat(stored.producerExecutionEpoch()).isEqualTo(4L);
-            assertThat(stored.batchNo()).isEqualTo(1L);
-            assertThat(stored.payloadHash()).isEqualTo("hash-1");
-            assertThat(stored.committedAt()).isEqualTo(batchAt);
-        });
+        var nextStored = transactions.execute(status -> entityManager.find(StreamBatchEntity.class,
+                new StreamBatchEntity.Key(generation, nextStreamAttempt, 1L)));
+        assertThat(nextStored.producerExecutionEpoch()).isEqualTo(2L);
+        assertThat(nextStored.payloadHash()).isEqualTo("hash-other");
         assertThatThrownBy(() -> transactions.executeWithoutResult(status ->
-                repository.addBatch(generation, attempt, 9L, 1L, "hash-conflict", batchAt)))
-                .isInstanceOf(RuntimeException.class);
-        var originalHash = transactions.execute(status ->
-                repository.findBatchHash(generation, attempt, 1L));
-        assertThat(originalHash).contains("hash-1");
-
+                repository.addBatch(generation, callId, 2L, 2L, "hash-wrong", batchAt)))
+                .isInstanceOf(RuntimeException.class)
+                .hasStackTraceContaining("qa_stream_batch_stream_attempt_mismatch");
+        Optional<String> wrongStreamHash = transactions.execute(status ->
+                repository.findBatchHash(generation, callId, 2L));
+        assertThat(wrongStreamHash).isEmpty();
+        assertThatThrownBy(() -> transactions.executeWithoutResult(status ->
+                repository.addBatch(generation, nextStreamAttempt, 2L, 1L, "hash-conflict",
+                        batchAt))).isInstanceOf(RuntimeException.class);
+        Optional<String> retainedHash = transactions.execute(status ->
+                repository.findBatchHash(generation, nextStreamAttempt, 1L));
+        assertThat(retainedHash).contains("hash-other");
     }
 
     @Test
-    void readsPartsAndCitationsAcrossTransactions() {
+    void storesRawOutputAndSeparatesSentBasisFromLegalCitedReferences() {
+        UUID session = UUID.randomUUID();
+        UUID question = UUID.randomUUID();
         UUID answer = UUID.randomUUID();
-        UUID otherAnswer = UUID.randomUUID();
-        UUID partOne = UUID.randomUUID();
-        UUID partTwo = UUID.randomUUID();
-        UUID otherPart = UUID.randomUUID();
+        UUID material = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        UUID file = UUID.randomUUID();
         UUID citationOne = UUID.randomUUID();
-        UUID citationTwo = UUID.randomUUID();
         UUID citationThree = UUID.randomUUID();
-        UUID material = UUID.randomUUID();
-        UUID materialOne = UUID.randomUUID();
-        UUID materialTwo = UUID.randomUUID();
-        UUID fileOne = UUID.randomUUID();
-        UUID fileTwo = UUID.randomUUID();
-        var viewOne = new QaViews.CitationView(citationOne, answer, material, materialOne,
-                fileOne, "资料 A", "a.pdf", "课程", List.of(
-                        new QaViews.LocatorView("p=1", 0, 4),
-                        new QaViews.LocatorView("p=2", null, null)), "AVAILABLE", 1);
-        var viewTwo = new QaViews.CitationView(citationTwo, answer, material, materialTwo,
-                fileTwo, "资料 B", "b.pdf", null, List.of(), "AVAILABLE", 3);
-        var viewThree = new QaViews.CitationView(citationThree, answer, material, materialOne,
-                fileOne, "资料 A2", "a2.pdf", "课程",
-                List.of(new QaViews.LocatorView("p=3", null, 9)), "AVAILABLE", 5);
+        String content = "频谱分解见讲义。\r\n[ci";
+        String contentRest = "te:3]\r\n\r\n```text\n[cite:1]\n```\n\n补充。";
         transactions.executeWithoutResult(status -> {
-            repository.persistSources(new StreamEvents.Sources(answer, false, List.of(),
-                    List.of(), List.of(viewOne, viewTwo)));
-            repository.persistSources(new StreamEvents.Sources(answer, true, List.of(),
-                    List.of(), List.of(viewThree)));
-            repository.persistCitations(answer, List.of(viewOne, viewTwo, viewThree));
-            repository.persistCitations(answer, List.of(viewOne));
-            repository.appendPartDelta(answer, partOne, "GENERAL", "First ");
-            repository.appendPartDelta(answer, partOne, "GENERAL", "second");
-            repository.appendPartDelta(answer, partTwo, "MATERIAL", "Evidence");
-            repository.appendPartDelta(otherAnswer, otherPart, "NOTICE", "Other");
-            var deltaOne = new StreamEvents.Delta(answer, partOne, "GENERAL", "",
-                    List.of(citationTwo, citationOne));
-            repository.linkCitations(deltaOne);
-            repository.linkCitations(deltaOne);
-            var deltaTwo = new StreamEvents.Delta(answer, partTwo, "MATERIAL", "",
-                    List.of(citationTwo));
-            repository.linkCitations(deltaTwo);
-            repository.linkCitations(deltaTwo);
+            fixtureSession(session, question, answer);
+            fixtureMaterial(material, version, file);
+            outputStore.openOutputMessageInTx(answer);
+            outputStore.appendChannelInTx(answer, StreamEvents.CHANNEL_THINKING, "先核对\r\n条件");
+            outputStore.appendChannelInTx(answer, StreamEvents.CHANNEL_CONTENT, content);
+            outputStore.appendChannelInTx(answer, StreamEvents.CHANNEL_CONTENT, contentRest);
+            outputStore.sealOutputMessageInTx(answer, "COMPLETED");
+            var viewOne = new QaViews.CitationView(citationOne, answer, material, version, file,
+                    "资料", "a.pdf", "课程",
+                    List.of(new QaViews.LocatorView("p=1", 0, 2)), "AVAILABLE", 1);
+            var viewThree = new QaViews.CitationView(citationThree, answer, material, version, file,
+                    "资料", "a.pdf", "课程",
+                    List.of(new QaViews.LocatorView("p=3", 0, 2)), "AVAILABLE", 3);
+            repository.persistSources(new StreamEvents.Sources(answer, true,
+                    List.of(version), List.of(), List.of(viewOne, viewThree), List.of()));
         });
-        assertThatThrownBy(() -> transactions.executeWithoutResult(status ->
-                repository.appendPartDelta(answer, partOne, "MATERIAL", "bad")))
-                .isInstanceOfSatisfying(StreamException.class, failure -> assertThat(
-                        failure.code()).isEqualTo(StreamException.Code.INVALID_REQUEST));
-        assertThatThrownBy(() -> transactions.executeWithoutResult(status ->
-                repository.appendPartDelta(otherAnswer, partOne, "GENERAL", "bad")))
-                .isInstanceOfSatisfying(StreamException.class, failure -> assertThat(
-                        failure.code()).isEqualTo(StreamException.Code.INVALID_REQUEST));
 
-        transactions.executeWithoutResult(status -> {
-            AnswerPartEntity storedOne = entityManager.find(AnswerPartEntity.class, partOne);
-            assertThat(storedOne).isNotNull();
-            assertThat(storedOne.id()).isEqualTo(partOne);
-            assertThat(storedOne.answerVersionId()).isEqualTo(answer);
-            assertThat(storedOne.ordinal()).isZero();
-            assertThat(storedOne.kind()).isEqualTo("GENERAL");
-            assertThat(storedOne.markdown()).isEqualTo("First second");
-            AnswerPartEntity storedTwo = entityManager.find(AnswerPartEntity.class, partTwo);
-            assertThat(storedTwo).isNotNull();
-            assertThat(storedTwo.ordinal()).isOne();
-            assertThat(storedTwo.kind()).isEqualTo("MATERIAL");
-            assertThat(storedTwo.markdown()).isEqualTo("Evidence");
-            assertThat(count("SELECT COUNT(*) FROM public.qa_answer_part"
-                    + " WHERE answer_version_id = ?", answer)).isEqualTo(2L);
-            assertThat(count("SELECT COUNT(*) FROM public.qa_answer_basis"
-                    + " WHERE answer_version_id = ?", answer)).isEqualTo(2L);
-            assertThat(count("SELECT COUNT(*) FROM public.qa_part_citation pc"
-                    + " JOIN public.qa_answer_part p ON p.id = pc.part_id"
-                    + " WHERE p.answer_version_id = ?", answer)).isEqualTo(3L);
-        });
-        transactions.executeWithoutResult(status -> repository.persistSources(
-                new StreamEvents.Sources(answer, false, List.of(), List.of(), List.of(viewOne))));
-        assertThat(count("SELECT COUNT(*) FROM public.qa_answer_basis"
-                + " WHERE answer_version_id = ?", answer)).isEqualTo(2L);
-
-        var expectedOne = new QaPorts.CitationRecord(citationOne, answer, material, materialOne,
-                fileOne, "资料 A", "a.pdf", "课程", List.of(
-                        new QaPorts.Locator("p=1", 0, 4),
-                        new QaPorts.Locator("p=2", null, null)), null, 1);
-        var expectedTwo = new QaPorts.CitationRecord(citationTwo, answer, material, materialTwo,
-                fileTwo, "资料 B", "b.pdf", null, List.of(), null, 3);
-        var expectedThree = new QaPorts.CitationRecord(citationThree, answer, material,
-                materialOne, fileOne, "资料 A2", "a2.pdf", "课程",
-                List.of(), null, 5);
-        verifyContent(answer, otherAnswer, partOne, partTwo, otherPart, citationOne, citationTwo,
-                expectedOne, expectedTwo, expectedThree);
-        UUID sourcesOnly = UUID.randomUUID();
-        var uncitedSource = new QaViews.CitationView(UUID.randomUUID(), sourcesOnly, material,
-                materialOne, fileOne, "资料 A", "a.pdf", "课程", List.of(), "AVAILABLE", 1);
-        transactions.executeWithoutResult(status -> repository.persistSources(
-                new StreamEvents.Sources(sourcesOnly, false, List.of(), List.of(), List.of(uncitedSource))));
-        assertThat(count("SELECT COUNT(*) FROM public.qa_answer_basis"
-                + " WHERE answer_version_id = ?", sourcesOnly)).isEqualTo(1L);
-        assertThat(count("SELECT COUNT(*) FROM public.qa_citation"
-                + " WHERE answer_version_id = ?", sourcesOnly)).isZero();
-    }
-
-    private void verifyContent(UUID answer, UUID otherAnswer, UUID partOne, UUID partTwo, UUID otherPart,
-            UUID citationOne, UUID citationTwo, QaPorts.CitationRecord expectedOne,
-            QaPorts.CitationRecord expectedTwo, QaPorts.CitationRecord expectedThree) {
-        var parts = transactions.execute(status -> contentReader.parts(answer));
-        assertThat(parts).hasSize(2);
-        assertThat(parts.get(0).partId()).isEqualTo(partOne);
-        assertThat(parts.get(0).kind()).isEqualTo(QaPorts.PartKind.GENERAL);
-        assertThat(parts.get(0).markdown()).isEqualTo("First second");
-        assertThat(parts.get(0).citationIds()).containsExactly(citationTwo, citationOne);
-        assertThat(parts.get(1).partId()).isEqualTo(partTwo);
-        assertThat(parts.get(1).kind()).isEqualTo(QaPorts.PartKind.MATERIAL);
-        assertThat(parts.get(1).markdown()).isEqualTo("Evidence");
-        assertThat(parts.get(1).citationIds()).containsExactly(citationTwo);
-        var otherParts = transactions.execute(status -> contentReader.parts(otherAnswer));
-        assertThat(otherParts).hasSize(1);
-        assertThat(otherParts.getFirst().partId()).isEqualTo(otherPart);
-        assertThat(otherParts.getFirst().kind()).isEqualTo(QaPorts.PartKind.NOTICE);
-        var unknownParts = transactions.execute(status ->
-                contentReader.parts(UUID.randomUUID()));
-        assertThat(unknownParts).isEmpty();
-        assertThat(contentReader.parts(null)).isEmpty();
-
-        var citations = transactions.execute(status ->
+        var raw = transactions.execute(status -> contentReader.readAnswerContent(answer));
+        assertThat(raw.thinking()).isEqualTo("先核对\r\n条件");
+        assertThat(raw.content()).isEqualTo(content + contentRest);
+        assertThat(raw.content()).doesNotContain("NOTICE");
+        List<QaPorts.CitationRecord> sentSources = transactions.execute(status ->
+                contentReader.sentSources(answer));
+        List<QaPorts.CitationRecord> legalCitations = transactions.execute(status ->
                 contentReader.citationsByAnswer(answer));
-        assertThat(citations).containsExactly(expectedOne, expectedTwo, expectedThree);
-        var firstCitation = transactions.execute(status ->
+        Optional<QaPorts.CitationRecord> uncitedCitation = transactions.execute(status ->
                 contentReader.citation(citationOne));
-        assertThat(firstCitation).contains(expectedOne);
-        var unknownCitation = transactions.execute(status ->
-                contentReader.citation(UUID.randomUUID()));
-        assertThat(unknownCitation).isEmpty();
-        var selectedCitations = transactions.execute(status ->
-                contentReader.citationsByIds(List.of(citationTwo, citationOne)));
-        assertThat(selectedCitations)
-                .containsExactly(expectedOne, expectedTwo);
-        var emptyCitations = transactions.execute(status ->
-                contentReader.citationsByIds(List.of()));
-        assertThat(emptyCitations).isEmpty();
-        var unknownAnswer = transactions.execute(status ->
-                contentReader.citationsByAnswer(UUID.randomUUID()));
-        assertThat(unknownAnswer).isEmpty();
-        assertThat(contentReader.citationsByAnswer(null)).isEmpty();
-        assertThat(contentReader.citation(null)).isEmpty();
-        assertThat(contentReader.citationsByIds(null)).isEmpty();
+        Optional<QaPorts.CitationRecord> citedCitation = transactions.execute(status ->
+                contentReader.citation(citationThree));
+        assertThat(sentSources).extracting(QaPorts.CitationRecord::citationId)
+                .containsExactly(citationOne, citationThree);
+        assertThat(legalCitations).extracting(QaPorts.CitationRecord::citationId)
+                .containsExactly(citationThree);
+        assertThat(uncitedCitation).isEmpty();
+        assertThat(citedCitation).isPresent();
+        assertThat(count("SELECT COUNT(*) FROM public.qa_llm_message WHERE answer_version_id = ?",
+                answer)).isEqualTo(1L);
+        assertThat(count("SELECT COUNT(*) FROM public.qa_llm_message WHERE answer_version_id = ? "
+                + "AND message_status = 'COMPLETED' AND source = 'ASSISTANT_OUTPUT'", answer)).isEqualTo(1L);
+        List<QaBasisEntry> basis = transactions.execute(status ->
+                contentReader.readAnswerBasis(answer));
+        assertThat(basis).containsExactly(new QaBasisEntry(material, version));
     }
 
     @Test
-    void readsLegacyNullOrdinalsAndLegacyLocatorShapes() {
+    void onlyUnfinishedOrFailedAnswersMayLackAnOutputMessage() {
         UUID answer = UUID.randomUUID();
-        UUID part = UUID.randomUUID();
-        UUID citation = UUID.randomUUID();
-        UUID material = UUID.randomUUID();
-        UUID materialVersion = UUID.randomUUID();
-        UUID materialFile = UUID.randomUUID();
-        transactions.executeWithoutResult(status -> {
-            entityManager.createNativeQuery("""
-                    INSERT INTO public.qa_answer_part (id, answer_version_id, ordinal, kind, markdown)
-                    VALUES (?, ?, 0, 'GENERAL', 'legacy')
-                    """).setParameter(1, part).setParameter(2, answer).executeUpdate();
-            entityManager.createNativeQuery("""
-                    INSERT INTO public.qa_citation (citation_id, answer_version_id, material_id,
-                      material_version_id, material_file_id, title_snapshot, file_name_snapshot,
-                      course_title_snapshot, locator_snapshot)
-                    VALUES (?, ?, ?, ?, ?, 'Legacy', 'legacy.pdf', NULL, CAST(? AS jsonb))
-                    """).setParameter(1, citation).setParameter(2, answer).setParameter(3, material)
-                    .setParameter(4, materialVersion).setParameter(5, materialFile)
-                    .setParameter(6, "{\"unitRef\":\"p=9\"}").executeUpdate();
-            entityManager.createNativeQuery("""
-                    INSERT INTO public.qa_part_citation (part_id, citation_id, ordinal)
-                    VALUES (?, ?, NULL)
-                    """).setParameter(1, part).setParameter(2, citation).executeUpdate();
-            entityManager.createNativeQuery("""
-                    INSERT INTO public.qa_answer_basis (answer_version_id, material_version_id,
-                      material_id)
-                    VALUES (?, ?, NULL)
-                    """).setParameter(1, answer).setParameter(2, materialVersion).executeUpdate();
-        });
+        transactions.executeWithoutResult(status -> fixtureSession(UUID.randomUUID(), UUID.randomUUID(), answer));
+        var pending = transactions.execute(status -> contentReader.readAnswerContent(answer));
+        assertThat(pending.content()).isEmpty();
+        transactions.executeWithoutResult(status -> entityManager.createNativeQuery("""
+                UPDATE public.qa_answer_version SET state = 'COMPLETED', ended_at = clock_timestamp()
+                WHERE id = ?
+                """).setParameter(1, answer).executeUpdate());
+        assertThatThrownBy(() -> transactions.execute(status -> contentReader.readAnswerContent(answer)))
+                .isInstanceOf(io.github.iy88.project2.qa.QaFailure.class);
+    }
 
-        List<QaPorts.AnswerPart> legacyParts = transactions.execute(
-                status -> contentReader.parts(answer));
-        assertThat(legacyParts).singleElement().satisfies(projected ->
-                assertThat(projected.citationIds()).containsExactly(citation));
-        Optional<QaPorts.CitationRecord> legacyCitation = transactions.execute(
-                status -> contentReader.citation(citation));
-        assertThat(legacyCitation).get().satisfies(projected ->
-                assertThat(projected.locators())
-                        .containsExactly(new QaPorts.Locator("p=9", null, null)));
-        List<QaBasisEntry> legacyBasis = transactions.execute(
-                status -> contentReader.readAnswerBasis(answer));
-        assertThat(legacyBasis).containsExactly(new QaBasisEntry(material, materialVersion));
+    @Test
+    void readsAuthoritativeRawOriginalTextChannelsExactlyFromLlmMessage() {
+        UUID session = UUID.randomUUID();
+        UUID question = UUID.randomUUID();
+        UUID answer = UUID.randomUUID();
+        String content = "原始正文\r\n[cite:1]\r\n\r\n补充。";
+        String thinking = "原始思考\n第二行";
+        transactions.executeWithoutResult(status -> {
+            fixtureSession(session, question, answer);
+            entityManager.createNativeQuery("""
+                    INSERT INTO public.qa_llm_message (message_id, role, message_status, content, thinking,
+                      source, answer_version_id, sealed_at)
+                    VALUES (?, 'ASSISTANT', 'COMPLETED', ?, ?, 'ASSISTANT_OUTPUT', ?, clock_timestamp())
+                    """).setParameter(1, answer).setParameter(2, content).setParameter(3, thinking)
+                    .setParameter(4, answer).executeUpdate();
+        });
+        var raw = transactions.execute(status -> contentReader.readAnswerContent(answer));
+        assertThat(raw.answerVersionId()).isEqualTo(answer);
+        assertThat(raw.thinking()).isEqualTo(thinking);
+        assertThat(raw.content()).isEqualTo(content);
     }
 
     @Test
     void maintainsEventWatermarksAndPrunesOnlyBoundedExpiredPrefix() {
         UUID session = UUID.randomUUID();
-        UUID otherSession = UUID.randomUUID();
-        UUID answerA = UUID.randomUUID();
-        UUID answerB = UUID.randomUUID();
+        UUID question = UUID.randomUUID();
+        UUID answer = UUID.randomUUID();
         Instant base = Instant.parse("2026-12-19T00:00:00Z");
         transactions.executeWithoutResult(status -> {
-            repository.addEvent(session, 1L, StreamEvents.DELTA, answerA,
-                    "{\"markdownAppend\":\"one\"}", base);
-            repository.addEvent(session, 2L, StreamEvents.COMPLETED, answerA,
+            fixtureSession(session, question, answer);
+            repository.addEvent(session, 1L, StreamEvents.DELTA, answer,
+                    "{\"answerVersionId\":\"" + answer + "\",\"channel\":\"CONTENT\","
+                            + "\"textAppend\":\"one\"}", base);
+            repository.addEvent(session, 2L, StreamEvents.COMPLETED, answer,
                     "{\"state\":\"COMPLETED\"}", base.plusSeconds(1));
-            repository.addEvent(session, 3L, StreamEvents.DELTA, answerB,
-                    "{\"markdownAppend\":\"three\"}", base.plusSeconds(10));
-            repository.addEvent(session, 4L, StreamEvents.FAILED, answerA,
+            repository.addEvent(session, 3L, StreamEvents.DELTA, answer,
+                    "{\"answerVersionId\":\"" + answer + "\",\"channel\":\"CONTENT\","
+                            + "\"textAppend\":\"three\"}", base.plusSeconds(10));
+            repository.addEvent(session, 4L, StreamEvents.FAILED, answer,
                     "{\"state\":\"FAILED\"}", base.plusSeconds(2));
-            repository.addEvent(session, 5L, StreamEvents.COMPLETED, answerB,
+            repository.addEvent(session, 5L, StreamEvents.COMPLETED, answer,
                     "{\"state\":\"COMPLETED\"}", base.plusSeconds(11));
-            repository.addEvent(otherSession, 1L, StreamEvents.DELTA, answerB,
-                    "{\"markdownAppend\":\"other\"}", base);
         });
-        var page = transactions.execute(status ->
-                repository.readAfterEntities(session, 0L, 2));
+        var page = transactions.execute(status -> repository.readAfterEntities(session, 0L, 2));
         assertThat(page).extracting(StreamEventEntity::seq).containsExactly(1L, 2L);
-        assertThat(page.getFirst().sessionId()).isEqualTo(session);
-        assertThat(page.getFirst().eventType()).isEqualTo(StreamEvents.DELTA);
-        assertThat(page.getFirst().answerVersionId()).isEqualTo(answerA);
-        assertThat(page.getFirst().createdAt()).isEqualTo(base);
-        assertThat(CODEC.readTree(page.getFirst().payload()).path("markdownAppend").asText())
-                .isEqualTo("one");
-        var remainingEvents = transactions.execute(status ->
-                repository.readAfterEntities(session, 2L, 10));
-        assertThat(remainingEvents)
-                .extracting(StreamEventEntity::seq).containsExactly(3L, 4L, 5L);
-        var afterLast = transactions.execute(status ->
-                repository.readAfterEntities(session, 5L, 10));
-        assertThat(afterLast).isEmpty();
-        var otherEvents = transactions.execute(status ->
-                repository.readAfterEntities(otherSession, 0L, 10));
-        assertThat(otherEvents)
-                .extracting(StreamEventEntity::seq).containsExactly(1L);
-        assertTerminal(session, answerA, 4L, StreamEvents.FAILED);
-        assertTerminal(session, answerB, 5L, StreamEvents.COMPLETED);
-        var unknownTerminal = transactions.execute(status ->
-                repository.findTerminalEntity(session, UUID.randomUUID()));
-        assertThat(unknownTerminal).isEmpty();
-        var missingTerminal = transactions.execute(status ->
-                repository.findTerminalEntity(otherSession, answerB));
-        assertThat(missingTerminal).isEmpty();
-
-        assertThatThrownBy(() -> repository.pruneExpiredPrefix(session, base, 0))
-                .isInstanceOf(IllegalArgumentException.class);
-        Instant cutoff = base.plusSeconds(10);
-        assertThat(prune(session, cutoff, 1)).isOne();
+        var otherPage = transactions.execute(status -> repository.readAfterEntities(session, 2L, 10));
+        assertThat(otherPage).extracting(StreamEventEntity::seq).containsExactly(3L, 4L, 5L);
+        var sessions = transactions.execute(status ->
+                repository.expiredSessions(base.plusSeconds(10), 100));
+        assertThat(sessions).contains(session);
+        assertThat(prune(session, base.plusSeconds(10), 1)).isOne();
         assertThat(eventSeqs(session)).containsExactly(2L, 3L, 4L, 5L);
-        assertThat(prune(session, cutoff, 5)).isOne();
+        assertThat(prune(session, base.plusSeconds(10), 5)).isOne();
         assertThat(eventSeqs(session)).containsExactly(3L, 4L, 5L);
-        assertThat(prune(session, cutoff, 5)).isZero();
-        transactions.executeWithoutResult(status -> repository.addEvent(session, 6L,
-                StreamEvents.DELTA, answerB, "{\"markdownAppend\":\"six\"}",
-                base.plusSeconds(12)));
-        assertThat(eventSeqs(session)).containsExactly(3L, 4L, 5L, 6L);
+        assertThat(prune(session, base.plusSeconds(10), 5)).isZero();
+        assertThatThrownBy(() -> prune(session, base, 0))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 
-        UUID pruneOnly = UUID.randomUUID();
-        transactions.executeWithoutResult(status -> {
-            for (long seq = 1; seq <= 5; seq++) {
-                repository.addEvent(pruneOnly, seq, StreamEvents.DELTA, answerA,
-                        "{\"seq\":" + seq + "}", base);
-            }
-        });
-        Instant later = base.plusSeconds(60);
-        assertThat(prune(pruneOnly, later, 2)).isEqualTo(2);
-        assertThat(prune(pruneOnly, later, 2)).isEqualTo(2);
-        assertThat(prune(pruneOnly, later, 2)).isOne();
-        assertThat(prune(pruneOnly, later, 2)).isZero();
-        assertThat(eventSeqs(pruneOnly)).isEmpty();
-        assertThat(eventSeqs(otherSession)).containsExactly(1L);
+    private static void fixtureSession(UUID session, UUID question, UUID answer) {
+        entityManager.createNativeQuery("""
+                INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot)
+                VALUES (?, ?, 'DIRECT', jsonb_build_object('type','DIRECT','titleSnapshots','{}'::jsonb))
+                """).setParameter(1, session).setParameter(2, UUID.randomUUID()).executeUpdate();
+        entityManager.createNativeQuery("""
+                INSERT INTO public.qa_question_version (id, session_id, question_id, version_no,
+                  prompt_markdown)
+                VALUES (?, ?, ?, 1, 'question')
+                """).setParameter(1, question).setParameter(2, session)
+                .setParameter(3, question).executeUpdate();
+        entityManager.createNativeQuery("""
+                INSERT INTO public.qa_answer_version (id, session_id, question_version_id,
+                  version_no, state)
+                VALUES (?, ?, ?, 1, 'QUEUED')
+                """).setParameter(1, answer).setParameter(2, session)
+                .setParameter(3, question).executeUpdate();
+    }
+
+    private static void fixtureMaterial(UUID material, UUID version, UUID file) {
+        entityManager.createNativeQuery("""
+                INSERT INTO public.material (id, name, current_maintainer_id, created_by)
+                VALUES (?, 'Material', ?, ?)
+                """).setParameter(1, material).setParameter(2, UUID.randomUUID())
+                .setParameter(3, UUID.randomUUID()).executeUpdate();
+        entityManager.createNativeQuery("""
+                INSERT INTO public.material_version (id, material_id, version_no, version_status,
+                  created_by)
+                VALUES (?, ?, 1, 'EDITING', ?)
+                """).setParameter(1, version).setParameter(2, material)
+                .setParameter(3, UUID.randomUUID()).executeUpdate();
+        entityManager.createNativeQuery("""
+                INSERT INTO public.material_file (id, version_id, upload_id, file_name, media_type,
+                  size_bytes, upload_status, extraction_status)
+                VALUES (?, ?, ?, 'a.pdf', 'application/pdf', 1, 'CONFIRMED', 'READY')
+                """).setParameter(1, file).setParameter(2, version)
+                .setParameter(3, UUID.randomUUID()).executeUpdate();
+    }
+
+    private static void fixtureGeneration(UUID session, UUID question, UUID answer,
+            UUID generation, UUID streamAttempt, int producerExecutionEpoch) {
+        Instant now = Instant.parse("2026-12-19T00:00:00Z");
+        var options = QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
+                QaGenerationOptions.Policy.providerDefaultOnly());
+        entityManager.createNativeQuery("""
+                INSERT INTO public.qa_generation (id, session_id, question_version_id,
+                  answer_version_id, actor_id, access_level, request_id, payload_hash, state,
+                  stage, generation_deadline, accepted_at, stream_attempt_id,
+                  stream_producer_execution_epoch,
+                     requested_query_rewrite_enabled, effective_query_rewrite_enabled,
+                     effective_thinking_level, options_version, options_fingerprint)
+                VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'hash', 'RUNNING', 'GENERATE', ?, ?, ?, ?,
+                     false, false, 'PROVIDER_DEFAULT', ?, ?)
+                """).setParameter(1, generation).setParameter(2, session)
+                .setParameter(3, question).setParameter(4, answer)
+                .setParameter(5, UUID.randomUUID()).setParameter(6, UUID.randomUUID())
+                .setParameter(7, now.plusSeconds(60)).setParameter(8, now)
+                .setParameter(9, streamAttempt).setParameter(10, producerExecutionEpoch)
+                .setParameter(11, options.version()).setParameter(12, options.fingerprint())
+                .executeUpdate();
+    }
+
+    private static void fixtureAttempt(UUID task, UUID item, UUID answer, UUID attempt,
+            UUID generation) {
+        Instant now = Instant.parse("2026-12-19T00:00:00Z");
+        entityManager.createNativeQuery("""
+                INSERT INTO public.model_task (id, caller, request_id, business_ref, operation,
+                  provider, model, deadline, payload_hash)
+                VALUES (?, 'qa-generation', ?, ?, 'GENERATION', 'dashscope', 'qwen', ?, 'hash')
+                ON CONFLICT (id) DO NOTHING
+                """).setParameter(1, task).setParameter(2, UUID.randomUUID())
+                .setParameter(3, generation.toString()).setParameter(4, now.plusSeconds(60))
+                .executeUpdate();
+        entityManager.createNativeQuery("""
+                INSERT INTO public.model_task_item (id, task_id, ordinal, input_ref)
+                VALUES (?, ?, 0, 'input')
+                ON CONFLICT (id) DO NOTHING
+                """).setParameter(1, item).setParameter(2, task).executeUpdate();
+        entityManager.createNativeQuery("""
+                INSERT INTO public.model_attempt (call_id, provider, model, operation, purpose,
+                  started_at, outcome, task_id, item_id, answer_version_id)
+                VALUES (?, 'dashscope', 'qwen', 'GENERATION', 'QA_GENERATION', ?, 'PREPARED', ?,
+                  ?, ?)
+                """).setParameter(1, attempt).setParameter(2, now)
+                .setParameter(3, task).setParameter(4, item).setParameter(5, answer)
+                .executeUpdate();
     }
 
     private static long count(String sql, UUID id) {
         return ((Number) entityManager.createNativeQuery(sql).setParameter(1, id)
                 .getSingleResult()).longValue();
-    }
-
-    private static void assertTerminal(UUID session, UUID answer, long seq, String type) {
-        var terminal = transactions.execute(status ->
-                repository.findTerminalEntity(session, answer));
-        assertThat(terminal).isPresent();
-        assertThat(terminal.orElseThrow().seq()).isEqualTo(seq);
-        assertThat(terminal.orElseThrow().eventType()).isEqualTo(type);
     }
 
     private static int prune(UUID session, Instant cutoff, int maxRows) {

@@ -43,11 +43,7 @@ final class WorkerMessagingReadiness implements RoleReadiness {
         this(sources, topologies.getIfAvailable());
     }
 
-    WorkerMessagingReadiness(List<QueueSubscriptionSource> sources) {
-        this(sources, (QaGenerationTopology) null);
-    }
-
-    private WorkerMessagingReadiness(List<QueueSubscriptionSource> sources, QaGenerationTopology topology) {
+    WorkerMessagingReadiness(List<QueueSubscriptionSource> sources, QaGenerationTopology topology) {
         this.sources = List.copyOf(sources);
         Set<String> required = new LinkedHashSet<>(REQUIRED_QUEUES);
         if (topology != null) {

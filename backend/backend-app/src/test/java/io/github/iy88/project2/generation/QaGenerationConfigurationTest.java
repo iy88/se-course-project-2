@@ -1,6 +1,7 @@
 package io.github.iy88.project2.generation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.core.async.outbox.OutboxRoute;
@@ -18,6 +19,7 @@ import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
+import io.github.iy88.project2.qa.generation.QaStagePayloadCleanup;
 import io.github.iy88.project2.runtime.outbox.SchedulerOutboxRouteContributor;
 import io.github.iy88.project2.runtime.outbox.SchedulerOutboxRouteRegistry;
 import io.github.iy88.project2.qa.stream.StreamWriter;
@@ -41,19 +43,30 @@ class QaGenerationConfigurationTest {
     private final GenerationStreamPort stream = mock(GenerationStreamPort.class);
 
     @Test
-    void missingSessionSliceKeepsApplicationStartableWithoutStandIns() {
+    void workerBeansFailFastWithoutRequiredDependencies() {
         StaticListableBeanFactory beans = new StaticListableBeanFactory();
-        assertThat(configuration.generationStreamPort(beans.getBeanProvider(StreamWriter.class), generations,
+        assertThatThrownBy(() -> configuration.generationStreamPort(
+                beans.getBeanProvider(StreamWriter.class), generations,
                 beans.getBeanProvider(QaPorts.QaMutationPort.class),
                 beans.getBeanProvider(QaPorts.ContentReader.class),
                 beans.getBeanProvider(QaPorts.UsageProjection.class),
-                mock(io.github.iy88.project2.qa.generation.GenerationCompletionReceipt.Reader.class))).isNull();
-        assertThat(configuration.generationWorker(beans.getBeanProvider(TransactionRunner.class), generations,
-                contexts, modelStages, outbox, beans.getBeanProvider(QaPorts.QaMutationPort.class),
-                beans.getBeanProvider(GenerationStreamPort.class), beans.getBeanProvider(Clock.class),
-                new MockEnvironment())).isNull();
-        assertThat(configuration.generationTimeoutScanner(beans.getBeanProvider(GenerationWorker.class)))
-                .isNull();
+                mock(GenerationCompletionReceipt.Reader.class),
+                beans.getBeanProvider(QaPorts.ContextMeter.class),
+                beans.getBeanProvider(QaGenerationContextRepository.class),
+                beans.getBeanProvider(QaPorts.LlmTracePort.class)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("StreamWriter");
+        assertThatThrownBy(() -> configuration.generationWorker(
+                beans.getBeanProvider(TransactionRunner.class), generations, contexts, modelStages,
+                outbox, beans.getBeanProvider(QaPorts.QaMutationPort.class),
+                beans.getBeanProvider(GenerationStreamPort.class),
+                beans.getBeanProvider(Clock.class), new MockEnvironment()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("TransactionRunner");
+        assertThatThrownBy(() -> configuration.generationTimeoutScanner(
+                beans.getBeanProvider(GenerationWorker.class)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("GenerationWorker");
     }
 
     @Test
@@ -66,12 +79,19 @@ class QaGenerationConfigurationTest {
         beans.addBean("mutations", mutations);
         beans.addBean("transactions", transactions);
         beans.addBean("clock", clock);
+        beans.addBean("content", mock(QaPorts.ContentReader.class));
+        beans.addBean("usage", mock(QaPorts.UsageProjection.class));
+        beans.addBean("contextMeter", mock(QaPorts.ContextMeter.class));
+        beans.addBean("contexts", contexts);
         GenerationStreamPort adapter = configuration.generationStreamPort(
                 beans.getBeanProvider(StreamWriter.class), generations,
                 beans.getBeanProvider(QaPorts.QaMutationPort.class),
                 beans.getBeanProvider(QaPorts.ContentReader.class),
                 beans.getBeanProvider(QaPorts.UsageProjection.class),
-                mock(io.github.iy88.project2.qa.generation.GenerationCompletionReceipt.Reader.class));
+                mock(GenerationCompletionReceipt.Reader.class),
+                beans.getBeanProvider(QaPorts.ContextMeter.class),
+                beans.getBeanProvider(QaGenerationContextRepository.class),
+                beans.getBeanProvider(QaPorts.LlmTracePort.class));
         assertThat(adapter).isNotNull();
         beans.addBean("streamPort", adapter);
         GenerationWorker worker = configuration.generationWorker(
@@ -103,6 +123,7 @@ class QaGenerationConfigurationTest {
 
     @Test
     void roleSpecificBeansStayOnTheirRoles() {
+        Clock clock = Clock.fixed(Instant.parse("2026-12-08T00:00:00Z"), ZoneOffset.UTC);
         var runner = new ApplicationContextRunner()
                 .withUserConfiguration(QaGenerationConfiguration.class)
                 .withBean(OutboxStore.class, () -> mock(OutboxStore.class))
@@ -112,6 +133,13 @@ class QaGenerationConfigurationTest {
                 .withBean(QaGenerationModelStageRepository.class, () -> mock(QaGenerationModelStageRepository.class))
                 .withBean(GenerationCompletionReceipt.Reader.class,
                         () -> mock(GenerationCompletionReceipt.Reader.class))
+                .withBean(StreamWriter.class, () -> mock(StreamWriter.class))
+                .withBean(QaPorts.QaMutationPort.class, () -> mock(QaPorts.QaMutationPort.class))
+                .withBean(QaPorts.ContentReader.class, () -> mock(QaPorts.ContentReader.class))
+                .withBean(QaPorts.UsageProjection.class, () -> mock(QaPorts.UsageProjection.class))
+                .withBean(QaPorts.ContextMeter.class, () -> mock(QaPorts.ContextMeter.class))
+                .withBean(TransactionRunner.class, () -> mock(TransactionRunner.class))
+                .withBean(Clock.class, () -> clock)
                 .withPropertyValues("QA_MQ_SHARD_COUNT=2");
 
         runner.withPropertyValues("APP_ROLE=api").run(context -> {
@@ -119,19 +147,38 @@ class QaGenerationConfigurationTest {
             assertThat(context).hasSingleBean(QaGenerationTopology.class);
             assertThat(context).hasSingleBean(QaPorts.ActivityRouter.class);
             assertThat(context).hasSingleBean(GenerationIntake.class);
+            assertThat(context).hasSingleBean(QaPorts.FrozenGenerationReader.class);
+            assertThat(context).hasSingleBean(QaStagePayloadCleanup.class);
             assertThat(context).doesNotHaveBean(GenerationWorker.class);
+            assertThat(context).doesNotHaveBean(GenerationStreamPort.class);
         });
         runner.withPropertyValues("APP_ROLE=scheduler").run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(SchedulerOutboxRouteContributor.class);
+            assertThat(context).hasSingleBean(QaPorts.FrozenGenerationReader.class);
             assertThat(context).doesNotHaveBean(GenerationIntake.class);
             assertThat(context).doesNotHaveBean(QaPorts.ActivityRouter.class);
             assertThat(context).doesNotHaveBean(GenerationWorker.class);
         });
         runner.withPropertyValues("APP_ROLE=worker").run(context -> {
             assertThat(context).hasNotFailed();
+            assertThat(context).hasSingleBean(GenerationStreamPort.class);
+            assertThat(context).hasSingleBean(GenerationWorker.class);
+            assertThat(context).hasSingleBean(GenerationTimeoutScanner.class);
+            assertThat(context).hasSingleBean(QaPorts.FrozenGenerationReader.class);
             assertThat(context).doesNotHaveBean(GenerationIntake.class);
             assertThat(context).doesNotHaveBean(QaPorts.ActivityRouter.class);
         });
+        new ApplicationContextRunner()
+                .withUserConfiguration(QaGenerationConfiguration.class)
+                .withBean(OutboxStore.class, () -> mock(OutboxStore.class))
+                .withBean(RuntimeStateStore.class, () -> mock(RuntimeStateStore.class))
+                .withBean(QaGenerationRepository.class, () -> mock(QaGenerationRepository.class))
+                .withBean(QaGenerationContextRepository.class, () -> mock(QaGenerationContextRepository.class))
+                .withBean(QaGenerationModelStageRepository.class, () -> mock(QaGenerationModelStageRepository.class))
+                .withBean(GenerationCompletionReceipt.Reader.class,
+                        () -> mock(GenerationCompletionReceipt.Reader.class))
+                .withPropertyValues("QA_MQ_SHARD_COUNT=2", "APP_ROLE=worker")
+                .run(context -> assertThat(context).hasFailed());
     }
 }

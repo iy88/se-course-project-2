@@ -1,9 +1,5 @@
 import type { components } from "./generated";
-import type {
-  QaGenerationCapabilities,
-  QaGenerationOptionsDraft,
-  QaGenerationOptionsView,
-} from "./qa-options";
+import type { QaGenerationCapabilities, QaGenerationOptionsDraft } from "./qa-options";
 
 type Schemas = components["schemas"];
 
@@ -11,8 +7,6 @@ export type QaOriginType = Schemas["QaOriginType"];
 export type QaTitleSnapshots = Schemas["QaTitleSnapshots"];
 export type QaOrigin = Schemas["QaOrigin"];
 export type QaAttachmentView = Schemas["AttachmentView"];
-export type QaPartKind = Schemas["QaPartKind"];
-export type QaPartView = Schemas["QaPartView"];
 export type QaUsageFieldStatus = Schemas["QaUsageFieldStatus"];
 export type QaQueryTokenUsage = Schemas["QueryTokenUsage"];
 export type QaCountKind = Schemas["QaCountKind"];
@@ -38,7 +32,10 @@ export type QaAttachmentUploadTicket = Schemas["QaAttachmentUploadTicket"];
 export type QaReadOnlyEvidence = Schemas["ReadOnlyEvidence"];
 export type QaSseEvent = Schemas["QaSseEvent"];
 export type QaSseSourcesData = Schemas["QaSseSourcesData"];
+export type QaSseDeltaChannel = Schemas["QaSseDeltaChannel"];
 export type QaSseDeltaData = Schemas["QaSseDeltaData"];
+export type QaSseCompletedData = Schemas["QaSseCompletedData"];
+export type QaSseFailedData = Schemas["QaSseFailedData"];
 export type QaSseQueryUsageUpdatedData = Schemas["QaSseQueryUsageUpdatedData"];
 export type QaQuotaView = Schemas["MyLlmQuotaView"];
 
@@ -104,11 +101,6 @@ export type QaGenerationOptionsControlProps = {
   capabilities?: QaGenerationCapabilities | null;
   disabled?: boolean;
   onChange: (value: QaGenerationOptionsDraft) => void;
-};
-
-export type QaGenerationOptionsSummaryProps = {
-  options?: QaGenerationOptionsView | null;
-  disabled?: boolean;
 };
 
 export type QaComponent<Props> = (props: Props) => unknown;

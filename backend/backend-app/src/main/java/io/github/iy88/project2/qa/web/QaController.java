@@ -80,7 +80,8 @@ public class QaController {
         GenerationBase base = body.base() == null ? null : new GenerationBase(
                 body.base().tailAnswerVersionId(), body.base().historyRevision());
         GenerationCommand command = new GenerationCommand(body.requestId(), body.operation(),
-                body.text(), body.attachmentIds(), base, body.targetMessageId());
+                body.text(), body.attachmentIds(), base, body.targetMessageId(),
+                toOptions(body.options()));
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(service.acceptGeneration(
                 identity.accountId(), identity.accessLevel(), sessionId, command));
     }
@@ -120,8 +121,29 @@ public class QaController {
     record CreateSessionRequest(String origin, UUID courseId, UUID sectionId,
             UUID materialVersionId) { }
 
+    private static io.github.iy88.project2.qa.QaGenerationOptions.Request toOptions(
+            OptionsRequest options) {
+        if (options == null) {
+            return null;
+        }
+        io.github.iy88.project2.qa.QaGenerationOptions.ThinkingLevel level = null;
+        if (options.thinkingLevel() != null) {
+            try {
+                level = io.github.iy88.project2.qa.QaGenerationOptions.ThinkingLevel
+                        .valueOf(options.thinkingLevel());
+            } catch (IllegalArgumentException invalid) {
+                throw QaFailure.input("options.thinkingLevel");
+            }
+        }
+        return new io.github.iy88.project2.qa.QaGenerationOptions.Request(
+                options.queryRewriteEnabled(), level);
+    }
+
     record GenerationRequest(UUID requestId, String operation, String text,
-            List<UUID> attachmentIds, BaseRequest base, UUID targetMessageId) { }
+            List<UUID> attachmentIds, BaseRequest base, UUID targetMessageId,
+            OptionsRequest options) { }
+
+    record OptionsRequest(Boolean queryRewriteEnabled, String thinkingLevel) { }
 
     record BaseRequest(UUID tailAnswerVersionId, String historyRevision) { }
 

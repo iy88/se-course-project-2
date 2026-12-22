@@ -132,14 +132,13 @@ export function AssistantActions({
   function copy() {
     if (view.onCopy) view.onCopy(message);
     else if (typeof navigator !== "undefined" && navigator.clipboard) {
-      const text = message.parts.map((part) => part.markdown).join("\n\n");
-      void navigator.clipboard.writeText(text);
+      void navigator.clipboard.writeText(message.content);
     }
   }
   return (
     <div className="qa-message-actions">
       {terminal ? (
-        <QaIconButton label="复制" title="复制回答" disabled={view.busy} onClick={copy}>
+        <QaIconButton label="复制" title="复制回答" onClick={copy}>
           <CopyIcon />
         </QaIconButton>
       ) : null}

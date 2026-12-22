@@ -1,5 +1,7 @@
 package io.github.iy88.project2.qa.generation;
 
+import io.github.iy88.project2.qa.QaGenerationOptions;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -43,7 +45,9 @@ class GenerationWorkerTerminalTest {
         Instant deadline = NOW.minusSeconds(1);
         entity = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, UUID.randomUUID(), answerId,
                 UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash", deadline,
-                NOW.minusSeconds(30));
+                NOW.minusSeconds(30),
+                QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
+                        QaGenerationOptions.Policy.providerDefaultOnly()));
         when(mutations.lockForGeneration(sessionId, entity.id(), answerId))
                 .thenReturn(new QaPorts.LockedQa(1, 0, null));
         when(generations.findById(entity.id())).thenReturn(Optional.of(entity));
@@ -60,8 +64,7 @@ class GenerationWorkerTerminalTest {
         }).when(stream).appendTerminalInTx(sessionId, answerId, "FAILED", "QA_GENERATION_TIMEOUT", NOW);
         GenerationWorker worker = worker();
 
-        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(entity.id(),
-                entity.generationDeadline().toEpochMilli())))
+        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(entity.id(), entity.generationDeadline().toEpochMilli())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.TIMED_OUT);
 
         verify(mutations, times(1)).completeInTx(entity.id(), answerId, "FAILED",
@@ -76,8 +79,7 @@ class GenerationWorkerTerminalTest {
                 new GenerationStreamPort.CommittedTerminal("COMPLETED", null, ended)));
         GenerationWorker worker = worker();
 
-        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(entity.id(),
-                entity.generationDeadline().toEpochMilli())))
+        assertThat(worker.processDeadline(new GenerationPayloads.Deadline(entity.id(), entity.generationDeadline().toEpochMilli())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.TIMED_OUT);
 
         verify(stream, org.mockito.Mockito.never()).appendTerminalInTx(
@@ -89,7 +91,6 @@ class GenerationWorkerTerminalTest {
     }
 
     private GenerationWorker worker() {
-        return new GenerationWorker(transactions, generations, contexts, modelStages, outbox, mutations,
-                stream, clock, Duration.ofSeconds(10), Duration.ofSeconds(5), 3);
+        return new GenerationWorker(transactions, generations, contexts, modelStages, outbox, mutations, stream, clock, Duration.ofSeconds(10), Duration.ofSeconds(5), 3);
     }
 }

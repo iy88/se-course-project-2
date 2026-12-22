@@ -20,6 +20,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import jakarta.persistence.EntityManager;
+
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -31,24 +33,55 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
     private final UUID material = UUID.randomUUID();
     private final UUID version = UUID.randomUUID();
     private final UUID file = UUID.randomUUID();
+    private final UUID session = UUID.randomUUID();
     private final CountDownLatch locked = new CountDownLatch(1);
     private final CountDownLatch release = new CountDownLatch(1);
     private final JdbcTemplate jdbc;
+    private final EntityManager entities;
     private final QaEvidenceScope access;
     private int reads;
 
-    QaFeedbackScenario(JdbcTemplate jdbc, QaEvidenceScope access) {
+    QaFeedbackScenario(JdbcTemplate jdbc, EntityManager entities, QaEvidenceScope access) {
         this.jdbc = jdbc;
+        this.entities = entities;
         this.access = access;
-        jdbc.execute("CREATE TABLE test_session (deleted boolean NOT NULL)");
-        jdbc.update("INSERT INTO test_session VALUES (false)");
-        jdbc.execute("CREATE TABLE test_binding (feedback_id uuid PRIMARY KEY)");
+        UUID owner = UUID.randomUUID();
+        jdbc.update("INSERT INTO public.material (id, name, current_maintainer_id, created_by) "
+                + "VALUES (?, '示例资料', ?, ?)", material, owner, owner);
+        jdbc.update("INSERT INTO public.material_version (id, material_id, version_no, version_status, "
+                + "created_by) VALUES (?, ?, 1, 'EDITING', ?)", version, material, owner);
+        jdbc.update("INSERT INTO public.material_file (id, version_id, upload_id, file_name, media_type, "
+                + "size_bytes, upload_status, extraction_status) VALUES (?, ?, ?, '示例.pdf', "
+                + "'application/pdf', 0, 'CONFIRMED', 'READY')", file, version, UUID.randomUUID());
+        jdbc.update("INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot) "
+                + "VALUES (?, ?, 'DIRECT', jsonb_build_object('type','DIRECT','titleSnapshots','{}'::jsonb))", session, owner);
+        jdbc.update("INSERT INTO public.qa_question_version (id, session_id, question_id, version_no, "
+                + "prompt_markdown) VALUES (?, ?, ?, 1, '示例问题')", question, session, question);
+        jdbc.update("INSERT INTO public.qa_answer_version (id, session_id, question_version_id, "
+                + "version_no, state, ended_at) VALUES (?, ?, ?, 1, 'COMPLETED', clock_timestamp())",
+                answer, session, question);
+        jdbc.update("INSERT INTO public.qa_citation (citation_id, answer_version_id, material_id, "
+                + "material_version_id, material_file_id, title_snapshot, file_name_snapshot, "
+                + "course_title_snapshot, locator_snapshot, ordinal) VALUES (?, ?, ?, ?, ?, "
+                + "'示例资料', '示例.pdf', '示例课程', '[]'::jsonb, 0)",
+                citation, answer, material, version, file);
     }
 
     @Override
     public EvidenceBinding bindInTx(UUID feedbackId, UUID actorId, String targetType, UUID targetId) {
-        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT deleted FROM test_session FOR UPDATE", Boolean.class))) {
+        @SuppressWarnings("unchecked")
+        List<Object[]> rows = entities.createNativeQuery(
+                "SELECT deleted_at, archived_at FROM public.qa_session WHERE id = ? FOR UPDATE")
+                .setParameter(1, session).getResultList();
+        if (rows.isEmpty()) {
+            throw new FeedbackFailure(404, "FB-4404", "反馈目标不存在或不可见。");
+        }
+        Object[] state = rows.getFirst();
+        if (state[0] != null) {
             throw new FeedbackFailure(409, "FB-4412", "会话已删除。");
+        }
+        if (state[1] != null) {
+            throw new FeedbackFailure(409, "SESSION_ARCHIVED", "会话已归档。");
         }
         if (targetId.equals(citation)) {
             locked.countDown();
@@ -59,14 +92,29 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
                 throw new AssertionError(failure);
             }
         }
-        jdbc.update("INSERT INTO test_binding VALUES (?)", feedbackId);
+        if (!"answer".equals(targetType) && !"citation".equals(targetType)) {
+            throw FeedbackFailure.input("targetType");
+        }
+        if ("answer".equals(targetType) && !targetId.equals(answer)) {
+            throw new FeedbackFailure(404, "FB-4404", "反馈目标不存在或不可见。");
+        }
+        if ("citation".equals(targetType) && !targetId.equals(citation)) {
+            throw new FeedbackFailure(404, "FB-4404", "反馈目标不存在或不可见。");
+        }
+        entities.createNativeQuery("INSERT INTO public.qa_feedback_evidence (feedback_id, session_id, "
+                + "question_version_id, answer_version_id, citation_ids) "
+                + "VALUES (?, ?, ?, ?, CAST(? AS jsonb))")
+                .setParameter(1, feedbackId).setParameter(2, session).setParameter(3, question)
+                .setParameter(4, answer).setParameter(5, "[\"" + citation + "\"]")
+                .executeUpdate();
         return new EvidenceBinding(targetId.toString(), question, answer, Set.of(citation), Set.of(material));
     }
 
     @Override
     public ReadOnlyEvidence readFeedbackEvidence(UUID feedbackId, UUID viewer) {
         assertThat(access.canReadEvidence(feedbackId, viewer)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM test_binding WHERE feedback_id = ?", Integer.class,
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM public.qa_feedback_evidence WHERE feedback_id = ?", Integer.class,
                 feedbackId)).isOne();
         reads++;
         var part = new Part("p", "MATERIAL", "示例回答", List.of(citation));
@@ -111,15 +159,27 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
         doThrow(new IllegalStateException("registration unavailable")).when(registration).register(any());
         assertThatThrownBy(() -> handling.conclude(admin, AccessLevel.ADMIN, id, conclusion))
                 .isInstanceOf(IllegalStateException.class);
+        assertThat(jdbc.queryForObject("SELECT feedback_stage FROM public.feedback WHERE feedback_id = ?",
+                String.class, id)).isEqualTo("IN_PROGRESS");
+        assertThat(jdbc.queryForObject("SELECT feedback_revision FROM public.feedback WHERE feedback_id = ?",
+                Long.class, id)).isEqualTo(accepted.revision());
+        assertThat(jdbc.queryForObject("SELECT conclusion_result FROM public.feedback WHERE feedback_id = ?",
+                String.class, id)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.feedback_event WHERE feedback_id = ? "
+                + "AND event_type = 'CONCLUDED'", Integer.class, id)).isZero();
         reset(registration);
         handling.conclude(admin, AccessLevel.ADMIN, id, conclusion);
+        assertThat(jdbc.queryForObject("SELECT feedback_stage FROM public.feedback WHERE feedback_id = ?",
+                String.class, id)).isEqualTo("REPLIED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.feedback_event WHERE feedback_id = ? "
+                + "AND event_type = 'CONCLUDED'", Integer.class, id)).isOne();
         assertThatThrownBy(() -> submissions.submit(student, AccessLevel.STUDENT, "other", request))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.code()).isEqualTo("FB-4409");
                     assertThat(failure.details().get("existingFeedbackId")).isEqualTo(id);
                     assertThat(failure.details().get("existingStage")).isEqualTo("replied");
                 });
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM test_binding", Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.qa_feedback_evidence", Integer.class)).isOne();
         handling.dispute(student, AccessLevel.STUDENT, id, new FeedbackCommands.Dispute("复核"));
         assertThat(access.canReadEvidence(id, admin)).isFalse();
         assertThat(queries.detail(admin, AccessLevel.ADMIN, id)).isInstanceOf(FeedbackViews.AdminFeedbackDetail.class);
@@ -136,7 +196,8 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
         try (var threads = Executors.newFixedThreadPool(2)) {
             var submitted = threads.submit(() -> submissions.submit(student, AccessLevel.STUDENT, "citation", request));
             assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
-            var deleted = threads.submit(() -> jdbc.update("UPDATE test_session SET deleted = true"));
+            var deleted = threads.submit(() -> jdbc.update(
+                    "UPDATE public.qa_session SET deleted_at = clock_timestamp() WHERE id = ?", session));
             try {
                 awaitBlockedDeletion();
             } finally {
@@ -178,7 +239,8 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
             Integer blocked = jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
-                    + " AND query LIKE 'UPDATE test_session%' AND cardinality(pg_blocking_pids(pid)) > 0", Integer.class);
+                    + " AND query LIKE 'UPDATE public.qa_session SET deleted_at%'"
+                    + " AND cardinality(pg_blocking_pids(pid)) > 0", Integer.class);
             if (Integer.valueOf(1).equals(blocked)) {
                 return;
             }

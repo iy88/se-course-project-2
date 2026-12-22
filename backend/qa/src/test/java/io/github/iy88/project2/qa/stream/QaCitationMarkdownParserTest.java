@@ -12,8 +12,7 @@ class QaCitationMarkdownParserTest {
     @Test
     void parsesMarkersAcrossDeltasCrlfAndUnterminatedFinalMarker() {
         List<Paragraph> paragraphs = new ArrayList<>();
-        QaCitationMarkdownParser parser = new QaCitationMarkdownParser(
-                (markdown, tokens) -> paragraphs.add(new Paragraph(markdown, List.copyOf(tokens))));
+        QaCitationMarkdownParser parser = new QaCitationMarkdownParser((markdown, tokens) -> paragraphs.add(new Paragraph(markdown, List.copyOf(tokens))));
 
         parser.accept("第一段。\r");
         parser.accept("\n[ci");
@@ -30,8 +29,7 @@ class QaCitationMarkdownParserTest {
     @Test
     void preservesForgedLinesAndIgnoredFenceMarkersAsLiteralMarkdown() {
         List<Paragraph> paragraphs = new ArrayList<>();
-        QaCitationMarkdownParser parser = new QaCitationMarkdownParser(
-                (markdown, tokens) -> paragraphs.add(new Paragraph(markdown, List.copyOf(tokens))));
+        QaCitationMarkdownParser parser = new QaCitationMarkdownParser((markdown, tokens) -> paragraphs.add(new Paragraph(markdown, List.copyOf(tokens))));
         String forcedLines = String.join("\n",
                 "行内 [cite:1]",
                 "[cite:1] 后缀",
@@ -49,8 +47,7 @@ class QaCitationMarkdownParserTest {
     @Test
     void mergesConsecutiveMarkersForPreviousParagraphAndDropsLeadingBlankLines() {
         List<Paragraph> paragraphs = new ArrayList<>();
-        QaCitationMarkdownParser parser = new QaCitationMarkdownParser(
-                (markdown, tokens) -> paragraphs.add(new Paragraph(markdown, List.copyOf(tokens))));
+        QaCitationMarkdownParser parser = new QaCitationMarkdownParser((markdown, tokens) -> paragraphs.add(new Paragraph(markdown, List.copyOf(tokens))));
         parser.accept("\n\n段落\n[cite:1]\n[cite:2,3]\n\n```\n空白\n\n保留\n```\n");
         parser.flush();
 

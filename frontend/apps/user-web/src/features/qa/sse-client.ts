@@ -1,5 +1,6 @@
 import { SseParser, type QaStreamDecision, type SseFrame } from "./stream";
 import type { QaSseStatus, QaStreamEvent } from "./types";
+import { markQaPerformance } from "./telemetry";
 
 export type QaStreamHandlers = {
   onStatus?: (status: QaSseStatus) => void;
@@ -105,6 +106,7 @@ function reconnectNow(context: StreamContext) {
 async function runConnection(context: StreamContext) {
   if (context.closed) return;
   context.generation += 1;
+  if (context.generation > 1) markQaPerformance("reconnect-start");
   const generation = context.generation;
   context.controller?.abort();
   const controller = new AbortController();

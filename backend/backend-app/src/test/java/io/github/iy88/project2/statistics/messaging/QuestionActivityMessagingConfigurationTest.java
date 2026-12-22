@@ -14,10 +14,10 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.beans.factory.NoSuchBeanDefinitionException;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -35,7 +35,7 @@ class QuestionActivityMessagingConfigurationTest {
         var configuration = new QuestionActivityMessagingConfiguration();
         var environment = environment();
         try (var messaging = configuration.questionActivityMessaging(runtime, receipts, transactions,
-                factsProvider(), projector, clock, environment)) {
+                facts, projector, clock, environment)) {
             assertThat(messaging.limits()).isEqualTo(new QuestionActivityMessaging.Limits(1, 1));
             assertThat(messaging.shardCount()).isEqualTo(1);
         }
@@ -46,25 +46,25 @@ class QuestionActivityMessagingConfigurationTest {
                 .withProperty("QUESTION_ACTIVITY_MQ_CONSUMER_CONCURRENCY", "2")
                 .withProperty("QUESTION_ACTIVITY_MQ_CONSUMER_PREFETCH", "5");
         try (var messaging = configuration.questionActivityMessaging(runtime, receipts, transactions,
-                factsProvider(), projector, clock, custom)) {
+                facts, projector, clock, custom)) {
             assertThat(messaging.limits()).isEqualTo(new QuestionActivityMessaging.Limits(2, 5));
             assertThat(messaging.shardCount()).isEqualTo(3);
         }
 
         assertThatThrownBy(() -> configuration.questionActivityMessaging(runtime, receipts, transactions,
-                factsProvider(), projector, clock, new MockEnvironment()))
+                facts, projector, clock, new MockEnvironment()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("RABBITMQ_HOST");
         for (String key : List.of("RABBITMQ_HOST", "RABBITMQ_PORT", "RABBITMQ_VHOST",
                 "RABBITMQ_CONSUMER_USERNAME", "RABBITMQ_CONSUMER_PASSWORD")) {
             assertThatThrownBy(() -> configuration.questionActivityMessaging(runtime, receipts, transactions,
-                    factsProvider(), projector, clock, environment().withProperty(key, " ")))
+                    facts, projector, clock, environment().withProperty(key, " ")))
                     .isInstanceOf(IllegalArgumentException.class);
         }
 
         for (String shards : List.of("0", "257")) {
             assertThatThrownBy(() -> configuration.questionActivityMessaging(runtime, receipts, transactions,
-                    factsProvider(), projector, clock, environment().withProperty("QA_MQ_SHARD_COUNT", shards)))
+                    facts, projector, clock, environment().withProperty("QA_MQ_SHARD_COUNT", shards)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("QA_MQ_SHARD_COUNT");
         }
@@ -72,7 +72,7 @@ class QuestionActivityMessagingConfigurationTest {
                 "QUESTION_ACTIVITY_MQ_CONSUMER_CONCURRENCY", "QUESTION_ACTIVITY_MQ_CONSUMER_PREFETCH")) {
             for (String value : List.of("0", "-1")) {
                 assertThatThrownBy(() -> configuration.questionActivityMessaging(runtime, receipts, transactions,
-                        factsProvider(), projector, clock, environment().withProperty(key, value)))
+                        facts, projector, clock, environment().withProperty(key, value)))
                         .isInstanceOf(IllegalArgumentException.class)
                         .hasMessageContaining(key);
             }
@@ -113,7 +113,7 @@ class QuestionActivityMessagingConfigurationTest {
     }
 
     @Test
-    void registersTheConsumerWhenTheQuestionReaderIsAbsent() {
+    void failsWorkerStartupWhenTheQuestionReaderIsAbsent() {
         new ApplicationContextRunner()
                 .withBean(RuntimeStateStore.class, () -> runtime)
                 .withBean(ConsumerReceiptStore.class, () -> receipts)
@@ -123,15 +123,68 @@ class QuestionActivityMessagingConfigurationTest {
                 .withUserConfiguration(QuestionActivityMessagingConfiguration.class)
                 .withPropertyValues(rabbitProperties("worker"))
                 .run(context -> {
-                    assertThat(context).hasNotFailed();
-                    assertThat(context).hasSingleBean(QuestionActivityMessaging.class);
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .hasRootCauseInstanceOf(NoSuchBeanDefinitionException.class);
                 });
     }
 
-    private ObjectProvider<QuestionActivityPort> factsProvider() {
-        var beans = new DefaultListableBeanFactory();
-        beans.registerSingleton("questionActivity", facts);
-        return beans.getBeanProvider(QuestionActivityPort.class);
+    @Test
+    void nonWorkerRolesStartWithoutAQuestionActivityReader() {
+        var runner = new ApplicationContextRunner()
+                .withBean(RuntimeStateStore.class, () -> runtime)
+                .withBean(ConsumerReceiptStore.class, () -> receipts)
+                .withBean(PlatformTransactionManager.class, () -> transactions)
+                .withBean(QuestionActivityProjector.class, () -> projector)
+                .withBean(Clock.class, () -> clock)
+                .withUserConfiguration(QuestionActivityMessagingConfiguration.class);
+
+        for (String role : List.of("api", "scheduler")) {
+            runner.withPropertyValues("APP_ROLE=" + role)
+                    .run(context -> {
+                        assertThat(context).hasNotFailed();
+                        assertThat(context).doesNotHaveBean(QuestionActivityMessaging.class);
+                    });
+        }
+    }
+
+    @Test
+    void bridgeBuildsQuestionActivityFactsFromSessionReader() {
+        UUID eventId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        UUID questionVersionId = UUID.randomUUID();
+        Instant occurred = Instant.parse("2026-12-21T08:00:00Z");
+        io.github.iy88.project2.qa.QaPorts.QuestionActivityReader reader = id ->
+                id.equals(eventId)
+                        ? java.util.Optional.of(new io.github.iy88.project2.qa.QaPorts.QuestionActivity(
+                                eventId, UUID.randomUUID(), "STUDENT", true, sessionId, UUID.randomUUID(),
+                                questionVersionId, null, null, null, occurred))
+                        : java.util.Optional.empty();
+        new ApplicationContextRunner()
+                .withBean(io.github.iy88.project2.qa.QaPorts.QuestionActivityReader.class, () -> reader)
+                .withUserConfiguration(QuestionActivityBridgeConfiguration.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    QuestionActivityPort port = context.getBean(QuestionActivityPort.class);
+                    var fact = port.read(eventId);
+                    assertThat(fact.eventId()).isEqualTo(eventId);
+                    assertThat(fact.sessionId()).isEqualTo(sessionId);
+                    assertThat(fact.questionVersionId()).isEqualTo(questionVersionId);
+                    assertThat(fact.countsAsStudent()).isTrue();
+                    assertThat(fact.occurredAt()).isEqualTo(occurred);
+                    assertThat(port.read(UUID.randomUUID())).isNull();
+                });
+    }
+
+    @Test
+    void bridgeIsNotPublishedWithoutAReader() {
+        new ApplicationContextRunner()
+                .withPropertyValues("APP_ROLE=api")
+                .withUserConfiguration(QuestionActivityBridgeConfiguration.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).doesNotHaveBean(QuestionActivityPort.class);
+                });
     }
 
     private static MockEnvironment environment() {

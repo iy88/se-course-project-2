@@ -132,7 +132,7 @@ class QaHttpTest {
     void acceptsGenerationAndSwitchesActiveAnswer() throws Exception {
         when(service.acceptGeneration(any(), any(), eq(SESSION), any())).thenReturn(
                 new QaViews.GenerationAccepted(QUESTION, ANSWER, "1", REQUEST, "CURRENT",
-                        "/api/v1/qa/sessions/" + SESSION + "/events", null));
+                        "/api/v1/qa/sessions/" + SESSION + "/events", null, null));
         mvc.perform(post(WRITE_ORIGIN + "/api/v1/qa/sessions/" + SESSION + "/generations")
                         .cookie(session("student")).header("Origin", ORIGIN)
                         .header("X-CSRF-Token", "csrf").contentType(MediaType.APPLICATION_JSON)
@@ -190,6 +190,49 @@ class QaHttpTest {
     }
 
     @Test
+    void mapsGenerationOptionsAndOptionErrors() throws Exception {
+        String baseBody = "{\"requestId\":\"" + REQUEST + "\",\"operation\":\"ASK\",\"text\":\"你好\"";
+        when(service.acceptGeneration(any(), any(), eq(SESSION), any())).thenReturn(
+                new QaViews.GenerationAccepted(QUESTION, ANSWER, "1", REQUEST, "CURRENT",
+                        "/api/v1/qa/sessions/" + SESSION + "/events", null, null));
+        mvc.perform(post(WRITE_ORIGIN + "/api/v1/qa/sessions/" + SESSION + "/generations")
+                        .cookie(session("student")).header("Origin", ORIGIN).header("X-CSRF-Token", "csrf")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(baseBody + ",\"options\":{\"queryRewriteEnabled\":true,"
+                                + "\"thinkingLevel\":\"HIGH\"}}"))
+                .andExpect(status().isAccepted());
+        ArgumentCaptor<GenerationCommand> captor = ArgumentCaptor.forClass(GenerationCommand.class);
+        verify(service).acceptGeneration(any(), any(), eq(SESSION), captor.capture());
+        assertThat(captor.getValue().options())
+                .isEqualTo(new io.github.iy88.project2.qa.QaGenerationOptions.Request(true,
+                        io.github.iy88.project2.qa.QaGenerationOptions.ThinkingLevel.HIGH));
+
+        mvc.perform(post(WRITE_ORIGIN + "/api/v1/qa/sessions/" + SESSION + "/generations")
+                        .cookie(session("student")).header("Origin", ORIGIN).header("X-CSRF-Token", "csrf")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(baseBody + ",\"options\":{\"thinkingLevel\":\"ULTRA\"}}"))
+                .andExpect(status().isUnprocessableEntity());
+
+        when(service.acceptGeneration(any(), any(), eq(SESSION), any())).thenThrow(
+                new io.github.iy88.project2.qa.QaGenerationOptions.UnsupportedOptionException(
+                        "options.thinkingLevel", "unsupported"));
+        mvc.perform(post(WRITE_ORIGIN + "/api/v1/qa/sessions/" + SESSION + "/generations")
+                        .cookie(session("student")).header("Origin", ORIGIN).header("X-CSRF-Token", "csrf")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(baseBody + ",\"options\":{\"thinkingLevel\":\"HIGH\"}}"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("QA_MODEL_OPTION_UNSUPPORTED"));
+
+        when(service.acceptGeneration(any(), any(), eq(SESSION), any())).thenThrow(
+                new io.github.iy88.project2.qa.QaGenerationOptions.RequestConflictException());
+        mvc.perform(post(WRITE_ORIGIN + "/api/v1/qa/sessions/" + SESSION + "/generations")
+                        .cookie(session("student")).header("Origin", ORIGIN).header("X-CSRF-Token", "csrf")
+                        .contentType(MediaType.APPLICATION_JSON).content(baseBody + "}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REQUEST_ID_REUSED"));
+    }
+
+    @Test
     void mapsDomainFailuresAndRetryAfter() throws Exception {
         when(service.getSession(any(), eq(SESSION), any())).thenThrow(
                 new QaFailure(409, "SESSION_ARCHIVED", "会话已归档，仅可继续阅读。",
@@ -241,7 +284,8 @@ class QaHttpTest {
                 new QaViews.OriginView("DIRECT", null, null, null,
                         new QaViews.TitleSnapshots(null, null, null)),
                 "2", "3", ANSWER, null, null, null, List.of(), List.of(),
-                new QaViews.ContextUsage(10L, 128000L, 120000L, 119990L, 8000L, "EXACT"), List.of());
+                new QaViews.ContextUsage(10L, 128000L, 120000L, 119990L, 8000L, "EXACT"), List.of(),
+                null, null, null);
     }
 
     private static Cookie session(String token) {

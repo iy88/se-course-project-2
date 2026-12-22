@@ -52,6 +52,8 @@ final class QaStageGuard {
                     options.requested().queryRewriteEnabled(), options.effective().queryRewriteEnabled());
         } catch (GenerationWorkFailure failure) {
             throw failure;
+        } catch (io.github.iy88.project2.qa.QaFailure failure) {
+            throw new GenerationWorkFailure("QA_PATH_INVALID", false, failure);
         } catch (RuntimeException failure) {
             throw new GenerationWorkFailure("QA_PATH_UNAVAILABLE", true, failure);
         }

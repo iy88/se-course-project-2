@@ -90,10 +90,6 @@ final class QaStageResults {
 
     record PersistedEmbedding(String fingerprint, float[] vector,
             List<RagPipeline.QueryVector> queries, String planFingerprint, RetrievalTarget target) {
-        PersistedEmbedding(String fingerprint, float[] vector) {
-            this(fingerprint, vector, List.of(), null, null);
-        }
-
         @Override
         public float[] vector() {
             return vector == null ? null : vector.clone();
@@ -109,15 +105,6 @@ final class QaStageResults {
             List<CandidateRef> candidates, List<GenerationStageResultCodec.Score> scores,
             java.util.Map<String, List<io.github.iy88.project2.qa.rag.EvidenceSource>> sources,
             String planFingerprint, boolean contextualQuery) {
-        PersistedRerank(String fingerprint, String embeddingFingerprint,
-                List<CandidateRef> candidates, List<GenerationStageResultCodec.Score> scores) {
-            this(fingerprint, embeddingFingerprint, candidates, scores, java.util.Map.of(), null, false);
-        }
-
-        PersistedRerank(String fingerprint, String embeddingFingerprint,
-                List<GenerationStageResultCodec.Score> scores) {
-            this(fingerprint, embeddingFingerprint, List.of(), scores, java.util.Map.of(), null, false);
-        }
     }
 
     record PersistedPlan(String fingerprint, RetrievalPlan plan) { }

@@ -1,4 +1,4 @@
-import { useMemo, type RefObject } from "react";
+import { useCallback, useMemo, useState, type RefObject } from "react";
 import type { QaComponents } from "./component-types";
 import { QaArchivedBanner, QaLoadError, QaWelcome } from "./QaMessageStates";
 import {
@@ -80,7 +80,10 @@ function buildViewValue(props: QaMessageFeedProps, archived: boolean): QaMessage
     busy: props.busy ?? props.generating,
     answerNotices: props.answerNotices,
     siblings: props.siblings,
+    snapshot: props.snapshot,
     citations: props.snapshot?.sourceSummaries ?? EMPTY_CITATIONS,
+    thinkingOpen: props.thinkingOpen,
+    ...(props.onThinkingToggle ? { onThinkingToggle: props.onThinkingToggle } : {}),
     selectedCitationId: props.selectedCitationId ?? null,
     AttachmentCard: props.components.AttachmentCard,
     CitationMark: props.components.CitationMark,
@@ -112,6 +115,8 @@ type QaMessageFeedProps = Pick<
   | "onCopy"
 > & {
   siblings: Map<string, QaSiblingNavigation>;
+  thinkingOpen: Readonly<Record<string, boolean>>;
+  onThinkingToggle: (messageId: string, open: boolean) => void;
   components: QaComponents;
   archived: boolean;
 };
@@ -159,8 +164,12 @@ export function QaMessageListContent({
 }: QaMessageListContentProps) {
   const siblingsByMessage = useSiblingMap(snapshot);
   const archived = snapshot?.archivedAt !== null && snapshot?.archivedAt !== undefined;
+  const [thinkingOpen, setThinkingOpen] = useState<Record<string, boolean>>({});
+  const onThinkingToggle = useCallback((messageId: string, open: boolean) => {
+    setThinkingOpen((current) => ({ ...current, [messageId]: open }));
+  }, []);
   return (
-    <div className="qa-message-list" aria-live="polite">
+    <div className="qa-message-list" aria-live="off" aria-busy={generating}>
       <QaMessageState
         snapshot={snapshot}
         loadingSession={loadingSession}
@@ -176,6 +185,8 @@ export function QaMessageListContent({
         answerNotices={answerNotices}
         selectedCitationId={selectedCitationId}
         siblings={siblingsByMessage}
+        thinkingOpen={thinkingOpen}
+        onThinkingToggle={onThinkingToggle}
         onCitationSelect={onCitationSelect}
         onEdit={onEdit}
         onDelete={onDelete}

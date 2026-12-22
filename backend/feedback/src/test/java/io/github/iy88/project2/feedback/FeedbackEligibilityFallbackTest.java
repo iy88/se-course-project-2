@@ -122,7 +122,7 @@ class FeedbackEligibilityFallbackTest {
         assertThatThrownBy(() -> handling.reevaluateAssigneeEligibility(MAINTAINER, NOW))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(503);
-                    assertThat(failure.code()).isEqualTo("FEEDBACK_UNAVAILABLE");
+                    assertThat(failure.code()).isEqualTo("FB-4503");
                 });
         verify(registration, never()).register(any());
     }
@@ -165,7 +165,7 @@ class FeedbackEligibilityFallbackTest {
 
         assertThatThrownBy(() -> handling.accept(MAINTAINER, AccessLevel.TEACHER, feedback.id(), 1L))
                 .isInstanceOfSatisfying(FeedbackFailure.class,
-                        failure -> assertThat(failure.code()).isEqualTo("FEEDBACK_FORBIDDEN"));
+                        failure -> assertThat(failure.code()).isEqualTo("FB-4403"));
         verify(repo, never()).addEvent(any());
     }
 

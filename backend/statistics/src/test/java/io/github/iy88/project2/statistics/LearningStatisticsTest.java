@@ -39,7 +39,7 @@ class LearningStatisticsTest {
         assertThat(last.bucketFrom()).isEqualTo(Instant.parse("2026-12-02T16:00:00Z"));
         assertThat(last.bucketTo()).isEqualTo(to);
         assertThat(last.activeStudents()).isOne();
-        assertThat(last.newQuestionCount()).isOne();
+        assertThat(last.questionCount()).isOne();
         assertThat(last.materialVisits()).isEqualTo(4);
         assertThat(view.activeStudents()).isEqualTo(3);
         assertThat(view.materialVisits()).isEqualTo(4);

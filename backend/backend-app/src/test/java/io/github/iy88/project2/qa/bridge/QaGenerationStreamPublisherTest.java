@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.bridge;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.qa.QaPorts;
@@ -11,17 +12,21 @@ import io.github.iy88.project2.qa.stream.QaBasisEntry;
 import io.github.iy88.project2.qa.stream.StreamBatchCredentials;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
 import io.github.iy88.project2.qa.stream.StreamEvents;
+import io.github.iy88.project2.qa.stream.StreamException;
 import io.github.iy88.project2.qa.stream.StreamTerminalCredential;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 class QaGenerationStreamPublisherTest {
@@ -33,161 +38,196 @@ class QaGenerationStreamPublisherTest {
     private static final UUID ATTEMPT = UUID.randomUUID();
 
     @Test
-    void publishesSourcesBeforeSegmentedParagraphsWithOrderedCitations() {
+    void publishesSourcesOnceBeforeRawDeltasAndPreservesExactCharactersAcrossFrames() {
         RecordingWriter writer = new RecordingWriter();
-        UUID materialOne = UUID.randomUUID();
-        UUID materialTwo = UUID.randomUUID();
-        UUID versionOne = UUID.randomUUID();
-        UUID versionTwo = UUID.randomUUID();
-        RagEvidence first = evidence(1, materialOne, versionOne,
+        RagEvidence first = evidence(1, UUID.randomUUID(), UUID.randomUUID(),
                 new QaPorts.Locator("p=1", 0, 4));
-        RagEvidence second = evidence(2, materialTwo, versionTwo,
+        RagEvidence second = evidence(2, UUID.randomUUID(), UUID.randomUUID(),
                 new QaPorts.Locator("PAGE/p=3", null, null));
-        QaGenerationStreamPublisher publisher = publisher(writer, new StreamBatchPolicy(1000, 10_000, 2));
+        QaGenerationStreamPublisher publisher = publisher(writer,
+                new StreamBatchPolicy(1000, 10_000, 10));
 
         publisher.publishSources(List.of(first, second));
-        publisher.accept(delta("第一段。"));
-        publisher.accept(delta("\n[ci"));
-        publisher.accept(delta("te:1,2]\r\n\r\n第二段。\r\n[cite:2]\n\n第三段。"));
-        publisher.flush();
+        publisher.publishSources(List.of(first));
 
-        UUID firstCitation = citationId(first);
-        UUID secondCitation = citationId(second);
-        assertThat(writer.events).hasSize(4);
-        Recorded sources = writer.events.get(0);
+        assertThat(writer.events).hasSize(1);
+        Recorded sources = writer.events.getFirst();
         assertThat(sources.eventType()).isEqualTo(StreamEvents.SOURCES);
         assertThat(sources.credentials().batchNo()).isEqualTo(1);
-        assertThat(sources.payload().basisChanged()).isTrue();
-        assertThat(sources.payload().addedVersionIds()).containsExactly(versionOne, versionTwo);
-        assertThat(sources.payload().removedVersionIds()).isEmpty();
-        assertThat(sources.payload().sourceSummaries()).extracting(QaViews.CitationView::citationId)
-                .containsExactly(firstCitation, secondCitation);
-        assertThat(sources.payload().sourceSummaries().get(0).locators())
-                .containsExactly(new QaViews.LocatorView("p=1", 0, 4));
+        assertThat(sources.payload().addedVersionIds())
+                .containsExactly(first.materialVersionId(), second.materialVersionId());
+        assertThat(sources.payload().sourceSummaries())
+                .extracting(QaViews.CitationView::citationId)
+                .containsExactly(citationId(first), citationId(second));
+        assertThat(sources.payload().sourceSummaries().get(0).ordinal()).isEqualTo(1);
         assertThat(sources.payload().sourceSummaries().get(1).locators())
                 .containsExactly(new QaViews.LocatorView("PAGE/p=3", null, null));
 
-        Recorded firstParagraph = writer.events.get(1);
-        assertThat(firstParagraph.delta().markdownAppend()).isEqualTo("第一段。");
-        assertThat(firstParagraph.delta().kind()).isEqualTo(QaPorts.PartKind.MATERIAL.name());
-        assertThat(firstParagraph.delta().citationIds()).containsExactly(firstCitation, secondCitation);
-        assertThat(firstParagraph.citations()).extracting(QaViews.CitationView::citationId)
-                .containsExactly(firstCitation, secondCitation);
-        Recorded secondParagraph = writer.events.get(2);
-        assertThat(secondParagraph.delta().markdownAppend()).isEqualTo("第二段。");
-        assertThat(secondParagraph.delta().kind()).isEqualTo(QaPorts.PartKind.MATERIAL.name());
-        assertThat(secondParagraph.delta().citationIds()).containsExactly(secondCitation);
-        assertThat(secondParagraph.citations()).extracting(QaViews.CitationView::citationId)
-                .containsExactly(secondCitation);
-        Recorded thirdParagraph = writer.events.get(3);
-        assertThat(thirdParagraph.delta().markdownAppend()).isEqualTo("第三段。");
-        assertThat(thirdParagraph.delta().kind()).isEqualTo(QaPorts.PartKind.GENERAL.name());
-        assertThat(thirdParagraph.delta().citationIds()).isEmpty();
-        assertThat(thirdParagraph.citations()).isEmpty();
-        assertThat(firstParagraph.delta().partId()).isNotEqualTo(secondParagraph.delta().partId());
-        assertThat(secondParagraph.delta().partId()).isNotEqualTo(thirdParagraph.delta().partId());
+        String thinking = "先核对\r\n条件 e" + (char) 0x0301 + " 😀";
+        publisher.accept(GenerationProvider.GenerationDelta.thinking(thinking));
+        assertThat(writer.events).hasSize(2);
+        Recorded immediate = writer.events.get(1);
+        assertThat(immediate.delta().channel()).isEqualTo(StreamEvents.CHANNEL_THINKING);
+        assertThat(immediate.delta().textAppend()).isEqualTo(thinking);
+
+        List<String> contentChunks = List.of(
+                "频谱分解见课程讲义。\n[ci",
+                "te:3]\r\n\r\n```java\r\n[cite:1]\r\n```\n\n补充。😀");
+        for (String chunk : contentChunks) {
+            publisher.accept(GenerationProvider.GenerationDelta.content(chunk));
+        }
+        publisher.flush();
+
+        List<Recorded> deltas = writer.events.subList(1, writer.events.size());
+        assertThat(deltas).allSatisfy(recorded -> {
+            assertThat(recorded.delta().channel()).isIn(StreamEvents.CHANNEL_THINKING,
+                    StreamEvents.CHANNEL_CONTENT);
+            assertThat(recorded.delta().textAppend()).isNotEmpty();
+        });
+        Recorded thinkingEvent = deltas.getFirst();
+        assertThat(thinkingEvent.delta().channel()).isEqualTo(StreamEvents.CHANNEL_THINKING);
+        assertThat(thinkingEvent.delta().textAppend()).isEqualTo(thinking);
+        String content = deltas.stream()
+                .filter(recorded -> StreamEvents.CHANNEL_CONTENT.equals(recorded.delta().channel()))
+                .map(recorded -> recorded.delta().textAppend())
+                .collect(Collectors.joining());
+        assertThat(content).isEqualTo(String.join("", contentChunks));
+        assertThat(content).contains("[cite:1]", "\r\n", "```java", "😀");
         for (int index = 0; index < writer.events.size(); index++) {
             assertThat(writer.events.get(index).credentials().batchNo()).isEqualTo(index + 1L);
             assertThat(writer.events.get(index).credentials().payloadHash()).isNotBlank();
         }
-        assertThat(publisher.committedBatchNo()).isEqualTo(4);
+        assertThat(publisher.committedBatchNo()).isEqualTo(writer.events.size());
     }
 
     @Test
-    void unknownNumbersAreIgnoredAndMixedValidMarkerKeepsOnlyValidOrderedCitations() {
+    void sameFrameDualChannelEmitsThinkingThenContentWithoutDroppingEither() {
         RecordingWriter writer = new RecordingWriter();
-        RagEvidence evidence = evidence(1, UUID.randomUUID(), UUID.randomUUID(),
-                new QaPorts.Locator("p=1", 0, 2));
-        QaGenerationStreamPublisher publisher = publisher(writer, new StreamBatchPolicy(1000, 10_000, 5));
-        publisher.publishSources(List.of(evidence));
-
-        publisher.accept(delta("未知编号。\n[cite:0,99]\n\n混合编号。\n[cite:1,99,1]\n\n越界开头。\n[cite:01,2]"));
+        QaGenerationStreamPublisher publisher = publisher(writer,
+                new StreamBatchPolicy(1000, 10_000, 10));
+        publisher.publishSources(List.of());
+        publisher.accept(GenerationProvider.GenerationDelta.thinking("先思考"));
+        publisher.accept(GenerationProvider.GenerationDelta.content("再作答"));
         publisher.flush();
 
-        assertThat(writer.events).hasSize(4);
-        Recorded unknown = writer.events.get(1);
-        assertThat(unknown.delta().markdownAppend()).isEqualTo("未知编号。");
-        assertThat(unknown.delta().kind()).isEqualTo(QaPorts.PartKind.GENERAL.name());
-        assertThat(unknown.delta().citationIds()).isEmpty();
-        Recorded mixed = writer.events.get(2);
-        assertThat(mixed.delta().markdownAppend()).isEqualTo("混合编号。");
-        assertThat(mixed.delta().kind()).isEqualTo(QaPorts.PartKind.MATERIAL.name());
-        assertThat(mixed.delta().citationIds()).containsExactly(citationId(evidence));
-        assertThat(mixed.citations()).hasSize(1);
-        Recorded leadingZero = writer.events.get(3);
-        assertThat(leadingZero.delta().markdownAppend()).isEqualTo("越界开头。");
-        assertThat(leadingZero.delta().kind()).isEqualTo(QaPorts.PartKind.GENERAL.name());
-        assertThat(leadingZero.citations()).isEmpty();
+        assertThat(writer.events).extracting(Recorded::eventType)
+                .containsExactly(StreamEvents.SOURCES, StreamEvents.DELTA, StreamEvents.DELTA);
+        assertThat(writer.events.get(1).delta().channel()).isEqualTo(StreamEvents.CHANNEL_THINKING);
+        assertThat(writer.events.get(1).delta().textAppend()).isEqualTo("先思考");
+        assertThat(writer.events.get(2).delta().channel()).isEqualTo(StreamEvents.CHANNEL_CONTENT);
+        assertThat(writer.events.get(2).delta().textAppend()).isEqualTo("再作答");
     }
 
     @Test
-    void forgedMarkerVariantsStayLiteralTextWithoutCitations() {
+    void providerKindsMapToFrozenChannelsAndUnknownMarkersStayLiteral() {
         RecordingWriter writer = new RecordingWriter();
         RagEvidence evidence = evidence(1, UUID.randomUUID(), UUID.randomUUID(),
                 new QaPorts.Locator("p=1", 0, 2));
-        QaGenerationStreamPublisher publisher = publisher(writer, new StreamBatchPolicy(1000, 10_000, 5));
+        QaGenerationStreamPublisher publisher = publisher(writer,
+                new StreamBatchPolicy(1000, 10_000, 10));
         publisher.publishSources(List.of(evidence));
-        String forged = String.join("\n",
-                "伪造 [cite:1] 行内",
-                "[cite:1] 带后缀",
-                "[cite:1][cite:2]",
-                "[cite:1, 2]",
-                "[cite:a]",
-                "[cite:1,]");
-        publisher.accept(delta(forged));
-        publisher.flush();
-
-        assertThat(writer.events).hasSize(2);
-        Recorded paragraph = writer.events.get(1);
-        assertThat(paragraph.delta().markdownAppend()).isEqualTo(forged);
-        assertThat(paragraph.delta().kind()).isEqualTo(QaPorts.PartKind.GENERAL.name());
-        assertThat(paragraph.delta().citationIds()).isEmpty();
-        assertThat(paragraph.citations()).isEmpty();
-    }
-
-    @Test
-    void orphanMarkerIsDroppedAndCodeFenceContentIsPreserved() {
-        RecordingWriter writer = new RecordingWriter();
-        RagEvidence evidence = evidence(1, UUID.randomUUID(), UUID.randomUUID(),
-                new QaPorts.Locator("p=1", 0, 2));
-        QaGenerationStreamPublisher publisher = publisher(writer, new StreamBatchPolicy(1000, 10_000, 5));
-        publisher.publishSources(List.of(evidence));
-        publisher.accept(delta("[cite:1]\n\n```java\n[cite:1]\n```\n\n正文。"));
+        publisher.accept(new GenerationProvider.GenerationDelta(
+                GenerationProvider.DeltaKind.THINKING, "R1"));
+        String raw = String.join("\n",
+                "未知编号。",
+                "[cite:0,99]",
+                "混合编号。",
+                "[cite:1,99,1]",
+                "越界开头。",
+                "[cite:01,2]",
+                "行内 [cite:1]");
+        publisher.accept(new GenerationProvider.GenerationDelta(
+                GenerationProvider.DeltaKind.CONTENT, raw));
         publisher.flush();
 
         assertThat(writer.events).hasSize(3);
-        Recorded code = writer.events.get(1);
-        assertThat(code.delta().markdownAppend()).isEqualTo("```java\n[cite:1]\n```");
-        assertThat(code.delta().kind()).isEqualTo(QaPorts.PartKind.GENERAL.name());
-        assertThat(code.citations()).isEmpty();
-        Recorded body = writer.events.get(2);
-        assertThat(body.delta().markdownAppend()).isEqualTo("正文。");
-        assertThat(body.delta().kind()).isEqualTo(QaPorts.PartKind.GENERAL.name());
+        assertThat(writer.events.get(1).delta().channel()).isEqualTo(StreamEvents.CHANNEL_THINKING);
+        assertThat(writer.events.get(1).delta().textAppend()).isEqualTo("R1");
+        assertThat(writer.events.get(2).delta().channel()).isEqualTo(StreamEvents.CHANNEL_CONTENT);
+        assertThat(writer.events.get(2).delta().textAppend()).isEqualTo(raw);
     }
 
     @Test
-    void onlyActualCitedEvidenceAndValidLocatorsArePassedToWriter() {
+    void flushesOnByteItemChannelAndTimeThresholdsAfterFirstVisibleDelta() {
         RecordingWriter writer = new RecordingWriter();
-        RagEvidence uncited = evidence(1, UUID.randomUUID(), UUID.randomUUID(),
-                new QaPorts.Locator("p=1", 0, 2));
-        RagEvidence invalid = evidence(2, UUID.randomUUID(), UUID.randomUUID(),
-                new QaPorts.Locator(" ", 0, 2));
-        RagEvidence valid = evidence(3, UUID.randomUUID(), UUID.randomUUID(),
-                new QaPorts.Locator("p=3", 2, 5));
-        QaGenerationStreamPublisher publisher = publisher(writer, new StreamBatchPolicy(1000, 10_000, 5));
-        publisher.publishSources(List.of(uncited, invalid, valid));
-        publisher.accept(delta("只引用二和三。\n[cite:2,3]"));
+        MutableClock clock = new MutableClock(NOW);
+        QaGenerationStreamPublisher publisher = new QaGenerationStreamPublisher(writer, GENERATION,
+                SESSION, ANSWER, ATTEMPT, 1L, 0L, NOW.plusSeconds(60),
+                new StreamBatchPolicy(1000, 100, 3), clock, List.of());
+        publisher.publishSources(List.of());
+        publisher.accept(GenerationProvider.GenerationDelta.content("首段"));
+        assertThat(writer.events).hasSize(2);
+
+        publisher.accept(GenerationProvider.GenerationDelta.content("a"));
+        assertThat(writer.events).hasSize(2);
+        publisher.accept(GenerationProvider.GenerationDelta.content("b"));
+        assertThat(writer.events).hasSize(2);
+        publisher.accept(GenerationProvider.GenerationDelta.content("c"));
+        assertThat(writer.events).hasSize(3);
+        assertThat(writer.events.get(2).delta().textAppend()).isEqualTo("abc");
+
+        publisher.accept(GenerationProvider.GenerationDelta.content("时间"));
+        assertThat(writer.events).hasSize(3);
+        clock.advance(Duration.ofSeconds(2));
+        publisher.accept(GenerationProvider.GenerationDelta.content("到"));
+        assertThat(writer.events).hasSize(4);
+        assertThat(writer.events.get(3).delta().textAppend()).isEqualTo("时间到");
+
+        publisher.accept(GenerationProvider.GenerationDelta.content("切换前"));
+        publisher.accept(GenerationProvider.GenerationDelta.thinking("切换后"));
+        assertThat(writer.events).hasSize(5);
+        assertThat(writer.events.get(4).delta().channel()).isEqualTo(StreamEvents.CHANNEL_CONTENT);
+        assertThat(writer.events.get(4).delta().textAppend()).isEqualTo("切换前");
+        publisher.flush();
+        assertThat(writer.events).hasSize(6);
+        assertThat(writer.events.get(5).delta().channel()).isEqualTo(StreamEvents.CHANNEL_THINKING);
+        assertThat(writer.events.get(5).delta().textAppend()).isEqualTo("切换后");
+    }
+
+    @Test
+    void rejectsDeltasBeforeSourcesCommit() {
+        RecordingWriter writer = new RecordingWriter();
+        QaGenerationStreamPublisher publisher = publisher(writer,
+                new StreamBatchPolicy(1000, 10_000, 10));
+        assertThatThrownBy(() -> publisher.accept(GenerationProvider.GenerationDelta.content("x")))
+                .isInstanceOfSatisfying(StreamException.class,
+                        failure -> assertThat(failure.code())
+                                .isEqualTo(StreamException.Code.INVALID_REQUEST));
+        assertThat(writer.events).isEmpty();
+    }
+
+    @Test
+    void nonIncrementalFinalReceiptDoesNotDuplicateAlreadyStreamedContent() {
+        RecordingWriter writer = new RecordingWriter();
+        QaGenerationStreamPublisher publisher = publisher(writer,
+                new StreamBatchPolicy(1000, 10_000, 10));
+        publisher.publishSources(List.of());
+        publisher.accept(GenerationProvider.GenerationDelta.content("已增量正文"));
+        publisher.accept(new GenerationProvider.GenerationDelta(
+                GenerationProvider.DeltaKind.CONTENT, "已增量正文"));
         publisher.flush();
 
-        assertThat(writer.events).hasSize(2);
-        assertThat(writer.events.get(0).payload().sourceSummaries()).hasSize(3);
-        Recorded delta = writer.events.get(1);
-        assertThat(delta.delta().citationIds()).containsExactly(citationId(invalid),
-                citationId(valid));
-        assertThat(delta.citations()).hasSize(2);
-        assertThat(delta.citations().get(0).locators()).isEmpty();
-        assertThat(delta.citations().get(1).locators()).containsExactly(
-                new QaViews.LocatorView("p=3", 2, 5));
+        assertThat(writer.events).extracting(Recorded::eventType)
+                .containsExactly(StreamEvents.SOURCES, StreamEvents.DELTA);
+        assertThat(writer.events.get(1).delta().textAppend()).isEqualTo("已增量正文");
+    }
+
+    @Test
+    void contentOnlyOrEmptyGenerationEmitsNoThinkingDelta() {
+        RecordingWriter writer = new RecordingWriter();
+        QaGenerationStreamPublisher publisher = publisher(writer,
+                new StreamBatchPolicy(1000, 10_000, 10));
+        publisher.publishSources(List.of());
+        publisher.flush();
+        assertThat(writer.events).hasSize(1);
+
+        publisher.accept(GenerationProvider.GenerationDelta.content("无思考正文"));
+        publisher.flush();
+        assertThat(writer.events).extracting(Recorded::eventType)
+                .containsExactly(StreamEvents.SOURCES, StreamEvents.DELTA);
+        assertThat(writer.events).noneMatch(recorded -> recorded.delta() != null
+                && StreamEvents.CHANNEL_THINKING.equals(recorded.delta().channel()));
+        assertThat(writer.events.get(1).delta().textAppend()).isEqualTo("无思考正文");
     }
 
     @Test
@@ -218,6 +258,8 @@ class QaGenerationStreamPublisherTest {
         assertThat(sources.basisChanged()).isTrue();
         assertThat(sources.addedVersionIds()).containsExactly(versionB2, versionD);
         assertThat(sources.removedVersionIds()).containsExactly(versionB1, versionC);
+        assertThat(sources.replaced()).containsExactly(
+                new QaViews.BasisReplacement(materialB, versionB1, versionB2));
         QaBasisChange change = publisher.basisChange();
         assertThat(change.unchangedVersionIds()).containsExactly(versionA);
         assertThat(change.replaced()).containsExactly(
@@ -235,6 +277,7 @@ class QaGenerationStreamPublisherTest {
         assertThat(sameWriter.events.get(0).payload().basisChanged()).isFalse();
         assertThat(sameWriter.events.get(0).payload().addedVersionIds()).isEmpty();
         assertThat(sameWriter.events.get(0).payload().removedVersionIds()).isEmpty();
+        assertThat(sameWriter.events.get(0).payload().replaced()).isEmpty();
         assertThat(same.basisChange().replaced()).isEmpty();
         assertThat(same.basisChange().unchangedVersionIds())
                 .containsExactly(versionB2, versionA, versionD);
@@ -262,7 +305,7 @@ class QaGenerationStreamPublisherTest {
     }
 
     @Test
-    void samePayloadProducesSamePartAndCitationIdentityAcrossPublishers() {
+    void sameRawPayloadProducesSameHashAndStableSourceMetadataAcrossPublishers() {
         RecordingWriter firstWriter = new RecordingWriter();
         RecordingWriter secondWriter = new RecordingWriter();
         RagEvidence evidence = evidence(1, UUID.randomUUID(), UUID.randomUUID(),
@@ -272,15 +315,16 @@ class QaGenerationStreamPublisherTest {
         QaGenerationStreamPublisher second = publisher(secondWriter, policy);
         for (QaGenerationStreamPublisher publisher : List.of(first, second)) {
             publisher.publishSources(List.of(evidence));
-            publisher.accept(delta("段落。\n[cite:1]"));
+            publisher.accept(GenerationProvider.GenerationDelta.content("段落。\n[cite:1]"));
             publisher.flush();
         }
 
         assertThat(firstWriter.events).hasSize(2);
-        assertThat(firstWriter.events.get(1).delta().partId())
-                .isEqualTo(secondWriter.events.get(1).delta().partId());
-        assertThat(firstWriter.events.get(1).delta().citationIds())
-                .containsExactly(citationId(evidence));
+        assertThat(firstWriter.events.get(1).delta().channel())
+                .isEqualTo(StreamEvents.CHANNEL_CONTENT);
+        assertThat(firstWriter.events.get(1).delta().textAppend())
+                .isEqualTo(secondWriter.events.get(1).delta().textAppend())
+                .isEqualTo("段落。\n[cite:1]");
         assertThat(firstWriter.events.get(1).credentials().payloadHash())
                 .isEqualTo(secondWriter.events.get(1).credentials().payloadHash());
         assertThat(firstWriter.events.get(0).credentials().payloadHash())
@@ -288,64 +332,25 @@ class QaGenerationStreamPublisherTest {
     }
 
     @Test
-    void reasoningSummaryBatchesAndNoticeKeepsControlledTextWithoutCitationParsing() {
+    void resumedPublisherContinuesCommittedBatchesWithoutPublishingDuplicateSources() {
         RecordingWriter writer = new RecordingWriter();
-        RagEvidence evidence = evidence(1, UUID.randomUUID(), UUID.randomUUID(),
-                new QaPorts.Locator("p=1", 0, 2));
-        QaGenerationStreamPublisher publisher = publisher(writer, new StreamBatchPolicy(1000, 10_000, 10));
-        publisher.publishSources(List.of(evidence));
-        publisher.accept(new GenerationProvider.GenerationDelta(
-                GenerationProvider.DeltaKind.REASONING_SUMMARY, "R1"));
-        publisher.accept(new GenerationProvider.GenerationDelta(
-                GenerationProvider.DeltaKind.REASONING_SUMMARY, "R2"));
-        publisher.accept(delta("正文。\n[cite:1]"));
-        publisher.acceptNotice("受控系统提示 [cite:1]");
-        publisher.flush();
+        QaGenerationStreamPublisher resumed = new QaGenerationStreamPublisher(writer, GENERATION,
+                SESSION, ANSWER, ATTEMPT, 1L, 2L, NOW.plusSeconds(60),
+                new StreamBatchPolicy(1000, 10_000, 10), CLOCK, List.of());
+        var duplicate = resumed.publishSources(List.of());
+        assertThat(duplicate.duplicate()).isTrue();
+        assertThat(writer.events).isEmpty();
 
-        assertThat(writer.events).hasSize(5);
-        Recorded reasoningOne = writer.events.get(1);
-        assertThat(reasoningOne.delta().kind()).isEqualTo(QaPorts.PartKind.REASONING_SUMMARY.name());
-        assertThat(reasoningOne.delta().markdownAppend()).isEqualTo("R1");
-        Recorded reasoningTwo = writer.events.get(2);
-        assertThat(reasoningTwo.delta().kind()).isEqualTo(QaPorts.PartKind.REASONING_SUMMARY.name());
-        assertThat(reasoningTwo.delta().markdownAppend()).isEqualTo("R2");
-        assertThat(reasoningTwo.delta().partId()).isEqualTo(reasoningOne.delta().partId());
-        Recorded body = writer.events.get(3);
-        assertThat(body.delta().kind()).isEqualTo(QaPorts.PartKind.MATERIAL.name());
-        Recorded notice = writer.events.get(4);
-        assertThat(notice.delta().kind()).isEqualTo(QaPorts.PartKind.NOTICE.name());
-        assertThat(notice.delta().markdownAppend()).isEqualTo("受控系统提示 [cite:1]");
-        assertThat(notice.delta().citationIds()).isEmpty();
-        assertThat(notice.citations()).isEmpty();
+        resumed.accept(GenerationProvider.GenerationDelta.thinking("续读"));
+        resumed.flush();
+        assertThat(writer.events).hasSize(1);
+        assertThat(writer.events.getFirst().credentials().batchNo()).isEqualTo(3);
+        assertThat(writer.events.getFirst().delta().channel())
+                .isEqualTo(StreamEvents.CHANNEL_THINKING);
     }
 
     @Test
-    void markerSplitAcrossEveryDeltaBoundaryAndMissingFinalNewlineIsParsed() {
-        RecordingWriter writer = new RecordingWriter();
-        RagEvidence first = evidence(1, UUID.randomUUID(), UUID.randomUUID(),
-                new QaPorts.Locator("p=1", 0, 2));
-        RagEvidence second = evidence(2, UUID.randomUUID(), UUID.randomUUID(),
-                new QaPorts.Locator("p=2", 0, 2));
-        QaGenerationStreamPublisher publisher = publisher(writer, new StreamBatchPolicy(1000, 10_000, 10));
-        publisher.publishSources(List.of(first, second));
-        for (String chunk : List.of("段", "落\r", "\n[ci", "te:", "2,", "1]", "\r", "\n末段。\n[ci", "te:1]")) {
-            publisher.accept(delta(chunk));
-        }
-        publisher.flush();
-
-        assertThat(writer.events).hasSize(3);
-        Recorded firstParagraph = writer.events.get(1);
-        assertThat(firstParagraph.delta().markdownAppend()).isEqualTo("段落");
-        assertThat(firstParagraph.delta().citationIds())
-                .containsExactly(citationId(second), citationId(first));
-        Recorded finalParagraph = writer.events.get(2);
-        assertThat(finalParagraph.delta().markdownAppend()).isEqualTo("末段。");
-        assertThat(finalParagraph.delta().kind()).isEqualTo(QaPorts.PartKind.MATERIAL.name());
-        assertThat(finalParagraph.delta().citationIds()).containsExactly(citationId(first));
-    }
-
-    @Test
-    void writerImplementingOnlyLegacyDeltaReceivesStructuredDelta() {
+    void writerReceivesRawChannelDelta() {
         List<StreamEvents.Delta> deltas = new ArrayList<>();
         StreamWriter legacy = new StreamWriter() {
             @Override
@@ -369,14 +374,13 @@ class QaGenerationStreamPublisherTest {
                 new QaPorts.Locator("p=1", 0, 2));
         QaGenerationStreamPublisher publisher = new QaGenerationStreamPublisher(legacy, GENERATION, SESSION,
                 ANSWER, ATTEMPT, 1L, 0L, NOW.plusSeconds(60),
-                new StreamBatchPolicy(1000, 10_000, 10), CLOCK);
+                new StreamBatchPolicy(1000, 10_000, 10), CLOCK, List.of());
         publisher.publishSources(List.of(evidence));
-        publisher.accept(delta("文本。\n[cite:1]"));
+        publisher.accept(GenerationProvider.GenerationDelta.content("文本。\n[cite:1]"));
         publisher.flush();
         assertThat(deltas).singleElement().satisfies(delta -> {
-            assertThat(delta.markdownAppend()).isEqualTo("文本。");
-            assertThat(delta.kind()).isEqualTo(QaPorts.PartKind.MATERIAL.name());
-            assertThat(delta.citationIds()).containsExactly(citationId(evidence));
+            assertThat(delta.channel()).isEqualTo(StreamEvents.CHANNEL_CONTENT);
+            assertThat(delta.textAppend()).isEqualTo("文本。\n[cite:1]");
         });
     }
 
@@ -388,26 +392,22 @@ class QaGenerationStreamPublisherTest {
         UUID questionTwo = UUID.randomUUID();
         QaPorts.FrozenPath firstTurn = new QaPorts.FrozenPath(UUID.randomUUID(), null, 1L,
                 List.of(new QaPorts.FrozenMessage("USER", questionOne, "q1", List.of())),
-                Set.of(), List.of(QaPorts.MessageRef.user(questionOne)));
+                Set.of(), List.of(QaPorts.MessageRef.user(questionOne)), false, false);
         assertThat(QaGenerationStreamPublisher.previousCompleteAnswerVersion(firstTurn)).isNull();
         QaPorts.FrozenPath followUp = new QaPorts.FrozenPath(UUID.randomUUID(), null, 2L,
                 List.of(new QaPorts.FrozenMessage("USER", questionOne, "q1", List.of()),
                         new QaPorts.FrozenMessage("ASSISTANT", answerOne, "a1", List.of()),
                         new QaPorts.FrozenMessage("USER", questionTwo, "q2", List.of()),
                         new QaPorts.FrozenMessage("ASSISTANT", answerTwo, "a2", List.of())),
-                Set.of(), List.of(QaPorts.MessageRef.user(questionTwo)));
+                Set.of(), List.of(QaPorts.MessageRef.user(questionTwo)), false, false);
         assertThat(QaGenerationStreamPublisher.previousCompleteAnswerVersion(followUp))
                 .isEqualTo(answerOne);
         assertThat(QaGenerationStreamPublisher.previousCompleteAnswerVersion(null)).isNull();
     }
 
-    private static GenerationProvider.GenerationDelta delta(String text) {
-        return new GenerationProvider.GenerationDelta(GenerationProvider.DeltaKind.TEXT, text);
-    }
-
     private static QaGenerationStreamPublisher publisher(RecordingWriter writer, StreamBatchPolicy policy) {
         return new QaGenerationStreamPublisher(writer, GENERATION, SESSION, ANSWER, ATTEMPT, 1L, 0L,
-                NOW.plusSeconds(60), policy, CLOCK);
+                NOW.plusSeconds(60), policy, CLOCK, List.of());
     }
 
     private static RagEvidence evidence(int index, UUID materialId, UUID materialVersionId,
@@ -423,8 +423,7 @@ class QaGenerationStreamPublisherTest {
     }
 
     private record Recorded(StreamBatchCredentials credentials, String eventType,
-            StreamEvents.Sources payload, StreamEvents.Delta delta,
-            List<QaViews.CitationView> citations) { }
+            StreamEvents.Sources payload, StreamEvents.Delta delta) { }
 
     private static final class RecordingWriter implements StreamWriter {
         private final List<Recorded> events = new ArrayList<>();
@@ -432,20 +431,14 @@ class QaGenerationStreamPublisherTest {
 
         @Override
         public WriteResult sources(StreamBatchCredentials credentials, StreamEvents.Sources sources) {
-            events.add(new Recorded(credentials, StreamEvents.SOURCES, sources, null, List.of()));
+            events.add(new Recorded(credentials, StreamEvents.SOURCES, sources, null));
             long value = seq.incrementAndGet();
             return new WriteResult(value, value, credentials.batchNo(), false);
         }
 
         @Override
         public WriteResult delta(StreamBatchCredentials credentials, StreamEvents.Delta delta) {
-            return delta(credentials, delta, List.of());
-        }
-
-        @Override
-        public WriteResult delta(StreamBatchCredentials credentials, StreamEvents.Delta delta,
-                List<QaViews.CitationView> citations) {
-            events.add(new Recorded(credentials, StreamEvents.DELTA, null, delta, List.copyOf(citations)));
+            events.add(new Recorded(credentials, StreamEvents.DELTA, null, delta));
             long value = seq.incrementAndGet();
             return new WriteResult(value, value, credentials.batchNo(), false);
         }
@@ -454,6 +447,33 @@ class QaGenerationStreamPublisherTest {
         public WriteResult terminal(StreamBatchCredentials credentials, StreamEvents.Terminal terminal,
                 StreamTerminalCredential finalCredential) {
             throw new UnsupportedOperationException();
+        }
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant now;
+
+        MutableClock(Instant now) {
+            this.now = now;
+        }
+
+        void advance(Duration duration) {
+            now = now.plus(duration);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
         }
     }
 }

@@ -3,9 +3,9 @@ import type {
   QaCitationView,
   QaDeltaEventData,
   QaMessage,
-  QaPartKind,
   QaQueryTokenUsage,
   QaSessionSnapshot,
+  QaSourcesEventData,
   QaStreamEvent,
   QaTerminalEventData,
 } from "./types";
@@ -16,10 +16,7 @@ export type SseFrame = {
   data: string;
 };
 
-/**
- * Incremental SSE frame parser. It tolerates arbitrary chunk boundaries, CRLF/LF/CR line endings,
- * comments (heartbeats) and multi-line data fields without buffering the whole stream.
- */
+/** Incremental SSE parser tolerant of arbitrary chunk boundaries and line endings. */
 export class SseParser {
   private line = "";
   private eventType = "";
@@ -48,9 +45,7 @@ export class SseParser {
 
   end(): SseFrame[] {
     const frames: SseFrame[] = [];
-    if (this.line.length > 0) {
-      this.finishLine(frames);
-    }
+    if (this.line.length > 0) this.finishLine(frames);
     this.dispatch(frames);
     return frames;
   }
@@ -67,20 +62,12 @@ export class SseParser {
     const field = separator < 0 ? current : current.slice(0, separator);
     let value = separator < 0 ? "" : current.slice(separator + 1);
     if (value.startsWith(" ")) value = value.slice(1);
-    if (field === "event") {
-      this.eventType = value;
-    } else if (field === "data") {
-      this.data.push(value);
-    } else if (field === "id" && !value.includes("\u0000")) {
-      this.eventId = value;
-    }
+    if (field === "event") this.eventType = value;
+    else if (field === "data") this.data.push(value);
+    else if (field === "id" && !value.includes("\u0000")) this.eventId = value;
   }
 
   private dispatch(frames: SseFrame[]) {
-    if (this.data.length === 0 && this.eventType === "") {
-      this.eventId = null;
-      return;
-    }
     if (this.data.length > 0) {
       frames.push({
         id: this.eventId,
@@ -123,6 +110,15 @@ export function initialConversation(snapshot: QaSessionSnapshot): QaConversation
     ...snapshot,
     throughSeq: normalizeSeq(snapshot.throughSeq),
     historyRevision: normalizeSeq(snapshot.historyRevision),
+    messages: snapshot.messages.map((message) =>
+      message.role === "ASSISTANT"
+        ? {
+            ...message,
+            thinking: message.thinking ?? null,
+            content: typeof message.content === "string" ? message.content : "",
+          }
+        : message,
+    ),
   };
   return {
     snapshot: normalized,
@@ -132,17 +128,12 @@ export function initialConversation(snapshot: QaSessionSnapshot): QaConversation
   };
 }
 
-/**
- * Applies an HTTP snapshot unless the live stream has already moved past it. The returned state keeps
- * the higher watermark so late HTTP responses cannot roll back newer SSE deltas.
- */
+/** Applies an HTTP snapshot unless an already applied stream moved past it. */
 export function applyHttpSnapshot(
   current: QaConversationState | null,
   incoming: QaSessionSnapshot,
 ): { state: QaConversationState; applied: boolean } {
-  if (current === null) {
-    return { state: initialConversation(incoming), applied: true };
-  }
+  if (current === null) return { state: initialConversation(incoming), applied: true };
   const incomingSeq = seq(incoming.throughSeq);
   const currentSeq = seq(current.watermark);
   const incomingRevision = seq(incoming.historyRevision);
@@ -153,27 +144,16 @@ export function applyHttpSnapshot(
   ) {
     return { state: current, applied: false };
   }
-  const next = {
+  const normalizedIncoming = initialConversation(incoming);
+  const next: QaConversationState = {
     ...current,
-    snapshot: {
-      ...incoming,
-      throughSeq: normalizeSeq(incoming.throughSeq),
-      historyRevision: normalizeSeq(incoming.historyRevision),
-    },
-    watermark: normalizeSeq(incoming.throughSeq),
+    snapshot: normalizedIncoming.snapshot,
+    watermark: normalizedIncoming.watermark,
     lastEventId:
-      seq(incoming.throughSeq) > 0n ? normalizeSeq(incoming.throughSeq) : current.lastEventId,
+      normalizedIncoming.watermark !== "0" ? normalizedIncoming.watermark : current.lastEventId,
   };
   return { state: next, applied: true };
 }
-
-type SnapshotEventPayload = {
-  answerVersionId?: string;
-  basisChanged?: boolean;
-  addedVersionIds?: string[];
-  removedVersionIds?: string[];
-  sourceSummaries?: QaCitationView[];
-};
 
 function updateAssistant(
   messages: readonly QaMessage[],
@@ -228,21 +208,28 @@ function advance(
   };
 }
 
+function reconnectFrom(current: QaConversationState): Applied {
+  return { state: current, result: { effect: "reconnect" } };
+}
+
 function applySnapshotEvent(current: QaConversationState, event: QaStreamEvent): Applied {
-  if (!isSnapshot(event.data)) return { state: current, result: { effect: "continue" } };
+  if (!isSnapshot(event.data)) return reconnectFrom(current);
   const applied = applyHttpSnapshot(current, event.data);
   if (!applied.applied) return continueEffect(current);
   const eventSeq = event.id === null ? seq(event.data.throughSeq) : seq(event.id);
   const currentSeq = seq(applied.state.watermark);
   const watermark = eventSeq > currentSeq ? eventSeq.toString() : applied.state.watermark;
-  return advance(current, { ...applied.state.snapshot, throughSeq: watermark }, watermark);
+  const notices = filterNotices(applied.state.answerNotices, applied.state.snapshot.messages);
+  return advance(current, { ...applied.state.snapshot, throughSeq: watermark }, watermark, notices);
 }
 
-type EventHandler = (
-  current: QaConversationState,
-  event: QaStreamEvent,
-  watermark: string,
-) => Applied;
+function filterNotices(
+  notices: QaConversationState["answerNotices"],
+  messages: readonly QaMessage[],
+): QaConversationState["answerNotices"] {
+  const ids = new Set(messages.map((message) => message.messageId));
+  return Object.fromEntries(Object.entries(notices).filter(([id]) => ids.has(id)));
+}
 
 function pathChanged(
   current: QaConversationState,
@@ -252,16 +239,17 @@ function pathChanged(
   if (!isSnapshot(event.data)) return reconnectFrom(current);
   const snapshotSeq = seq(event.data.throughSeq);
   const finalWatermark = snapshotSeq > BigInt(watermark) ? snapshotSeq.toString() : watermark;
+  const normalized = initialConversation({ ...event.data, throughSeq: finalWatermark });
   return {
     state: {
       ...current,
       snapshot: {
-        ...event.data,
-        throughSeq: finalWatermark,
+        ...normalized.snapshot,
         historyRevision: normalizeSeq(event.data.historyRevision),
       },
       watermark: finalWatermark,
       lastEventId: finalWatermark,
+      answerNotices: filterNotices(current.answerNotices, normalized.snapshot.messages),
     },
     result: { effect: "continue" },
   };
@@ -270,43 +258,30 @@ function pathChanged(
 function delta(current: QaConversationState, event: QaStreamEvent, watermark: string): Applied {
   if (!isDelta(event.data)) return reconnectFrom(current);
   const data = event.data;
-  const messages = updateAssistant(current.snapshot.messages, data.answerVersionId, (message) => {
-    const parts = [...message.parts];
-    const index = parts.findIndex((part) => part.partId === data.partId);
-    if (index >= 0) {
-      const existing = parts[index]!;
-      parts[index] = {
-        ...existing,
-        markdown: `${existing.markdown}${data.markdownAppend}`,
-        citationIds: [...new Set([...existing.citationIds, ...data.citationIds])],
-      };
-    } else {
-      parts.push({
-        partId: data.partId,
-        kind: data.kind,
-        markdown: data.markdownAppend,
-        citationIds: [...new Set(data.citationIds)],
-      });
-    }
-    return {
-      ...message,
-      status: message.status === "QUEUED" ? "RUNNING" : message.status,
-      parts,
-    };
-  });
+  const messages = updateAssistant(current.snapshot.messages, data.answerVersionId, (message) => ({
+    ...message,
+    status: message.status === "QUEUED" ? "RUNNING" : message.status,
+    thinking:
+      data.channel === "THINKING"
+        ? `${message.thinking ?? ""}${data.textAppend}`
+        : message.thinking,
+    content: data.channel === "CONTENT" ? `${message.content}${data.textAppend}` : message.content,
+  }));
   if (messages === null) return reconnectFrom(current);
   return advance(current, { ...current.snapshot, messages }, watermark);
 }
 
 function sources(current: QaConversationState, event: QaStreamEvent, watermark: string): Applied {
   if (!isSources(event.data)) return reconnectFrom(current);
-  const sourceSummaries = event.data.sourceSummaries
-    ? replaceAnswerCitations(
-        current.snapshot.sourceSummaries,
-        event.data.answerVersionId,
-        event.data.sourceSummaries,
-      )
-    : current.snapshot.sourceSummaries;
+  const data = event.data;
+  if (!current.snapshot.messages.some((message) => message.messageId === data.answerVersionId)) {
+    return reconnectFrom(current);
+  }
+  const sourceSummaries = replaceAnswerCitations(
+    current.snapshot.sourceSummaries,
+    data.answerVersionId,
+    data.sourceSummaries,
+  );
   return advance(current, { ...current.snapshot, sourceSummaries }, watermark);
 }
 
@@ -322,13 +297,6 @@ function terminal(current: QaConversationState, event: QaStreamEvent, watermark:
     ...(data.state === "COMPLETED" ? { failureCode: undefined } : {}),
   }));
   if (messages === null) return reconnectFrom(current);
-  const sourceSummaries = data.finalCitations
-    ? replaceAnswerCitations(
-        current.snapshot.sourceSummaries,
-        data.answerVersionId,
-        data.finalCitations,
-      )
-    : current.snapshot.sourceSummaries;
   const answerNotices = {
     ...current.answerNotices,
     [data.answerVersionId]: { message: data.message, retryable: data.retryable },
@@ -336,7 +304,6 @@ function terminal(current: QaConversationState, event: QaStreamEvent, watermark:
   const snapshot: QaSessionSnapshot = {
     ...current.snapshot,
     messages,
-    sourceSummaries,
     historyRevision: data.historyRevision
       ? normalizeSeq(data.historyRevision)
       : current.snapshot.historyRevision,
@@ -369,9 +336,11 @@ const EVENT_HANDLERS: Record<string, EventHandler> = {
   query_usage_updated: usage,
 };
 
-function reconnectFrom(current: QaConversationState): Applied {
-  return { state: current, result: { effect: "reconnect" } };
-}
+type EventHandler = (
+  current: QaConversationState,
+  event: QaStreamEvent,
+  watermark: string,
+) => Applied;
 
 export function applyStreamEvent(current: QaConversationState, event: QaStreamEvent): Applied {
   if (event.event === "subscription_closed") return { state: current, result: { effect: "stop" } };
@@ -391,24 +360,54 @@ export function applyStreamEvent(current: QaConversationState, event: QaStreamEv
 function isSnapshot(value: unknown): value is QaSessionSnapshot {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Partial<QaSessionSnapshot>;
-  return typeof candidate.sessionId === "string" && Array.isArray(candidate.messages);
+  return (
+    typeof candidate.sessionId === "string" &&
+    Array.isArray(candidate.messages) &&
+    Array.isArray(candidate.sourceSummaries)
+  );
+}
+
+function isCitation(value: unknown): value is QaCitationView {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Partial<QaCitationView>;
+  return (
+    typeof candidate.citationId === "string" &&
+    typeof candidate.answerVersionId === "string" &&
+    typeof candidate.ordinal === "number"
+  );
 }
 
 function isDelta(value: unknown): value is QaDeltaEventData {
   if (typeof value !== "object" || value === null) return false;
+  const keys = Object.keys(value);
+  if (
+    keys.length !== 3 ||
+    !keys.every((key) => key === "answerVersionId" || key === "channel" || key === "textAppend")
+  ) {
+    return false;
+  }
   const candidate = value as Partial<QaDeltaEventData>;
   return (
     typeof candidate.answerVersionId === "string" &&
-    typeof candidate.partId === "string" &&
-    typeof candidate.kind === "string" &&
-    typeof candidate.markdownAppend === "string" &&
-    Array.isArray(candidate.citationIds)
+    (candidate.channel === "THINKING" || candidate.channel === "CONTENT") &&
+    typeof candidate.textAppend === "string" &&
+    candidate.textAppend.length > 0
   );
 }
 
-function isSources(value: unknown): value is SnapshotEventPayload & { answerVersionId: string } {
+function isSources(value: unknown): value is QaSourcesEventData {
   if (typeof value !== "object" || value === null) return false;
-  return typeof (value as SnapshotEventPayload).answerVersionId === "string";
+  const candidate = value as Partial<QaSourcesEventData>;
+  return (
+    typeof candidate.answerVersionId === "string" &&
+    typeof candidate.basisChanged === "boolean" &&
+    Array.isArray(candidate.addedVersionIds) &&
+    candidate.addedVersionIds.every((item) => typeof item === "string") &&
+    Array.isArray(candidate.removedVersionIds) &&
+    candidate.removedVersionIds.every((item) => typeof item === "string") &&
+    Array.isArray(candidate.sourceSummaries) &&
+    candidate.sourceSummaries.every(isCitation)
+  );
 }
 
 function isTerminal(value: unknown): value is QaTerminalEventData {
@@ -416,7 +415,10 @@ function isTerminal(value: unknown): value is QaTerminalEventData {
   const candidate = value as Partial<QaTerminalEventData>;
   return (
     typeof candidate.answerVersionId === "string" &&
-    (candidate.state === "COMPLETED" || candidate.state === "FAILED")
+    (candidate.state === "COMPLETED" || candidate.state === "FAILED") &&
+    typeof candidate.historyRevision === "string" &&
+    Array.isArray(candidate.finalCitations) &&
+    candidate.finalCitations.every(isCitation)
   );
 }
 
@@ -424,34 +426,10 @@ function isUsageUpdate(
   value: unknown,
 ): value is { answerVersionId: string; queryTokenUsage: QaQueryTokenUsage } {
   if (typeof value !== "object" || value === null) return false;
-  const candidate = value as {
-    answerVersionId?: unknown;
-    queryTokenUsage?: unknown;
-  };
+  const candidate = value as { answerVersionId?: unknown; queryTokenUsage?: unknown };
   return (
     typeof candidate.answerVersionId === "string" &&
     typeof candidate.queryTokenUsage === "object" &&
     candidate.queryTokenUsage !== null
   );
-}
-
-export function parseEventData<T>(event: QaStreamEvent): T | null {
-  try {
-    return event.data as T;
-  } catch {
-    return null;
-  }
-}
-
-export function partKindLabel(kind: QaPartKind): string {
-  switch (kind) {
-    case "REASONING_SUMMARY":
-      return "思考摘要";
-    case "MATERIAL":
-      return "资料";
-    case "NOTICE":
-      return "提示";
-    default:
-      return "通用";
-  }
 }

@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { protectedQueryKey, type Identity } from "../../identity";
-import { qaApi, qaErrorMessage } from "./api";
+import { api } from "../../api";
+import { qaErrorMessage } from "./api";
 
 async function removeSession(
   sessionId: string,
@@ -10,7 +11,7 @@ async function removeSession(
   currentSessionId: string | null,
   onAfterDeleteCurrent?: () => void,
 ) {
-  await qaApi.deleteSession(sessionId);
+  await api.qa.deleteSession(sessionId);
   if (identity) {
     await queryClient.invalidateQueries({ queryKey: protectedQueryKey(identity, "qa", "history") });
   }

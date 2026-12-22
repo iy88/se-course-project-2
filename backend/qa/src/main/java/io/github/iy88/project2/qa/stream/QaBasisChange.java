@@ -45,17 +45,8 @@ public record QaBasisChange(boolean basisChanged, List<UUID> addedVersionIds,
 
     private static Map<UUID, QaBasisEntry> index(List<QaBasisEntry> entries) {
         Map<UUID, QaBasisEntry> indexed = new LinkedHashMap<>();
-        if (entries == null) {
-            return indexed;
-        }
         for (QaBasisEntry entry : entries) {
-            if (entry == null) {
-                continue;
-            }
-            QaBasisEntry existing = indexed.get(entry.materialVersionId());
-            if (existing == null || (existing.materialId() == null && entry.materialId() != null)) {
-                indexed.put(entry.materialVersionId(), entry);
-            }
+            indexed.putIfAbsent(entry.materialVersionId(), entry);
         }
         return indexed;
     }
@@ -66,9 +57,6 @@ public record QaBasisChange(boolean basisChanged, List<UUID> addedVersionIds,
         List<UUID> availableAdded = new ArrayList<>(added);
         for (UUID previousVersion : removed) {
             QaBasisEntry old = previous.get(previousVersion);
-            if (old == null || old.materialId() == null) {
-                continue;
-            }
             UUID replacement = findReplacement(old.materialId(), availableAdded, current);
             if (replacement != null) {
                 availableAdded.remove(replacement);
@@ -82,7 +70,7 @@ public record QaBasisChange(boolean basisChanged, List<UUID> addedVersionIds,
             Map<UUID, QaBasisEntry> current) {
         for (UUID candidate : availableAdded) {
             QaBasisEntry entry = current.get(candidate);
-            if (entry != null && materialId.equals(entry.materialId())) {
+            if (materialId.equals(entry.materialId())) {
                 return candidate;
             }
         }

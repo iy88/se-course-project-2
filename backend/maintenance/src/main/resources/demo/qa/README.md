@@ -1,0 +1,33 @@
+# I03 教学演示数据（QA 会话、附件、引用反馈与额度）
+
+本目录的附件均为合成的教学演示文件，不含个人信息、凭据或业务秘密；它们随维护 JAR 打包，仅由 `maintenance db seed` 上传到配置的私有 `OSS_QA_BUCKET` 对象键。对象键与数据库行均由 `DemoQaSeed` 的确定性 UUID 生成，重跑不会产生重复对象或重复业务行。
+
+## 演示附件
+
+| 文件 | 类型 | 用途 |
+| --- | --- | --- |
+| `heat-island-notes.pdf` | `application/pdf`，单页可提取文本 | 有效临时附件，绑定到学生课程会话的第一个问题，可签名打开并用于回答 |
+| `observation-chart.png` | `image/png`，640×360 | 有效临时图片附件，与 PDF 绑定到同一问题，形成文档/图片组合 |
+| `expired-notice.pdf` | `application/pdf` | 过期元数据对应的真实对象：对象仍上传但 `expires_at` 已过，应用按过期拒绝打开 |
+
+另有一条失效附件元数据 `qa-demo-missing-handout.pdf`：对象状态为 `DELETED`、`qa_attachment.object_missing_at` 已设置且不向 OSS 上传，用于验证原件缺失与不可用展示。
+
+## seed 可复验对象
+
+数据库使用逻辑键经 `UUID.nameUUIDFromBytes("project2.demo:" + key)` 得到稳定 ID；运维可在隔离环境用只读 SQL 核对：
+
+- **本人会话（3 个，均归属 `student@example.test`）**
+  - `qa-session:course`：SECTION 入口（课程 0 第二章第一节），历史含一次成功回答（带思考原文、两处资料引用）和一次失败回答（`QA_GENERATION_FAILED`，保留已提交前缀）。
+  - `qa-session:branch`：资料入口，同一逻辑问题有编辑版本（`version_no=2`）与重新生成版本（answer `version_no=2`）分支。
+  - `qa-session:archived`：DIRECT 入口，绑定过期与缺失对象两条失效附件，`archived_at`/`archive_reason=ATTACHMENT_UNAVAILABLE`，只读可查。
+- **问答原文**：每个回答恰有一条 `qa_llm_message`，`message_id = answer_version_id`、`source=ASSISTANT_OUTPUT`，已完成/失败均已封存；不调用模型、`model_attempt` 保持 0 行，不产生费用。
+- **生成与活动**：`qa_generation` 为终态记录并冻结默认选项；`qa_generation_context` 保存当时上下文顺序；4 个逻辑提问写 `qa_question_activity` 与 `student_question_projection`（EDIT/REGENERATE 不新增提问计数）。
+- **引用与反馈**：成功回答的 `qa_citation`/`qa_answer_basis` 指向已批准并进入索引流程的课程资料；3 条引用/回答反馈带 `qa_feedback_evidence`（回答反馈已回复，引用反馈含待处理和处理中各一条），证据指纹与正式域算法一致。
+- **额度展示**：为 `student@example.test` 写入 `account_llm_quota_state` 与 5 小时/7 天两个当前有效窗口（若策略已存在则按其 revision/epoch/限额；否则对齐应用首次引导的 revision=1/epoch=1 与默认限额）。维护配置显式提供 `APP_LLM_QUOTA_*` 时，seed 按与正式引导相同的校验与默认规则初始化 `llm_quota_policy` 及 `llm_quota_policy_change`；未提供时留给应用启动引导。只写展示窗口，不写模型调用、预留或计费回执。
+- **OSS 对象**：3 个上传对象键位于 `<OSS_PREFIX>/qa/attachment/original/<objectId>`（有效 PDF、有效 PNG、已过期 PDF）；上传前用 HEAD 核对长度与内容类型，已存在相同对象时不重复 PUT。
+
+## 重跑策略与隔离要求
+
+1. 成功 seed 后重跑 `maintenance db seed` 会命中课程存在检查，返回 `No new demo accounts; existing credentials unchanged`，不修改任何业务行、附件元数据、额度窗口或已有凭据清单。
+2. 数据库事务失败时整笔回滚所有关系数据（会话、消息、引用、附件元数据、反馈、额度窗口、通知等）；已上传的 OSS 对象保留为孤儿，重跑使用同一确定性对象键并按 HEAD 复用/补齐，不需要清理桶。
+3. 只含旧 I02 Demo 的库按发布规程重建后再 seed，不在已有生产 Demo 库上执行删除、篡改或破坏性测试；测试只在隔离环境的新库/隔离 OSS 前缀运行同一份 seed。

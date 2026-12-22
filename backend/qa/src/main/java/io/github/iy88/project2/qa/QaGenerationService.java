@@ -42,6 +42,7 @@ class QaGenerationService {
     private final TransactionTemplate writeTx;
     private final TransactionTemplate readTx;
     private final long generationDeadlineMs;
+    private final QaGenerationOptions.Policy optionsPolicy;
 
     @Autowired
     QaGenerationService(QaRepository repo, QaSnapshotAssembler snapshots,
@@ -52,6 +53,7 @@ class QaGenerationService {
             ObjectProvider<QaPorts.ContextMeter> contextMeter,
             ObjectProvider<QaPorts.QaEventPort> eventPort,
             ObjectProvider<QaPorts.ActivityPublisher> activityPublisher,
+            ObjectProvider<QaGenerationOptions.Policy> optionsPolicies,
             PlatformTransactionManager transactionManager,
             @Value("${QA_GENERATION_DEADLINE_MS:300000}") long generationDeadlineMs) {
         if (generationDeadlineMs <= 0) {
@@ -71,6 +73,7 @@ class QaGenerationService {
         this.readTx = new TransactionTemplate(transactionManager);
         this.readTx.setReadOnly(true);
         this.generationDeadlineMs = generationDeadlineMs;
+        this.optionsPolicy = optionsPolicies.getIfAvailable(QaGenerationOptions.Policy::providerDefaultOnly);
     }
 
     QaViews.GenerationAccepted acceptGeneration(UUID actorId, AccessLevel accessLevel,
@@ -80,13 +83,14 @@ class QaGenerationService {
         }
         Operation operation = parseOperation(command.operation());
         validateVariant(command, operation);
-        String payloadHash = payloadHash(command, operation);
+        QaGenerationOptions.Request requestedOptions = command.options() == null
+                ? QaGenerationOptions.Request.defaults() : command.options();
         for (int attempt = 0; attempt < 2; attempt++) {
             Preflight preflight = preparePreflight(actorId, sessionId, command, operation);
             QaPorts.ProbeStamp stamp = probe(preflight);
             try {
                 Outcome outcome = writeTx.execute(status -> acceptInTx(actorId, accessLevel,
-                        sessionId, command, operation, payloadHash, preflight, stamp));
+                        sessionId, command, operation, requestedOptions, preflight, stamp));
                 if (outcome == null) {
                     throw QaFailure.unavailable();
                 }
@@ -154,20 +158,32 @@ class QaGenerationService {
     }
 
     private Outcome acceptInTx(UUID actorId, AccessLevel accessLevel, UUID sessionId,
-            GenerationCommand command, Operation operation, String payloadHash,
+            GenerationCommand command, Operation operation,
+            QaGenerationOptions.Request requestedOptions,
             Preflight preflight, QaPorts.ProbeStamp stamp) {
+        QaPorts.GenerationIntake intake = requireIntake();
+        // Replay reads the receipt before touching attachment/source locks or busy state.
+        repo.findSession(sessionId)
+                .filter(item -> item.ownedBy(actorId) && item.deletedAt == null)
+                .orElseThrow(QaFailure::notFound);
+        Optional<QaPorts.GenerationHandle> early = intake.findByRequest(sessionId,
+                command.requestId());
+        if (early.isPresent()) {
+            QaSessionEntity session = lockOwned(actorId, sessionId);
+            return Outcome.accepted(verifyAndReplay(session, early.get(), command, operation,
+                    requestedOptions, actorId));
+        }
         if (preflight.dependencySet() != null) {
             dependencies.lockSourcesInTx(preflight.dependencySet());
         }
         List<QaPorts.AttachmentRef> confirmed = lockRequestedAttachments(actorId, sessionId,
                 preflight.lockedAttachmentIds());
         QaSessionEntity session = lockOwned(actorId, sessionId);
-        QaPorts.GenerationIntake intake = requireIntake();
         Optional<QaPorts.GenerationHandle> existing = intake.findByRequest(sessionId,
                 command.requestId());
         if (existing.isPresent()) {
-            return Outcome.accepted(replay(session, existing.get(), payloadHash,
-                    command.requestId(), actorId));
+            return Outcome.accepted(verifyAndReplay(session, existing.get(), command, operation,
+                    requestedOptions, actorId));
         }
         if (session.archivedAt != null) {
             throw QaFailure.sessionArchived(snapshots.snapshot(session, null, actorId));
@@ -175,6 +191,10 @@ class QaGenerationService {
         if (busy(session)) {
             throw QaFailure.generationInProgress(processingAnswerId(session));
         }
+        QaGenerationOptions.Resolved resolvedOptions = QaGenerationOptions.resolve(requestedOptions,
+                optionsPolicy);
+        String payloadHash = QaGenerationOptions.semanticPayloadHash(
+                payloadHash(command, operation), resolvedOptions);
         PlannedOperation planned = currentPlan(actorId, session, command, operation, preflight,
                 stamp);
         QaPorts.DependencyResult dependency = validateLockedDependencies(
@@ -185,12 +205,27 @@ class QaGenerationService {
         Instant now = Instant.now();
         return switch (operation) {
             case ASK -> Outcome.accepted(acceptAsk(actorId, accessLevel, session, command,
-                    payloadHash, planned.ask(), confirmed, intake, now));
+                    payloadHash, resolvedOptions, planned.ask(), confirmed, intake, now));
             case EDIT -> Outcome.accepted(acceptEdit(actorId, accessLevel, session, command,
-                    payloadHash, planned.edit(), confirmed, intake, now));
+                    payloadHash, resolvedOptions, planned.edit(), confirmed, intake, now));
             case REGENERATE -> Outcome.accepted(acceptRegenerate(actorId, accessLevel, session,
-                    command, payloadHash, planned.regenerate(), intake, now));
+                    command, payloadHash, resolvedOptions, planned.regenerate(), intake, now));
         };
+    }
+
+    private QaViews.GenerationAccepted verifyAndReplay(QaSessionEntity session,
+            QaPorts.GenerationHandle handle, GenerationCommand command, Operation operation,
+            QaGenerationOptions.Request requestedOptions, UUID actorId) {
+        QaGenerationOptions.Resolved stored = handle.options();
+        if (!requestedOptions.equals(stored.requested())) {
+            throw QaFailure.requestIdReused();
+        }
+        String expectedHash = QaGenerationOptions.semanticPayloadHash(
+                payloadHash(command, operation), stored);
+        if (!Objects.equals(handle.payloadHash(), expectedHash)) {
+            throw QaFailure.requestIdReused();
+        }
+        return replay(session, handle, expectedHash, command.requestId(), actorId);
     }
 
     private PlannedOperation currentPlan(UUID actorId, QaSessionEntity session,
@@ -252,12 +287,14 @@ class QaGenerationService {
         return new QaViews.GenerationAccepted(handle.questionVersionId(), handle.answerVersionId(),
                 Long.toString(session.historyRevision), requestId,
                 currentPath ? "CURRENT" : "REFRESH_REQUIRED", streamUrl(session.id),
-                currentPath ? null : current);
+                currentPath ? null : current, QaGenerationOptions.view(handle.options()));
     }
 
     private QaViews.GenerationAccepted acceptAsk(UUID actorId, AccessLevel accessLevel,
-            QaSessionEntity session, GenerationCommand command, String payloadHash, AskPlan plan,
-            List<QaPorts.AttachmentRef> confirmed, QaPorts.GenerationIntake intake, Instant now) {
+            QaSessionEntity session, GenerationCommand command, String payloadHash,
+            QaGenerationOptions.Resolved resolvedOptions, AskPlan plan,
+            List<QaPorts.AttachmentRef> confirmed,
+            QaPorts.GenerationIntake intake, Instant now) {
         validateBudget(actorId, accessLevel);
         validateContext(session.id, plan.historyRefs(), plan.prompt(), plan.attachmentIds());
         UUID questionId = UUID.randomUUID();
@@ -275,10 +312,10 @@ class QaGenerationService {
         List<QaPorts.MessageRef> orderedContext = new ArrayList<>(plan.historyRefs());
         orderedContext.add(QaPorts.MessageRef.user(questionVersionId));
         repo.flush();
-        callIntake(intake, new QaPorts.NewGeneration(UUID.randomUUID(), session.id, actorId,
-                accessLevel, questionVersionId, answerVersionId, command.requestId(), payloadHash,
-                List.copyOf(orderedContext), snapshots.origin(session),
-                now.plusMillis(generationDeadlineMs)));
+        QaPorts.GenerationHandle handle = callIntake(intake, new QaPorts.NewGeneration(UUID.randomUUID(),
+                session.id, actorId, accessLevel, questionVersionId, answerVersionId, command.requestId(),
+                payloadHash, List.copyOf(orderedContext), snapshots.origin(session),
+                now.plusMillis(generationDeadlineMs), resolvedOptions.requested()));
         QaQuestionActivityEntity activity = QaQuestionActivityEntity.create(UUID.randomUUID(),
                 actorId, accessLevel.name(), accessLevel == AccessLevel.STUDENT, session.id,
                 questionId, questionVersionId, session.courseId, session.sectionId,
@@ -289,12 +326,15 @@ class QaGenerationService {
         appendEvent(session, answerVersionId, "path_changed", snapshot);
         return new QaViews.GenerationAccepted(questionVersionId, answerVersionId,
                 Long.toString(revision), command.requestId(), plan.sync(), streamUrl(session.id),
-                "REFRESH_REQUIRED".equals(plan.sync()) ? snapshot : null);
+                "REFRESH_REQUIRED".equals(plan.sync()) ? snapshot : null,
+                QaGenerationOptions.view(handle.options()));
     }
 
     private QaViews.GenerationAccepted acceptEdit(UUID actorId, AccessLevel accessLevel,
-            QaSessionEntity session, GenerationCommand command, String payloadHash, EditPlan plan,
-            List<QaPorts.AttachmentRef> confirmed, QaPorts.GenerationIntake intake, Instant now) {
+            QaSessionEntity session, GenerationCommand command, String payloadHash,
+            QaGenerationOptions.Resolved resolvedOptions, EditPlan plan,
+            List<QaPorts.AttachmentRef> confirmed,
+            QaPorts.GenerationIntake intake, Instant now) {
         validateBudget(actorId, accessLevel);
         validateContext(session.id, plan.historyRefs(), plan.prompt(),
                 plan.pendingAttachmentIds());
@@ -317,20 +357,21 @@ class QaGenerationService {
         List<QaPorts.MessageRef> orderedContext = new ArrayList<>(plan.historyRefs());
         orderedContext.add(QaPorts.MessageRef.user(newQuestionVersionId));
         repo.flush();
-        callIntake(intake, new QaPorts.NewGeneration(UUID.randomUUID(), session.id, actorId,
-                accessLevel, newQuestionVersionId, newAnswerVersionId, command.requestId(),
-                payloadHash, List.copyOf(orderedContext), snapshots.origin(session),
-                now.plusMillis(generationDeadlineMs)));
+        QaPorts.GenerationHandle handle = callIntake(intake, new QaPorts.NewGeneration(UUID.randomUUID(),
+                session.id, actorId, accessLevel, newQuestionVersionId, newAnswerVersionId,
+                command.requestId(), payloadHash, List.copyOf(orderedContext), snapshots.origin(session),
+                now.plusMillis(generationDeadlineMs), resolvedOptions.requested()));
         QaViews.SessionSnapshot snapshot = snapshots.snapshot(session, null, actorId);
         appendEvent(session, newAnswerVersionId, "path_changed", snapshot);
         return new QaViews.GenerationAccepted(newQuestionVersionId, newAnswerVersionId,
                 Long.toString(revision), command.requestId(), "CURRENT", streamUrl(session.id),
-                snapshot);
+                snapshot, QaGenerationOptions.view(handle.options()));
     }
 
     private QaViews.GenerationAccepted acceptRegenerate(UUID actorId, AccessLevel accessLevel,
             QaSessionEntity session, GenerationCommand command, String payloadHash,
-            RegeneratePlan plan, QaPorts.GenerationIntake intake, Instant now) {
+            QaGenerationOptions.Resolved resolvedOptions, RegeneratePlan plan,
+            QaPorts.GenerationIntake intake, Instant now) {
         validateBudget(actorId, accessLevel);
         validateContext(session.id, plan.historyRefs(), plan.prompt(),
                 plan.targetAttachmentIds());
@@ -343,15 +384,15 @@ class QaGenerationService {
         List<QaPorts.MessageRef> orderedContext = new ArrayList<>(plan.historyRefs());
         orderedContext.add(QaPorts.MessageRef.user(plan.questionId()));
         repo.flush();
-        callIntake(intake, new QaPorts.NewGeneration(UUID.randomUUID(), session.id, actorId,
-                accessLevel, plan.questionId(), newAnswerVersionId, command.requestId(), payloadHash,
-                List.copyOf(orderedContext), snapshots.origin(session),
-                now.plusMillis(generationDeadlineMs)));
+        QaPorts.GenerationHandle handle = callIntake(intake, new QaPorts.NewGeneration(UUID.randomUUID(),
+                session.id, actorId, accessLevel, plan.questionId(), newAnswerVersionId, command.requestId(),
+                payloadHash, List.copyOf(orderedContext), snapshots.origin(session),
+                now.plusMillis(generationDeadlineMs), resolvedOptions.requested()));
         QaViews.SessionSnapshot snapshot = snapshots.snapshot(session, null, actorId);
         appendEvent(session, newAnswerVersionId, "path_changed", snapshot);
         return new QaViews.GenerationAccepted(plan.questionId(), newAnswerVersionId,
                 Long.toString(revision), command.requestId(), "CURRENT", streamUrl(session.id),
-                snapshot);
+                snapshot, QaGenerationOptions.view(handle.options()));
     }
 
     private List<QaPorts.AttachmentRef> lockRequestedAttachments(UUID actorId, UUID sessionId,
@@ -375,9 +416,12 @@ class QaGenerationService {
         Instant now = Instant.now();
         for (UUID id : attachmentIds) {
             QaPorts.AttachmentRef ref = byId.get(id);
-            if (ref == null || !ref.available()
+            if (ref == null) {
+                throw QaFailure.unavailable();
+            }
+            if (!ref.available()
                     || (ref.expiresAt() != null && !ref.expiresAt().isAfter(now))) {
-                throw QaFailure.input("attachmentIds");
+                throw new QaFailure(410, "ATTACHMENT_EXPIRED", "文件已过期。");
             }
             ordered.add(ref);
         }
@@ -446,11 +490,13 @@ class QaGenerationService {
         }
     }
 
-    private void callIntake(QaPorts.GenerationIntake intake, QaPorts.NewGeneration generation) {
+    private QaPorts.GenerationHandle callIntake(QaPorts.GenerationIntake intake,
+            QaPorts.NewGeneration generation) {
         QaPorts.GenerationHandle handle = intake.createInTx(generation);
         if (handle == null) {
             throw QaFailure.unavailable();
         }
+        return handle;
     }
 
     private void publishActivity(QaQuestionActivityEntity activity) {

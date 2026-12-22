@@ -139,7 +139,7 @@ class CourseSearchBudgetAttributionTest {
                         "rag-chunks-gtest-pending"),
                 Clock.fixed(NOW, ZoneOffset.UTC), budget);
         var snapshots = new FakeSnapshotStore();
-        var service = new CourseSearchService(courses, materials, embedding, projection, scopes,
+        var service = new CourseSearchService(courses, materials.port, embedding, projection, scopes,
                 (GenerationReader) () -> java.util.Optional.of(GENERATION), snapshots, revision::get);
         return new Fixture(service, projection, model, budget);
     }

@@ -127,7 +127,7 @@ class AccountPersistenceIT {
             assertThat(migrate(ownerSource)).isZero();
             assertThat(owner.queryForObject("""
                     SELECT count(*) FROM public.flyway_schema_history
-                    WHERE version = '3' AND success
+                    WHERE version = '2' AND success
                     """, Integer.class)).isEqualTo(1);
             assertThat(owner.queryForObject("SELECT count(*) FROM public.account", Integer.class)).isZero();
 

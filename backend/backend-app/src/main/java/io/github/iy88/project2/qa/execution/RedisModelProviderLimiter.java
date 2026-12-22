@@ -5,7 +5,10 @@ import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.api.sync.RedisCommands;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -349,14 +352,14 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
             return 1
             """;
     private final RedisCommands<String, String> redis;
+    private final String namespace;
     private final String quotaGroup;
     private final int requestsPerMinute;
     private final long tokensPerMinute;
     private final int maxInFlight;
     private final long callTimeoutMillis;
-    private final String budgetKey;
-    private final String inflightKey;
-    private final String continuityKey;
+    private final Map<String, String> permitGroups = new ConcurrentHashMap<>();
+    private final Set<String> knownGroups = ConcurrentHashMap.newKeySet();
 
     public RedisModelProviderLimiter(RedisCommands<String, String> redis, String namespace, String quotaGroup,
             int requestsPerMinute, long tokensPerMinute, int maxInFlight, long callTimeoutMillis) {
@@ -370,15 +373,12 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         if (requestsPerMinute < 1 || tokensPerMinute < 1 || maxInFlight < 1 || callTimeoutMillis < 1) {
             throw new IllegalArgumentException("Model provider limits must be positive");
         }
+        this.namespace = namespace;
         this.quotaGroup = quotaGroup;
         this.requestsPerMinute = requestsPerMinute;
         this.tokensPerMinute = tokensPerMinute;
         this.maxInFlight = maxInFlight;
         this.callTimeoutMillis = callTimeoutMillis;
-        String prefix = namespace + ":{model:" + quotaGroup + "}";
-        budgetKey = prefix + ":budget";
-        inflightKey = prefix + ":inflight";
-        continuityKey = prefix + ":continuity";
     }
 
     @Override
@@ -387,11 +387,19 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         if (!quotaGroup.equals(request.quotaGroup())) {
             return new Denied(DenialReason.UNAVAILABLE, null);
         }
+        String effectiveGroup = effectiveGroup(request.provider(), request.model());
+        String callIdRef = request.callId().toString();
+        String previousGroup = permitGroups.get(callIdRef);
+        if (previousGroup != null && !previousGroup.equals(effectiveGroup)) {
+            return new Denied(DenialReason.UNAVAILABLE, null);
+        }
+        Keys keys = keysForGroup(effectiveGroup);
+        knownGroups.add(effectiveGroup);
         long tokens = Math.max(1L, request.estimatedTokens());
         try {
             List<?> result = redis.eval(SCRIPT, ScriptOutputType.MULTI,
-                    new String[] {budgetKey, inflightKey, continuityKey},
-                    request.callId().toString(), Long.toString(tokens),
+                    new String[] {keys.budgetKey(), keys.inflightKey(), keys.continuityKey()},
+                    callIdRef, Long.toString(tokens),
                     Integer.toString(requestsPerMinute), Long.toString(tokensPerMinute),
                     Integer.toString(maxInFlight), Long.toString(callTimeoutMillis));
             if (result == null || result.size() < 4) {
@@ -400,9 +408,12 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
             long code = number(result.get(0));
             long first = number(result.get(1));
             return switch ((int) code) {
-                case 1 -> Permit.of(request.callId(), quotaGroup, Instant.ofEpochMilli(first),
-                        Instant.ofEpochMilli(number(result.get(2))),
-                        Instant.ofEpochMilli(number(result.get(3))));
+                case 1 -> {
+                    permitGroups.put(callIdRef, effectiveGroup);
+                    yield Permit.of(request.callId(), effectiveGroup, Instant.ofEpochMilli(first),
+                            Instant.ofEpochMilli(number(result.get(2))),
+                            Instant.ofEpochMilli(number(result.get(3))));
+                }
                 case 2 -> new Denied(DenialReason.REQUEST_LIMIT, Instant.ofEpochMilli(first));
                 case 3 -> new Denied(DenialReason.IN_FLIGHT, Instant.ofEpochMilli(first));
                 case 4 -> new Denied(DenialReason.TOKEN_LIMIT, Instant.ofEpochMilli(first));
@@ -416,12 +427,14 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
 
     @Override
     public boolean verify(Permit permit, Instant now) {
-        if (permit == null || now == null || !quotaGroup.equals(permit.quotaGroup())) {
+        if (permit == null || now == null || !isOwnedGroup(permit.quotaGroup())) {
             return false;
         }
+        knownGroups.add(permit.quotaGroup());
+        Keys keys = keysForGroup(permit.quotaGroup());
         try {
             Long verified = redis.eval(VERIFY_SCRIPT, ScriptOutputType.INTEGER,
-                    new String[] {inflightKey, continuityKey}, permit.permitRef(),
+                    new String[] {keys.inflightKey(), keys.continuityKey()}, permit.permitRef(),
                     Long.toString(callTimeoutMillis));
             return verified != null && verified == 1L;
         } catch (RuntimeException unavailable) {
@@ -434,24 +447,101 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         if (permitRef == null) {
             return;
         }
+        String effectiveGroup = permitGroups.remove(permitRef);
+        if (effectiveGroup == null) {
+            releaseFromKnownGroup(permitRef);
+            return;
+        }
+        releaseInGroup(effectiveGroup, permitRef);
+    }
+
+    @Override
+    public void release(Permit permit) {
+        if (permit == null) {
+            return;
+        }
+        if (!isOwnedGroup(permit.quotaGroup())) {
+            release(permit.permitRef());
+            return;
+        }
+        knownGroups.add(permit.quotaGroup());
+        permitGroups.remove(permit.permitRef());
+        releaseInGroup(permit.quotaGroup(), permit.permitRef());
+    }
+
+    private void releaseFromKnownGroup(String permitRef) {
+        for (String effectiveGroup : knownGroups) {
+            Keys keys = keysForGroup(effectiveGroup);
+            try {
+                if (redis.zscore(keys.inflightKey(), permitRef) != null) {
+                    releaseInGroup(effectiveGroup, permitRef);
+                    return;
+                }
+            } catch (RuntimeException unavailable) {
+                LOG.debug("Model provider permit release was not confirmed; the permit expires by TTL");
+                return;
+            }
+        }
+    }
+
+    private void releaseInGroup(String effectiveGroup, String permitRef) {
+        Keys keys = keysForGroup(effectiveGroup);
         try {
             redis.eval(RELEASE_SCRIPT, ScriptOutputType.INTEGER,
-                    new String[] {inflightKey, continuityKey}, permitRef);
+                    new String[] {keys.inflightKey(), keys.continuityKey()}, permitRef);
         } catch (RuntimeException unavailable) {
             LOG.debug("Model provider permit release was not confirmed; the permit expires by TTL");
         }
     }
 
     String budgetKey() {
-        return budgetKey;
+        return keysForGroup(quotaGroup).budgetKey();
     }
 
     String inflightKey() {
-        return inflightKey;
+        return keysForGroup(quotaGroup).inflightKey();
     }
 
     String continuityKey() {
-        return continuityKey;
+        return keysForGroup(quotaGroup).continuityKey();
+    }
+
+    String budgetKey(String provider, String model) {
+        return keysForGroup(effectiveGroup(provider, model)).budgetKey();
+    }
+
+    String inflightKey(String provider, String model) {
+        return keysForGroup(effectiveGroup(provider, model)).inflightKey();
+    }
+
+    String continuityKey(String provider, String model) {
+        return keysForGroup(effectiveGroup(provider, model)).continuityKey();
+    }
+
+    String effectiveQuotaGroup(String provider, String model) {
+        return effectiveGroup(provider, model);
+    }
+
+    private String effectiveGroup(String provider, String model) {
+        return quotaGroup + "." + token(provider) + "." + token(model);
+    }
+
+    private boolean isOwnedGroup(String value) {
+        return value != null && value.startsWith(quotaGroup + ".")
+                && value.matches("[A-Za-z0-9_.-]+");
+    }
+
+    private Keys keysForGroup(String effectiveGroup) {
+        String prefix = namespace + ":{model:" + effectiveGroup + "}";
+        return new Keys(prefix + ":budget", prefix + ":inflight", prefix + ":continuity");
+    }
+
+    private static String token(String raw) {
+        String safe = raw.replaceAll("[^A-Za-z0-9_.-]", "_");
+        if (safe.equals(raw)) {
+            return safe;
+        }
+        return safe + "-" + Integer.toUnsignedString(raw.hashCode(), 16);
     }
 
     private static Denied unavailable() {
@@ -464,4 +554,6 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         }
         return Long.parseLong(String.valueOf(value));
     }
+
+    private record Keys(String budgetKey, String inflightKey, String continuityKey) { }
 }

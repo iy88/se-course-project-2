@@ -8,4 +8,6 @@ public interface QaAttachmentImageRepository extends JpaRepository<QaAttachmentI
     List<QaAttachmentImageEntity> findByExtractionIdOrderByOrdinalAsc(UUID extractionId);
 
     void deleteByExtractionId(UUID extractionId);
+
+    boolean existsByObjectId(UUID objectId);
 }

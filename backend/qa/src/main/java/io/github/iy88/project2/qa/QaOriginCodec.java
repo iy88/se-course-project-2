@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.util.Objects;
 import java.util.UUID;
 
 /** Serializes the frozen origin snapshot stored on qa_session. */
@@ -22,11 +23,9 @@ final class QaOriginCodec {
         putUuid(root, "materialVersionId", origin.materialVersionId());
         ObjectNode titles = root.putObject("titleSnapshots");
         QaViews.TitleSnapshots snapshots = origin.titleSnapshots();
-        if (snapshots != null) {
-            putText(titles, "courseTitle", snapshots.courseTitle());
-            putText(titles, "sectionTitle", snapshots.sectionTitle());
-            putText(titles, "materialTitle", snapshots.materialTitle());
-        }
+        putText(titles, "courseTitle", snapshots.courseTitle());
+        putText(titles, "sectionTitle", snapshots.sectionTitle());
+        putText(titles, "materialTitle", snapshots.materialTitle());
         try {
             return MAPPER.writeValueAsString(root);
         } catch (JsonProcessingException failure) {
@@ -36,25 +35,26 @@ final class QaOriginCodec {
 
     static QaViews.OriginView decode(QaSessionEntity session) {
         try {
-            JsonNode root = MAPPER.readTree(session.originSnapshot == null ? "{}" : session.originSnapshot);
-            String type = text(root, "type");
-            if (type == null || type.isBlank()) {
-                type = session.originType;
+            JsonNode root = MAPPER.readTree(session.originSnapshot);
+            if (root == null || !root.isObject() || !root.path("titleSnapshots").isObject()) {
+                throw new IllegalArgumentException("Incomplete QA origin snapshot");
             }
+            String type = text(root, "type");
             UUID courseId = uuid(root, "courseId");
             UUID sectionId = uuid(root, "sectionId");
             UUID materialVersionId = uuid(root, "materialVersionId");
+            if (type == null || !type.equals(session.originType)
+                    || !Objects.equals(courseId, session.courseId)
+                    || !Objects.equals(sectionId, session.sectionId)
+                    || !Objects.equals(materialVersionId, session.materialVersionId)) {
+                throw new IllegalArgumentException("QA origin snapshot does not match the session origin");
+            }
             JsonNode titles = root.get("titleSnapshots");
-            QaViews.TitleSnapshots titleSnapshots = titles == null || titles.isNull()
-                    ? new QaViews.TitleSnapshots(null, null, null)
-                    : new QaViews.TitleSnapshots(text(titles, "courseTitle"),
-                            text(titles, "sectionTitle"), text(titles, "materialTitle"));
-            return new QaViews.OriginView(type,
-                    courseId == null ? session.courseId : courseId,
-                    sectionId == null ? session.sectionId : sectionId,
-                    materialVersionId == null ? session.materialVersionId : materialVersionId,
-                    titleSnapshots);
-        } catch (JsonProcessingException failure) {
+            QaViews.TitleSnapshots titleSnapshots = new QaViews.TitleSnapshots(
+                    text(titles, "courseTitle"), text(titles, "sectionTitle"),
+                    text(titles, "materialTitle"));
+            return new QaViews.OriginView(type, courseId, sectionId, materialVersionId, titleSnapshots);
+        } catch (JsonProcessingException | IllegalArgumentException failure) {
             throw new IllegalStateException("Unable to decode QA origin snapshot", failure);
         }
     }
@@ -78,14 +78,17 @@ final class QaOriginCodec {
 
     private static String text(JsonNode node, String field) {
         JsonNode value = node.get(field);
-        return value == null || value.isNull() ? null : value.asText();
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!value.isTextual()) {
+            throw new IllegalArgumentException("Invalid QA origin snapshot field: " + field);
+        }
+        return value.textValue();
     }
 
     private static UUID uuid(JsonNode node, String field) {
         String value = text(node, field);
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        return UUID.fromString(value);
+        return value == null ? null : UUID.fromString(value);
     }
 }

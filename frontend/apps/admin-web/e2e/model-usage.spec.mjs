@@ -171,7 +171,7 @@ test.describe("模型用量明细与筛选", () => {
     const calls = page.getByRole("table", { name: "模型调用明细" });
     for (const [purpose, label, cache, sent] of [
       ["QA_GENERATION", "回答生成", "0", "已发送"],
-      ["QA_PLAN", "问答规划", "未知", "未确认"],
+      ["QA_PLAN", "检索规划", "未知", "未确认"],
     ]) {
       await page.getByLabel("用途").selectOption(purpose);
       await page.getByRole("button", { name: "查询" }).click();

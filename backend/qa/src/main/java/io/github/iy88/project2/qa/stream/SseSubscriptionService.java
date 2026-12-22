@@ -4,35 +4,40 @@ import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
-/** Opens authenticated SSE subscriptions after acquiring a cross-instance connection lease. */
+/** Opens authenticated SSE subscriptions after acquiring scoped cross-instance leases. */
 public final class SseSubscriptionService {
     private final Supplier<QaPorts.QaReadPort> reads;
     private final StreamReader stream;
     private final StreamWakeHub wakeHub;
-    private final SseConnectionLease leases;
+    private final QaPorts.StreamLeasePort scopedLeases;
+    private final UUID instanceId;
     private final StreamPayloadCodec codec;
     private final SseSettings settings;
     private final Clock clock;
 
     public SseSubscriptionService(QaPorts.QaReadPort reads, StreamReader stream, StreamWakeHub wakeHub,
-            SseConnectionLease leases, StreamPayloadCodec codec, SseSettings settings, Clock clock) {
-        this(() -> Objects.requireNonNull(reads, "reads is required"), stream, wakeHub, leases, codec,
-                settings, clock);
+            QaPorts.StreamLeasePort leases, UUID instanceId, SseSettings settings,
+            StreamPayloadCodec codec, Clock clock) {
+        this(() -> Objects.requireNonNull(reads, "reads is required"), stream, wakeHub, leases,
+                instanceId, settings, codec, clock);
     }
 
     public SseSubscriptionService(Supplier<QaPorts.QaReadPort> reads, StreamReader stream,
-            StreamWakeHub wakeHub, SseConnectionLease leases, StreamPayloadCodec codec,
-            SseSettings settings, Clock clock) {
+            StreamWakeHub wakeHub, QaPorts.StreamLeasePort leases, UUID instanceId,
+            SseSettings settings, StreamPayloadCodec codec, Clock clock) {
         this.reads = Objects.requireNonNull(reads, "reads is required");
         this.stream = Objects.requireNonNull(stream, "stream is required");
         this.wakeHub = Objects.requireNonNull(wakeHub, "wakeHub is required");
-        this.leases = Objects.requireNonNull(leases, "leases is required");
+        this.scopedLeases = Objects.requireNonNull(leases, "leases is required");
+        this.instanceId = Objects.requireNonNull(instanceId, "instanceId is required");
         this.codec = Objects.requireNonNull(codec, "codec is required");
         this.settings = Objects.requireNonNull(settings, "settings is required");
         this.clock = Objects.requireNonNull(clock, "clock is required");
@@ -51,44 +56,90 @@ public final class SseSubscriptionService {
         Objects.requireNonNull(authenticated, "authenticated is required");
         QaPorts.QaReadPort readPort = reads.get();
         UUID guardRef = UUID.randomUUID();
-        QaViews.SessionSnapshot snapshot = readPort.readOwnedSnapshot(actorId, sessionId, null);
-        QaPorts.AccessStamp stamp;
+        QaPorts.ConsistentSnapshot view;
         try {
-            stamp = readPort.authorizeSubscription(actorId, sessionId, guardRef);
+            view = readPort.readConsistentSnapshot(actorId, sessionId, null);
         } catch (RuntimeException failure) {
             throw new StreamException(StreamException.Code.LEASE_UNAVAILABLE,
                     "subscription authorization is unavailable", failure);
         }
-        if (stamp == null || !actorId.equals(stamp.ownerId())) {
+        if (view == null || view.snapshot() == null || view.access() == null
+                || !actorId.equals(view.ownerId())) {
             throw new StreamException(StreamException.Code.ACCESS_DENIED, "subscription is not authorized");
         }
-        Optional<String> token;
+        QaViews.SessionSnapshot snapshot = view.snapshot();
+        QaPorts.AccessStamp stamp = view.access();
+        SseLeaseGroup group = acquireGroup(accountId, sessionId);
         try {
-            token = leases.acquire(accountId, settings.leaseTtl(), settings.maxConnectionsPerAccount());
+            return new SseSession(actorId, sessionId, guardRef, transport, readPort, stream, wakeHub,
+                    group, codec, settings, clock, snapshot, stamp, authenticated);
+        } catch (RuntimeException failure) {
+            releaseQuietly(group);
+            throw failure;
+        }
+    }
+
+    private SseLeaseGroup acquireGroup(UUID accountId, UUID sessionId) {
+        List<QaPorts.StreamLease> acquired = new ArrayList<>(3);
+        try {
+            acquire(acquired, QaPorts.StreamLeaseKind.USER, accountId,
+                    settings.maxConnectionsPerAccount());
+            acquire(acquired, QaPorts.StreamLeaseKind.SESSION, sessionId,
+                    settings.maxConnectionsPerSession());
+            acquire(acquired, QaPorts.StreamLeaseKind.INSTANCE, instanceId,
+                    settings.maxConnectionsPerInstance());
+        } catch (RuntimeException failure) {
+            releaseScopedQuietly(acquired);
+            throw failure;
+        }
+        return new SseLeaseGroup() {
+            @Override
+            public boolean renew() {
+                try {
+                    return scopedLeases.renewAll(List.copyOf(acquired), settings.leaseTtl());
+                } catch (RuntimeException failure) {
+                    return false;
+                }
+            }
+
+            @Override
+            public void release() {
+                releaseScopedQuietly(acquired);
+            }
+        };
+    }
+
+    private void acquire(List<QaPorts.StreamLease> acquired, QaPorts.StreamLeaseKind kind,
+            UUID subjectId, int maximumConnections) {
+        Optional<QaPorts.StreamLease> lease;
+        try {
+            lease = scopedLeases.acquire(kind, subjectId, settings.leaseTtl(), maximumConnections);
         } catch (StreamException failure) {
             throw failure;
         } catch (RuntimeException failure) {
             throw new StreamException(StreamException.Code.LEASE_UNAVAILABLE,
                     "connection lease store is unavailable", failure);
         }
-        if (token == null || token.isEmpty()) {
+        if (lease == null || lease.isEmpty()) {
             throw new StreamException(StreamException.Code.CONNECTION_LIMITED,
-                    "account SSE connection limit reached");
+                    kind + " SSE connection limit reached");
         }
-        final QaPorts.QaReadPort resolvedReads = readPort;
-        try {
-            return new SseSession(actorId, accountId, sessionId, guardRef, token.get(), transport,
-                    resolvedReads, stream, wakeHub, leases, codec, settings, clock, snapshot, stamp,
-                    authenticated);
-        } catch (RuntimeException failure) {
-            releaseQuietly(accountId, token.get());
-            throw failure;
+        acquired.add(lease.get());
+    }
+
+    private void releaseScopedQuietly(List<QaPorts.StreamLease> leases) {
+        for (QaPorts.StreamLease lease : leases) {
+            try {
+                scopedLeases.release(lease.kind(), lease.subjectId(), lease.token());
+            } catch (RuntimeException ignored) {
+                // The lease TTL bounds orphaned entries.
+            }
         }
     }
 
-    private void releaseQuietly(UUID accountId, String token) {
+    private void releaseQuietly(SseLeaseGroup group) {
         try {
-            leases.release(accountId, token);
+            group.release();
         } catch (RuntimeException ignored) {
             // The lease expires on its own.
         }

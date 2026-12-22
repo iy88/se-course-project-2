@@ -58,9 +58,7 @@ export function mergeMessagesSignature(snapshot: QaSessionSnapshot | null): stri
   return snapshot.messages
     .map((message) => {
       if (message.role === "USER") return `u:${message.messageId}:${message.text.length}`;
-      return `a:${message.messageId}:${message.status}:${message.parts
-        .map((part) => `${part.partId}:${part.markdown.length}`)
-        .join(",")}`;
+      return `a:${message.messageId}:${message.status}:${message.thinking?.length ?? -1}:${message.content.length}`;
     })
     .join("|");
 }

@@ -1,4 +1,5 @@
 import { ApiError } from "@project2/api-client";
+import type { LlmQuotaPolicyUpdateRequest, LlmQuotaResetRequest } from "@project2/api-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { protectedQueryKey } from "../../identity";
@@ -11,9 +12,12 @@ import {
   submitChange,
   usePolicy,
   type Change,
+  type ChangeReceipt,
+  type ChangeRequest,
   type Policy,
-  type Receipt,
+  type SelectionBaseline,
 } from "./api";
+import { QuotaFormActions } from "./QuotaFormActions";
 import "./quota.css";
 
 type Props = {
@@ -26,7 +30,7 @@ type Props = {
 const titles = { SELECTED: "重置所选账号额度", ALL: "重置全部账号额度", POLICY: "调整额度策略" };
 const confirmation = "RESET_ALL_USERS";
 
-function PolicySummary({ policy }: { policy: Policy }) {
+function PolicySummary({ policy, baseline }: { policy: Policy; baseline?: SelectionBaseline }) {
   return (
     <div className="budget-summary">
       <div>
@@ -36,23 +40,34 @@ function PolicySummary({ policy }: { policy: Policy }) {
       <p>
         单位 {policy.costUnit} · 计价版本 {policy.pricingVersion}
       </p>
-      <p>
-        策略版本 {policy.revision} · 全局重置代次 {policy.globalResetEpoch}
-      </p>
+      {baseline ? (
+        <p>
+          选择基线：策略版本 {baseline.expectedPolicyRevision} · 全局重置代次{" "}
+          {baseline.expectedGlobalResetEpoch}
+        </p>
+      ) : (
+        <p>
+          策略版本 {policy.revision} · 全局重置代次 {policy.globalResetEpoch}
+        </p>
+      )}
       <p>
         {policy.updatedBy?.displayName ?? "系统初始化"} · {dateText(policy.updatedAt)}（北京）
       </p>
     </div>
   );
 }
-function receiptText(receipt: Receipt, scope: Change["scope"]) {
+function receiptText(receipt: ChangeReceipt, scope: Change["scope"]) {
   const action =
     scope === "POLICY"
       ? "已更新策略并重置全部账号"
       : scope === "ALL"
         ? "已重置全部账号"
-        : `已重置 ${receipt.affectedAccounts} 个账号`;
-  return `${action}。${dateText(receipt.effectiveAt)}（北京时间）生效 · ${receipt.resetId ? `重置编号 ${receipt.resetId}` : `全局重置代次 ${receipt.globalResetEpoch}`}`;
+        : `已重置 ${"affectedAccounts" in receipt ? receipt.affectedAccounts : 0} 个账号`;
+  const details: string[] = [];
+  if ("resetId" in receipt) details.push(`重置编号 ${receipt.resetId}`);
+  if ("policy" in receipt) details.push(`策略版本 ${receipt.policy.revision}`);
+  details.push(`全局重置代次 ${receipt.globalResetEpoch}`);
+  return `${action}。${dateText(receipt.effectiveAt)}（北京时间）生效 · ${details.join(" · ")}`;
 }
 function Limits({ policy }: { policy: Policy }) {
   return (
@@ -93,22 +108,40 @@ function Limits({ policy }: { policy: Policy }) {
     </>
   );
 }
-function buildBody(change: Change, policy: Policy, data: FormData) {
+function buildBody(change: Change, policy: Policy, data: FormData): ChangeRequest {
   const reason = String(data.get("reason")).trim();
-  if (change.scope === "POLICY")
-    return {
+  if (change.scope === "POLICY") {
+    const body: LlmQuotaPolicyUpdateRequest = {
       expectedRevision: policy.revision,
       reason,
       pricingVersion: String(data.get("pricingVersion")).trim(),
       fiveHourCostLimit: Number(data.get("fiveHourCostLimit")),
       sevenDayCostLimit: Number(data.get("sevenDayCostLimit")),
     };
-  return {
-    ...change,
-    expectedPolicyRevision: policy.revision,
+    return body;
+  }
+  if (change.scope === "ALL") {
+    const body: LlmQuotaResetRequest = {
+      scope: "ALL",
+      expectedPolicyRevision: policy.revision,
+      reason,
+      confirmation: String(data.get("confirmation")) as "RESET_ALL_USERS",
+    };
+    return body;
+  }
+  const body: LlmQuotaResetRequest = {
+    scope: "SELECTED",
+    selectedAccounts: [...change.selectedAccounts]
+      .map(({ accountId, expectedAccountResetEpoch }) => ({
+        accountId,
+        expectedAccountResetEpoch,
+      }))
+      .sort((left, right) => left.accountId.localeCompare(right.accountId)),
+    expectedPolicyRevision: change.expectedPolicyRevision,
+    expectedGlobalResetEpoch: change.expectedGlobalResetEpoch,
     reason,
-    ...(change.scope === "ALL" ? { confirmation: String(data.get("confirmation")) } : {}),
   };
+  return body;
 }
 function ChangeForm({
   change,
@@ -123,7 +156,7 @@ function ChangeForm({
   const cancel = useRef<HTMLButtonElement>(null);
   const [blocked, setBlocked] = useState(false);
   const [pending, setPending] = useState(false);
-  const [review, setReview] = useState<ReturnType<typeof buildBody>>();
+  const [review, setReview] = useState<ChangeRequest>();
   useEffect(() => {
     cancel.current?.focus({ preventScroll: true });
   }, [review]);
@@ -159,7 +192,17 @@ function ChangeForm({
   }
   return (
     <form className="form" onSubmit={submit}>
-      <PolicySummary policy={policy} />
+      <PolicySummary
+        policy={policy}
+        baseline={
+          change.scope === "SELECTED"
+            ? {
+                expectedPolicyRevision: change.expectedPolicyRevision,
+                expectedGlobalResetEpoch: change.expectedGlobalResetEpoch,
+              }
+            : undefined
+        }
+      />
       <ChangeFields
         change={change}
         policy={policy}
@@ -172,39 +215,19 @@ function ChangeForm({
           {error}
         </p>
       ) : null}
-      <div className="confirm-dialog-actions">
-        <button className="button" ref={cancel} type="button" disabled={pending} onClick={onClose}>
-          取消
-        </button>
-        {blocked ? (
-          <button className="button" type="button" onClick={onReload}>
-            刷新后重新核对
-          </button>
-        ) : (
-          <>
-            {review ? (
-              <button
-                className="button"
-                type="button"
-                disabled={pending}
-                onClick={() => {
-                  setReview(undefined);
-                  setError("");
-                }}
-              >
-                返回修改
-              </button>
-            ) : null}
-            <button
-              className={review ? "button button-danger" : "button button-primary"}
-              type="submit"
-              disabled={pending}
-            >
-              {submitLabel(pending, Boolean(review), change.scope)}
-            </button>
-          </>
-        )}
-      </div>
+      <QuotaFormActions
+        pending={pending}
+        review={review}
+        blocked={blocked}
+        scope={change.scope}
+        cancelRef={cancel}
+        onClose={onClose}
+        onReload={onReload}
+        onBack={() => {
+          setReview(undefined);
+          setError("");
+        }}
+      />
     </form>
   );
 }
@@ -225,7 +248,8 @@ export function QuotaDialog(props: Props) {
     retry: false,
     gcTime: 0,
   });
-  const affected = props.change.scope === "SELECTED" ? props.change.accountIds.length : count.data;
+  const affected =
+    props.change.scope === "SELECTED" ? props.change.selectedAccounts.length : count.data;
   useEffect(() => {
     const el = dialog.current;
     const trigger = document.activeElement;
@@ -269,7 +293,7 @@ export function QuotaDialog(props: Props) {
             policy={policy.data}
             count={affected}
             onReload={props.change.scope === "SELECTED" ? props.onStale : reload}
-            key={policy.dataUpdatedAt}
+            key={props.change.scope === "SELECTED" ? "selected" : policy.dataUpdatedAt}
           />
         ) : (
           <p role="status">正在读取额度策略…</p>
@@ -279,6 +303,31 @@ export function QuotaDialog(props: Props) {
   );
 }
 
+function AccountEpochs({
+  change,
+  review,
+  targets,
+}: {
+  change: Change;
+  review: ChangeRequest;
+  targets: string[];
+}) {
+  if (change.scope !== "SELECTED" || !("selectedAccounts" in review)) return null;
+  const labels = new Map(
+    change.selectedAccounts.map(({ accountId }, index) => [accountId, targets[index] ?? accountId]),
+  );
+  return (
+    <p>
+      账号代次：
+      {review.selectedAccounts
+        .map(
+          (item) =>
+            `${labels.get(item.accountId) ?? item.accountId}（${item.expectedAccountResetEpoch}）`,
+        )
+        .join("、")}
+    </p>
+  );
+}
 function ChangeFields({
   change,
   policy,
@@ -288,7 +337,7 @@ function ChangeFields({
 }: {
   change: Change;
   policy: Policy;
-  review?: ReturnType<typeof buildBody>;
+  review?: ChangeRequest;
   count: number;
   targets: string[];
 }) {
@@ -323,15 +372,10 @@ function ChangeFields({
               {amount(review.sevenDayCostLimit)} · 计价版本 {review.pricingVersion}
             </p>
           ) : null}
+          <AccountEpochs change={change} review={review} targets={targets} />
           <p>操作原因：{review.reason}</p>
         </div>
       ) : null}
     </>
   );
-}
-
-function submitLabel(pending: boolean, review: boolean, scope: Change["scope"]) {
-  if (pending) return "正在提交…";
-  if (!review) return "下一步";
-  return scope === "POLICY" ? "确认更新并重置" : "确认重置";
 }

@@ -31,6 +31,7 @@ class QaModelCallServiceTest {
         var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
         var invoked = new AtomicInteger();
         QaModelCalls.CallResult result = service.call(call, invocation -> {
+            invocation.verifySendWindow();
             invoked.incrementAndGet();
             assertThat(invocation.callId()).isEqualTo(call.callId());
             return QaModelCalls.ProviderReply.success("req-1", new ModelBudgetPort.Usage(
@@ -63,7 +64,7 @@ class QaModelCallServiceTest {
                 });
 
         assertThat(result.state()).isEqualTo(QaModelCalls.CallState.BUDGET_DENIED);
-        assertThat(result.errorCode()).isEqualTo("MODEL_BUDGET_BUDGET_EXCEEDED");
+        assertThat(result.errorCode()).isEqualTo("MODEL_BUDGET_EXCEEDED");
         assertThat(result.sent()).isFalse();
         assertThat(invoked).hasValue(0);
         assertThat(store.preparedCount).isZero();
@@ -77,6 +78,7 @@ class QaModelCallServiceTest {
         var service = new QaModelCallService(store, budget, limiter(), "group", clock);
         QaModelCalls.CallResult result = service.call(call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY),
                 invocation -> {
+                    invocation.verifySendWindow();
                     throw new IllegalStateException("transport lost after dispatch");
                 });
 
@@ -116,13 +118,40 @@ class QaModelCallServiceTest {
                 BigDecimal.ZERO), false);
         var service = new QaModelCallService(store, budget, limiter(), "group", clock);
         QaModelCalls.CallResult result = service.call(call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY),
-                invocation -> QaModelCalls.ProviderReply.success("req-1", new ModelBudgetPort.Usage(
-                        100L, 50L, 150L, null, null, null, 10L)));
+                invocation -> {
+                    invocation.verifySendWindow();
+                    return QaModelCalls.ProviderReply.success("req-1", new ModelBudgetPort.Usage(
+                            100L, 50L, 150L, null, null, null, 10L));
+                });
 
         assertThat(result.state()).isEqualTo(QaModelCalls.CallState.SUCCEEDED);
         assertThat(store.finishedTokensOut).isNull();
         assertThat(budget.settlements).hasSize(1);
         assertThat(budget.settlements.getFirst().usage().tokensOut()).isNull();
+    }
+
+    @Test
+    void pricesCacheHitSubsetSeparatelyFromRegularInputAndOutput() {
+        var store = new FakeStore(clock);
+        var budget = new FakeBudget(new ModelCosting.Rates(new BigDecimal("100"), new BigDecimal("337.5"),
+                new BigDecimal("25")), false);
+        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
+
+        QaModelCalls.CallResult result = service.call(call, invocation -> {
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.success("req-cache", new ModelBudgetPort.Usage(
+                    1000L, 100L, 1100L, null, null, null, 200L));
+        });
+
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.SUCCEEDED);
+        assertThat(result.costPoints()).isEqualByComparingTo("0.118750000000");
+        assertThat(budget.settlements).singleElement()
+                .satisfies(settlement -> assertThat(settlement.costPoints())
+                        .isEqualByComparingTo("0.118750000000"));
+        assertThat(store.cacheHit).isEqualTo(200L);
+        assertThat(store.finishedTokensIn).isEqualTo(1000L);
+        assertThat(store.finishedTokensOut).isEqualTo(100L);
     }
 
     @Test
@@ -135,6 +164,7 @@ class QaModelCallServiceTest {
         var invoked = new AtomicInteger();
 
         QaModelCalls.CallResult result = service.call(call, invocation -> {
+            invocation.verifySendWindow();
             invoked.incrementAndGet();
             return QaModelCalls.ProviderReply.success("req-1", new ModelBudgetPort.Usage(
                     100L, null, 100L, null, null, null));
@@ -146,6 +176,169 @@ class QaModelCallServiceTest {
         assertThat(limiter.lastPermit.permitRef()).isEqualTo(call.callId().toString());
         assertThat(limiter.verified).isTrue();
         assertThat(limiter.released).containsExactly(call.callId().toString());
+    }
+
+    @Test
+    void callbackRejectionBeforeDispatchLeavesUnsentAndReleasesBudget() {
+        var store = new FakeStore(clock);
+        var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
+        var limiter = new RecordingLimiter(true);
+        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
+
+        QaModelCalls.CallResult result = service.call(call, invocation -> {
+            throw new IllegalStateException("pre-send check rejected");
+        });
+
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
+        assertThat(result.sent()).isFalse();
+        assertThat(result.providerInvoked()).isFalse();
+        assertThat(store.confirmed).isZero();
+        assertThat(store.notSentCount).isEqualTo(1);
+        assertThat(store.finishedOutcome).isNull();
+        assertThat(budget.settlements).isEmpty();
+        assertThat(budget.releases).hasSize(1);
+        assertThat(budget.releases.getFirst().kind()).isEqualTo(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE);
+        assertThat(limiter.released).containsExactly(call.callId().toString());
+    }
+
+    @Test
+    void finalSendWindowCheckRejectsBeforeDispatchWithoutSentRecord() {
+        var clock = new MutableClock(NOW);
+        var store = new FakeStore(clock);
+        var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
+        var limiter = new SlidingWindowModelProviderLimiter(clock, "group", 10, 100_000, 2,
+                Duration.ofSeconds(10), Duration.ofSeconds(1));
+        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
+
+        QaModelCalls.CallResult result = service.call(call, invocation -> {
+            clock.set(NOW.plusSeconds(2));
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.success("never", ModelBudgetPort.Usage.EMPTY);
+        });
+
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
+        assertThat(result.errorCode()).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");
+        assertThat(result.sent()).isFalse();
+        assertThat(store.confirmed).isZero();
+        assertThat(store.notSentCount).isEqualTo(1);
+        assertThat(store.notSentError).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");
+        assertThat(budget.releases).hasSize(1);
+        assertThat(limiter.activeCount()).isZero();
+    }
+
+    @Test
+    void confirmDispatchRefusalFinalizesNotSentAndReleasesBudget() {
+        var store = new FakeStore(clock);
+        store.confirmResult = false;
+        var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
+        var limiter = new RecordingLimiter(true);
+        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
+        var invoked = new AtomicInteger();
+
+        QaModelCalls.CallResult result = service.call(call, invocation -> {
+            invocation.verifySendWindow();
+            invoked.incrementAndGet();
+            return QaModelCalls.ProviderReply.success("never", ModelBudgetPort.Usage.EMPTY);
+        });
+
+        assertThat(invoked).hasValue(0);
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
+        assertThat(result.errorCode()).isEqualTo("MODEL_DISPATCH_NOT_CONFIRMED");
+        assertThat(result.sent()).isFalse();
+        assertThat(store.confirmed).isEqualTo(1);
+        assertThat(store.notSentCount).isEqualTo(1);
+        assertThat(store.finishedOutcome).isNull();
+        assertThat(budget.releases).hasSize(1);
+        assertThat(limiter.released).containsExactly(call.callId().toString());
+    }
+
+    @Test
+    void confirmDispatchExceptionIsIndeterminateWithoutCallingProvider() {
+        var store = new FakeStore(clock);
+        store.confirmThrows = true;
+        var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
+        var limiter = new RecordingLimiter(true);
+        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
+        var invoked = new AtomicInteger();
+
+        QaModelCalls.CallResult result = service.call(call, invocation -> {
+            invocation.verifySendWindow();
+            invoked.incrementAndGet();
+            return QaModelCalls.ProviderReply.success("never", ModelBudgetPort.Usage.EMPTY);
+        });
+
+        assertThat(invoked).hasValue(0);
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.UNKNOWN);
+        assertThat(result.errorCode()).isEqualTo("MODEL_DISPATCH_UNCONFIRMED");
+        assertThat(result.sent()).isFalse();
+        assertThat(result.providerInvoked()).isFalse();
+        assertThat(store.confirmed).isEqualTo(1);
+        assertThat(store.notSentCount).isEqualTo(1);
+        assertThat(store.finishedOutcome).isNull();
+        assertThat(budget.releases).hasSize(1);
+        assertThat(limiter.released).containsExactly(call.callId().toString());
+    }
+
+    @Test
+    void missingAuthorizationRateSnapshotFallsBackToCallRates() {
+        var store = new FakeStore(clock);
+        var budget = new FakeBudget(null, false);
+        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
+
+        QaModelCalls.CallResult result = service.call(call, invocation -> {
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.success("req-1", new ModelBudgetPort.Usage(
+                    1000L, 500L, 1500L, null, null, null, 100L));
+        });
+
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.SUCCEEDED);
+        assertThat(result.costPoints()).isEqualByComparingTo("0.001500000000");
+        assertThat(budget.settlements).hasSize(1);
+        assertThat(budget.settlements.getFirst().costPoints()).isEqualByComparingTo("0.001500000000");
+    }
+
+    @Test
+    void conservativeEstimateStaysUntilTerminalSettlementWithoutInventedProgress() {
+        var store = new FakeStore(clock);
+        var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
+        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
+        var progressDuringCall = new AtomicInteger(-1);
+
+        QaModelCalls.CallResult result = service.call(call, invocation -> {
+            invocation.verifySendWindow();
+            progressDuringCall.set(budget.inFlightUpdates);
+            return QaModelCalls.ProviderReply.success("req-1", new ModelBudgetPort.Usage(
+                    100L, null, 100L, null, null, null));
+        });
+
+        assertThat(progressDuringCall).hasValue(0);
+        assertThat(budget.inFlightUpdates).isZero();
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.SUCCEEDED);
+        assertThat(budget.settlements).hasSize(1);
+    }
+
+    @Test
+    void callbackMustConfirmSendWindowBeforeReturningReply() {
+        var store = new FakeStore(clock);
+        var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
+        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
+
+        QaModelCalls.CallResult result = service.call(call, invocation ->
+                QaModelCalls.ProviderReply.success("req-1", new ModelBudgetPort.Usage(
+                        100L, null, 100L, null, null, null)));
+
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
+        assertThat(result.errorCode()).isEqualTo("MODEL_DISPATCH_NOT_CONFIRMED");
+        assertThat(store.confirmed).isZero();
+        assertThat(store.notSentCount).isEqualTo(1);
+        assertThat(result.sent()).isFalse();
     }
 
     @Test
@@ -195,13 +388,15 @@ class QaModelCallServiceTest {
     }
 
     private SlidingWindowModelProviderLimiter limiter() {
-        return new SlidingWindowModelProviderLimiter(clock, "group", 10, 100_000, 2, Duration.ofSeconds(10));
+        return new SlidingWindowModelProviderLimiter(clock, "group", 10, 100_000, 2,
+                Duration.ofSeconds(10), Duration.ofSeconds(1));
     }
 
     private QaModelCalls.QaCall call(ModelUsagePort.Purpose purpose, ModelCosting.Rates rates) {
-        return new QaModelCalls.QaCall(UUID.randomUUID(), "dashscope", "qwen", ModelUsagePort.Operation.GENERATION,
-                purpose, ModelBudgetPort.Actor.account(UUID.randomUUID()), "pricing-v1", rates, 100L,
-                NOW.plusSeconds(60));
+        return new QaModelCalls.QaCall(null, null, UUID.randomUUID(), null, 0L, null, null, null, null,
+                null, "dashscope", "qwen", ModelUsagePort.Operation.GENERATION, purpose,
+                ModelBudgetPort.Actor.account(UUID.randomUUID()), "pricing-v1", rates, 100L,
+                NOW.plusSeconds(60), null, null, null);
     }
 
     private static final class FakeBudget implements ModelBudgetPort {
@@ -210,6 +405,7 @@ class QaModelCallServiceTest {
         private final List<Settlement> settlements = new ArrayList<>();
         private final List<ReleaseBasis> releases = new ArrayList<>();
         private int authorizations;
+        private int inFlightUpdates;
         private Instant authorizationSendBefore;
 
         private FakeBudget(ModelCosting.Rates snapshot, boolean deny) {
@@ -240,13 +436,23 @@ class QaModelCallServiceTest {
         public void release(UUID attemptId, ReleaseBasis basis) {
             releases.add(basis);
         }
+
+        @Override
+        public void updateInFlightUsage(UUID attemptId, long progressSeq, Usage usage) {
+            inFlightUpdates++;
+        }
     }
 
     private static final class FakeStore implements ModelAttemptStore {
         private final Clock clock;
         private boolean stale;
+        private boolean confirmResult = true;
+        private boolean confirmThrows;
         private int preparedCount;
         private int confirmed;
+        private int notSentCount;
+        private String notSentError;
+        private Long finishedTokensIn;
         private Long cacheHit;
         private Long finishedTokensOut;
         private String pricingVersion;
@@ -274,7 +480,10 @@ class QaModelCallServiceTest {
         @Override
         public boolean confirmDispatch(UUID callId, Instant now) {
             confirmed++;
-            return true;
+            if (confirmThrows) {
+                throw new IllegalStateException("dispatch confirmation lost");
+            }
+            return confirmResult;
         }
 
         @Override
@@ -283,12 +492,22 @@ class QaModelCallServiceTest {
                 String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
                 ModelBudgetPort.Settlement settlement) {
             finishedOutcome = outcome;
+            finishedTokensIn = tokensIn;
             cacheHit = cacheHitInputTokens;
             finishedTokensOut = tokensOut;
             if (settlement != null) {
                 budget.settle(settlement);
             }
             return true;
+        }
+
+        @Override
+        public boolean finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
+                Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
+                String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
+                ModelBudgetPort.Settlement settlement, ModelCompletionReceipt completionReceipt) {
+            return finishSettled(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
+                    cacheHitInputTokens, providerRequestId, errorCode, actualCost, budget, settlement);
         }
 
         @Override
@@ -306,8 +525,34 @@ class QaModelCallServiceTest {
         }
 
         @Override
+        public boolean finishReleased(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
+                Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
+                String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
+                ModelBudgetPort.ReleaseBasis basis, ModelCompletionReceipt completionReceipt) {
+            return finishReleased(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
+                    cacheHitInputTokens, providerRequestId, errorCode, actualCost, budget, basis);
+        }
+
+        @Override
+        public boolean recordCompletionReceipt(ModelCompletionReceipt receipt) {
+            return true;
+        }
+
+        @Override
+        public java.util.Optional<ModelCompletionReceipt> findCompletionReceipt(UUID taskId) {
+            return java.util.Optional.empty();
+        }
+
+        @Override
+        public java.util.Optional<ModelCompletionReceipt> findLatestCompletionReceipt(UUID generationId) {
+            return java.util.Optional.empty();
+        }
+
+        @Override
         public void notSent(UUID callId, Instant endedAt, Long latencyMs, String errorCode, ModelBudgetPort budget,
                 ModelBudgetPort.ReleaseBasis basis) {
+            notSentCount++;
+            notSentError = errorCode;
             if (basis != null) {
                 budget.release(callId, basis);
             }
@@ -347,6 +592,38 @@ class QaModelCallServiceTest {
         @Override
         public void release(String permitRef) {
             released.add(permitRef);
+        }
+
+        @Override
+        public void release(Permit permit) {
+            release(permit == null ? null : permit.permitRef());
+        }
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant now;
+
+        private MutableClock(Instant now) {
+            this.now = now;
+        }
+
+        void set(Instant value) {
+            now = value;
+        }
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
         }
     }
 }

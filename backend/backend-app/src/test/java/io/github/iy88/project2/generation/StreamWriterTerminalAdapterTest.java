@@ -8,11 +8,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationStreamPort;
+import io.github.iy88.project2.qa.generation.QaGenerationContextEntity;
+import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationEntity;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.stream.StreamBatchCredentials;
@@ -30,11 +33,16 @@ import org.mockito.ArgumentCaptor;
 class StreamWriterTerminalAdapterTest {
     private final GenerationCompletionReceipt.Reader receipts = mock(GenerationCompletionReceipt.Reader.class);
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
     private final StreamWriter writer = mock(StreamWriter.class);
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaPorts.QaMutationPort mutations = mock(QaPorts.QaMutationPort.class);
     private final QaPorts.ContentReader content = mock(QaPorts.ContentReader.class);
     private final QaPorts.UsageProjection usage = mock(QaPorts.UsageProjection.class);
+    private final QaPorts.ContextMeter contextMeter = mock(QaPorts.ContextMeter.class);
+    private final QaGenerationContextRepository contexts =
+            mock(QaGenerationContextRepository.class);
     private final UUID session = UUID.randomUUID();
     private final UUID answer = UUID.randomUUID();
     private final UUID task = UUID.randomUUID();
@@ -44,7 +52,8 @@ class StreamWriterTerminalAdapterTest {
     @BeforeEach
     void setUp() {
         entity = QaGenerationEntity.queued(UUID.randomUUID(), session, UUID.randomUUID(), answer,
-                UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(60), NOW);
+                UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(60), NOW,
+                DEFAULT_OPTIONS);
         entity.startExecution(0, 1, NOW, NOW.plusSeconds(30));
         entity.advanceStage(GenerationStage.GENERATE, task, 0, null);
         when(generations.findByAnswerVersionId(answer)).thenReturn(Optional.of(entity));
@@ -54,7 +63,44 @@ class StreamWriterTerminalAdapterTest {
                 .thenReturn(new QaPorts.LockedQa(7, 0, null));
         when(content.citationsByAnswer(answer)).thenReturn(List.of());
         when(usage.readAnswerUsage(answer)).thenReturn(QaViews.QueryTokenUsage.unknown());
-        adapter = new StreamWriterTerminalAdapter(writer, generations, mutations, content, usage, receipts);
+        when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(entity.id())).thenReturn(List.of(
+                new QaGenerationContextEntity(entity.id(), session, 0, entity.questionVersionId(), null)));
+        adapter = new StreamWriterTerminalAdapter(writer, generations, mutations, content, usage, receipts,
+                contextMeter, contexts, null);
+    }
+
+    @Test
+    void terminalContextUsageUsesEffectiveBranchAndExcludesFailedAnswer() {
+        QaViews.ContextUsage completedUsage =
+                new QaViews.ContextUsage(120L, 1000L, 800L, 680L, 200L, "EXACT");
+        when(contextMeter.measure(org.mockito.ArgumentMatchers.eq(session),
+                org.mockito.ArgumentMatchers.eq(List.of(
+                        QaPorts.MessageRef.user(entity.questionVersionId()),
+                        QaPorts.MessageRef.assistant(answer))),
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(List.of())))
+                .thenReturn(completedUsage);
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
+                new GenerationCompletionReceipt(entity.id(), task, entity.streamAttemptId(), 1, 0)));
+
+        adapter.appendTerminalInTx(session, answer, "COMPLETED", null, NOW);
+
+        ArgumentCaptor<StreamEvents.Terminal> terminal = ArgumentCaptor.forClass(StreamEvents.Terminal.class);
+        verify(writer).terminal(any(), terminal.capture(), any());
+        assertThat(terminal.getValue().contextUsage()).isEqualTo(completedUsage);
+    }
+
+    @Test
+    void failedTerminalContextUsageDoesNotIncludeTheFailedAnswer() {
+        QaViews.ContextUsage failedUsage = new QaViews.ContextUsage(40L, 1000L, 800L, 760L, 200L, "EXACT");
+        when(contextMeter.measure(session,
+                List.of(QaPorts.MessageRef.user(entity.questionVersionId())), null, List.of()))
+                .thenReturn(failedUsage);
+
+        adapter.appendTerminalInTx(session, answer, "FAILED", "PROVIDER_FAILED", NOW);
+
+        ArgumentCaptor<StreamEvents.Terminal> terminal = ArgumentCaptor.forClass(StreamEvents.Terminal.class);
+        verify(writer).terminal(any(), terminal.capture(), any());
+        assertThat(terminal.getValue().contextUsage()).isEqualTo(failedUsage);
     }
 
     @Test
@@ -94,7 +140,7 @@ class StreamWriterTerminalAdapterTest {
     void failureOnQueuedGenerationBindsAFailureAttemptBeforeWritingTerminal() {
         QaGenerationEntity queued = QaGenerationEntity.queued(UUID.randomUUID(), session, UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash",
-                NOW.minusSeconds(1), NOW.minusSeconds(30));
+                NOW.minusSeconds(1), NOW.minusSeconds(30), DEFAULT_OPTIONS);
         when(generations.findByAnswerVersionId(queued.answerVersionId())).thenReturn(Optional.of(queued));
         when(generations.findLocked(queued.id(), session)).thenReturn(Optional.of(queued));
         when(mutations.lockForGeneration(session, queued.id(), queued.answerVersionId()))

@@ -67,7 +67,7 @@ function reportFailure(
 
 export async function performSubmit(runtime: Runtime) {
   if (runtime.sendingRef.current) return;
-  const text = runtime.draft.trim();
+  const text = runtime.draft;
   const validation = validateDraft(text, runtime.editing, runtime.attachments);
   if (validation) {
     runtime.setComposerError(validation);

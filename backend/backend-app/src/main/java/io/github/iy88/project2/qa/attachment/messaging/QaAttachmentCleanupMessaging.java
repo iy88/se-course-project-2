@@ -64,10 +64,11 @@ public final class QaAttachmentCleanupMessaging implements QueueSubscriptionSour
         }
         return consumer.consumeOnce(envelope, "qa.attachment.cleanup", envelope.payloadRef(), clock.instant(),
                 () -> {
-                    if (target.attachment()) {
-                        cleanup.processAttachmentCleanup(target.id(), clock.instant());
-                    } else {
-                        cleanup.processUploadCleanup(target.id(), clock.instant());
+                    switch (target.kind()) {
+                        case "attachment" -> cleanup.processAttachmentCleanup(target.id(), clock.instant());
+                        case "upload" -> cleanup.processUploadCleanup(target.id(), clock.instant());
+                        case "object" -> cleanup.processObjectCleanup(target.id(), clock.instant());
+                        default -> throw new IllegalArgumentException("Unsupported cleanup target kind");
                     }
                 });
     }
@@ -94,11 +95,11 @@ public final class QaAttachmentCleanupMessaging implements QueueSubscriptionSour
             return null;
         }
         String kind = payloadRef.substring(0, separator);
-        if (!"attachment".equals(kind) && !"upload".equals(kind)) {
+        if (!"attachment".equals(kind) && !"upload".equals(kind) && !"object".equals(kind)) {
             return null;
         }
         try {
-            return new Target("attachment".equals(kind), UUID.fromString(payloadRef.substring(separator + 1)));
+            return new Target(kind, UUID.fromString(payloadRef.substring(separator + 1)));
         } catch (IllegalArgumentException invalid) {
             return null;
         }
@@ -119,5 +120,5 @@ public final class QaAttachmentCleanupMessaging implements QueueSubscriptionSour
         consumeConnection.destroy();
     }
 
-    private record Target(boolean attachment, UUID id) { }
+    private record Target(String kind, UUID id) { }
 }

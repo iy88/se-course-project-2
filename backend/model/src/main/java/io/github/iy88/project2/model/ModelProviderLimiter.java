@@ -57,10 +57,10 @@ public interface ModelProviderLimiter {
     Decision acquire(PermitRequest request);
 
     /** Revalidates the permit immediately before outbound dispatch. Failures are treated as denial. */
-    default boolean verify(Permit permit, Instant now) {
-        return permit != null && now != null && now.isBefore(permit.sendBefore())
-                && now.isBefore(permit.expiresAt());
-    }
+    boolean verify(Permit permit, Instant now);
 
     void release(String permitRef);
+
+    /** Releases a permit using its routed quota group. */
+    void release(Permit permit);
 }

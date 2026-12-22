@@ -78,7 +78,7 @@ async function checkQuotaRefresh(page, click, readCount) {
 
 test("问答组件按版本反馈、幂等重试、原反馈异议、额度刷新与归档", async ({ page }) => {
   const config = createAppConfig({ title: "问答组件验收" });
-  config.source.entry = { index: "./e2e/qa-preview.jsx" };
+  config.source.entry = { index: "./e2e/qa-preview.tsx" };
   config.server = { host: "127.0.0.1", port: 3194 };
   const build = await createRsbuild({ loadEnv: false, rsbuildConfig: config });
   const server = await build.startDevServer();
@@ -134,6 +134,19 @@ test("问答组件按版本反馈、幂等重试、原反馈异议、额度刷�
     await expect(dialog).toHaveCount(0);
     await click("归档");
     await expect(page.getByRole("button", { name: "反馈引用问题" })).toBeDisabled();
+    const readsBeforeAdmin = readCount();
+    const adminQuotaRequests = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/v1/account/llm-quota") {
+        adminQuotaRequests.push(request.url());
+      }
+    });
+    await page.goto(`${server.urls[0]}?admin=1`);
+    await expect(page.getByText("管理员额度豁免")).toBeVisible();
+    await expect(page.getByRole("region", { name: "模型调用额度" })).toHaveCount(0);
+    await page.waitForTimeout(150);
+    expect(adminQuotaRequests).toHaveLength(0);
+    expect(readCount()).toBe(readsBeforeAdmin);
   } finally {
     await server.server.close();
   }

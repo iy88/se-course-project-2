@@ -227,15 +227,8 @@
   font-size: 0.76rem;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 760px) {
   .qa-citation-panel {
-    position: fixed;
-    z-index: 30;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    width: 100%;
-    max-height: 72vh;
     border-radius: 18px 18px 0 0;
     box-shadow: 0 -12px 40px rgb(16 32 58 / 18%);
   }

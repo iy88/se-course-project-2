@@ -39,17 +39,21 @@ public final class FeedbackViews {
     }
 
     public record QuestionEvidence(UUID versionId, String targetType, UUID targetId, String label, UUID fileId,
-            List<FeedbackRelatedMaterial> relatedMaterials, String text) implements Evidence { }
+            List<FeedbackRelatedMaterial> relatedMaterials, UUID questionVersionId, UUID answerVersionId,
+            UUID citationId, String text) implements Evidence { }
 
     public record AnswerEvidence(UUID versionId, String targetType, UUID targetId, String label, UUID fileId,
-            List<FeedbackRelatedMaterial> relatedMaterials, List<QaFeedbackEvidence.Part> parts) implements Evidence { }
+            List<FeedbackRelatedMaterial> relatedMaterials, UUID questionVersionId, UUID answerVersionId,
+            UUID citationId, String text) implements Evidence { }
 
     public record CitationEvidence(UUID versionId, String targetType, UUID targetId, String label, UUID fileId,
-            List<FeedbackRelatedMaterial> relatedMaterials, List<QaFeedbackEvidence.Locator> locators)
+            List<FeedbackRelatedMaterial> relatedMaterials, UUID questionVersionId, UUID answerVersionId,
+            UUID citationId, String text)
             implements Evidence { }
 
     public record FeedbackEvidence(UUID versionId, String targetType, UUID targetId, String label, UUID fileId,
-            List<FeedbackRelatedMaterial> relatedMaterials) implements Evidence { }
+            List<FeedbackRelatedMaterial> relatedMaterials, UUID questionVersionId, UUID answerVersionId,
+            UUID citationId, String text) implements Evidence { }
 
     public sealed interface FeedbackDetail
             permits StudentFeedbackDetail, HandlerFeedbackDetail, AdminFeedbackDetail { }

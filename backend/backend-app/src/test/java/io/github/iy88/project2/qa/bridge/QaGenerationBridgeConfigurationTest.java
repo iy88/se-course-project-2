@@ -27,8 +27,8 @@ class QaGenerationBridgeConfigurationTest {
         runner.withPropertyValues("APP_ROLE=worker")
                 .withBean(EvidenceSearchPort.class, () -> new EvidenceSearchPort() {
                     @Override
-                    public List<EvidenceSearchPort.Evidence> search(EvidenceSearchPort.Query query) {
-                        return List.of();
+                    public EvidenceSearchPort.ChannelResults searchByChannel(EvidenceSearchPort.Query query) {
+                        return new EvidenceSearchPort.ChannelResults(List.of());
                     }
                 })
                 .withBean(QaMediaPort.class, () -> mock(QaMediaPort.class))
@@ -43,8 +43,8 @@ class QaGenerationBridgeConfigurationTest {
         runner.withPropertyValues("APP_ROLE=api")
                 .withBean(EvidenceSearchPort.class, () -> new EvidenceSearchPort() {
                     @Override
-                    public List<EvidenceSearchPort.Evidence> search(EvidenceSearchPort.Query query) {
-                        return List.of();
+                    public EvidenceSearchPort.ChannelResults searchByChannel(EvidenceSearchPort.Query query) {
+                        return new EvidenceSearchPort.ChannelResults(List.of());
                     }
                 })
                 .withBean(QaMediaPort.class, () -> mock(QaMediaPort.class))

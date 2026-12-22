@@ -44,6 +44,8 @@ import org.junit.jupiter.api.Test;
 
 class RetryTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
     private final AtomicReference<Instant> current = new AtomicReference<>(NOW);
     private final Clock clock = new Clock() {
         @Override
@@ -100,9 +102,72 @@ class RetryTest {
         assertThat(generation.executionEpoch()).isEqualTo(1);
         assertThat(stageRows.get(taskId).taskState()).isEqualTo(TaskState.FAILED);
         assertThat(stageRows.get(taskId).failureCode()).isEqualTo("PROVIDER_TRANSIENT");
-        verify(outbox).dispatchGenerationInTx(generation.id(), 1, 2, NOW.plusSeconds(5));
+        verify(outbox).dispatchGenerationInTx(generation.id(), 1, 2, NOW.plusSeconds(5), generation.generationOptions().frozen());
         verify(outbox, never()).completeModelInTx(any(), any());
         verify(stream, never()).appendTerminalInTx(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void providerRetryAfterIsRespectedWithinDeadline() {
+        QaStageClaim claim = claim(3, Duration.ofSeconds(5), NOW.plusSeconds(120));
+
+        persistence(3, Duration.ofSeconds(5)).finish(claim,
+                QaStageOutcome.failed("PROVIDER_RATE_LIMITED", true, NOW.plusSeconds(17)));
+
+        assertThat(generation.state()).isEqualTo(GenerationState.QUEUED);
+        assertThat(generation.dispatchNo()).isEqualTo(2);
+        verify(outbox).dispatchGenerationInTx(generation.id(), 1, 2, NOW.plusSeconds(17), generation.generationOptions().frozen());
+    }
+
+    @Test
+    void localRetryBackoffGrowsExponentiallyWithDeterministicJitter() {
+        UUID id = UUID.fromString("50000000-0000-4000-8000-000000000001");
+        assertThat(QaStagePersistence.retryBackoff(Duration.ofSeconds(5), 1, id))
+                .isEqualTo(Duration.ofSeconds(5));
+        Duration second = QaStagePersistence.retryBackoff(Duration.ofSeconds(5), 2, id);
+        Duration third = QaStagePersistence.retryBackoff(Duration.ofSeconds(5), 3, id);
+        assertThat(second).isBetween(Duration.ofSeconds(10), Duration.ofMillis(12_500));
+        assertThat(third).isBetween(Duration.ofSeconds(20), Duration.ofMillis(25_000));
+        assertThat(QaStagePersistence.retryBackoff(Duration.ofSeconds(5), 2, id)).isEqualTo(second);
+        assertThat(QaStagePersistence.retryBackoff(Duration.ofSeconds(5), 60, id))
+                .isPositive();
+    }
+
+    @Test
+    void terminalCompletionClearsWorkingPayloadOnceAndDuplicateReceiptIsNoOp() {
+        QaStageClaim claim = claim(3, Duration.ofSeconds(5), NOW.plusSeconds(120),
+                GenerationStage.GENERATE, QaGenerationTopology.MODEL_GENERATE);
+        QaStagePersistence persistence = persistence(3, Duration.ofSeconds(5));
+        persistence.finish(claim, QaStageOutcome.succeeded("fp", "ref", "{\"vector\":[1]}"));
+
+        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
+                taskId, generation.id(), "SUCCEEDED", "ref");
+        persistence.applyCompletion(completed);
+        persistence.applyCompletion(completed);
+
+        assertThat(generation.state()).isEqualTo(GenerationState.COMPLETED);
+        verify(stageStore).clearResultPayloads(generation.id(), NOW);
+        verify(outbox, org.mockito.Mockito.times(1)).completeModelInTx(any(), eq(NOW));
+    }
+
+    @Test
+    void timeoutFinalizationClearsWorkingPayloadAfterTerminalState() {
+        generation = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, questionId, answerId,
+                actorId, AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW, NOW.minusSeconds(1),
+                DEFAULT_OPTIONS);
+        when(generations.findById(generation.id())).thenReturn(Optional.of(generation));
+        when(generations.findLocked(generation.id(), sessionId)).thenReturn(Optional.of(generation));
+        when(mutations.lockForGeneration(sessionId, generation.id(), answerId))
+                .thenReturn(new QaPorts.LockedQa(1, 0, null));
+        GenerationWorker worker = new GenerationWorker(transactions, generations, contexts, stageStore,
+                outbox, mutations, stream, clock, Duration.ofSeconds(10), Duration.ofSeconds(5), 3);
+
+        GenerationWorker.ProcessingOutcome outcome = worker.processDeadline(
+                new GenerationPayloads.Deadline(generation.id(), NOW.toEpochMilli()));
+
+        assertThat(outcome).isEqualTo(GenerationWorker.ProcessingOutcome.TIMED_OUT);
+        assertThat(generation.state()).isEqualTo(GenerationState.FAILED);
+        verify(stageStore).clearResultPayloads(generation.id(), NOW);
     }
 
     @Test
@@ -114,7 +179,7 @@ class RetryTest {
 
         assertThat(generation.state()).isEqualTo(GenerationState.RUNNING);
         assertThat(generation.dispatchNo()).isEqualTo(1);
-        verify(outbox, never()).dispatchGenerationInTx(any(), anyLong(), anyInt(), any());
+        verify(outbox, never()).dispatchGenerationInTx(any(), anyLong(), anyInt(), any(), any());
         verify(outbox).completeModelInTx(any(), eq(NOW));
     }
 
@@ -129,7 +194,7 @@ class RetryTest {
 
         assertThat(generation.state()).isEqualTo(GenerationState.RUNNING);
         assertThat(generation.dispatchNo()).isEqualTo(1);
-        verify(outbox, never()).dispatchGenerationInTx(any(), anyLong(), anyInt(), any());
+        verify(outbox, never()).dispatchGenerationInTx(any(), anyLong(), anyInt(), any(), any());
         verify(outbox).completeModelInTx(any(), eq(NOW));
     }
 
@@ -139,14 +204,14 @@ class RetryTest {
         persistence(1, Duration.ofSeconds(5)).finish(exhausted,
                 QaStageOutcome.failed("PROVIDER_TRANSIENT", true));
         assertThat(generation.state()).isEqualTo(GenerationState.RUNNING);
-        verify(outbox, never()).dispatchGenerationInTx(any(), anyLong(), anyInt(), any());
+        verify(outbox, never()).dispatchGenerationInTx(any(), anyLong(), anyInt(), any(), any());
 
         setUp();
         QaStageClaim nearDeadline = claim(3, Duration.ofSeconds(5), NOW.plusSeconds(3));
         persistence(3, Duration.ofSeconds(5)).finish(nearDeadline,
                 QaStageOutcome.failed("PROVIDER_TRANSIENT", true));
         assertThat(generation.state()).isEqualTo(GenerationState.RUNNING);
-        verify(outbox, never()).dispatchGenerationInTx(any(), anyLong(), anyInt(), any());
+        verify(outbox, never()).dispatchGenerationInTx(any(), anyLong(), anyInt(), any(), any());
     }
 
     @Test
@@ -183,7 +248,8 @@ class RetryTest {
     @Test
     void generationWorkerResumesFailedStageForNewAttempt() {
         generation = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, questionId, answerId,
-                actorId, AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(120), NOW);
+                actorId, AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(120), NOW,
+                DEFAULT_OPTIONS);
         UUID failedTask = UUID.randomUUID();
         assertThat(generation.startExecution(0, 1, NOW, NOW.plusSeconds(60))).isTrue();
         assertThat(generation.advanceStage(GenerationStage.RERANK, failedTask, 0, null)).isTrue();
@@ -196,7 +262,7 @@ class RetryTest {
                 outbox, mutations, stream, clock, Duration.ofSeconds(10), Duration.ofSeconds(5), 3);
 
         GenerationWorker.ProcessingOutcome outcome = worker.processTask(
-                new GenerationPayloads.GenerationTask(generation.id(), 1, 2));
+                new GenerationPayloads.GenerationTask(generation.id(), 1, 2, DEFAULT_OPTIONS.frozen()));
 
         assertThat(outcome).isEqualTo(GenerationWorker.ProcessingOutcome.PROCESSED);
         assertThat(generation.state()).isEqualTo(GenerationState.RUNNING);
@@ -213,7 +279,7 @@ class RetryTest {
         assertThat(saved.getValue().executionEpoch()).isEqualTo(2);
         verify(outbox).dispatchModelInTx(eq(QaGenerationTopology.MODEL_RERANK),
                 eq(new GenerationPayloads.ModelTask(saved.getValue().taskId(), saved.getValue().itemId(), 1,
-                        QaGenerationOptions.defaultResolved().frozen())),
+                        DEFAULT_OPTIONS.frozen())),
                 eq(NOW));
     }
 
@@ -237,7 +303,7 @@ class RetryTest {
                 outbox, mutations, stream, clock, Duration.ofSeconds(10), Duration.ofSeconds(5), 3);
 
         GenerationWorker.ProcessingOutcome outcome = worker.processTask(
-                new GenerationPayloads.GenerationTask(generation.id(), 1, 2));
+                new GenerationPayloads.GenerationTask(generation.id(), 1, 2, options.frozen()));
 
         assertThat(outcome).isEqualTo(GenerationWorker.ProcessingOutcome.PROCESSED);
         org.mockito.ArgumentCaptor<QaGenerationModelStageEntity> saved =
@@ -254,16 +320,21 @@ class RetryTest {
     }
 
     private QaStageClaim claim(int maxAttempts, Duration retryDelay, Instant deadline) {
+        return claim(maxAttempts, retryDelay, deadline, GenerationStage.QUERY_EMBEDDING,
+                QaGenerationTopology.MODEL_QUERY_EMBEDDING);
+    }
+
+    private QaStageClaim claim(int maxAttempts, Duration retryDelay, Instant deadline,
+            GenerationStage stage, String route) {
         generation = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, questionId, answerId,
-                actorId, AccessLevel.STUDENT, UUID.randomUUID(), "hash", deadline, NOW);
+                actorId, AccessLevel.STUDENT, UUID.randomUUID(), "hash", deadline, NOW, DEFAULT_OPTIONS);
         Instant executionDeadline = NOW.plusSeconds(60).isAfter(deadline) ? deadline : NOW.plusSeconds(60);
         assertThat(generation.startExecution(0, 1, NOW, executionDeadline)).isTrue();
-        assertThat(generation.advanceStage(GenerationStage.QUERY_EMBEDDING, taskId, 0, null)).isTrue();
-        QaGenerationModelStageEntity stage = QaGenerationModelStageEntity.queued(taskId, itemId,
-                generation.id(), 1, GenerationStage.QUERY_EMBEDDING,
-                QaGenerationTopology.MODEL_QUERY_EMBEDDING, 1, NOW);
+        assertThat(generation.advanceStage(stage, taskId, 0, null)).isTrue();
+        QaGenerationModelStageEntity stageEntity = QaGenerationModelStageEntity.queued(taskId, itemId,
+                generation.id(), 1, stage, route, 1, NOW);
         stageRows.clear();
-        stageRows.put(taskId, stage);
+        stageRows.put(taskId, stageEntity);
         when(generations.findById(generation.id())).thenReturn(Optional.of(generation));
         when(generations.findLocked(generation.id(), sessionId)).thenReturn(Optional.of(generation));
         when(stageStore.findById(any())).thenAnswer(invocation ->
@@ -279,8 +350,8 @@ class RetryTest {
         when(mutations.lockForGeneration(sessionId, generation.id(), answerId))
                 .thenReturn(new QaPorts.LockedQa(1, 0, null));
         QaStagePersistence persistence = persistence(maxAttempts, retryDelay);
-        QaStageClaim claim = persistence.begin(QaGenerationTopology.MODEL_QUERY_EMBEDDING,
-                new GenerationPayloads.ModelTask(taskId, itemId, 1));
+        QaStageClaim claim = persistence.begin(route,
+                new GenerationPayloads.ModelTask(taskId, itemId, 1, generation.generationOptions().frozen()));
         assertThat(claim).isNotNull();
         return claim;
     }

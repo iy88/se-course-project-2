@@ -117,12 +117,6 @@ public class AccountEntity {
                 accountStatus, AccountLevels.forIdentity(role, teacherQualificationStatus), revision, createdAt);
     }
 
-    public AccountLifecycleViews.AdminAccount adminView() {
-        return new AccountLifecycleViews.AdminAccount(id, email, displayName, role, teacherQualificationStatus,
-                accountStatus, enabled() ? AccountLevels.forIdentity(role, teacherQualificationStatus).name()
-                        : "DISABLED", avatarObjectId != null, revision, createdAt, updatedAt);
-    }
-
     public AccountLifecycleViews.Profile profile() {
         return new AccountLifecycleViews.Profile(id, displayName, email, emailVerifiedAt, avatarObjectId != null,
                 revision);

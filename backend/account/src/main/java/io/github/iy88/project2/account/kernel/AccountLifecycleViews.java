@@ -22,12 +22,11 @@ public final class AccountLifecycleViews {
     public record AdminAccount(UUID accountId, String email, String displayName, Role role,
             TeacherQualificationStatus teacherQualificationStatus, AccountStatus accountStatus,
             String accessLevel, boolean hasAvatar, long revision, Instant createdAt, Instant updatedAt,
-            @JsonInclude(JsonInclude.Include.NON_NULL) QuotaSummary quotaSummary) {
-        public AdminAccount(UUID accountId, String email, String displayName, Role role,
-                TeacherQualificationStatus teacherQualificationStatus, AccountStatus accountStatus,
-                String accessLevel, boolean hasAvatar, long revision, Instant createdAt, Instant updatedAt) {
-            this(accountId, email, displayName, role, teacherQualificationStatus, accountStatus, accessLevel,
-                    hasAvatar, revision, createdAt, updatedAt, null);
+            QuotaSummary quotaSummary, long policyRevision, long globalResetEpoch, long accountResetEpoch) {
+        public AdminAccount {
+            if (quotaSummary == null) {
+                throw new IllegalArgumentException("quotaSummary is required");
+            }
         }
     }
 
@@ -36,7 +35,8 @@ public final class AccountLifecycleViews {
     }
 
     public record QuotaSummary(String quotaMode, QuotaState quotaState, AdminWindow sevenDay,
-            AdminWindow fiveHour, Instant lastConsumedAt) {}
+            AdminWindow fiveHour, Instant lastConsumedAt, long policyRevision, long globalResetEpoch,
+            long accountResetEpoch) {}
 
     public record AdminWindow(BigDecimal limit, BigDecimal settledCost, BigDecimal reservedCost,
             BigDecimal remainingCost, Instant windowStartedAt, Instant windowEndsAt, String quotaWindowState) {

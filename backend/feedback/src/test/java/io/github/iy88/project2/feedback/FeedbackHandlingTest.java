@@ -65,7 +65,7 @@ class FeedbackHandlingTest {
                 new FeedbackCommands.Conclusion("已更正", "按课程大纲", true, 1L)))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(409);
-                    assertThat(failure.code()).isEqualTo("FEEDBACK_REVISION_CONFLICT");
+                    assertThat(failure.code()).isEqualTo("FB-4413");
                 });
         assertThat(feedback.stage()).isEqualTo(FeedbackStage.IN_PROGRESS);
     }

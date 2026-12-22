@@ -5,6 +5,7 @@ import { signOut } from "./support/session.mjs";
 
 const studentId = accounts["student@example.test"].identity.accountId;
 const teacherId = accounts["teacher@example.test"].identity.accountId;
+const pendingId = accounts["pending@example.test"].identity.accountId;
 
 function windowView(overrides) {
   return {
@@ -200,6 +201,68 @@ test("shows a retryable error instead of zero when quota loading fails", async (
     "1 credits",
   );
   expect(attempts).toBe(2);
+});
+
+test("shows the quota panel for pending teachers", async ({ page }) => {
+  const server = createAccountDouble();
+  server.signInAs("pending@example.test");
+  await server.attach(page);
+  const requests = [];
+  await page.route("**/api/v1/account/llm-quota", (route) => {
+    requests.push(route.request().url());
+    return route.fulfill({
+      json: quotaView(
+        pendingId,
+        windowView({ limit: 6250, remainingCost: 6250 }),
+        windowView({ limit: 1250, remainingCost: 1250 }),
+      ),
+    });
+  });
+  await page.goto("/account");
+  await expect(page.getByRole("heading", { name: "模型调用额度" })).toBeVisible();
+  await expect(windowCard(page, "7 天滚动额度").locator(".quota-available strong")).toHaveText(
+    "6,250 credits",
+  );
+  await expect(windowCard(page, "5 小时滚动额度").locator(".quota-available strong")).toHaveText(
+    "1,250 credits",
+  );
+  expect(requests).toHaveLength(1);
+});
+
+test("refetches quota when the window regains focus", async ({ page }) => {
+  const server = createAccountDouble();
+  server.signInAs("student@example.test");
+  await server.attach(page);
+  let reads = 0;
+  await page.route("**/api/v1/account/llm-quota", (route) => {
+    reads += 1;
+    const remaining = reads === 1 ? 8 : 7;
+    return route.fulfill({
+      json: quotaView(
+        studentId,
+        windowView({
+          limit: 10,
+          remainingCost: remaining,
+          settledCost: 10 - remaining,
+          quotaWindowState: "ACTIVE",
+          windowStartedAt: "2026-12-11T01:00:00Z",
+          windowEndsAt: "2026-12-18T01:00:00Z",
+        }),
+        windowView({ limit: 5, remainingCost: 5, quotaWindowState: "UNSTARTED" }),
+      ),
+    });
+  });
+  await page.goto("/account");
+  await expect(windowCard(page, "7 天滚动额度").locator(".quota-available strong")).toHaveText(
+    "8 credits",
+  );
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(() => reads).toBe(2);
+  await expect(windowCard(page, "7 天滚动额度").locator(".quota-available strong")).toHaveText(
+    "7 credits",
+  );
 });
 
 test("hides the quota panel and sends no quota request for administrators", async ({ page }) => {

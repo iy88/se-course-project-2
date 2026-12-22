@@ -10,6 +10,7 @@ import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.ModelAttemptStore;
+import io.github.iy88.project2.model.ModelProviderLimiter;
 import io.github.iy88.project2.model.QaModelCalls;
 import io.lettuce.core.api.StatefulRedisConnection;
 import jakarta.persistence.EntityManager;
@@ -74,5 +75,54 @@ class QaModelAttemptRecoveryTest {
             assertThat(context).hasSingleBean(QaModelCalls.class);
             assertThat(context).hasSingleBean(QaModelAttemptRecovery.class);
         });
+    }
+
+    @Test
+    void workerStartupFailsClosedWhenModelQuotaConfigurationIsMissing() {
+        var runner = new ApplicationContextRunner()
+                .withUserConfiguration(ModelExecutionConfiguration.class)
+                .withBean(EntityManager.class, () -> mock(EntityManager.class))
+                .withBean(StatefulRedisConnection.class, () -> mock(StatefulRedisConnection.class, RETURNS_DEEP_STUBS))
+                .withBean(ModelAttemptStore.class, () -> mock(ModelAttemptStore.class))
+                .withBean(ModelBudgetPort.class, () -> mock(ModelBudgetPort.class))
+                .withBean(Clock.class, Clock::systemUTC)
+                .withPropertyValues(
+                        "APP_ROLE=worker",
+                        "DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/api/v1",
+                        "DASHSCOPE_API_KEY=synthetic",
+                        "MODEL_CALL_TIMEOUT_MS=5000",
+                        "REDIS_NAMESPACE=project2:test",
+                        "MODEL_REQUESTS_PER_MINUTE=10",
+                        "MODEL_TOKENS_PER_MINUTE=1000",
+                        "MODEL_MAX_INFLIGHT=1");
+
+        runner.run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(rootMessage(context.getStartupFailure())).contains("MODEL_QUOTA_GROUP");
+        });
+    }
+
+    @Test
+    void apiAndSchedulerRolesStartWithoutModelQuotaConfiguration() {
+        for (String role : new String[] {"api", "scheduler"}) {
+            new ApplicationContextRunner()
+                    .withUserConfiguration(ModelExecutionConfiguration.class)
+                    .withPropertyValues("APP_ROLE=" + role)
+                    .run(context -> {
+                        assertThat(context).hasNotFailed();
+                        assertThat(context).doesNotHaveBean(GenerationProvider.class);
+                        assertThat(context).doesNotHaveBean(QaModelCalls.class);
+                        assertThat(context).doesNotHaveBean(ModelProviderLimiter.class);
+                        assertThat(context).doesNotHaveBean(QaModelAttemptRecovery.class);
+                    });
+        }
+    }
+
+    private static String rootMessage(Throwable failure) {
+        Throwable current = failure;
+        while (current != null && current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current == null ? "" : String.valueOf(current.getMessage());
     }
 }

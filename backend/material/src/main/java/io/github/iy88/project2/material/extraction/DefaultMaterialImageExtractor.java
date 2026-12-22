@@ -57,48 +57,62 @@ public class DefaultMaterialImageExtractor implements MaterialImageExtractor {
             int pageNumber = 0;
             for (PDPage page : document.getPages()) {
                 pageNumber++;
-                int imageOrdinal = 0;
-                boolean found = false;
-                PDResources resources = page.getResources();
-                if (resources != null) {
-                    for (COSName name : resources.getXObjectNames()) {
-                        PDXObject object;
-                        try {
-                            object = resources.getXObject(name);
-                        } catch (IOException | RuntimeException failure) {
-                            LOG.debug("Skipping unreadable PDF image object ({})",
-                                    failure.getClass().getSimpleName());
-                            continue;
-                        }
-                        if (!(object instanceof PDImageXObject image)) {
-                            continue;
-                        }
-                        try {
-                            BufferedImage buffered = image.getImage();
-                            if (buffered == null) {
-                                continue;
-                            }
-                            byte[] png = png(buffered);
-                            imageOrdinal++;
-                            found = true;
-                            add(images, totalBytes, "PAGE", "p=" + pageNumber, imageOrdinal, "image/png", png);
-                        } catch (IOException | RuntimeException failure) {
-                            LOG.debug("Skipping undecodable PDF image ({})",
-                                    failure.getClass().getSimpleName());
-                        }
-                    }
-                }
-                if (!found && !hasText(document, pageNumber) && hasContent(page)) {
-                    try {
-                        BufferedImage rendered = renderer.renderImageWithDPI(pageNumber - 1, 96);
-                        add(images, totalBytes, "PAGE", "p=" + pageNumber, 1, "image/png", png(rendered));
-                    } catch (IOException | RuntimeException failure) {
-                        LOG.debug("Skipping unrenderable PDF page ({})", failure.getClass().getSimpleName());
-                    }
-                }
+                extractPdfPage(document, page, renderer, pageNumber, images, totalBytes);
             }
         } catch (IOException | RuntimeException failure) {
             LOG.debug("PDF image extraction stopped ({})", failure.getClass().getSimpleName());
+        }
+    }
+
+    private void extractPdfPage(PDDocument document, PDPage page, PDFRenderer renderer, int pageNumber,
+            List<ExtractedImage> images, int[] totalBytes) {
+        int found = addEmbeddedPdfImages(page.getResources(), pageNumber, images, totalBytes);
+        if (found > 0 || hasTextQuietly(document, pageNumber) || !hasContent(page)) {
+            return;
+        }
+        try {
+            BufferedImage rendered = renderer.renderImageWithDPI(pageNumber - 1, 96);
+            add(images, totalBytes, "PAGE", "p=" + pageNumber, 1, "image/png", png(rendered));
+        } catch (IOException | RuntimeException failure) {
+            LOG.debug("Skipping unrenderable PDF page ({})", failure.getClass().getSimpleName());
+        }
+    }
+
+    private int addEmbeddedPdfImages(PDResources resources, int pageNumber, List<ExtractedImage> images,
+            int[] totalBytes) {
+        if (resources == null) {
+            return 0;
+        }
+        int added = 0;
+        for (COSName name : resources.getXObjectNames()) {
+            byte[] png = embeddedImagePng(resources, name);
+            if (png == null) {
+                continue;
+            }
+            add(images, totalBytes, "PAGE", "p=" + pageNumber, added + 1, "image/png", png);
+            added++;
+        }
+        return added;
+    }
+
+    private byte[] embeddedImagePng(PDResources resources, COSName name) {
+        try {
+            PDXObject object = resources.getXObject(name);
+            if (!(object instanceof PDImageXObject image) || image.getImage() == null) {
+                return null;
+            }
+            return png(image.getImage());
+        } catch (IOException | RuntimeException failure) {
+            LOG.debug("Skipping PDF image object ({})", failure.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private boolean hasTextQuietly(PDDocument document, int pageNumber) {
+        try {
+            return hasText(document, pageNumber);
+        } catch (IOException failure) {
+            return false;
         }
     }
 

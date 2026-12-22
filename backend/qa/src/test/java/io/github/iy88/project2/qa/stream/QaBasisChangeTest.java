@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
 import java.util.UUID;
@@ -8,9 +9,11 @@ import org.junit.jupiter.api.Test;
 
 class QaBasisChangeTest {
     @Test
-    void classifiesAddedRemovedReplacedUnchangedAndIgnoresUnknownMaterialIdentity() {
+    void classifiesAddedRemovedReplacedAndUnchangedVersions() {
         UUID materialA = UUID.randomUUID();
         UUID materialB = UUID.randomUUID();
+        UUID materialC = UUID.randomUUID();
+        UUID materialD = UUID.randomUUID();
         UUID versionA = UUID.randomUUID();
         UUID versionB1 = UUID.randomUUID();
         UUID versionB2 = UUID.randomUUID();
@@ -19,11 +22,11 @@ class QaBasisChangeTest {
         List<QaBasisEntry> previous = List.of(
                 new QaBasisEntry(materialA, versionA),
                 new QaBasisEntry(materialB, versionB1),
-                QaBasisEntry.ofVersion(versionC));
+                new QaBasisEntry(materialC, versionC));
         List<QaBasisEntry> current = List.of(
                 new QaBasisEntry(materialA, versionA),
                 new QaBasisEntry(materialB, versionB2),
-                QaBasisEntry.ofVersion(versionD));
+                new QaBasisEntry(materialD, versionD));
 
         QaBasisChange change = QaBasisChange.compare(previous, current);
 
@@ -56,9 +59,9 @@ class QaBasisChangeTest {
     void emptyBasesAndDuplicatesAreHandledDeterministically() {
         UUID material = UUID.randomUUID();
         UUID version = UUID.randomUUID();
+        QaBasisEntry entry = new QaBasisEntry(material, version);
         QaBasisChange first = QaBasisChange.compare(List.of(),
-                List.of(QaBasisEntry.ofVersion(version), new QaBasisEntry(material, version),
-                        QaBasisEntry.ofVersion(version)));
+                List.of(entry, entry));
         assertThat(first.basisChanged()).isTrue();
         assertThat(first.addedVersionIds()).containsExactly(version);
         assertThat(QaBasisChange.compare(List.of(), List.of()).basisChanged()).isFalse();
@@ -66,5 +69,13 @@ class QaBasisChangeTest {
                 List.of(new QaBasisEntry(material, version)), List.of());
         assertThat(removed.removedVersionIds()).containsExactly(version);
         assertThat(removed.replaced()).isEmpty();
+    }
+
+    @Test
+    void basisRequiresMaterialAndVersionIds() {
+        assertThatThrownBy(() -> new QaBasisEntry(null, UUID.randomUUID()))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new QaBasisEntry(UUID.randomUUID(), null))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

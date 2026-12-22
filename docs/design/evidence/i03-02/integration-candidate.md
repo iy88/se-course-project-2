@@ -19,11 +19,11 @@
 - #122 问答工作区回归（临时把 `e2e/qa-harness/components.tsx` 的附件/引用槽位改为 02 的真实组件）：
   - `pnpm exec playwright test --config playwright.qa.config.mjs --project regression`：15 passed。
   - `pnpm exec playwright test --config playwright.qa.config.mjs --project screenshots`：6 passed。
-- 截图证据：
-  - `qa-workspace-citation-panel.png`
-  - `qa-workspace-citation-mobile.png`
-  - `qa-workspace-attachment-error.png`
-  - `qa-workspace-expired-attachment.png`
+- 截图证据（GitHub 评论附件，见 [PR #127 首批评论](https://github.com/iy88/se-course-project-2/pull/127)）：
+  - [真实问答工作区引用面板](https://github.com/user-attachments/assets/5f16fc20-94e4-4956-b91f-c8c640105490)
+  - [真实问答工作区移动端引用抽屉](https://github.com/user-attachments/assets/820d7543-e51a-4143-9bf1-2a97b70e3f5c)
+  - [真实问答工作区附件上传失败](https://github.com/user-attachments/assets/ceda9c6e-c49f-4dea-bbd0-51f76a9cfd16)
+  - [真实问答工作区过期附件](https://github.com/user-attachments/assets/8c6fae8c-0bea-457a-80cc-231210e45698)
 
 ## 真实本机 PG / RabbitMQ / Redis 验证（临时候选）
 
@@ -56,9 +56,9 @@
 - QA-02 `POST .../generations` 202 → Worker 阶段 `QUERY_EMBEDDING`、`RERANK`、`GENERATE` 全部 SUCCEEDED → 生成状态 COMPLETED → SSE 页面显示回答。
 - QA-12 点击“打开附件”，由真实 OSS 签名 GET 在新标签打开并返回附件内容。
 - 数据库核对：最新 generation 为 `COMPLETED` / `TERMINAL`，三个模型阶段均 `SUCCEEDED`。
-- 截图证据（真实后端、真实 OSS、真实百炼；页面运行于 QA harness 挂载，不是生产 `/qa` 路由）：
-  - `real-browser-qa-attached.png`
-  - `real-browser-qa-answer.png`
+- 截图证据（真实后端、真实 OSS、真实百炼；页面运行于 QA harness 挂载，不是生产 `/qa` 路由；GitHub 评论附件见 [PR #127 评论](https://github.com/iy88/se-course-project-2/pull/127#issuecomment-7917669409)）：
+  - [附件上传完成状态](https://github.com/user-attachments/assets/eed87010-b7a0-414b-9678-388db9cd6437)
+  - [真实百炼回答与附件](https://github.com/user-attachments/assets/a8e4392d-799b-405a-b6bc-534590d986d0)
 
 ## 临时合流候选需要保留的跨切片修正
 
@@ -79,7 +79,7 @@
 
 3. **正式问答页路由/组件挂载**
    - #122 当前只在 `e2e/qa-harness` 中挂载 `QaPage`；生产 `router.tsx` 尚未注册 `/qa` 与 `/qa/$sessionId`。
-   - 临时候选已注册两个生产路由并挂载 `QaPage`，使用真实 `AttachmentPicker`、`AttachmentCard`、`CitationMark`、`CitationPanel`、`AnswerFeedbackAction`、`QuotaIndicator`；生产页面真实截图见 `real-production-qa-media.png`。
+   - 临时候选已注册两个生产路由并挂载 `QaPage`，使用真实 `AttachmentPicker`、`AttachmentCard`、`CitationMark`、`CitationPanel`、`AnswerFeedbackAction`、`QuotaIndicator`；生产页面真实截图见 [PR #127 评论附件](https://github.com/user-attachments/assets/fa368b7e-0d96-4a31-b017-2da9bf691c07)（链接见 [原评论](https://github.com/iy88/se-course-project-2/pull/127#issuecomment-7919380019)）。
    - 生产路由所在 dev server 对直接 `/qa` 返回 404（未配置 history fallback），验收通过客户端导航进入；正式 SPA 路由与守卫需由 01/#119 落地。
    - 02 已在临时候选中验证 `AttachmentPicker`、`AttachmentCard`、`CitationMark`、`CitationPanel` 能直接替换 harness 的默认组件，且 15 项回归通过。
 
@@ -135,6 +135,11 @@
 - 生产 `/qa` 路由真实浏览器再上传红色 PNG 并提问，模型回答“背景是红色，文字是白色……”，最新 generation 为 `COMPLETED`，三个模型阶段均 `SUCCEEDED`；隔离库 `account_llm_quota_usage` 记录 `QA_GENERATION image_input_tokens=258`、`tokens_in=975`、`tokens_out=191`，证明实际媒体与 Token 计量。
 - 证据为显式 opt-in 的真实 provider 调用与数据库用量，不是网络层抓包。
 
+## 合流状态更新（PR #128）
+
+- 本节记录 02 在临时候选阶段的联调历史；跨切片候选修正已统一在 `integration/i03-05`（PR #128）落地并进一步修复评审阻塞：`readFrozenPath` 恢复非空 generationId 与冻结上下文/归属校验，独立 `readCurrentPath` 负责当前路径；API 与 Worker 共用真实提交后 Redis wake publisher；生产 `/qa` 与 `/qa/$sessionId` 已在 `router.tsx` 注册并挂载 02/04 真实组件。
+- 本目录 PNG 截图已全部移出 Git，仅保留上方 GitHub 评论附件链接。Demo seed 与目标环境部署验收按负责人要求暂不处理，保持 #121 开放。
+
 ## 跨切片补丁推送结果
 
 - #123 `feat/qa-generation`：`744e2190`（上下文 `ContextPreflight`/`DEFERRED_ATTACHMENT`、当前路径读取 Bean、API `QaEventPort`）。相关模块 `mvn -B -ntp -pl qa,backend-app -am verify` 通过。
@@ -144,6 +149,6 @@
 
 ## 尚未运行
 
-- 生产 `/qa` 路由补丁尚未单独推送到 #122：路由与组件装配依赖 #124 的 `AnswerFeedbackAction`/`QuotaIndicator` 和 02 的附件/引用组件，需在这些分支合流后集成；当前仅存在于临时候选并已截图验证。
-- 资料模块 I02 真实提取派生图的完整业务链路清理（本轮仅验证 02 清理代码对真实 OSS 派生对象的级联删除）。
+- 资料模块 I02 与 QA 临时文档派生图的完整真实提取链路将在集成分支统一复验（本轮已补实现及单元/真实 PG 回归）。
 - OSS Bucket 生命周期规则自动物理删除（本轮验证应用清理任务，不依赖 Bucket 生命周期）。
+- I03-05 Demo seed 与目标环境部署验收（按负责人要求暂不处理）。

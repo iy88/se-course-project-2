@@ -100,8 +100,7 @@ class QaFlowIT {
         UUID requestId = UUID.randomUUID();
         GenerationBase base = new GenerationBase(null, "0");
         QaViews.GenerationAccepted first = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                empty.sessionId(), new GenerationCommand(requestId, "ASK", "解释低通滤波",
-                        List.of(attachment), base, null));
+                empty.sessionId(), new GenerationCommand(requestId, "ASK", "解释低通滤波", List.of(attachment), base, null));
         assertThat(first.sync()).isEqualTo("CURRENT");
         assertThat(first.snapshot()).isNull();
         assertThat(first.historyRevision()).isEqualTo("1");
@@ -150,51 +149,43 @@ class QaFlowIT {
         UUID requestId = UUID.randomUUID();
         GenerationBase base = new GenerationBase(null, "0");
         QaViews.GenerationAccepted first = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(requestId, "ASK", "解释低通滤波",
-                        List.of(attachment), base, null));
+                session.sessionId(), new GenerationCommand(requestId, "ASK", "解释低通滤波", List.of(attachment), base, null));
         QaViews.GenerationAccepted replay = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(requestId, "ASK", "解释低通滤波",
-                        List.of(attachment), base, null));
+                session.sessionId(), new GenerationCommand(requestId, "ASK", "解释低通滤波", List.of(attachment), base, null));
         assertThat(replay.questionVersionId()).isEqualTo(first.questionVersionId());
         assertThat(replay.answerVersionId()).isEqualTo(first.answerVersionId());
         assertThat(replay.sync()).isEqualTo("CURRENT");
         QaViews.GenerationAccepted canonicalReplay = service.acceptGeneration(OWNER,
-                AccessLevel.STUDENT, session.sessionId(), new GenerationCommand(requestId, "ASK",
-                        "解释低通滤波", List.of(attachment), new GenerationBase(null, "00"), null));
+                AccessLevel.STUDENT, session.sessionId(), new GenerationCommand(requestId, "ASK", "解释低通滤波", List.of(attachment), new GenerationBase(null, "00"), null));
         assertThat(canonicalReplay.answerVersionId()).isEqualTo(first.answerVersionId());
         assertThat(fixture.count("qa_question_version")).isEqualTo(1);
         assertThat(fixture.count("qa_question_activity")).isEqualTo(1);
         assertThat(fixture.count("async_outbox")).isEqualTo(1);
         assertThat(fixture.events.events()).hasSize(1);
         assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "带目标的问题",
-                        null, base, first.questionVersionId())))
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "带目标的问题", null, base, first.questionVersionId())))
                 .isInstanceOfSatisfying(QaFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(422);
                     assertThat(failure.details().get("fields")).isEqualTo(List.of("targetMessageId"));
                 });
         assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "EDIT", "带基准的编辑",
-                        null, base, first.questionVersionId())))
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "EDIT", "带基准的编辑", null, base, first.questionVersionId())))
                 .isInstanceOfSatisfying(QaFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(422);
                     assertThat(failure.details().get("fields")).isEqualTo(List.of("base"));
                 });
         assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "REGENERATE", null,
-                        null, base, first.answerVersionId())))
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "REGENERATE", null, null, base, first.answerVersionId())))
                 .isInstanceOfSatisfying(QaFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(422);
                     assertThat(failure.details().get("fields")).isEqualTo(List.of("base"));
                 });
         assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(requestId, "ASK", "另一个问题",
-                        List.of(attachment), base, null)))
+                session.sessionId(), new GenerationCommand(requestId, "ASK", "另一个问题", List.of(attachment), base, null)))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("REQUEST_ID_REUSED"));
         assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "忙时再问",
-                        null, new GenerationBase(null, "1"), null)))
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "忙时再问", null, new GenerationBase(null, "1"), null)))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("GENERATION_IN_PROGRESS"));
     }
@@ -205,23 +196,20 @@ class QaFlowIT {
         QaViews.SessionSnapshot session = createDirect(service);
         QaViews.GenerationAccepted first = ask(session.sessionId(), "解释低通滤波", null, "0");
         fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
-        fixture.content.put(first.answerVersionId(),
-                List.of(new QaPorts.AnswerPart(UUID.randomUUID(), QaPorts.PartKind.GENERAL,
-                        "低通滤波保留低频。", List.of(UUID.randomUUID()))),
+        fixture.content.put(first.answerVersionId(), null, "低通滤波保留低频。",
                 List.of(citation(first.answerVersionId())));
-        fixture.usage.put(first.answerVersionId(), new QaViews.QueryTokenUsage(30L, 12L, 4L,
-                "KNOWN", "KNOWN", "KNOWN"));
+        fixture.usage.put(first.answerVersionId(), new QaViews.QueryTokenUsage(30L, 12L, 4L, "KNOWN", "KNOWN", "KNOWN"));
         QaViews.SessionSnapshot completed = service.getSession(OWNER, session.sessionId(), null);
         var assistant = (QaViews.AssistantMessageView) completed.messages().get(1);
         assertThat(assistant.status()).isEqualTo("COMPLETED");
-        assertThat(assistant.parts()).hasSize(1);
+        assertThat(assistant.content()).isEqualTo("低通滤波保留低频。");
+        assertThat(assistant.thinking()).isNull();
         assertThat(assistant.queryTokenUsage().inputTokens()).isEqualTo(30L);
         assertThat(completed.activeGeneration()).isNull();
         assertThat(completed.historyRevision()).isEqualTo("2");
         assertThat(completed.sourceSummaries()).hasSize(1);
         QaViews.GenerationAccepted staleAsk = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "旧路径追加",
-                        null, new GenerationBase(null, "0"), null));
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "旧路径追加", null, new GenerationBase(null, "0"), null));
         assertThat(staleAsk.sync()).isEqualTo("REFRESH_REQUIRED");
         assertThat(staleAsk.snapshot()).isNotNull();
         assertThat(staleAsk.snapshot().messages()).hasSize(4);
@@ -242,8 +230,7 @@ class QaFlowIT {
         fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
         UUID firstQuestion = first.questionVersionId();
         QaViews.GenerationAccepted edited = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "EDIT", "编辑后的问题",
-                        null, null, firstQuestion));
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "EDIT", "编辑后的问题", null, null, firstQuestion));
         assertThat(edited.snapshot().messages()).hasSize(2);
         assertThat(edited.snapshot().siblings()).anySatisfy(sibling -> {
             assertThat(sibling.siblingIds()).contains(firstQuestion, edited.questionVersionId());
@@ -256,8 +243,7 @@ class QaFlowIT {
         assertThat(fixture.count("qa_question_activity")).isEqualTo(1);
         fixture.complete(session.sessionId(), edited.answerVersionId(), "COMPLETED", null);
         QaViews.GenerationAccepted regenerated = service.acceptGeneration(OWNER,
-                AccessLevel.STUDENT, session.sessionId(), new GenerationCommand(UUID.randomUUID(),
-                        "REGENERATE", null, null, null, edited.answerVersionId()));
+                AccessLevel.STUDENT, session.sessionId(), new GenerationCommand(UUID.randomUUID(), "REGENERATE", null, null, null, edited.answerVersionId()));
         assertThat(regenerated.questionVersionId()).isEqualTo(edited.questionVersionId());
         assertThat(regenerated.snapshot().messages()).hasSize(2);
         assertThat(regenerated.snapshot().siblings()).anySatisfy(sibling -> {
@@ -270,10 +256,7 @@ class QaFlowIT {
         fixture.complete(session.sessionId(), regenerated.answerVersionId(), "FAILED",
                 "MODEL_FAILURE");
         QaViews.GenerationAccepted afterFailure = service.acceptGeneration(OWNER,
-                AccessLevel.STUDENT, session.sessionId(), new GenerationCommand(UUID.randomUUID(),
-                        "ASK", "失败后继续问", null,
-                        new GenerationBase(regenerated.answerVersionId(),
-                                String.valueOf(fixture.sessionRevision(session.sessionId()))), null));
+                AccessLevel.STUDENT, session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "失败后继续问", null, new GenerationBase(regenerated.answerVersionId(), String.valueOf(fixture.sessionRevision(session.sessionId()))), null));
         assertThat(afterFailure.sync()).isEqualTo("CURRENT");
         assertThat(fixture.intake.createdFor(session.sessionId()).getLast().orderedContext())
                 .containsExactly(QaPorts.MessageRef.user(edited.questionVersionId()),
@@ -297,8 +280,7 @@ class QaFlowIT {
         QaViews.GenerationAccepted first = ask(session.sessionId(), "第一问", null, "0");
         fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
         QaViews.GenerationAccepted second = service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "第二问", null,
-                        new GenerationBase(first.answerVersionId(), "2"), null));
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "第二问", null, new GenerationBase(first.answerVersionId(), "2"), null));
         fixture.complete(session.sessionId(), second.answerVersionId(), "COMPLETED", null);
         long revision = fixture.sessionRevision(session.sessionId());
         assertThatThrownBy(() -> service.activateAnswer(OWNER, session.sessionId(),
@@ -339,9 +321,7 @@ class QaFlowIT {
         QaViews.SessionSnapshot session = createDirect(service);
         QaViews.GenerationAccepted first = ask(session.sessionId(), "第一问", null, "0");
         UUID citationId = UUID.randomUUID();
-        fixture.content.put(first.answerVersionId(),
-                List.of(new QaPorts.AnswerPart(UUID.randomUUID(), QaPorts.PartKind.GENERAL, "第一答",
-                        List.of(citationId))),
+        fixture.content.put(first.answerVersionId(), null, "第一答",
                 List.of(citation(first.answerVersionId(), citationId)));
         fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
         UUID feedbackId = UUID.randomUUID();
@@ -383,19 +363,16 @@ class QaFlowIT {
         QaViews.GenerationAccepted first = ask(session.sessionId(), "可归档问题", null, "0");
         fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
         int createdBefore = fixture.intake.createdFor(session.sessionId()).size();
-        fixture.dependencies.result = new QaPorts.DependencyResult(
-                QaPorts.DependencyState.INVALID, "SOURCE_EXPIRED");
+        fixture.dependencies.result = new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "SOURCE_EXPIRED");
         assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "续作", null,
-                        new GenerationBase(first.answerVersionId(), "2"), null)))
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "续作", null, new GenerationBase(first.answerVersionId(), "2"), null)))
                 .isInstanceOfSatisfying(QaArchivedFailure.class,
                         failure -> assertThat(failure.snapshot().archivedAt()).isNotNull());
         assertThat(fixture.intake.createdFor(session.sessionId())).hasSize(createdBefore);
         QaViews.SessionSnapshot archived = service.getSession(OWNER, session.sessionId(), null);
         assertThat(archived.archiveReason()).isEqualTo("SOURCE_EXPIRED");
         assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "再次续作", null,
-                        new GenerationBase(first.answerVersionId(), "3"), null)))
+                session.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "再次续作", null, new GenerationBase(first.answerVersionId(), "3"), null)))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("SESSION_ARCHIVED"));
         fixture.dependencies.result = QaPorts.DependencyResult.valid();
@@ -403,11 +380,9 @@ class QaFlowIT {
         QaViews.SessionSnapshot second = createDirect(service);
         QaViews.GenerationAccepted secondAsk = ask(second.sessionId(), "未知依赖问题", null, "0");
         fixture.complete(second.sessionId(), secondAsk.answerVersionId(), "COMPLETED", null);
-        fixture.dependencies.result = new QaPorts.DependencyResult(
-                QaPorts.DependencyState.UNAVAILABLE, null);
+        fixture.dependencies.result = new QaPorts.DependencyResult(QaPorts.DependencyState.UNAVAILABLE, null);
         assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                second.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "未知续作", null,
-                        new GenerationBase(secondAsk.answerVersionId(), "2"), null)))
+                second.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "未知续作", null, new GenerationBase(secondAsk.answerVersionId(), "2"), null)))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.status()).isEqualTo(503));
         assertThat(service.getSession(OWNER, second.sessionId(), null).archivedAt()).isNull();
@@ -418,8 +393,7 @@ class QaFlowIT {
         int outboxBefore = fixture.count("async_outbox");
         fixture.intake.failNextCreate = new IllegalStateException("model slice unavailable");
         assertThatThrownBy(() -> service.acceptGeneration(OWNER, AccessLevel.STUDENT,
-                second.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "会失败的问题",
-                        null, new GenerationBase(secondAsk.answerVersionId(), "2"), null)))
+                second.sessionId(), new GenerationCommand(UUID.randomUUID(), "ASK", "会失败的问题", null, new GenerationBase(secondAsk.answerVersionId(), "2"), null)))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(fixture.jdbc.queryForObject(
                 "SELECT count(*) FROM qa_question_version WHERE session_id = ?", Integer.class,
@@ -434,8 +408,7 @@ class QaFlowIT {
 
     private QaViews.GenerationAccepted ask(UUID sessionId, String text, UUID tail, String revision) {
         return fixture.service.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
-                new GenerationCommand(UUID.randomUUID(), "ASK", text, null,
-                        new GenerationBase(tail, revision), null));
+                new GenerationCommand(UUID.randomUUID(), "ASK", text, null, new GenerationBase(tail, revision), null));
     }
 
     private QaPorts.CitationRecord citation(UUID answerVersionId) {
@@ -443,11 +416,7 @@ class QaFlowIT {
     }
 
     private QaPorts.CitationRecord citation(UUID answerVersionId, UUID citationId) {
-        return new QaPorts.CitationRecord(citationId, answerVersionId,
-                UUID.fromString("00000000-0000-4000-8000-0000000000b1"),
-                UUID.fromString("00000000-0000-4000-8000-0000000000b2"),
-                UUID.fromString("00000000-0000-4000-8000-0000000000b3"), "数据结构", "ds.pdf",
-                "示例课程", List.of(new QaPorts.Locator("PAGE/p=3", null, null)), "AVAILABLE");
+        return new QaPorts.CitationRecord(citationId, answerVersionId, UUID.fromString("00000000-0000-4000-8000-0000000000b1"), UUID.fromString("00000000-0000-4000-8000-0000000000b2"), UUID.fromString("00000000-0000-4000-8000-0000000000b3"), "数据结构", "ds.pdf", "示例课程", List.of(new QaPorts.Locator("PAGE/p=3", null, null)), "AVAILABLE", 1);
     }
 
     private record AdminSettings(String url, String username, String password) {
@@ -459,9 +428,7 @@ class QaFlowIT {
             if (!"dev".equals(properties.getProperty("APP_ENV"))) {
                 throw new IllegalArgumentException("The PostgreSQL integration file must set APP_ENV=dev");
             }
-            return new AdminSettings(required(properties, "DATABASE_URL"),
-                    required(properties, "DATABASE_USERNAME"),
-                    required(properties, "DATABASE_PASSWORD"));
+            return new AdminSettings(required(properties, "DATABASE_URL"), required(properties, "DATABASE_USERNAME"), required(properties, "DATABASE_PASSWORD"));
         }
 
         String database() {

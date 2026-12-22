@@ -112,7 +112,7 @@ public class AccountAdministration {
                 Map.of("revision", account.revision(), "accountStatus", account.accountStatus()));
         var previous = account.accountStatus();
         if (previous == target) {
-            return account.adminView();
+            return adminAccounts.adminView(account.id());
         }
         String auditReason = reason == null
                 ? (target == AccountStatus.DISABLED ? "账号停用" : "账号启用")
@@ -123,7 +123,7 @@ public class AccountAdministration {
             revoker.revokeAll(account.id());
         }
         events.statusChange(account, pair.actor(), previous, auditReason, now);
-        return account.adminView();
+        return adminAccounts.adminView(account.id());
     }
 
 }

@@ -1,7 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { protectedQueryKey, type Identity } from "../../identity";
-import { qaApi, qaErrorMessage } from "./api";
+import { api } from "../../api";
+import { qaErrorMessage } from "./api";
 import type { QaCreateSessionRequest } from "./types";
 import { useQaConversation } from "./useQaConversation";
 
@@ -36,7 +37,7 @@ export function useQaGateway(
   const ensureSession = useCallback(async (): Promise<string> => {
     if (activeSessionRef.current) return activeSessionRef.current;
     if (createPromiseRef.current) return createPromiseRef.current;
-    const created = qaApi
+    const created = api.qa
       .createSession(initialOrigin ?? { origin: "DIRECT" })
       .then((session) => {
         activeSessionRef.current = session.sessionId;
@@ -55,7 +56,7 @@ export function useQaGateway(
     if (!activeSessionId) return;
     const requestEpoch = conversation.epoch();
     try {
-      conversation.applySnapshot(await qaApi.getSession(activeSessionId), requestEpoch);
+      conversation.applySnapshot(await api.qa.getSession(activeSessionId), requestEpoch);
     } catch (failure) {
       if (conversation.epoch() === requestEpoch) setActionError(qaErrorMessage(failure));
     }

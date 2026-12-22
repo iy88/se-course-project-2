@@ -25,27 +25,12 @@ public interface ModelUsagePort {
      * Exact-match filter over the half-open window {@code [from, to)}. Model-only filters keep
      * exact model ID semantics across every provider; provider and model together select one pair.
      */
-    record Filter(Instant from, Instant to, String provider, String model, Purpose purpose, Outcome outcome) {
-        public Filter(Instant from, Instant to, String model, Purpose purpose, Outcome outcome) {
-            this(from, to, null, model, purpose, outcome);
-        }
-    }
+    record Filter(Instant from, Instant to, String provider, String model, Purpose purpose, Outcome outcome) { }
 
     record Attempt(UUID callId, String provider, String model, Operation operation, Purpose purpose,
             Instant startedAt, Outcome outcome, Long latencyMs, Integer inputCount, Integer dimensions,
             Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId, String errorCode,
             UUID retryOfCallId, Long cacheHitInputTokens, Instant sentAt, Instant endedAt) {
-
-        /** Compatibility constructor for I02 callers and fixtures without cache or send timestamps. */
-        public Attempt(UUID callId, String provider, String model, Operation operation, Purpose purpose,
-                Instant startedAt, Outcome outcome, Long latencyMs, Integer inputCount, Integer dimensions,
-                Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId, String errorCode,
-                UUID retryOfCallId) {
-            this(callId, provider, model, operation, purpose, startedAt, outcome, latencyMs, inputCount,
-                    dimensions, tokensIn, tokensOut, totalTokens, providerRequestId, errorCode, retryOfCallId,
-                    null, outcome == Outcome.PREPARED || "EMBEDDING_RECOVERY_UNKNOWN".equals(errorCode)
-                            ? null : startedAt, null);
-        }
 
         /** A request is sent only after outbound authorization has been confirmed and dispatched once. */
         public boolean sent() {
@@ -61,16 +46,7 @@ public interface ModelUsagePort {
     // those attempts are excluded from sentCount and keep provider delivery unknown.
     record UsageTotals(long preparedCount, long sentCount, long succeededCount, long failedCount, long unknownOutcomeCount,
             long retryCount, long tokensIn, long tokensOut, long totalTokens, long unknownUsageCount,
-            long cacheHitInputTokens, long authorizedUnsentCount) {
-
-        /** Compatibility constructor for I02 fixtures and callers that do not track QA cache or unsent facts. */
-        public UsageTotals(long preparedCount, long sentCount, long succeededCount, long failedCount,
-                long unknownOutcomeCount, long retryCount, long tokensIn, long tokensOut, long totalTokens,
-                long unknownUsageCount) {
-            this(preparedCount, sentCount, succeededCount, failedCount, unknownOutcomeCount, retryCount,
-                    tokensIn, tokensOut, totalTokens, unknownUsageCount, 0L, 0L);
-        }
-    }
+            long cacheHitInputTokens, long authorizedUnsentCount) { }
 
     record ModelTotals(String provider, String model, UsageTotals totals) { }
 

@@ -72,6 +72,27 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
 
     @Override
     public FrozenBlocks readActiveBlocks(UUID materialVersionId) {
+        ReadyBlocksContext context = requireReadyBlocksContext(materialVersionId);
+        Map<Long, List<ImageRef>> refsByBlock = groupBlockImageRefs(context);
+        List<Block> result = new ArrayList<>();
+        for (MaterialExtractionBlockEntity block : blocks.byExtraction(context.extraction().id())) {
+            if (!context.file().id().equals(block.fileId())
+                    || context.file().objectId() == null
+                    || !context.file().objectId().equals(block.objectId())) {
+                throw MaterialFailure.conflict("EXTRACTION_SOURCE_MISMATCH",
+                        "The extraction block belongs to a different frozen file.");
+            }
+            result.add(toBlock(block, materialVersionId, context,
+                    refsByBlock.getOrDefault(block.id(), List.of())));
+        }
+        VersionSnapshot snapshot = context.snapshot();
+        return new FrozenBlocks(snapshot.materialId(), materialVersionId, snapshot.fileId(), snapshot.objectId(),
+                snapshot.fileName(), snapshot.mediaType(), snapshot.materialName(), snapshot.versionNote(),
+                snapshot.effectiveAt(), snapshot.versionStatus(), snapshot.fileSetFingerprint(),
+                snapshot.extractionAttempt(), snapshot.contentHash(), result);
+    }
+
+    private ReadyBlocksContext requireReadyBlocksContext(UUID materialVersionId) {
         VersionSnapshot snapshot = findVersionSnapshot(materialVersionId)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
         if (!isOpenable(materialVersionId).openable()) {
@@ -85,24 +106,40 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
         if (extraction.status() == MaterialExtractionState.FAILED) {
             throw MaterialFailure.conflict("EXTRACTION_FAILED", "Extraction failed.");
         }
-        if (extraction.status() != MaterialExtractionState.READY
-                || !snapshot.fileSetFingerprint().equals(extraction.sourceFileSetFingerprint())) {
+        if (extraction.status() != MaterialExtractionState.READY) {
             throw MaterialFailure.conflict("EXTRACTION_NOT_READY", "Extraction is not ready.");
+        }
+        if (!snapshot.fileSetFingerprint().equals(extraction.sourceFileSetFingerprint())) {
+            throw MaterialFailure.conflict("EXTRACTION_SOURCE_MISMATCH",
+                    "The extraction result belongs to a different source.");
         }
         MaterialFileEntity file = files.find(snapshot.fileId(), false)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_FILE_NOT_FOUND", "Material file not found."));
+        if (file.uploadState() != MaterialUploadState.CONFIRMED || file.objectId() == null
+                || !snapshot.fileSetFingerprint().equals(MaterialExtractions.fingerprint(file))) {
+            throw MaterialFailure.conflict("EXTRACTION_SOURCE_MISMATCH",
+                    "The confirmed file no longer matches the frozen source.");
+        }
         MaterialObjectEntity object = file.objectId() == null ? null
                 : objects.find(file.objectId(), false).orElse(null);
         boolean imageFile = file.mediaType() != null && file.mediaType().startsWith("image/");
-        UUID directImageId = imageFile ? imageId(materialVersionId, file.id(), "ORIGINAL") : null;
+        return new ReadyBlocksContext(snapshot, extraction, file, object, imageFile);
+    }
+
+    private Map<Long, List<ImageRef>> groupBlockImageRefs(ReadyBlocksContext context) {
         Map<UUID, MaterialExtractionImageEntity> imageRows = new HashMap<>();
-        for (MaterialExtractionImageEntity image : images.byExtraction(extraction.id())) {
+        for (MaterialExtractionImageEntity image : images.byExtraction(context.extraction().id())) {
             imageRows.put(image.id(), image);
         }
         Map<Long, List<ImageRef>> refsByBlock = new HashMap<>();
-        for (MaterialExtractionBlockImageEntity relation : blockImages.byExtraction(extraction.id())) {
+        for (MaterialExtractionBlockImageEntity relation : blockImages.byExtraction(context.extraction().id())) {
             MaterialExtractionImageEntity image = imageRows.get(relation.imageId());
-            if (image == null || !relation.fileId().equals(file.id())) {
+            if (image == null || !relation.fileId().equals(context.file().id())
+                    || relation.attempt() != context.extraction().attempt()
+                    || !image.fileId().equals(context.file().id())
+                    || image.attempt() != context.extraction().attempt()
+                    || (image.sourceObjectId() != null
+                            && !image.sourceObjectId().equals(context.file().objectId()))) {
                 continue;
             }
             refsByBlock.computeIfAbsent(relation.blockId(), ignored -> new ArrayList<>())
@@ -110,23 +147,28 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
                             image.unitRef(), image.imageOrdinal(), image.mediaType(), relation.relationType(),
                             relation.ordinal(), image.checksum()));
         }
-        List<Block> result = new ArrayList<>();
-        for (MaterialExtractionBlockEntity block : blocks.byExtraction(extraction.id())) {
-            UUID blockId = UUID.nameUUIDFromBytes((extraction.id() + ":" + block.ordinal())
-                    .getBytes(StandardCharsets.UTF_8));
-            List<ImageRef> imageRefs = new ArrayList<>(refsByBlock.getOrDefault(block.id(), List.of()));
-            if (imageRefs.isEmpty() && imageFile && directImageId != null && object != null) {
-                imageRefs.add(new ImageRef(directImageId, object.id(), "ORIGINAL", "FILE_NAME", block.unitRef(),
-                        1, file.mediaType(), "LOCATION", 1, object.checksum()));
-            }
-            result.add(new Block(blockId, block.fileId(), block.objectId(), file.fileName(), block.ordinal(),
-                    block.unitType(), block.unitRef(), block.text(), imageRefs));
-        }
-        return new FrozenBlocks(snapshot.materialId(), materialVersionId, snapshot.fileId(), snapshot.objectId(),
-                snapshot.fileName(), snapshot.mediaType(), snapshot.materialName(), snapshot.versionNote(),
-                snapshot.effectiveAt(), snapshot.versionStatus(), snapshot.fileSetFingerprint(),
-                snapshot.extractionAttempt(), snapshot.contentHash(), result);
+        return refsByBlock;
     }
+
+    private Block toBlock(MaterialExtractionBlockEntity block, UUID materialVersionId,
+            ReadyBlocksContext context, List<ImageRef> linkedRefs) {
+        List<ImageRef> imageRefs = new ArrayList<>(linkedRefs);
+        if (imageRefs.isEmpty() && context.imageFile() && context.object() != null
+                && "CONFIRMED".equals(context.object().objectStatus())
+                && context.object().checksum() != null) {
+            UUID directImageId = imageId(materialVersionId, context.file().id(), "ORIGINAL");
+            imageRefs.add(new ImageRef(directImageId, context.object().id(), "ORIGINAL", "FILE_NAME",
+                    block.unitRef(), 1, context.file().mediaType(), "LOCATION", 1,
+                    context.object().checksum()));
+        }
+        UUID blockId = UUID.nameUUIDFromBytes(
+                (context.extraction().id() + ":" + block.ordinal()).getBytes(StandardCharsets.UTF_8));
+        return new Block(blockId, block.fileId(), block.objectId(), context.file().fileName(), block.ordinal(),
+                block.unitType(), block.unitRef(), block.text(), imageRefs);
+    }
+
+    private record ReadyBlocksContext(VersionSnapshot snapshot, MaterialExtractionEntity extraction,
+            MaterialFileEntity file, MaterialObjectEntity object, boolean imageFile) { }
 
     @Override
     public Optional<VersionSnapshot> findVersionSnapshot(UUID materialVersionId) {
@@ -176,48 +218,83 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
 
     @Override
     public List<EvidenceImage> evidenceImages(UUID materialVersionId, UUID materialFileId, String unitRef) {
-        if (!isOpenable(materialVersionId).openable()) {
+        EvidenceSource source = resolveEvidenceSource(materialVersionId, materialFileId);
+        if (source == null) {
             return List.of();
+        }
+        List<EvidenceImage> result = new ArrayList<>();
+        for (MaterialExtractionImageEntity image : images.byExtractionAndFileAndRef(
+                source.extraction().id(), materialFileId, unitRef)) {
+            if (!source.file().id().equals(image.fileId())
+                    || image.attempt() != source.extraction().attempt()
+                    || !source.file().objectId().equals(image.sourceObjectId())) {
+                continue;
+            }
+            EvidenceImage mapped = toEvidenceImage(image, materialVersionId, materialFileId, unitRef,
+                    source.snapshot());
+            if (mapped != null) {
+                result.add(mapped);
+            }
+        }
+        if (result.isEmpty()) {
+            result.addAll(directImageEvidence(source, materialVersionId, materialFileId, unitRef));
+        }
+        return result;
+    }
+
+    private EvidenceSource resolveEvidenceSource(UUID materialVersionId, UUID materialFileId) {
+        if (!isOpenable(materialVersionId).openable()) {
+            return null;
+        }
+        VersionSnapshot snapshot = findVersionSnapshot(materialVersionId).orElse(null);
+        if (snapshot == null || snapshot.fileId() == null || !snapshot.fileId().equals(materialFileId)) {
+            return null;
         }
         MaterialFileEntity file = files.find(materialFileId, false).orElse(null);
         if (file == null || !file.versionId().equals(materialVersionId) || file.objectId() == null
                 || !file.uploadState().equals(MaterialUploadState.CONFIRMED)) {
-            return List.of();
+            return null;
         }
         MaterialExtractionEntity extraction = extractions.latest(materialVersionId).orElse(null);
         if (extraction == null || extraction.status() != MaterialExtractionState.READY
+                || !extraction.sourceFileSetFingerprint().equals(snapshot.fileSetFingerprint())
                 || !extraction.sourceFileSetFingerprint().equals(MaterialExtractions.fingerprint(file))) {
-            return List.of();
+            return null;
         }
-        VersionSnapshot snapshot = findVersionSnapshot(materialVersionId).orElse(null);
-        if (snapshot == null) {
-            return List.of();
-        }
-        List<EvidenceImage> result = new ArrayList<>();
-        for (MaterialExtractionImageEntity image : images.byExtractionAndFileAndRef(extraction.id(),
-                materialFileId, unitRef)) {
-            MaterialObjectEntity object = objects.find(image.derivedObjectId(), false).orElse(null);
-            if (object == null || object.sizeBytes() == null || object.checksum() == null
-                    || !"CONFIRMED".equals(object.objectStatus())) {
-                continue;
-            }
-            result.add(new EvidenceImage(image.id(), image.derivedObjectId(), snapshot.materialId(),
-                    materialVersionId, materialFileId, image.unitType(), image.unitRef(), image.imageOrdinal(),
-                    image.mediaType(), unitRef, image.checksum(), object.sizeBytes()));
-        }
-        if (result.isEmpty() && file.mediaType() != null && file.mediaType().startsWith("image/")) {
-            String locator = "file=" + file.fileName();
-            if (locator.equals(unitRef)) {
-                MaterialObjectEntity object = objects.find(file.objectId(), false).orElse(null);
-                if (object != null && object.sizeBytes() != null && object.checksum() != null) {
-                    result.add(new EvidenceImage(imageId(materialVersionId, file.id(), "ORIGINAL"),
-                            object.id(), snapshot.materialId(), materialVersionId, materialFileId, "FILE_NAME",
-                            unitRef, 1, file.mediaType(), locator, object.checksum(), object.sizeBytes()));
-                }
-            }
-        }
-        return result;
+        return new EvidenceSource(file, extraction, snapshot);
     }
+
+    private EvidenceImage toEvidenceImage(MaterialExtractionImageEntity image, UUID materialVersionId,
+            UUID materialFileId, String unitRef, VersionSnapshot snapshot) {
+        MaterialObjectEntity object = objects.find(image.derivedObjectId(), false).orElse(null);
+        if (object == null || object.sizeBytes() == null || object.checksum() == null
+                || !"CONFIRMED".equals(object.objectStatus())) {
+            return null;
+        }
+        return new EvidenceImage(image.id(), image.derivedObjectId(), snapshot.materialId(),
+                materialVersionId, materialFileId, image.unitType(), image.unitRef(), image.imageOrdinal(),
+                image.mediaType(), unitRef, image.checksum(), object.sizeBytes());
+    }
+
+    private List<EvidenceImage> directImageEvidence(EvidenceSource source, UUID materialVersionId,
+            UUID materialFileId, String unitRef) {
+        MaterialFileEntity file = source.file();
+        String locator = "file=" + file.fileName();
+        if (file.mediaType() == null || !file.mediaType().startsWith("image/") || !locator.equals(unitRef)) {
+            return List.of();
+        }
+        MaterialObjectEntity object = objects.find(file.objectId(), false).orElse(null);
+        if (object == null || object.sizeBytes() == null || object.checksum() == null
+                || !"CONFIRMED".equals(object.objectStatus())) {
+            return List.of();
+        }
+        return List.of(new EvidenceImage(imageId(materialVersionId, file.id(), "ORIGINAL"),
+                object.id(), source.snapshot().materialId(), materialVersionId, materialFileId, "FILE_NAME",
+                unitRef, 1, file.mediaType(), locator, object.checksum(), object.sizeBytes()));
+    }
+
+    private record EvidenceSource(MaterialFileEntity file, MaterialExtractionEntity extraction,
+            VersionSnapshot snapshot) { }
 
     @Override
     public Optional<byte[]> readImage(UUID materialVersionId, UUID materialFileId, UUID objectId,
@@ -225,32 +302,52 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
         if (!isOpenable(materialVersionId).openable()) {
             return Optional.empty();
         }
-        MaterialFileEntity file = files.find(materialFileId, false).orElse(null);
-        if (file == null || !file.versionId().equals(materialVersionId)) {
+        if (materialFileId == null || objectId == null) {
             return Optional.empty();
         }
-        boolean original = file.objectId() != null && file.objectId().equals(objectId);
-        if (!original) {
-            MaterialExtractionImageEntity image = images.findByDerivedObjectId(objectId).orElse(null);
-            if (image == null || !image.fileId().equals(materialFileId)) {
-                return Optional.empty();
-            }
-            MaterialExtractionEntity extraction = extractions.find(image.extractionId(), false).orElse(null);
-            MaterialExtractionEntity latest = extractions.latest(materialVersionId).orElse(null);
-            if (extraction == null || latest == null || !latest.id().equals(extraction.id())
-                    || latest.status() != MaterialExtractionState.READY
-                    || !latest.sourceFileSetFingerprint().equals(MaterialExtractions.fingerprint(file))) {
-                return Optional.empty();
-            }
+        MaterialFileEntity file = files.find(materialFileId, false).orElse(null);
+        MaterialFileEntity active = files.active(materialVersionId, false).orElse(null);
+        if (!isReadableFile(file, active, materialVersionId)) {
+            return Optional.empty();
+        }
+        boolean original = file.objectId().equals(objectId);
+        if (!original && !isCurrentDerivedObject(materialVersionId, materialFileId, objectId, file)) {
+            return Optional.empty();
         }
         MaterialObjectEntity object = objects.find(objectId, false).orElse(null);
-        if (object == null || object.sizeBytes() == null || object.sizeBytes() != sizeBytes
-                || !"CONFIRMED".equals(object.objectStatus())) {
+        if (!isReadableObject(object, sizeBytes)) {
             return Optional.empty();
         }
         byte[][] holder = new byte[1][];
         storage.read(object.objectKey(), sizeBytes, bytes -> holder[0] = bytes);
         return Optional.ofNullable(holder[0]);
+    }
+
+    private static boolean isReadableFile(MaterialFileEntity file, MaterialFileEntity active,
+            UUID materialVersionId) {
+        return file != null && active != null && active.id().equals(file.id())
+                && file.versionId().equals(materialVersionId)
+                && file.uploadState() == MaterialUploadState.CONFIRMED && file.objectId() != null;
+    }
+
+    private static boolean isReadableObject(MaterialObjectEntity object, long sizeBytes) {
+        return object != null && object.sizeBytes() != null && object.sizeBytes() == sizeBytes
+                && "CONFIRMED".equals(object.objectStatus());
+    }
+
+    private boolean isCurrentDerivedObject(UUID materialVersionId, UUID materialFileId, UUID objectId,
+            MaterialFileEntity file) {
+        MaterialExtractionEntity latest = extractions.latest(materialVersionId).orElse(null);
+        if (latest == null || latest.status() != MaterialExtractionState.READY
+                || !latest.sourceFileSetFingerprint().equals(MaterialExtractions.fingerprint(file))) {
+            return false;
+        }
+        MaterialExtractionImageEntity image = images
+                .findByExtractionAndDerivedObjectId(latest.id(), objectId).orElse(null);
+        return image != null && image.fileId().equals(materialFileId)
+                && image.fileId().equals(file.id())
+                && image.attempt() == latest.attempt()
+                && file.objectId().equals(image.sourceObjectId());
     }
 
     @Override
@@ -284,10 +381,16 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
     public OpenResult openCitation(UUID actorId, AccessLevel accessLevel, UUID materialId,
             UUID materialVersionId, UUID materialFileId, UUID courseId, UUID sectionId, UUID visitId,
             Instant now) {
+        if (actorId == null || materialId == null || materialVersionId == null || materialFileId == null) {
+            return OpenResult.sourceUnavailable();
+        }
         try {
             return OpenResult.opened(access.openCitation(actorId, accessLevel, materialId, materialVersionId,
                     materialFileId, courseId, sectionId, visitId, now));
         } catch (MaterialFailure failure) {
+            if ("VISIT_TARGET_CONFLICT".equals(failure.code())) {
+                return new OpenResult(null, "VISIT_TARGET_CONFLICT", false);
+            }
             if (failure.statusCode() >= 500) {
                 return OpenResult.unavailable("STORAGE_UNAVAILABLE");
             }

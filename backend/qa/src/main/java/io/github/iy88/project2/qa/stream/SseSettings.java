@@ -4,7 +4,15 @@ import java.time.Duration;
 
 /** Bounded SSE subscription limits; defaults are for local configuration and can be overridden. */
 public record SseSettings(Duration heartbeat, Duration leaseTtl, int maxConnectionsPerAccount,
-        int maxPendingBytes, int catchupLimit, Duration fallbackCatchupInterval) {
+        int maxPendingBytes, int catchupLimit, Duration fallbackCatchupInterval,
+        int maxConnectionsPerSession, int maxConnectionsPerInstance) {
+    public SseSettings(Duration heartbeat, Duration leaseTtl, int maxConnectionsPerAccount,
+            int maxPendingBytes, int catchupLimit, Duration fallbackCatchupInterval) {
+        this(heartbeat, leaseTtl, maxConnectionsPerAccount, maxPendingBytes, catchupLimit,
+                fallbackCatchupInterval, maxConnectionsPerAccount,
+                Math.max(16, maxConnectionsPerAccount * 16));
+    }
+
     public SseSettings {
         requirePositive(heartbeat, "heartbeat");
         requirePositive(leaseTtl, "leaseTtl");
@@ -17,6 +25,12 @@ public record SseSettings(Duration heartbeat, Duration leaseTtl, int maxConnecti
         }
         if (catchupLimit < 1 || catchupLimit > 1000) {
             throw new IllegalArgumentException("catchupLimit must be between 1 and 1000");
+        }
+        if (maxConnectionsPerSession < 1) {
+            throw new IllegalArgumentException("maxConnectionsPerSession must be positive");
+        }
+        if (maxConnectionsPerInstance < 1) {
+            throw new IllegalArgumentException("maxConnectionsPerInstance must be positive");
         }
     }
 

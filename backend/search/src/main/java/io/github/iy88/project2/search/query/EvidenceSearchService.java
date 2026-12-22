@@ -11,7 +11,6 @@ import io.github.iy88.project2.search.index.GenerationReader;
 import io.github.iy88.project2.search.index.IndexExecutionStore;
 import io.github.iy88.project2.search.index.IndexGeneration;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -28,7 +27,6 @@ import java.util.UUID;
  * under the same active scope and generation.
  */
 public final class EvidenceSearchService implements EvidenceSearchPort {
-    private static final int RRF_K = 60;
     private static final Set<String> MATERIAL_DOCUMENT_KINDS = Set.of("MATERIAL");
     private final CoursePorts courses;
     private final MaterialPorts materials;
@@ -47,18 +45,6 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         this.scopes = Objects.requireNonNull(scopes, "scopes");
         this.snapshots = Objects.requireNonNull(snapshots, "snapshots");
         this.eligibility = new CourseEligibility(courses, materials);
-    }
-
-    @Override
-    public List<Evidence> search(Query query) {
-        Objects.requireNonNull(query, "query");
-        try {
-            return searchVerified(query);
-        } catch (Unavailable unavailable) {
-            throw unavailable;
-        } catch (RuntimeException failure) {
-            throw new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE", "Evidence retrieval failed", failure);
-        }
     }
 
     @Override
@@ -138,28 +124,6 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
             }
         }
         return true;
-    }
-
-    private List<Evidence> searchVerified(Query query) {
-        SearchSetup setup = setup(query);
-        if (setup == null) {
-            return List.of();
-        }
-        List<FusedHit> fused = fuse(projection.bm25(setup.generation().indexName(), setup.esQuery()),
-                projection.knn(setup.generation().indexName(), setup.esQuery()));
-        List<Evidence> evidence = new ArrayList<>();
-        Set<String> identities = new HashSet<>();
-        for (FusedHit candidate : fused) {
-            if (evidence.size() >= query.limit()) {
-                break;
-            }
-            Evidence resolved = resolveHit(candidate.hit(), setup, 0);
-            if (!identities.add(resolved.evidenceId())) {
-                continue;
-            }
-            evidence.add(withRank(resolved, evidence.size() + 1));
-        }
-        return List.copyOf(evidence);
     }
 
     @Override
@@ -269,13 +233,6 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
                 row.chunkKey(), scope.scopeKey(), setup.generation().generation(), scope.publicationEpoch(),
                 row.sourceRevision(), locator, row.text(), row.mediaRefs(), Math.max(1, requestedRank),
                 row.title());
-    }
-
-    private static Evidence withRank(Evidence evidence, int rank) {
-        return new Evidence(evidence.evidenceId(), evidence.materialId(), evidence.materialVersionId(),
-                evidence.materialFileId(), evidence.chunkKey(), evidence.scopeKey(),
-                evidence.modelGeneration(), evidence.publicationEpoch(), evidence.sourceRevision(),
-                evidence.locator(), evidence.text(), evidence.mediaRefs(), rank, evidence.title());
     }
 
     @Override
@@ -735,48 +692,6 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
                 && activeScope.vectorDimensions() == generation.dimensions();
     }
 
-    private static List<FusedHit> fuse(List<SearchProjection.Hit> keyword,
-            List<SearchProjection.Hit> semantic) {
-        Map<String, SearchProjection.Hit> hits = new LinkedHashMap<>();
-        Map<String, Double> scores = new HashMap<>();
-        addLeg(keyword, hits, scores);
-        addLeg(semantic, hits, scores);
-        return scores.entrySet().stream()
-                .sorted(Comparator.comparingDouble((Map.Entry<String, Double> entry) ->
-                        entry.getValue()).reversed().thenComparing(Map.Entry::getKey))
-                .map(entry -> new FusedHit(hits.get(entry.getKey()), entry.getValue()))
-                .toList();
-    }
-
-    private static void addLeg(List<SearchProjection.Hit> leg, Map<String, SearchProjection.Hit> hits,
-            Map<String, Double> scores) {
-        Set<String> seen = new HashSet<>();
-        int rank = 0;
-        for (SearchProjection.Hit hit : leg) {
-            String key = hitKey(hit);
-            if (key == null || !seen.add(key)) {
-                continue;
-            }
-            rank++;
-            hits.putIfAbsent(key, hit);
-            scores.merge(key, 1.0 / (RRF_K + rank), Double::sum);
-        }
-    }
-
-    private static String hitKey(SearchProjection.Hit hit) {
-        if (hit == null) {
-            return null;
-        }
-        if (hit.documentId() != null && !hit.documentId().isBlank()) {
-            return hit.documentId();
-        }
-        if (hit.chunkId() == null || hit.chunkId().isBlank()) {
-            return null;
-        }
-        return String.valueOf(hit.materialId()) + ":" + String.valueOf(hit.materialVersionId()) + ":"
-                + hit.chunkId();
-    }
-
     private static UUID uuid(String value, String label) {
         UUID parsed = optionalUuid(value);
         if (parsed == null) {
@@ -798,8 +713,6 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
 
     private record MaterialScope(UUID materialId, UUID materialVersionId, long publicationEpoch,
             String scopeKey) { }
-
-    private record FusedHit(SearchProjection.Hit hit, double score) { }
 
     private record SearchSetup(IndexGeneration generation, Map<UUID, MaterialScope> byMaterial,
             SearchProjection.Query esQuery) { }

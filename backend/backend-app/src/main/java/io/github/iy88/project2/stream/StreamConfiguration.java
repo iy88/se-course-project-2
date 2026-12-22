@@ -8,16 +8,18 @@ import io.github.iy88.project2.qa.stream.AfterCommitStreamWake;
 import io.github.iy88.project2.qa.stream.GenerationStreamCallback;
 import io.github.iy88.project2.qa.stream.InMemoryStreamWakeHub;
 import io.github.iy88.project2.qa.stream.JpaContentReader;
+import io.github.iy88.project2.qa.stream.JpaAnswerBasisRepository;
+import io.github.iy88.project2.qa.stream.JpaOutputMessageStore;
 import io.github.iy88.project2.qa.stream.JpaQaEventPort;
 import io.github.iy88.project2.qa.stream.JpaStreamReader;
 import io.github.iy88.project2.qa.stream.JpaStreamWriter;
-import io.github.iy88.project2.qa.stream.SseConnectionLease;
 import io.github.iy88.project2.qa.stream.SseSettings;
 import io.github.iy88.project2.qa.stream.SseSubscriptionService;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
 import io.github.iy88.project2.qa.stream.StreamPayloadCodec;
 import io.github.iy88.project2.qa.stream.StreamReader;
 import io.github.iy88.project2.qa.stream.StreamRepository;
+import io.github.iy88.project2.qa.stream.StreamRetentionService;
 import io.github.iy88.project2.qa.stream.StreamWakePublisher;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 
@@ -26,6 +28,7 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -49,12 +52,22 @@ public class StreamConfiguration {
 
     @Bean
     StreamReader streamReader(StreamRepository repository) {
-        return new JpaStreamReader(repository, 1000);
+        return new JpaStreamReader(repository, 1000, new StreamPayloadCodec());
     }
 
     @Bean
-    JpaContentReader qaContentReader(EntityManager em, StreamPayloadCodec codec) {
-        return new JpaContentReader(em, codec);
+    JpaAnswerBasisRepository qaAnswerBasisRepository(EntityManager em, StreamPayloadCodec codec) {
+        return new JpaAnswerBasisRepository(em, codec);
+    }
+
+    @Bean
+    JpaContentReader qaContentReader(EntityManager em, JpaAnswerBasisRepository basis) {
+        return new JpaContentReader(em, basis);
+    }
+
+    @Bean
+    JpaOutputMessageStore qaOutputMessageStore(EntityManager em) {
+        return new JpaOutputMessageStore(em);
     }
 
     @Bean
@@ -84,20 +97,18 @@ public class StreamConfiguration {
 
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
-    SseConnectionLease sseConnectionLease(StatefulRedisConnection<String, String> connection,
+    QaPorts.StreamLeasePort streamLeasePort(StatefulRedisConnection<String, String> connection,
             Environment environment) {
-        return new RedisSseConnectionLease(connection, namespace(environment));
+        return new RedisStreamLeaseStore(connection, namespace(environment));
     }
 
     @Bean
-    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     StreamWakePublisher streamWakePublisher(StatefulRedisConnection<String, String> connection,
             InMemoryStreamWakeHub hub, Environment environment) {
         return new RedisStreamWakePublisher(connection, namespace(environment), hub);
     }
 
     @Bean
-    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     AfterCommitStreamWake afterCommitStreamWake(StreamWakePublisher publisher) {
         return new AfterCommitStreamWake(publisher);
     }
@@ -118,18 +129,8 @@ public class StreamConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     QaPorts.QaEventPort qaEventPort(ObjectProvider<QaPorts.QaMutationPort> mutations,
             StreamRepository repository, StreamPayloadCodec codec, AfterCommitStreamWake wake) {
-        return new JpaQaEventPort(() -> mutations.getObject(), repository, codec, wake,
-                Clock.systemUTC());
-    }
-
-    @Bean
-    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
-    QaPorts.QaEventPort qaApiEventPort(ObjectProvider<QaPorts.QaMutationPort> mutations,
-            StreamRepository repository, StreamPayloadCodec codec) {
-        AfterCommitStreamWake wake = new AfterCommitStreamWake((sessionId, throughSeq) -> { });
         return new JpaQaEventPort(() -> mutations.getObject(), repository, codec, wake,
                 Clock.systemUTC());
     }
@@ -139,7 +140,7 @@ public class StreamConfiguration {
     StreamWriter streamWriter(ObjectProvider<QaPorts.QaMutationPort> mutations,
             ObjectProvider<GenerationStreamCallback> callbacks,
             ObjectProvider<QaPorts.QaEventPort> events, StreamRepository repository,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, JpaOutputMessageStore output) {
         QaPorts.QaMutationPort mutation = mutations.getIfAvailable();
         GenerationStreamCallback callback = callbacks.getIfAvailable();
         QaPorts.QaEventPort eventPort = events.getIfAvailable();
@@ -147,16 +148,27 @@ public class StreamConfiguration {
             return null;
         }
         return new JpaStreamWriter(mutation, callback, eventPort, repository,
-                new TransactionTemplate(transactionManager), Clock.systemUTC());
+                new TransactionTemplate(transactionManager), Clock.systemUTC(), output);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "scheduler")
+    StreamRetentionService qaStreamRetentionService(StreamRepository repository,
+            PlatformTransactionManager transactionManager, Environment environment) {
+        return new StreamRetentionService(repository,
+                new TransactionTemplate(transactionManager), Clock.systemUTC(),
+                Duration.ofSeconds(positiveLong(environment,
+                        "QA_STREAM_EVENT_RETENTION_SECONDS", 86400L)),
+                16, 100);
     }
 
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     SseSubscriptionService sseSubscriptionService(ObjectProvider<QaPorts.QaReadPort> reads,
-            StreamReader stream, InMemoryStreamWakeHub hub, SseConnectionLease leases,
+            StreamReader stream, InMemoryStreamWakeHub hub, QaPorts.StreamLeasePort leases,
             StreamPayloadCodec codec, SseSettings settings) {
-        return new SseSubscriptionService(() -> reads.getObject(), stream, hub, leases, codec, settings,
-                Clock.systemUTC());
+        return new SseSubscriptionService(() -> reads.getObject(), stream, hub, leases,
+                UUID.randomUUID(), settings, codec, Clock.systemUTC());
     }
 
     private static String namespace(Environment environment) {

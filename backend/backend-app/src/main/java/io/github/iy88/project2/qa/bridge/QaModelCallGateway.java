@@ -3,10 +3,12 @@ package io.github.iy88.project2.qa.bridge;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
-import io.github.iy88.project2.model.ModelCompletionReceipt;
 import io.github.iy88.project2.model.QaModelCalls;
 import io.github.iy88.project2.qa.QaGenerationOptions;
+import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.call.QaLlmTrace;
 import io.github.iy88.project2.qa.generation.GenerationWorkContext;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import io.github.iy88.project2.qa.rag.ContextMeter;
@@ -14,6 +16,7 @@ import io.github.iy88.project2.qa.rag.RagException;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -21,6 +24,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.ToLongFunction;
@@ -28,36 +32,30 @@ import java.util.function.ToLongFunction;
 /**
  * Adapts provider-neutral rerank and streaming generation calls to QaModelCalls so provider
  * permits, one-time outbound authorization, settlement and attempt facts stay in the model slice.
+ * When an explicit trace is configured, actual invocation call IDs are linked to ordered immutable
+ * messages and output bindings in separately committed transactions before outbound I/O.
  */
 public final class QaModelCallGateway {
     private static final String CALLER = "qa-generation";
-    private static final String STREAM_FAILED = "QA_STREAM_WRITE_FAILED";
-    private static final String GENERATION_FAILED = "QA_GENERATION_FAILED";
     private static final String RERANK_FAILED = "RAG_RERANK_INVALID";
 
     private final GenerationProvider provider;
     private final QaModelCalls calls;
     private final QaGenerationBridgeSettings settings;
     private final GenerationProvider.ThinkingOptions requestedThinking;
+    private final QaModelCallTrace trace;
 
-    public QaModelCallGateway(GenerationProvider provider, QaModelCalls calls,
-            QaGenerationBridgeSettings settings) {
-        this(provider, calls, settings, GenerationProvider.ThinkingOptions.NONE);
-    }
-
+    /** Trace transactions commit separately before outbound I/O when a trace is configured. */
     public QaModelCallGateway(GenerationProvider provider, QaModelCalls calls,
             QaGenerationBridgeSettings settings,
-            GenerationProvider.ThinkingOptions requestedThinking) {
+            GenerationProvider.ThinkingOptions requestedThinking, QaLlmTrace trace,
+            TransactionRunner transactions, Clock clock) {
         this.provider = Objects.requireNonNull(provider, "provider");
         this.calls = Objects.requireNonNull(calls, "calls");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.requestedThinking = requestedThinking == null
                 ? GenerationProvider.ThinkingOptions.NONE : requestedThinking;
-    }
-
-    public List<RagPipeline.RerankScore> rerank(GenerationWorkContext context, String query,
-            List<RagPipeline.RerankCandidate> candidates, Instant deadline) {
-        return rerank(context, query, candidates, deadline, () -> { });
+        this.trace = new QaModelCallTrace(trace, transactions, clock, settings.pricingVersion());
     }
 
     public List<RagPipeline.RerankScore> rerank(GenerationWorkContext context, String query,
@@ -68,19 +66,15 @@ public final class QaModelCallGateway {
         }
         List<String> documents = rerankDocuments(candidates);
         long estimatedTokens = rerankTokens(query, documents);
+        UUID retryOfCallId = retryOfCallId(context, "RERANK");
         QaModelCalls.QaCall call = call(context, settings.rerankerModel(),
                 ModelUsagePort.Operation.RERANK, ModelUsagePort.Purpose.QA_RERANK,
                 ModelCosting.INPUT_ONLY, Math.max(1L, estimatedTokens), deadline, "RERANK",
                 "qa:" + context.generationId() + ":rerank:" + context.executionEpoch(),
-                candidates.size());
-        GenerationProvider.RerankResult reply = rerankProvider(call, query, documents, candidates,
-                beforeProvider);
+                candidates.size(), retryOfCallId);
+        GenerationProvider.RerankResult reply = rerankProvider(call, context, query, documents,
+                candidates, beforeProvider);
         return rerankScores(reply, candidates);
-    }
-
-    public String plan(GenerationWorkContext context, List<RagMessage> messages,
-            long measuredInputTokens, int maxOutputTokens, Instant deadline) {
-        return plan(context, messages, measuredInputTokens, maxOutputTokens, deadline, () -> { });
     }
 
     /** Runs one bounded QA_PLAN generation call through the shared model accounting boundary. */
@@ -98,61 +92,20 @@ public final class QaModelCallGateway {
             throw new GenerationWorkFailure("PLAN_RESPONSE_INVALID", false);
         }
         long estimatedTokens = Math.addExact(Math.max(1L, measuredInputTokens), maxOutputTokens);
+        UUID retryOfCallId = retryOfCallId(context, "PLAN");
         QaModelCalls.QaCall call = call(context, settings.generationModel(),
                 ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_PLAN,
                 ModelCosting.GENERATION, estimatedTokens, deadline, "PLAN",
                 "qa:" + context.generationId() + ":plan:" + context.executionEpoch(),
-                messages.size());
+                messages.size(), retryOfCallId);
         GenerationProvider.ProviderCapabilities capabilities = provider.capabilities();
         Boolean thinking = capabilities != null && capabilities.supportsEnableThinking(settings.generationModel())
                 ? Boolean.FALSE : null;
         GenerationProvider.GenerationRequest request = new GenerationProvider.GenerationRequest(
                 providerMessages(messages), settings.generationModel(), maxOutputTokens, null, null, thinking);
-        AtomicReference<String> textRef = new AtomicReference<>();
-        AtomicReference<RuntimeException> abortRef = new AtomicReference<>();
-        QaModelCalls.CallResult result = calls.call(call, invocation -> {
-            try {
-                try {
-                    beforeProvider.run();
-                    invocation.verifySendWindow();
-                } catch (RuntimeException failure) {
-                    abortRef.compareAndSet(null, failure);
-                    throw new StreamAborted(failure);
-                }
-                StringBuilder collected = new StringBuilder();
-                GenerationProvider.GenerationResult reply = provider.stream(request, delta -> {
-                    if (delta.kind() == GenerationProvider.DeltaKind.TEXT) {
-                        collected.append(delta.text());
-                    }
-                });
-                if (reply == null) {
-                    return QaModelCalls.ProviderReply.failure("PLAN_RESPONSE_INVALID", false);
-                }
-                String text = reply.text().isBlank() ? collected.toString() : reply.text();
-                textRef.set(text);
-                return QaModelCalls.ProviderReply.success(reply.providerRequestId(),
-                        reply.usage().toBudgetUsage());
-            } catch (StreamAborted aborted) {
-                throw aborted;
-            } catch (GenerationProvider.CallFailure failure) {
-                return failureReply(failure);
-            } catch (RuntimeException failure) {
-                if (failure.getCause() instanceof StreamAborted aborted) {
-                    throw aborted;
-                }
-                return QaModelCalls.ProviderReply.unknown("PLAN_RESULT_UNKNOWN");
-            }
-        });
-        RuntimeException abort = abortRef.get();
-        if (abort != null) {
-            throw abort;
-        }
-        requireSuccess(result, "PLAN_FAILED");
-        String text = textRef.get();
-        if (text == null) {
-            throw new GenerationWorkFailure("PLAN_RESPONSE_INVALID", false);
-        }
-        return text;
+        List<QaPorts.LlmMessage> traceInputs = trace.inputs(context, messages, "PLAN");
+        return new QaPlanCall(provider, trace, context, request, traceInputs, beforeProvider)
+                .execute(calls, call);
     }
 
     private static List<String> rerankDocuments(List<RagPipeline.RerankCandidate> candidates) {
@@ -185,21 +138,47 @@ public final class QaModelCallGateway {
         return estimatedTokens;
     }
 
-    private GenerationProvider.RerankResult rerankProvider(QaModelCalls.QaCall call, String query,
-            List<String> documents, List<RagPipeline.RerankCandidate> candidates, Runnable beforeProvider) {
+    private GenerationProvider.RerankResult rerankProvider(QaModelCalls.QaCall call,
+            GenerationWorkContext context, String query, List<String> documents,
+            List<RagPipeline.RerankCandidate> candidates, Runnable beforeProvider) {
         AtomicReference<RuntimeException> aborted = new AtomicReference<>();
+        AtomicReference<RuntimeException> traceFailureRef = new AtomicReference<>();
         AtomicReference<GenerationProvider.RerankResult> resultRef = new AtomicReference<>();
+        AtomicReference<UUID> actualCallId = new AtomicReference<>();
+        AtomicBoolean tracePrepared = new AtomicBoolean();
+        AtomicBoolean sentRecorded = new AtomicBoolean();
         QaModelCalls.CallResult result = calls.call(call, invocation -> {
+            UUID callId = invocation.callId();
+            actualCallId.set(callId);
             try {
+                if (trace.enabled()) {
+                    try {
+                        trace.prepare(invocation, context, ModelUsagePort.Purpose.QA_RERANK,
+                                "RERANK", List.of());
+                        tracePrepared.set(true);
+                    } catch (RuntimeException failure) {
+                        aborted.compareAndSet(null, QaModelCallTrace.traceFailure(failure));
+                        return QaModelCalls.ProviderReply.failure(RERANK_FAILED, false);
+                    }
+                }
                 GenerationProvider.RerankRequest request = new GenerationProvider.RerankRequest(
                         settings.rerankerModel(), query, documents, candidates.size());
                 try {
                     beforeProvider.run();
+                    invocation.verifySendWindow();
                 } catch (RuntimeException failure) {
-                    aborted.set(failure);
+                    aborted.compareAndSet(null, failure);
                     return QaModelCalls.ProviderReply.failure(RERANK_FAILED, false);
                 }
-                invocation.verifySendWindow();
+                if (trace.enabled()) {
+                    try {
+                        trace.recordSent(callId);
+                        sentRecorded.set(true);
+                    } catch (RuntimeException failure) {
+                        aborted.compareAndSet(null, QaModelCallTrace.traceFailure(failure));
+                        return QaModelCalls.ProviderReply.failure(RERANK_FAILED, false);
+                    }
+                }
                 GenerationProvider.RerankResult reply = provider.rerank(request);
                 if (reply == null) {
                     return QaModelCalls.ProviderReply.failure("RERANK_RESPONSE_INVALID", false);
@@ -213,10 +192,13 @@ public final class QaModelCallGateway {
                 return QaModelCalls.ProviderReply.unknown("RERANK_RESULT_UNKNOWN");
             }
         });
+        trace.recordOutcomeIfPrepared(actualCallId, tracePrepared, sentRecorded, aborted, result,
+                RERANK_FAILED);
         if (aborted.get() != null) {
+            QaModelCallTrace.attachSuppressed(aborted.get(), traceFailureRef.get());
             throw aborted.get();
         }
-        requireSuccess(result, RERANK_FAILED);
+        requireSuccess(result, RERANK_FAILED, traceFailureRef.get());
         GenerationProvider.RerankResult reply = resultRef.get();
         if (reply == null) {
             throw new GenerationWorkFailure(RERANK_FAILED, false);
@@ -241,14 +223,6 @@ public final class QaModelCallGateway {
         return List.copyOf(scores);
     }
 
-    public GenerationProvider.GenerationResult generate(GenerationWorkContext context,
-            List<RagMessage> messages, long estimatedInputTokens, Instant deadline,
-            Runnable beforeProvider, Consumer<GenerationProvider.GenerationDelta> onDelta,
-            ToLongFunction<GenerationProvider.GenerationResult> seal) {
-        return generate(context, messages, estimatedInputTokens, deadline, beforeProvider, onDelta, seal,
-                null);
-    }
-
     /**
      * Variant used by staged workers so the immutable completion receipt is bound to the persisted
      * stage task identity held by the generation aggregate.
@@ -270,73 +244,17 @@ public final class QaModelCallGateway {
             throw new GenerationWorkFailure(RagException.CONTEXT_LIMIT_EXCEEDED, false);
         }
         long estimatedTokens = Math.addExact(Math.max(measuredInput, estimatedInputTokens), replyTokens);
+        UUID retryOfCallId = retryOfCallId(context, "GENERATE");
         QaModelCalls.QaCall call = call(context, settings.generationModel(),
                 ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION,
                 ModelCosting.GENERATION, estimatedTokens, deadline, "GENERATE",
                 "qa:" + context.generationId() + ":generate:" + context.executionEpoch(),
-                messages.size());
+                messages.size(), retryOfCallId);
         GenerationProvider.GenerationRequest request = new GenerationProvider.GenerationRequest(
                 providerMessages(messages), settings.generationModel(), options);
-        AtomicReference<GenerationProvider.GenerationResult> resultRef = new AtomicReference<>();
-        AtomicReference<RuntimeException> abortRef = new AtomicReference<>();
-        QaModelCalls.CallResult result = calls.call(call, invocation -> {
-            try {
-                try {
-                    beforeProvider.run();
-                    invocation.verifySendWindow();
-                } catch (RuntimeException failure) {
-                    abortRef.compareAndSet(null, failure);
-                    throw new StreamAborted(failure);
-                }
-                GenerationProvider.GenerationResult reply = provider.stream(request, delta -> {
-                    if (abortRef.get() != null) {
-                        throw new StreamAborted(abortRef.get());
-                    }
-                    try {
-                        onDelta.accept(delta);
-                    } catch (RuntimeException failure) {
-                        abortRef.compareAndSet(null, failure);
-                        throw new StreamAborted(failure);
-                    }
-                });
-                if (reply == null) {
-                    return QaModelCalls.ProviderReply.failure("GENERATION_RESPONSE_INVALID", false);
-                }
-                ModelCompletionReceipt receipt;
-                try {
-                    long finalBatchNo = seal.applyAsLong(reply);
-                    UUID taskId = completionTaskId != null ? completionTaskId
-                            : invocation.taskId() == null ? call.callId() : invocation.taskId();
-                    receipt = new ModelCompletionReceipt(context.generationId(), taskId,
-                            context.streamAttemptId(), context.streamProducerExecutionEpoch(), finalBatchNo);
-                } catch (RuntimeException failure) {
-                    abortRef.compareAndSet(null, failure);
-                    throw new StreamAborted(failure);
-                }
-                resultRef.set(reply);
-                return new QaModelCalls.ProviderReply(true, reply.usage().toBudgetUsage(),
-                        reply.providerRequestId(), null, false, false, receipt);
-            } catch (StreamAborted aborted) {
-                throw aborted;
-            } catch (GenerationProvider.CallFailure failure) {
-                return failureReply(failure);
-            } catch (RuntimeException failure) {
-                if (failure.getCause() instanceof StreamAborted aborted) {
-                    throw aborted;
-                }
-                return QaModelCalls.ProviderReply.unknown("GENERATION_RESULT_UNKNOWN");
-            }
-        });
-        RuntimeException abort = abortRef.get();
-        if (abort != null) {
-            throw new GenerationWorkFailure(STREAM_FAILED, false, abort);
-        }
-        requireSuccess(result, GENERATION_FAILED);
-        GenerationProvider.GenerationResult reply = resultRef.get();
-        if (reply == null) {
-            throw new GenerationWorkFailure(GENERATION_FAILED, false);
-        }
-        return reply;
+        List<QaPorts.LlmMessage> traceInputs = trace.inputs(context, messages, "GENERATE");
+        return new QaGenerationCall(provider, trace, context, call, request, traceInputs,
+                beforeProvider, onDelta, seal, completionTaskId).execute(calls);
     }
 
     private GenerationProvider.GenerationOptions frozenOptions(GenerationWorkContext context) {
@@ -344,7 +262,7 @@ public final class QaModelCallGateway {
         GenerationProvider.ThinkingOptions thinking = QaGenerationOptions.PROVIDER_DEFAULT
                 .equals(effective.thinkingLevel()) ? requestedThinking
                 : new GenerationProvider.ThinkingOptions(effective.providerEnableThinking(),
-                        QaGenerationOptions.thinkingBudget(effective.thinkingLevel()));
+                QaGenerationOptions.thinkingBudget(effective.thinkingLevel()));
         String model = settings.generationModel();
         GenerationProvider.ProviderCapabilities capabilities = provider.capabilities();
         if (capabilities == null) {
@@ -371,12 +289,13 @@ public final class QaModelCallGateway {
     private QaModelCalls.QaCall call(GenerationWorkContext context, String model,
             ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose,
             ModelCosting.Rates rates, long estimatedTokens, Instant deadline, String stage,
-            String requestKey, int inputCount) {
-        return new QaModelCalls.QaCall(null, null, UUID.randomUUID(), null, context.executionEpoch(),
-                context.answerVersionId(), context.requestId(), CALLER, context.generationId().toString(),
-                stage, provider.provider(), model, operation, purpose,
-                ModelBudgetPort.Actor.account(context.actorId()), settings.pricingVersion(), rates,
-                Math.max(1L, estimatedTokens), deadline, requestKey, inputCount, null);
+            String requestKey, int inputCount, UUID retryOfCallId) {
+        return new QaModelCalls.QaCall(null, null, UUID.randomUUID(), retryOfCallId,
+                context.executionEpoch(), context.answerVersionId(), context.requestId(), CALLER,
+                context.generationId().toString(), stage, provider.provider(), model, operation,
+                purpose, ModelBudgetPort.Actor.account(context.actorId()),
+                settings.pricingVersion(), rates, Math.max(1L, estimatedTokens), deadline,
+                requestKey, inputCount, null);
     }
 
     private static List<GenerationProvider.Message> providerMessages(List<RagMessage> messages) {
@@ -404,13 +323,18 @@ public final class QaModelCallGateway {
         return List.copyOf(converted);
     }
 
-    private static QaModelCalls.ProviderReply failureReply(GenerationProvider.CallFailure failure) {
-        return new QaModelCalls.ProviderReply(false, failure.usage().toBudgetUsage(),
-                failure.providerRequestId(), failure.errorCode(), failure.unknownOutcome(),
-                failure.retryable());
+    private UUID retryOfCallId(GenerationWorkContext context, String stage) {
+        return trace.retryOfCallId(context, stage);
     }
 
-    private static void requireSuccess(QaModelCalls.CallResult result, String fallbackCode) {
+    static QaModelCalls.ProviderReply failureReply(GenerationProvider.CallFailure failure) {
+        return new QaModelCalls.ProviderReply(false, failure.usage().toBudgetUsage(),
+                failure.providerRequestId(), failure.errorCode(), failure.unknownOutcome(),
+                failure.retryable(), null);
+    }
+
+    static void requireSuccess(QaModelCalls.CallResult result, String fallbackCode,
+            RuntimeException traceFailure) {
         if (result != null && result.succeeded()) {
             return;
         }
@@ -420,20 +344,13 @@ public final class QaModelCallGateway {
                 && result.state() == QaModelCalls.CallState.FAILED
                 && result.outcome() != ModelUsagePort.Outcome.UNKNOWN
                 && result.retryable();
-        throw new GenerationWorkFailure(code, safeRetry);
+        GenerationWorkFailure failure = new GenerationWorkFailure(code, safeRetry);
+        QaModelCallTrace.attachSuppressed(failure, traceFailure);
+        throw failure;
     }
 
     private static long utf8(String text) {
         return text.getBytes(StandardCharsets.UTF_8).length;
     }
 
-    /** Internal marker so provider callback exceptions abort the stream rather than retry it. */
-    private static final class StreamAborted extends RuntimeException {
-        @java.io.Serial
-        private static final long serialVersionUID = 1L;
-
-        private StreamAborted(Throwable cause) {
-            super(cause);
-        }
-    }
 }

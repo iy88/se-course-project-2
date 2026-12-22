@@ -2,6 +2,21 @@ import axios, { AxiosHeaders, type AxiosError } from "axios";
 import type { components } from "@project2/contracts";
 import { notificationMethods } from "@project2/api-client/notifications";
 import { qaMethods } from "@project2/api-client/qa";
+import type {
+  AccountListQuery,
+  ApplicationListQuery,
+  CourseDirectoryPage,
+  CourseDirectoryQuery,
+  CourseFilterQuery,
+  KeywordCourseSearchPage,
+  KeywordCourseSearchQuery,
+  Options,
+  PageQuery,
+  PublicCourseDirectoryPage,
+  PublicCourseDirectoryQuery,
+  RequestOptions,
+  TeacherInvitationListQuery,
+} from "./api-types";
 
 export type { components, paths } from "@project2/contracts";
 export {
@@ -19,7 +34,6 @@ export {
   qaCitationOpenHref,
   qaCreateSessionRequest,
   qaEntryHref,
-  qaHref,
   qaRoute,
   qaSessionHref,
   qaSessionRoute,
@@ -27,7 +41,21 @@ export {
 export type { QaPathSelection, QaRouteSearch } from "@project2/contracts/qa-navigation";
 export * from "@project2/contracts/qa-composition";
 export * from "@project2/contracts/qa-options";
+export * from "@project2/contracts/qa-locators";
+export * from "@project2/contracts/qa-citations";
+export * from "@project2/contracts/quota-contracts";
 export { qaMethods } from "@project2/api-client/qa";
+export type {
+  CourseDirectoryPage,
+  CourseDirectoryQuery,
+  CourseFilterQuery,
+  CourseSearchPage,
+  KeywordCourseSearchPage,
+  KeywordCourseSearchQuery,
+  Options,
+  PublicCourseDirectoryPage,
+  PublicCourseDirectoryQuery,
+} from "./api-types";
 export type {
   MarkdownDisplayProps,
   MaterialReference,
@@ -61,21 +89,6 @@ export class ApiError extends Error {
     this.retryAfterSeconds = retryAfterSeconds;
   }
 }
-
-export type Options = {
-  method?: "GET" | "HEAD" | "OPTIONS" | "POST" | "PUT" | "PATCH" | "DELETE";
-  query?: object;
-  body?: unknown;
-  csrf?: { entryToken: string } | "origin-only";
-  signal?: AbortSignal;
-  handleUnauthorized?: boolean;
-  timeout?: number;
-  headers?: {
-    "Idempotency-Key"?: string;
-    "If-Match"?: string;
-    "X-Course-Index-Version"?: string;
-  };
-};
 
 const prefix = "/api/v1";
 const csrfHeader = "X-CSRF-Token";
@@ -193,46 +206,6 @@ export function createApiClient(onUnauthorized?: () => void) {
 
 type AccountRequest = <T>(path: string, options?: Options) => Promise<T>;
 type Schemas = components["schemas"];
-export type CourseFilterQuery = { categoryId?: string; tagIds?: readonly string[] };
-export type KeywordCourseSearchQuery = CourseFilterQuery & {
-  keyword: string;
-  page?: number;
-  size?: number;
-};
-export type PublicCourseDirectoryQuery = CourseFilterQuery & { cursor?: string; limit?: number };
-export type CourseDirectoryQuery = CourseFilterQuery & { page?: number; size?: number };
-export type CourseSearchPage<T> = {
-  items: T[];
-  page: number;
-  size: number;
-  total: number;
-  hasNext: boolean;
-  /** Present for keyword pages; a directory envelope has no index version. */
-  indexVersion?: string;
-  pageResetReason?: Schemas["CoursePageResetReason"];
-};
-/** A keyword response always carries the version its ranking was built from. */
-export type KeywordCourseSearchPage<T> = CourseSearchPage<T> & { indexVersion: string };
-export type PublicCourseDirectoryPage = {
-  items: Schemas["PublicCourse"][];
-  nextCursor?: string;
-};
-export type CourseDirectoryPage = Omit<
-  CourseSearchPage<Schemas["CourseSearchResult"]>,
-  "indexVersion" | "pageResetReason"
->;
-type RequestOptions = { signal?: AbortSignal; indexVersion?: string };
-type PageQuery = { page?: number; size?: number; sort?: string };
-type AccountListQuery = PageQuery & {
-  query?: string;
-  role?: Schemas["AccountRole"];
-  teacherQualificationStatus?: Schemas["TeacherQualificationStatus"];
-  accountStatus?: Schemas["AccountStatus"];
-};
-type ApplicationListQuery = PageQuery & { applicationStatus?: Schemas["TeacherApplicationStatus"] };
-type TeacherInvitationListQuery = PageQuery & {
-  invitationStatus?: Schemas["TeacherInvitationStatus"];
-};
 
 function entryWrite(body: unknown, token: string, idempotencyKey?: string): Options {
   return {
@@ -384,6 +357,21 @@ function adminAccountMethods(request: AccountRequest) {
     list: (query?: AccountListQuery) =>
       request<Schemas["AdminAccountViewPage"]>(accounts, { query }),
     detail: (id: string) => request<Schemas["AdminAccountView"]>(`${accounts}/${segment(id)}`),
+    quotaDetail: (id: string) =>
+      request<Schemas["AccountQuotaDetail"]>(`${accounts}/${segment(id)}/llm-quota`),
+    quotaPolicy: () => request<Schemas["LLMQuotaPolicyView"]>("/admin/llm-quota-policy"),
+    updateQuotaPolicy: (body: Schemas["LLMQuotaPolicyUpdateRequest"], idempotencyKey: string) =>
+      request<Schemas["LLMQuotaPolicyUpdateResult"]>("/admin/llm-quota-policy", {
+        method: "PUT",
+        body,
+        headers: { "Idempotency-Key": idempotencyKey },
+      }),
+    resetQuota: (body: Schemas["LLMQuotaResetRequest"], idempotencyKey: string) =>
+      request<Schemas["LLMQuotaResetReceipt"]>("/admin/llm-quota-resets", {
+        method: "POST",
+        body,
+        headers: { "Idempotency-Key": idempotencyKey },
+      }),
     avatarUrl: (id: string) => request<Schemas["AvatarUrl"]>(`${accounts}/${segment(id)}/avatar`),
     enable: (id: string, body: Schemas["ChangeAccountStatusRequest"]) =>
       request<Schemas["AdminAccountView"]>(`${accounts}/${segment(id)}/enable`, {

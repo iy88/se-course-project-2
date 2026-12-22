@@ -396,7 +396,7 @@ class CourseReceiptRecoveryIT {
                 return false;
             }
         });
-        context.registerBean(MaterialPorts.class, () -> new CoursePublicationOutboxIT.UnsupportedMaterialPorts());
+        context.registerBean(MaterialPorts.class, () -> mock(MaterialPorts.class));
         context.refresh();
         return context;
     }

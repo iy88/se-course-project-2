@@ -45,9 +45,7 @@ class QaCitationServiceTest {
     void setup() {
         service = new QaCitationService(reads, content, materials, Clock.fixed(NOW, ZoneOffset.UTC));
         when(reads.readOwnedSnapshot(ACTOR, SESSION, ANSWER)).thenReturn(snapshot());
-        when(content.citation(CITATION)).thenReturn(Optional.of(new QaPorts.CitationRecord(CITATION, ANSWER,
-                MATERIAL, VERSION, FILE, "notes", "notes.pdf", "course",
-                List.of(new QaPorts.Locator("p=3", null, null)), "AVAILABLE")));
+        when(content.citation(CITATION)).thenReturn(Optional.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "notes.pdf", "course", List.of(new QaPorts.Locator("p=3", null, null)), "AVAILABLE", null)));
         when(materials.openCitation(eq(ACTOR), eq(AccessLevel.STUDENT), eq(MATERIAL), eq(VERSION), eq(FILE),
                 eq(COURSE), eq(SECTION), eq(VISIT), eq(NOW)))
                 .thenReturn(MaterialSourcePorts.OpenResult.opened("https://oss.example/get"));
@@ -56,15 +54,66 @@ class QaCitationServiceTest {
     @Test
     void opensExactCitationWithVerifiedSessionOrigin() {
         String url = service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, VISIT);
-        assertThat(url).isEqualTo("https://oss.example/get");
+        assertThat(url).isEqualTo("https://oss.example/get#page=3");
         verify(content).citation(CITATION);
     }
 
     @Test
+    void pdfOpenUsesFirstLocatorPageAndLeavesNonPdfOrUnsignedLocationUnchanged() {
+        when(materials.openCitation(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(MaterialSourcePorts.OpenResult.opened("https://oss.example/get?sig=1"))
+                .thenReturn(MaterialSourcePorts.OpenResult.opened("https://oss.example/doc?sig=1"))
+                .thenReturn(MaterialSourcePorts.OpenResult.opened("https://oss.example/get?sig=1#page=2"))
+                .thenReturn(MaterialSourcePorts.OpenResult.opened("https://oss.example/get?sig=1#view=Fit"));
+        assertThat(service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, UUID.randomUUID()))
+                .isEqualTo("https://oss.example/get?sig=1#page=3");
+
+        when(content.citation(CITATION)).thenReturn(Optional.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "slides.pptx", null, List.of(new QaPorts.Locator("p=3", null, null)), "AVAILABLE", null)));
+        assertThat(service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, UUID.randomUUID()))
+                .isEqualTo("https://oss.example/doc?sig=1");
+
+        when(content.citation(CITATION)).thenReturn(Optional.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=7", null, null)), "AVAILABLE", null)));
+        assertThat(service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, UUID.randomUUID()))
+                .isEqualTo("https://oss.example/get?sig=1#page=7");
+        assertThat(service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, UUID.randomUUID()))
+                .isEqualTo("https://oss.example/get?sig=1#view=Fit&page=7");
+    }
+
+    @Test
+    void nonPdfLocatorsOpenTheExactFrozenFileWithoutRewritingTheRedirect() {
+        when(materials.openCitation(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(MaterialSourcePorts.OpenResult.opened("https://oss.example/slides?sig=1"))
+                .thenReturn(MaterialSourcePorts.OpenResult.opened("https://oss.example/table?sig=1"));
+        when(content.citation(CITATION)).thenReturn(Optional.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "slides", "slides.pptx", null, List.of(new QaPorts.Locator("slide=3", 10, 20)), "AVAILABLE", null)));
+        assertThat(service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, VISIT))
+                .isEqualTo("https://oss.example/slides?sig=1");
+
+        when(content.citation(CITATION)).thenReturn(Optional.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "sheet", "grades.xlsx", null, List.of(new QaPorts.Locator("sheet=2&cell=B7", null, null)), "AVAILABLE", null)));
+        assertThat(service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, UUID.randomUUID()))
+                .isEqualTo("https://oss.example/table?sig=1");
+        verify(materials, org.mockito.Mockito.times(2)).openCitation(eq(ACTOR), eq(AccessLevel.STUDENT),
+                eq(MATERIAL), eq(VERSION), eq(FILE), eq(COURSE), eq(SECTION), any(), eq(NOW));
+    }
+
+    @Test
+    void missingCitationOrAnswerIsNotFoundBeforeMaterialAuthorization() {
+        when(content.citation(CITATION)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, VISIT))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(404));
+        verify(materials, never()).openCitation(any(), any(), any(), any(), any(), any(), any(), any(), any());
+
+        when(content.citation(CITATION)).thenReturn(Optional.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=3", null, null)), "AVAILABLE", null)));
+        when(reads.readOwnedSnapshot(ACTOR, SESSION, ANSWER)).thenReturn(new QaViews.SessionSnapshot(SESSION, null, "1", "1", null, null, null, null, List.of(new QaViews.AssistantMessageView(UUID.randomUUID(), null, "ASSISTANT", "COMPLETED", null, "", QaViews.QueryTokenUsage.unknown(), NOW, NOW, null, null)), List.of(), QaViews.ContextUsage.unavailable(), List.of(), null, null, null));
+        assertThatThrownBy(() -> service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, VISIT))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(404));
+        verify(materials, never()).openCitation(any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
     void rejectsCitationFromAnotherAnswerOrDeletedAnswerBeforeMaterialAccess() {
-        when(content.citation(CITATION)).thenReturn(Optional.of(new QaPorts.CitationRecord(CITATION,
-                UUID.randomUUID(), MATERIAL, VERSION, FILE, "notes", "notes.pdf", null,
-                List.of(), "AVAILABLE")));
+        when(content.citation(CITATION)).thenReturn(Optional.of(new QaPorts.CitationRecord(CITATION, UUID.randomUUID(), MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(), "AVAILABLE", null)));
         assertThatThrownBy(() -> service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, VISIT))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
                         failure -> assertThat(failure.statusCode()).isEqualTo(404));
@@ -86,16 +135,45 @@ class QaCitationServiceTest {
                 .thenReturn(MaterialSourcePorts.OpenResult.unavailable("STORAGE_UNAVAILABLE"));
         assertThatThrownBy(() -> service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, VISIT))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
-                        failure -> assertThat(failure.statusCode()).isEqualTo(503));
+                        failure -> {
+                            assertThat(failure.statusCode()).isEqualTo(503);
+                            assertThat(failure.code()).isEqualTo("STORAGE_UNAVAILABLE");
+                        });
+    }
+
+    @Test
+    void visitTargetConflictKeepsItsOwnConflictSemantics() {
+        when(materials.openCitation(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new MaterialSourcePorts.OpenResult(null, "VISIT_TARGET_CONFLICT", false));
+        assertThatThrownBy(() -> service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, VISIT))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> {
+                            assertThat(failure.statusCode()).isEqualTo(409);
+                            assertThat(failure.code()).isEqualTo("VISIT_TARGET_CONFLICT");
+                        });
+
+        when(materials.openCitation(any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(MaterialSourcePorts.OpenResult.unavailable("DEPENDENCY_UNAVAILABLE"));
+        assertThatThrownBy(() -> service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, CITATION, VISIT))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> {
+                            assertThat(failure.statusCode()).isEqualTo(503);
+                            assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE");
+                        });
+    }
+
+    @Test
+    void nullCitationInputsAreRejectedBeforeReadingTheSession() {
+        assertThatThrownBy(() -> service.open(ACTOR, AccessLevel.STUDENT, null, ANSWER, CITATION, VISIT))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(404));
+        assertThatThrownBy(() -> service.open(ACTOR, AccessLevel.STUDENT, SESSION, ANSWER, null, VISIT))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(404));
+        verify(reads, never()).readOwnedSnapshot(any(), any(), any());
     }
 
     private static QaViews.SessionSnapshot snapshot() {
-        return new QaViews.SessionSnapshot(SESSION,
-                new QaViews.OriginView("SECTION", COURSE, SECTION, null,
-                        new QaViews.TitleSnapshots("course", "section", null)),
-                "1", "1", ANSWER, null, null, null,
-                List.of(new QaViews.AssistantMessageView(ANSWER, null, "COMPLETED", List.of(),
-                        QaViews.QueryTokenUsage.unknown(), NOW, NOW, null)),
-                List.of(), QaViews.ContextUsage.unavailable(), List.of(), null);
+        return new QaViews.SessionSnapshot(SESSION, new QaViews.OriginView("SECTION", COURSE, SECTION, null, new QaViews.TitleSnapshots("course", "section", null)), "1", "1", ANSWER, null, null, null, List.of(new QaViews.AssistantMessageView(ANSWER, null, "ASSISTANT", "COMPLETED", null, "", QaViews.QueryTokenUsage.unknown(), NOW, NOW, null, null)), List.of(), QaViews.ContextUsage.unavailable(), List.of(), null, null, null);
     }
 }

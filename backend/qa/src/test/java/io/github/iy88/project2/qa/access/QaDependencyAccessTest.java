@@ -50,16 +50,12 @@ class QaDependencyAccessTest {
 
     @BeforeEach
     void setup() throws Exception {
-        access = new QaDependencyAccess(content, materials, attachments, objects, storage,
-                Clock.fixed(NOW, ZoneOffset.UTC));
-        when(content.citationsByAnswer(ANSWER)).thenReturn(List.of(new QaPorts.CitationRecord(CITATION, ANSWER,
-                MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=1", null, null)),
-                "AVAILABLE")));
+        access = new QaDependencyAccess(content, materials, attachments, objects, storage, Clock.fixed(NOW, ZoneOffset.UTC));
+        when(content.sentSources(ANSWER)).thenReturn(List.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=1", null, null)), "AVAILABLE", null)));
         when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
         when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment()));
         when(objects.findById(OBJECT)).thenReturn(Optional.of(object()));
-        when(storage.stat("prefix/key")).thenReturn(Optional.of(new QaAttachmentStorage.ObjectStat(12,
-                "application/pdf", CHECKSUM, new byte[] {'%', 'P', 'D', 'F'})));
+        when(storage.stat("prefix/key")).thenReturn(Optional.of(new QaAttachmentStorage.ObjectStat(12, "application/pdf", CHECKSUM, new byte[] {'%', 'P', 'D', 'F'}, NOW, null)));
     }
 
     @Test
@@ -87,9 +83,7 @@ class QaDependencyAccessTest {
                 .isEqualTo(QaPorts.DependencyState.INVALID);
 
         when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
-        when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(new QaAttachmentEntity(
-                ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12, NOW.minusSeconds(100),
-                NOW.minusSeconds(1))));
+        when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12, NOW.minusSeconds(100), NOW.minusSeconds(1))));
         assertThat(access.validateLockedDependenciesInTx(dependencies, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.INVALID);
     }
@@ -99,6 +93,26 @@ class QaDependencyAccessTest {
         when(storage.stat("prefix/key")).thenReturn(Optional.empty());
         var stamp = access.probe(dependencies());
         assertThat(stamp.fingerprint()).startsWith("missing:");
+        var unchanged = access.validateLockedDependenciesInTx(dependencies(), stamp);
+        assertThat(unchanged.state()).isEqualTo(QaPorts.DependencyState.INVALID);
+        assertThat(unchanged.reason()).isEqualTo("DEPENDENCY_MISSING");
+
+        // Rebound object after the probe must be detected as changed in the locked snapshot.
+        QaAttachmentObjectEntity rebound = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf", NOW.minusSeconds(10));
+        rebound.confirm(12, "b".repeat(64), "application/pdf");
+        when(objects.findById(OBJECT)).thenReturn(Optional.of(rebound));
+        var changed = access.validateLockedDependenciesInTx(dependencies(), stamp);
+        assertThat(changed.state()).isEqualTo(QaPorts.DependencyState.INVALID);
+        assertThat(changed.reason()).isEqualTo("DEPENDENCY_CHANGED");
+
+        // The expiry is re-evaluated against locked rows, not inherited from the probe stamp.
+        when(objects.findById(OBJECT)).thenReturn(Optional.of(object()));
+        when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12, NOW.minusSeconds(100), NOW)));
+        var expired = access.validateLockedDependenciesInTx(dependencies(), stamp);
+        assertThat(expired.state()).isEqualTo(QaPorts.DependencyState.INVALID);
+        assertThat(expired.reason()).isEqualTo("ATTACHMENT_UNAVAILABLE");
+
+        when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment()));
         assertThat(access.validateLockedDependenciesInTx(dependencies(),
                 new QaPorts.ProbeStamp("missing:abc")).state()).isEqualTo(QaPorts.DependencyState.INVALID);
 
@@ -109,9 +123,40 @@ class QaDependencyAccessTest {
     }
 
     @Test
+    void sentButUncitedBasisVersionsAreProbedLockedAndValidated() {
+        UUID uncitedVersion = UUID.fromString("00000000-0000-4000-8000-00000000005a");
+        when(content.citationsByAnswer(ANSWER)).thenReturn(List.of());
+        when(content.sentSources(ANSWER)).thenReturn(List.of(
+                new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=1", null, null)), "AVAILABLE", null),
+                new QaPorts.CitationRecord(UUID.randomUUID(), ANSWER, MATERIAL, uncitedVersion, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=2", null, null)), "AVAILABLE", null)));
+        when(materials.isOpenable(uncitedVersion)).thenReturn(new MaterialSourcePorts.Openable(true, null));
+
+        var dependencies = dependencies();
+        var stamp = access.probe(dependencies);
+        access.lockSourcesInTx(dependencies);
+        assertThat(access.validateLockedDependenciesInTx(dependencies, stamp).state())
+                .isEqualTo(QaPorts.DependencyState.VALID);
+
+        verify(materials, org.mockito.Mockito.atLeastOnce()).isOpenable(VERSION);
+        verify(materials, org.mockito.Mockito.atLeastOnce()).isOpenable(uncitedVersion);
+        verify(materials).lockSources(List.of(VERSION, uncitedVersion));
+    }
+
+    @Test
+    void materialDependencyFailuresAreUnavailableInsteadOfInvalid() {
+        when(materials.isOpenable(VERSION)).thenThrow(new IllegalStateException("material store down"));
+        assertThatThrownBy(() -> access.probe(dependencies()))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(503));
+
+        var stamp = new QaPorts.ProbeStamp("c9ac1c76da7b7667a6b1f0b6bf2c13e20d4c8f9159d1cb1bbd7f1b9e6b4f4d0d");
+        assertThat(access.validateLockedDependenciesInTx(dependencies(), stamp).state())
+                .isEqualTo(QaPorts.DependencyState.UNAVAILABLE);
+    }
+
+    @Test
     void attachmentsWithoutMaterialCachedCopyAreStillLockedAndValidated() {
-        var withoutAttachments = new QaPorts.DependencySet(ACTOR, SESSION,
-                List.of(QaPorts.MessageRef.user(UUID.randomUUID())), Set.of());
+        var withoutAttachments = new QaPorts.DependencySet(ACTOR, SESSION, List.of(QaPorts.MessageRef.user(UUID.randomUUID())), Set.of());
         var stamp = access.probe(withoutAttachments);
         access.lockSourcesInTx(withoutAttachments);
         assertThat(access.validateLockedDependenciesInTx(withoutAttachments, stamp).state())
@@ -120,18 +165,15 @@ class QaDependencyAccessTest {
     }
 
     private static QaPorts.DependencySet dependencies() {
-        return new QaPorts.DependencySet(ACTOR, SESSION, List.of(QaPorts.MessageRef.assistant(ANSWER)),
-                Set.of(ATTACHMENT));
+        return new QaPorts.DependencySet(ACTOR, SESSION, List.of(QaPorts.MessageRef.assistant(ANSWER)), Set.of(ATTACHMENT));
     }
 
     private static QaAttachmentEntity attachment() {
-        return new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12,
-                NOW.minusSeconds(10), NOW.plusSeconds(3600));
+        return new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12, NOW.minusSeconds(10), NOW.plusSeconds(3600));
     }
 
     private static QaAttachmentObjectEntity object() {
-        QaAttachmentObjectEntity object = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf",
-                NOW.minusSeconds(10));
+        QaAttachmentObjectEntity object = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf", NOW.minusSeconds(10));
         object.confirm(12, CHECKSUM, "application/pdf");
         return object;
     }

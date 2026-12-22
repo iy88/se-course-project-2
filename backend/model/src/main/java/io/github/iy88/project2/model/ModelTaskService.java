@@ -136,8 +136,58 @@ public final class ModelTaskService {
         return store.complete(taskId, executionEpoch, terminalState, resultRef, clock.instant());
     }
 
-    public boolean markRetryWait(UUID taskId, long executionEpoch) {
-        return store.markRetryWait(taskId, executionEpoch, clock.instant());
+    /** Schedules a bounded retry wait at the provider-directed or locally computed instant. */
+    public boolean markRetryWait(UUID taskId, long executionEpoch, Instant nextAttemptAt) {
+        if (nextAttemptAt == null) {
+            throw new IllegalArgumentException("nextAttemptAt is required");
+        }
+        return store.markRetryWait(taskId, executionEpoch, nextAttemptAt);
     }
 
+    /** Progress projection for internal task diagnostics; item states stay authoritative. */
+    public Optional<ModelTaskStatus> status(UUID taskId) {
+        if (taskId == null) {
+            return Optional.empty();
+        }
+        return store.find(taskId).map(ModelTaskService::statusOf);
+    }
+
+    private static ModelTaskStatus statusOf(ModelTask task) {
+        int succeeded = 0;
+        int failed = 0;
+        String failureCode = null;
+        for (ModelTask.Item item : task.items()) {
+            if (item == null) {
+                continue;
+            }
+            if (item.itemState() == ModelTask.ItemState.SUCCEEDED) {
+                succeeded++;
+            } else if (item.itemState() == ModelTask.ItemState.FAILED) {
+                failed++;
+            }
+            if (failureCode == null && item.failureCode() != null && !item.failureCode().isBlank()) {
+                failureCode = item.failureCode();
+            }
+        }
+        int total = task.items().size();
+        int remaining = Math.max(0, total - succeeded - failed);
+        Instant nextRetryAt = task.state() == ModelTask.State.RETRY_WAIT
+                ? task.executionDeadline() : null;
+        return new ModelTaskStatus(task.state(), total, succeeded, failed, remaining, nextRetryAt,
+                failureCode);
+    }
+
+    /** Internal progress projection; not a public execution API. */
+    public record ModelTaskStatus(ModelTask.State state, int total, int succeeded, int failed,
+            int remaining, Instant nextRetryAt, String failureCode) {
+        public ModelTaskStatus {
+            if (state == null) {
+                throw new IllegalArgumentException("A task status requires its state");
+            }
+            if (total < 0 || succeeded < 0 || failed < 0 || remaining < 0
+                    || succeeded + failed + remaining != total) {
+                throw new IllegalArgumentException("Task item counts are inconsistent");
+            }
+        }
+    }
 }

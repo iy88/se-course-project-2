@@ -6,6 +6,7 @@ import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.bridge.QaQueryEmbedding;
 import io.github.iy88.project2.qa.generation.GenerationStage;
@@ -79,11 +80,13 @@ class QaRetrievalHistoryTest {
                 new QaPorts.FrozenMessage("ASSISTANT", UUID.randomUUID(), "回答", List.of()),
                 new QaPorts.FrozenMessage("USER", UUID.randomUUID(), "最近历史", List.of()),
                 new QaPorts.FrozenMessage("USER", UUID.randomUUID(), "当前问题", List.of())),
-                Set.of(), List.of());
+                Set.of(), List.of(), false, false);
         QaStageClaim claim = new QaStageClaim(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), List.of(), GenerationStage.RERANK, 1L, 1, 1,
-                UUID.randomUUID(), 1L, 0L, NOW, NOW.plusSeconds(60), NOW.plusSeconds(30));
+                UUID.randomUUID(), 1L, 0L, NOW, NOW.plusSeconds(60), NOW.plusSeconds(30),
+                QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
+                        QaGenerationOptions.Policy.providerDefaultOnly()));
         QaStageGuard guard = mock(QaStageGuard.class);
 
         assertThat(QaRetrievalHistory.historyVectors(claim, path, "当前问题", null, embedding, NOW, guard))

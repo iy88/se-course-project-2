@@ -5,6 +5,7 @@ import type {
   QaAssistantMessage,
   QaCitationView,
   QaMessage,
+  QaSessionSnapshot,
   QaSiblingNavigation,
   QaUserMessage,
 } from "./types";
@@ -17,7 +18,10 @@ export type QaMessageViewValue = {
   busy: boolean;
   answerNotices: Record<string, QaMessageAnswerNotice>;
   siblings: Map<string, QaSiblingNavigation>;
+  snapshot: QaSessionSnapshot | null;
   citations: readonly QaCitationView[];
+  thinkingOpen: Readonly<Record<string, boolean>>;
+  onThinkingToggle?: (messageId: string, open: boolean) => void;
   selectedCitationId: string | null;
   AttachmentCard: ComponentType<AttachmentCardProps>;
   CitationMark: ComponentType<CitationMarkProps>;

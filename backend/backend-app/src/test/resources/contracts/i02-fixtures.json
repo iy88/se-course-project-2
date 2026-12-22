@@ -200,7 +200,9 @@
       "unknownUsage": 1,
       "tokensIn": 0,
       "tokensOut": 0,
-      "totalTokens": 0
+      "totalTokens": 0,
+      "cacheHitInputTokens": 0,
+      "authorizedUnsentCount": 0
     },
     "publicTagRename": {
       "proposedName": "机器学习基础",
@@ -353,7 +355,10 @@
       "totalTokens": 27,
       "providerRequestId": "example-request",
       "errorCode": null,
-      "retryOfCallId": null
+      "retryOfCallId": null,
+      "cacheHitInputTokens": null,
+      "sentAt": null,
+      "endedAt": null
     },
     "materialOpen": {
       "actorId": "00000000-0000-4000-8000-000000000019",
@@ -1642,7 +1647,9 @@
           "totalTokens": 0,
           "unknownUsage": 0,
           "byModel": [],
-          "asOf": "2026-12-11T04:00:00Z"
+          "asOf": "2026-12-11T04:00:00Z",
+          "cacheHitInputTokens": 0,
+          "authorizedUnsentCount": 0
         }
       },
       {

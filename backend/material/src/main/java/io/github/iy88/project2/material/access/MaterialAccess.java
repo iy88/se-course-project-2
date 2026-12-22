@@ -80,8 +80,8 @@ public class MaterialAccess {
 
     /**
      * Verified published section reference; the course context comes from the course slice. An
-     * optional versionId pins the displayed material version, while older callers resolve the
-     * current available version.
+     * optional versionId pins the displayed material version; when omitted the current available
+     * version is resolved.
      */
     public String openReference(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
             UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, UUID versionId, UUID visitId,
@@ -97,12 +97,6 @@ public class MaterialAccess {
             recordFact(actorId, level, current, resolvedVisit, now);
         });
         return signed;
-    }
-
-    /** Backward-compatible reference open for callers that do not pin a displayed version. */
-    public String openReference(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
-            UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, UUID visitId, Instant now) {
-        return openReference(actorId, level, courseId, contentId, sectionId, referenceId, null, visitId, now);
     }
 
     /**
@@ -164,6 +158,12 @@ public class MaterialAccess {
             boolean lock) {
         MaterialEntity material = materials.find(materialId, lock)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
+        if (versionId == null) {
+            throw MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found.");
+        }
+        if (fileId == null) {
+            throw MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material file not found.");
+        }
         MaterialVersionEntity version = resolveVersion(material, versionId, lock);
         CoursePorts.ActiveProjection projection = requirePubliclyBound(materialId);
         MaterialFileEntity file = requireOpenableFile(version, fileId, lock);
@@ -176,12 +176,16 @@ public class MaterialAccess {
                         || !binding.section().courseId().equals(courseId)) {
                     continue;
                 }
-                verifiedCourse = courseId;
-                contentId = binding.section().contentId();
-                if (sectionId != null && sectionId.equals(binding.section().sectionId())) {
-                    verifiedSection = sectionId;
+                if (verifiedCourse == null) {
+                    verifiedCourse = courseId;
+                    contentId = binding.section().contentId();
                 }
-                break;
+                if (sectionId != null && sectionId.equals(binding.section().sectionId())) {
+                    verifiedCourse = courseId;
+                    contentId = binding.section().contentId();
+                    verifiedSection = sectionId;
+                    break;
+                }
             }
         }
         String digest = digest(materialId, version.id(), file.id(), "REFERENCE", verifiedCourse, contentId,

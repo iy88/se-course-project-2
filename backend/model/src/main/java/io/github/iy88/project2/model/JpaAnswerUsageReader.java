@@ -11,36 +11,46 @@ import org.springframework.transaction.annotation.Transactional;
  * this class owns the attempt table and never reads QA session or answer tables.
  */
 public class JpaAnswerUsageReader implements AnswerUsageReader {
-    private static final int COLUMN_COUNT = 11;
+    private static final String GENERATION_ATTEMPT =
+            "(operation = 'GENERATION' OR purpose IN ('QA_PLAN', 'QA_GENERATION'))";
+    // Same sent-outbound rule as the usage projection: authorized-unsent rows are not sent calls.
+    private static final String SENT = """
+            (sent_at IS NOT NULL
+             OR (outcome <> 'PREPARED'
+                 AND error_code IS DISTINCT FROM 'EMBEDDING_RECOVERY_UNKNOWN'
+                 AND error_code IS DISTINCT FROM 'MODEL_RECOVERY_UNCONFIRMED'
+                 AND outbound_state <> 'AUTHORIZED'))
+            """;
+    private static final int COLUMN_COUNT = 12;
     private static final String AGGREGATE_SQL = """
             SELECT
                 count(*) FILTER (WHERE outcome = 'PREPARED' AND ended_at IS NULL) AS inflight_all,
                 count(*) FILTER (WHERE outcome = 'PREPARED' AND ended_at IS NULL
-                    AND (operation = 'GENERATION' OR purpose IN ('QA_PLAN', 'QA_GENERATION')))
-                    AS inflight_output,
-                count(*) FILTER (WHERE outcome <> 'PREPARED') AS measured_all,
-                count(*) FILTER (WHERE outcome <> 'PREPARED' AND tokens_in IS NOT NULL)
+                    AND %s) AS inflight_output,
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND %s) AS measured_all,
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND %s AND tokens_in IS NOT NULL)
                     AS input_known,
                 COALESCE(SUM(tokens_in) FILTER (
-                    WHERE outcome <> 'PREPARED' AND tokens_in IS NOT NULL), 0)::bigint AS input_sum,
-                count(*) FILTER (WHERE outcome <> 'PREPARED'
-                    AND (operation = 'GENERATION' OR purpose IN ('QA_PLAN', 'QA_GENERATION')))
-                    AS output_measured,
-                count(*) FILTER (WHERE outcome <> 'PREPARED'
-                    AND (operation = 'GENERATION' OR purpose IN ('QA_PLAN', 'QA_GENERATION'))
-                    AND tokens_out IS NOT NULL) AS output_known,
-                COALESCE(SUM(tokens_out) FILTER (WHERE outcome <> 'PREPARED'
-                    AND (operation = 'GENERATION' OR purpose IN ('QA_PLAN', 'QA_GENERATION'))
-                    AND tokens_out IS NOT NULL), 0)::bigint AS output_sum,
-                count(*) FILTER (WHERE outcome <> 'PREPARED' AND cache_hit_input_tokens IS NOT NULL)
-                    AS cache_known,
-                COALESCE(SUM(cache_hit_input_tokens) FILTER (WHERE outcome <> 'PREPARED'
+                    WHERE outcome <> 'PREPARED' AND %s AND tokens_in IS NOT NULL), 0)::bigint
+                    AS input_sum,
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND %s
+                    AND %s) AS output_measured,
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND %s
+                    AND %s AND tokens_out IS NOT NULL) AS output_known,
+                COALESCE(SUM(tokens_out) FILTER (WHERE outcome <> 'PREPARED' AND %s
+                    AND %s AND tokens_out IS NOT NULL), 0)::bigint AS output_sum,
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND %s
+                    AND cache_hit_input_tokens IS NOT NULL) AS cache_known,
+                COALESCE(SUM(cache_hit_input_tokens) FILTER (WHERE outcome <> 'PREPARED' AND %s
                     AND cache_hit_input_tokens IS NOT NULL), 0)::bigint AS cache_sum,
-                count(*) FILTER (WHERE outcome = 'PREPARED' AND ended_at IS NOT NULL)
-                    AS no_send_terminal
+                count(*) FILTER (WHERE outcome = 'PREPARED' AND ended_at IS NOT NULL AND NOT %s)
+                    AS no_send_terminal,
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND NOT %s)
+                    AS uncertain_unsent
             FROM public.model_attempt
             WHERE answer_version_id = :answerVersionId
-            """;
+            """.formatted(GENERATION_ATTEMPT, SENT, SENT, SENT, SENT, GENERATION_ATTEMPT, SENT,
+                    GENERATION_ATTEMPT, SENT, GENERATION_ATTEMPT, SENT, SENT, SENT, SENT);
 
     private final EntityManager entities;
 
@@ -75,16 +85,20 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
         long cacheKnown = count(columns[8]);
         long cacheSum = count(columns[9]);
         long noSendTerminal = count(columns[10]);
+        long uncertainUnsent = count(columns[11]);
 
         AnswerUsage.FieldStatus inputStatus = status(measuredAll, inputKnown, inflightAll,
-                noSendTerminal);
+                noSendTerminal, uncertainUnsent);
         AnswerUsage.FieldStatus cacheStatus = status(measuredAll, cacheKnown, inflightAll,
-                noSendTerminal);
+                noSendTerminal, uncertainUnsent);
         AnswerUsage.FieldStatus outputStatus;
         if (outputMeasured > 0) {
-            outputStatus = status(outputMeasured, outputKnown, inflightOutput, noSendTerminal);
+            outputStatus = status(outputMeasured, outputKnown, inflightOutput, noSendTerminal,
+                    uncertainUnsent);
         } else if (inflightOutput > 0 || inflightAll > 0) {
             outputStatus = AnswerUsage.FieldStatus.PENDING;
+        } else if (uncertainUnsent > 0) {
+            outputStatus = AnswerUsage.FieldStatus.UNKNOWN;
         } else if (measuredAll > 0 || noSendTerminal > 0) {
             outputStatus = AnswerUsage.FieldStatus.KNOWN;
         } else {
@@ -95,16 +109,19 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
     }
 
     private static AnswerUsage.FieldStatus status(long measured, long known, long inflight,
-            long noSendTerminal) {
+            long noSendTerminal, long uncertainUnsent) {
         if (measured > 0) {
             if (known == 0) {
                 return AnswerUsage.FieldStatus.UNKNOWN;
             }
-            return known < measured || inflight > 0
+            return known < measured || inflight > 0 || uncertainUnsent > 0
                     ? AnswerUsage.FieldStatus.PARTIAL : AnswerUsage.FieldStatus.KNOWN;
         }
         if (inflight > 0) {
             return AnswerUsage.FieldStatus.PENDING;
+        }
+        if (uncertainUnsent > 0) {
+            return AnswerUsage.FieldStatus.UNKNOWN;
         }
         if (noSendTerminal > 0) {
             return AnswerUsage.FieldStatus.KNOWN;

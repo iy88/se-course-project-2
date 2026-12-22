@@ -4,7 +4,9 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Evidence;
 import io.github.iy88.project2.qa.QaPorts;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -16,13 +18,74 @@ final class EvidenceSelector {
     static List<Evidence> select(List<Evidence> ranked, Map<String, List<EvidenceSource>> sources,
             RetrievalPlan plan, RagPipeline.Budget budget, TokenCounter tokenCounter) {
         Selection selection = new Selection(ranked, sources, budget, tokenCounter);
-        if (plan != null && sources != null && !sources.isEmpty()) {
-            for (RetrievalPlan.QueryPlan query : plan.queries()) {
-                selection.addCovering(query);
-            }
+        if (plan != null) {
+            selection.cover(requirements(plan));
         }
         selection.fillRemaining();
         return selection.result();
+    }
+
+    static List<String> missingFacts(List<RagEvidence> sent, RetrievalPlan plan) {
+        if (plan == null || plan.queries().isEmpty()) {
+            return List.of();
+        }
+        List<RagEvidence> evidence = sent == null ? List.of() : sent;
+        Set<String> missing = new LinkedHashSet<>();
+        for (RetrievalPlan.QueryPlan query : plan.queries()) {
+            for (String fact : query.facts()) {
+                boolean covered = false;
+                for (RagEvidence item : evidence) {
+                    if (item != null && containsFact(item.title(), item.text(), fact)) {
+                        covered = true;
+                        break;
+                    }
+                }
+                if (!covered) {
+                    missing.add(fact);
+                }
+            }
+        }
+        return List.copyOf(missing);
+    }
+
+    static boolean coversFact(Evidence evidence, String fact) {
+        if (evidence == null) {
+            return false;
+        }
+        return containsFact(evidence.title(), evidence.text(), fact);
+    }
+
+    private static boolean containsFact(String title, String text, String fact) {
+        if (fact == null || fact.isBlank()) {
+            return false;
+        }
+        String needle = normalize(fact);
+        if (needle.isEmpty()) {
+            return false;
+        }
+        String haystack = normalize(title) + "\n" + normalize(text);
+        return haystack.contains(needle);
+    }
+
+    private static String normalize(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").strip();
+    }
+
+    private static List<Requirement> requirements(RetrievalPlan plan) {
+        List<Requirement> requirements = new ArrayList<>();
+        for (RetrievalPlan.QueryPlan query : plan.queries()) {
+            if (query.facts().isEmpty()) {
+                requirements.add(new Requirement(query.query(), null));
+            } else {
+                for (String fact : query.facts()) {
+                    requirements.add(new Requirement(query.query(), fact));
+                }
+            }
+        }
+        return List.copyOf(requirements);
     }
 
     private static long textTokens(TokenCounter tokenCounter, String text) {
@@ -41,6 +104,12 @@ final class EvidenceSelector {
         }
     }
 
+    private record Requirement(String query, String fact) {
+        boolean isFact() {
+            return fact != null;
+        }
+    }
+
     private static final class Selection {
         private final List<Evidence> ranked;
         private final Map<String, List<EvidenceSource>> sources;
@@ -55,34 +124,70 @@ final class EvidenceSelector {
             this.ranked = ranked == null ? List.of() : ranked;
             this.sources = sources == null ? Map.of() : sources;
             this.budget = budget;
-            this.tokenCounter = tokenCounter;
+            this.tokenCounter = tokenCounter == null ? null : tokenCounter;
+            if (budget == null) {
+                throw new IllegalArgumentException("An evidence budget is required");
+            }
         }
 
-        private void addCovering(RetrievalPlan.QueryPlan query) {
-            if (selected.size() >= budget.maxEvidence()) {
-                return;
-            }
-            for (Evidence evidence : ranked) {
-                if (evidence == null || selectedIds.contains(evidence.evidenceId())
-                        || !covers(evidence, query)) {
-                    continue;
-                }
-                AddResult added = tryAdd(evidence);
-                if (added == AddResult.ADDED || added == AddResult.FULL) {
+        private void cover(List<Requirement> requirements) {
+            for (Requirement requirement : requirements) {
+                if (selected.size() >= budget.maxEvidence()) {
                     return;
                 }
+                if (alreadyCovered(requirements, requirement)) {
+                    continue;
+                }
+                Evidence best = bestCandidate(requirements, requirement);
+                if (best != null) {
+                    tryAdd(best);
+                }
             }
         }
 
-        private boolean covers(Evidence evidence, RetrievalPlan.QueryPlan query) {
-            for (EvidenceSource source : sources.getOrDefault(evidence.evidenceId(), List.of())) {
-                if (!source.historical() && source.query().equals(query.query())) {
+        private boolean alreadyCovered(List<Requirement> requirements, Requirement target) {
+            for (Evidence item : selected) {
+                if (matches(item, target)) {
                     return true;
                 }
             }
-            String text = evidence.text().toLowerCase(java.util.Locale.ROOT);
-            for (String fact : query.facts()) {
-                if (text.contains(fact.toLowerCase(java.util.Locale.ROOT))) {
+            return false;
+        }
+
+        private Evidence bestCandidate(List<Requirement> requirements, Requirement target) {
+            Evidence best = null;
+            int bestScore = -1;
+            long remaining = budget.maxEvidenceTextTokens() - usedTokens;
+            for (Evidence evidence : ranked) {
+                if (evidence == null || selectedIds.contains(evidence.evidenceId())
+                        || !matches(evidence, target)) {
+                    continue;
+                }
+                int score = 0;
+                for (Requirement requirement : requirements) {
+                    if (matches(evidence, requirement)) {
+                        score++;
+                    }
+                }
+                if (score > bestScore) {
+                    long cost = textTokens(tokenCounter, evidence.text());
+                    if (cost > remaining) {
+                        continue;
+                    }
+                    best = evidence;
+                    bestScore = score;
+                }
+            }
+            return best;
+        }
+
+        private boolean matches(Evidence evidence, Requirement requirement) {
+            if (requirement.isFact()) {
+                return coversFact(evidence, requirement.fact());
+            }
+            for (EvidenceSource source : sources.getOrDefault(evidence.evidenceId(), List.of())) {
+                if (source != null && !source.historical()
+                        && source.query().equals(requirement.query())) {
                     return true;
                 }
             }

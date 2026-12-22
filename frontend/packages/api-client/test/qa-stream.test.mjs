@@ -18,10 +18,8 @@ const frame = (id, event, data) =>
 const answerId = "33333333-3333-4333-8333-333333333331";
 const delta = {
   answerVersionId: answerId,
-  partId: "99999999-9999-4999-8999-999999999991",
-  kind: "GENERAL",
-  markdownAppend: "低通",
-  citationIds: [],
+  channel: "CONTENT",
+  textAppend: "低通",
 };
 
 function streamingConversation() {
@@ -43,7 +41,8 @@ function streamingConversation() {
         parentMessageId: "22222222-2222-4222-8222-222222222221",
         role: "ASSISTANT",
         status: "RUNNING",
-        parts: [],
+        thinking: null,
+        content: "",
         queryTokenUsage: {
           inputTokens: null,
           outputTokens: null,
@@ -96,7 +95,7 @@ test("HTTP snapshots cannot roll back a newer SSE watermark", () => {
   assert.equal(staleTie.state.snapshot.historyRevision, "14");
 });
 
-test("sources and terminal citations replace only the target answer's citations", () => {
+test("sources replace target citations while terminal keeps the full answer basis", () => {
   const oldCitation = citation("55555555-5555-4555-8555-555555555551", answerId);
   const replacement = citation("55555555-5555-4555-8555-555555555552", answerId);
   const initial = initialConversation(
@@ -129,7 +128,7 @@ test("sources and terminal citations replace only the target answer's citations"
       finalCitations: [],
     },
   });
-  assert.deepEqual(terminal.state.snapshot.sourceSummaries, []);
+  assert.deepEqual(terminal.state.snapshot.sourceSummaries, [replacement]);
 });
 
 test("stream deltas are idempotent, advance the watermark and reject cursor gaps", () => {
@@ -138,21 +137,38 @@ test("stream deltas are idempotent, advance the watermark and reject cursor gaps
   assert.equal(applied.result.effect, "continue");
   assert.equal(applied.state.watermark, "11");
   assert.equal(applied.state.snapshot.messages[1].status, "RUNNING");
-  assert.equal(applied.state.snapshot.messages[1].parts[0].markdown, "低通");
+  assert.equal(applied.state.snapshot.messages[1].content, "低通");
   const duplicate = applyStreamEvent(applied.state, {
     id: "11",
     event: "delta",
-    data: { ...delta, markdownAppend: "重复" },
+    data: { ...delta, textAppend: "重复" },
   });
-  assert.equal(duplicate.state.snapshot.messages[1].parts[0].markdown, "低通");
+  assert.equal(duplicate.state.snapshot.messages[1].content, "低通");
   const gap = applyStreamEvent(applied.state, {
     id: "13",
     event: "delta",
-    data: { ...delta, markdownAppend: "缺口" },
+    data: { ...delta, textAppend: "缺口" },
   });
   assert.equal(gap.result.effect, "reconnect");
   assert.equal(gap.state.watermark, "11");
-  assert.equal(gap.state.snapshot.messages[1].parts[0].markdown, "低通");
+  assert.equal(gap.state.snapshot.messages[1].content, "低通");
+});
+
+test("stream rejects malformed delta payloads without advancing the cursor", () => {
+  const initial = streamingConversation();
+  for (const data of [
+    { answerVersionId: answerId, partId: answerId, kind: "GENERAL", markdownAppend: "旧字段" },
+    { ...delta, partId: answerId },
+    { ...delta, unknown: null },
+    { ...delta, answerVersionId: null },
+    { ...delta, channel: null },
+    { ...delta, textAppend: null },
+    { ...delta, textAppend: "" },
+  ]) {
+    const applied = applyStreamEvent(initial, { id: "11", event: "delta", data });
+    assert.equal(applied.result.effect, "reconnect");
+    assert.equal(applied.state, initial);
+  }
 });
 
 test("terminal, failed, path_changed, closed and deleted events update conversation state", () => {
@@ -164,6 +180,7 @@ test("terminal, failed, path_changed, closed and deleted events update conversat
       answerVersionId: answerId,
       state: "COMPLETED",
       historyRevision: "14",
+      finalCitations: [],
       queryTokenUsage: knownUsage(30, 12, 4),
       contextUsage: {
         usedInputTokens: 22000,
@@ -189,6 +206,7 @@ test("terminal, failed, path_changed, closed and deleted events update conversat
       answerVersionId: answerId,
       state: "FAILED",
       historyRevision: "12",
+      finalCitations: [],
       code: "MODEL_FAILURE",
       message: "生成失败",
       retryable: true,
@@ -196,7 +214,7 @@ test("terminal, failed, path_changed, closed and deleted events update conversat
   });
   assert.equal(failed.state.snapshot.messages[1].status, "FAILED");
   assert.equal(failed.state.snapshot.messages[1].failureCode, "MODEL_FAILURE");
-  assert.equal(failed.state.snapshot.messages[1].parts[0].markdown, "低通");
+  assert.equal(failed.state.snapshot.messages[1].content, "低通");
   assert.equal(failed.state.snapshot.activeGeneration, null);
   assert.equal(failed.state.answerNotices[answerId].message, "生成失败");
 

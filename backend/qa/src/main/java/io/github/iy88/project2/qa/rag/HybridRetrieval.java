@@ -127,11 +127,10 @@ final class HybridRetrieval {
     private static ChannelResults channels(EvidenceSearchPort search, EvidenceSearchPort.Query query) {
         try {
             ChannelResults results = search.searchByChannel(query);
-            if (results != null) {
-                return results;
+            if (results == null) {
+                throw unavailable("Evidence search returned no result");
             }
-            List<Evidence> legacy = search.search(query);
-            return legacyChannels(legacy);
+            return results;
         } catch (EvidenceSearchPort.Unavailable failure) {
             throw new RagException(RagException.SEARCH_UNAVAILABLE,
                     failure.getMessage() == null ? "Evidence search is unavailable" : failure.getMessage(),
@@ -140,21 +139,6 @@ final class HybridRetrieval {
             throw new RagException(RagException.SEARCH_UNAVAILABLE,
                     "Evidence search is unavailable", failure);
         }
-    }
-
-    private static ChannelResults legacyChannels(List<Evidence> legacy) {
-        if (legacy == null) {
-            throw unavailable("Evidence search returned no result");
-        }
-        List<ChannelHit> hits = new ArrayList<>(legacy.size());
-        int rank = 0;
-        for (Evidence evidence : legacy) {
-            if (evidence == null) {
-                throw unavailable("Evidence search returned an empty candidate");
-            }
-            hits.add(new ChannelHit(evidence, ++rank));
-        }
-        return new ChannelResults(List.of(new RankedChannel(Channel.LEGACY, hits)));
     }
 
     private static void consume(State state, RankedChannel ranked, String queryText, boolean historical,

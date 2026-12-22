@@ -7,10 +7,15 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Channel;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelHit;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelResults;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.RankedChannel;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.QaModelCalls;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.GenerationStage;
@@ -48,6 +53,8 @@ final class GenerationWorkerChainFixture {
     private static final String SUFFIX_START = "The next paragraph starts here.";
     private static final String SUFFIX_END = "This line is generated after reconnect.";
     static final String SUFFIX = SUFFIX_START + "\n" + SUFFIX_END;
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
 
     private final Instant now = Instant.now();
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
@@ -88,7 +95,7 @@ final class GenerationWorkerChainFixture {
         UUID itemId = UUID.randomUUID();
         generation = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, questionId, answerId,
                 actorId, AccessLevel.STUDENT, UUID.randomUUID(), "qa-worker-chain",
-                now.plusSeconds(120), now);
+                now.plusSeconds(120), now, DEFAULT_OPTIONS);
         if (!generation.startExecution(0, 1, now, now.plusSeconds(60))) {
             throw new IllegalStateException("failed to start fixture generation");
         }
@@ -143,7 +150,7 @@ final class GenerationWorkerChainFixture {
         QaPorts.FrozenPath path = new QaPorts.FrozenPath(actorId,
                 new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, null), 1L,
                 List.of(new QaPorts.FrozenMessage("USER", questionId, "Explain X", List.of())),
-                Set.of(), List.of(QaPorts.MessageRef.user(questionId)));
+                Set.of(), List.of(QaPorts.MessageRef.user(questionId)), false, false);
         when(reads.readFrozenPath(eq(generation.id()), eq(sessionId), any())).thenReturn(path);
         when(dependencies.probe(any())).thenReturn(new QaPorts.ProbeStamp("stamp"));
         when(dependencies.validateLockedDependenciesInTx(any(), any()))
@@ -159,7 +166,8 @@ final class GenerationWorkerChainFixture {
                 "Second material title");
         evidenceById.put(evidenceOne.evidenceId(), evidenceOne);
         evidenceById.put(evidenceTwo.evidenceId(), evidenceTwo);
-        when(search.search(any())).thenReturn(List.of(evidenceOne, evidenceTwo));
+        when(search.searchByChannel(any())).thenReturn(new ChannelResults(List.of(new RankedChannel(
+                Channel.BM25, List.of(new ChannelHit(evidenceOne, 1), new ChannelHit(evidenceTwo, 2))))));
         when(search.restore(any())).thenAnswer(invocation -> {
             List<CandidateRef> refs = invocation.getArgument(0);
             return refs.stream().map(ref -> evidenceById.get(ref.evidenceId())).toList();
@@ -387,7 +395,7 @@ final class GenerationWorkerChainFixture {
         public GenerationResult stream(GenerationRequest request, Consumer<GenerationDelta> onDelta) {
             streamCalls.incrementAndGet();
             // The parser emits the first paragraph once it sees the next paragraph start.
-            onDelta.accept(new GenerationDelta(DeltaKind.TEXT,
+            onDelta.accept(new GenerationDelta(DeltaKind.CONTENT,
                     PREFIX + "\n\n" + SUFFIX_START + "\n"));
             prefixEmitted.countDown();
             try {
@@ -399,7 +407,7 @@ final class GenerationWorkerChainFixture {
                 throw new IllegalStateException("interrupted waiting for generation release gate",
                         interrupted);
             }
-            onDelta.accept(new GenerationDelta(DeltaKind.TEXT, SUFFIX_END + "\n"));
+            onDelta.accept(new GenerationDelta(DeltaKind.CONTENT, SUFFIX_END + "\n"));
             return new GenerationResult("provider-request", "stop",
                     new Usage(10L, 5L, 15L, 0L), "", "");
         }

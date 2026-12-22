@@ -23,6 +23,7 @@ import io.github.iy88.project2.core.async.outbox.OutboxRecord;
 import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.core.security.session.SessionAccess;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.generation.QaGenerationConfiguration;
@@ -30,10 +31,14 @@ import io.github.iy88.project2.model.QaModelCalls;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
+import io.github.iy88.project2.postgresql.SpringTransactionRunner;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.async.QaModelStageWorker;
 import io.github.iy88.project2.qa.async.QaStageConfiguration;
+import io.github.iy88.project2.qa.call.QaCallConfiguration;
+import io.github.iy88.project2.qa.call.QaLlmTrace;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloadCodec;
@@ -73,6 +78,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -82,6 +88,7 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import javax.sql.DataSource;
@@ -112,6 +119,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 class GenerationWorkerChainIT {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final StreamPayloadCodec STREAM_CODEC = new StreamPayloadCodec();
+    private static final String THINKING_TEXT = "Reasoning before answer.";
+    private static final String FIRST_CONTENT = GenerationWorkerChainFixture.PREFIX + "\n\n"
+            + GenerationWorkerChainFixture.SUFFIX.substring(0,
+                    GenerationWorkerChainFixture.SUFFIX.indexOf('\n')) + "\n";
+    private static final String SECOND_CONTENT = GenerationWorkerChainFixture.SUFFIX.substring(
+            GenerationWorkerChainFixture.SUFFIX.indexOf('\n') + 1) + "\n";
+    private static final String FULL_CONTENT = FIRST_CONTENT + SECOND_CONTENT;
+    private static final QaGenerationOptions.Frozen DEFAULT_FROZEN = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
 
     @Test
     void threeStageGenerationFailsOverAcrossApisWhileGeneratingAndDuplicateReceiptsDoNotOutboxAgain()
@@ -167,11 +183,12 @@ class GenerationWorkerChainIT {
             EntityManagerFactory factory, JdbcTemplate jdbc, QaGenerationTopology topology,
             RabbitSettings rabbit, String redisUrl, String namespace, UUID epoch) throws Exception {
         GenerationWorkerChainFixture fixture = new GenerationWorkerChainFixture();
+        seedGenerationRows(jdbc, fixture);
         RedisClient workerRedis = RedisClient.create(redisUrl);
         StatefulRedisConnection<String, String> workerConnection = workerRedis.connect();
         try (SchedulerInstance scheduler = startScheduler(source, factory, topology, rabbit);
                 WorkerInstance worker = productionWorkerContext(factory, topology, rabbit,
-                        workerConnection, namespace, fixture)) {
+                        workerConnection, namespace, fixture, jdbc)) {
             try {
                 int dueBeforeDispatch = scheduler.outbox().dueCalls();
                 await("production worker subscriptions",
@@ -179,7 +196,7 @@ class GenerationWorkerChainIT {
                 String cursor = firstApiCapturesCursorAndDisconnects(factory, topology, redisUrl,
                         namespace, fixture);
                 assertThat(scheduler.outbox().dueCalls()).isGreaterThan(dueBeforeDispatch);
-                resumeSecondApiWhileStillGenerating(factory, redisUrl, namespace, fixture, cursor);
+                resumeSecondApiWhileStillGenerating(factory, redisUrl, namespace, fixture, cursor, jdbc);
                 await("generation terminal",
                         () -> fixture.generation().state() == GenerationState.COMPLETED
                                 && fixture.generation().stage() == GenerationStage.TERMINAL,
@@ -187,7 +204,7 @@ class GenerationWorkerChainIT {
                 await("all generation outbox rows confirmed",
                         () -> outboxCount(jdbc, epoch) == 6L
                                 && confirmedCount(jdbc, epoch) == 6L, TIMEOUT);
-                assertChainCompleted(fixture, epoch, jdbc);
+                assertChainCompleted(fixture, epoch, jdbc, worker);
                 assertDuplicateReceiptsDoNotOutboxAgain(fixture, topology, rabbit, epoch, jdbc);
             } finally {
                 fixture.releaseGeneration().countDown();
@@ -196,6 +213,47 @@ class GenerationWorkerChainIT {
             workerConnection.close();
             workerRedis.close();
         }
+    }
+
+    private static void seedGenerationRows(JdbcTemplate jdbc,
+            GenerationWorkerChainFixture fixture) {
+        var generation = fixture.generation();
+        Timestamp accepted = Timestamp.from(generation.acceptedAt());
+        jdbc.update("INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot)"
+                + " VALUES (?, ?, 'DIRECT', jsonb_build_object('type','DIRECT','titleSnapshots','{}'::jsonb))",
+                generation.sessionId(), generation.actorId());
+        jdbc.update("INSERT INTO public.qa_question_version"
+                + " (id, session_id, question_id, version_no, prompt_markdown)"
+                + " VALUES (?, ?, ?, 1, 'Explain X')",
+                generation.questionVersionId(), generation.sessionId(),
+                generation.questionVersionId());
+        jdbc.update("INSERT INTO public.qa_answer_version"
+                + " (id, session_id, question_version_id, version_no, state)"
+                + " VALUES (?, ?, ?, 1, 'QUEUED')",
+                generation.answerVersionId(), generation.sessionId(),
+                generation.questionVersionId());
+        jdbc.update("""
+                INSERT INTO public.qa_generation
+                    (id, session_id, question_version_id, answer_version_id, actor_id,
+                     access_level, request_id, payload_hash, state, stage, stage_revision,
+                     active_model_task_id, stream_attempt_id, stream_producer_execution_epoch,
+                     committed_batch_no, generation_deadline, accepted_at, dispatch_no,
+                     execution_epoch, execution_deadline,
+                     requested_query_rewrite_enabled, effective_query_rewrite_enabled,
+                     effective_thinking_level, options_version, options_fingerprint)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                     false, false, 'PROVIDER_DEFAULT', ?, ?)
+                """, generation.id(), generation.sessionId(), generation.questionVersionId(),
+                generation.answerVersionId(), generation.actorId(), generation.accessLevel().name(),
+                generation.requestId(), generation.payloadHash(), generation.state().name(),
+                generation.stage().name(), generation.stageRevision(),
+                fixture.initialStage().taskId(), generation.streamAttemptId(),
+                generation.streamProducerExecutionEpoch(), generation.committedBatchNo(),
+                Timestamp.from(generation.generationDeadline()), accepted,
+                generation.dispatchNo(), generation.executionEpoch(),
+                generation.executionDeadline() == null ? null
+                        : Timestamp.from(generation.executionDeadline()),
+                DEFAULT_FROZEN.version(), DEFAULT_FROZEN.fingerprint());
     }
 
     private String firstApiCapturesCursorAndDisconnects(EntityManagerFactory factory,
@@ -219,16 +277,19 @@ class GenerationWorkerChainIT {
                     first.drain();
                     return transport.frames().stream().anyMatch(frame ->
                             StreamEvents.DELTA.equals(frame.event())
-                                    && GenerationWorkerChainFixture.PREFIX.equals(deltaText(frame)));
+                                    && "CONTENT".equals(deltaChannel(frame))
+                                    && FIRST_CONTENT.equals(deltaText(frame)));
                 }, TIMEOUT);
                 List<SseFrame> frames = transport.frames();
                 assertThat(frames).filteredOn(frame -> StreamEvents.DELTA.equals(frame.event()))
-                        .extracting(GenerationWorkerChainIT::deltaText)
-                        .containsExactly(GenerationWorkerChainFixture.PREFIX);
+                        .extracting(frame -> deltaChannel(frame) + ":" + deltaText(frame))
+                        .containsExactly("THINKING:" + THINKING_TEXT,
+                                "CONTENT:" + FIRST_CONTENT);
                 assertThat(frames).extracting(SseFrame::event)
                         .doesNotContain(StreamEvents.COMPLETED);
                 SseFrame prefix = frames.stream()
                         .filter(frame -> StreamEvents.DELTA.equals(frame.event()))
+                        .filter(frame -> "CONTENT".equals(deltaChannel(frame)))
                         .findFirst()
                         .orElseThrow();
                 assertThat(STREAM_CODEC.readTree(prefix.data()).path("answerVersionId").asText())
@@ -246,7 +307,8 @@ class GenerationWorkerChainIT {
     }
 
     private void resumeSecondApiWhileStillGenerating(EntityManagerFactory factory, String redisUrl,
-            String namespace, GenerationWorkerChainFixture fixture, String cursor) throws Exception {
+            String namespace, GenerationWorkerChainFixture fixture, String cursor, JdbcTemplate jdbc)
+            throws Exception {
         ApiInstance apiTwo = liveApiContext(factory, redisUrl, namespace, fixture.actorId(),
                 fixture.sessionId(), fixture.answerId());
         try {
@@ -273,20 +335,31 @@ class GenerationWorkerChainIT {
                 assertThat(fixture.generation().stage()).isEqualTo(GenerationStage.GENERATE);
 
                 fixture.releaseGeneration().countDown();
-                await("api B receives suffix delta and terminal event", () -> {
-                    second.pump();
-                    second.drain();
-                    List<SseFrame> frames = transport.frames();
-                    return frames.stream().anyMatch(frame ->
-                            StreamEvents.DELTA.equals(frame.event())
-                                    && GenerationWorkerChainFixture.SUFFIX.equals(deltaText(frame)))
-                            && frames.stream().anyMatch(frame ->
-                                    StreamEvents.COMPLETED.equals(frame.event()));
-                }, TIMEOUT);
+                try {
+                    await("api B receives suffix delta and terminal event", () -> {
+                        second.pump();
+                        second.drain();
+                        List<SseFrame> frames = transport.frames();
+                        return frames.stream().anyMatch(frame ->
+                                StreamEvents.DELTA.equals(frame.event())
+                                        && "CONTENT".equals(deltaChannel(frame))
+                                        && SECOND_CONTENT.equals(deltaText(frame)))
+                                && frames.stream().anyMatch(frame ->
+                                StreamEvents.COMPLETED.equals(frame.event()));
+                    }, TIMEOUT);
+                } catch (AssertionError failure) {
+                    throw new AssertionError("api B suffix/terminal timed out; frames="
+                            + transport.frames().stream()
+                                    .map(frame -> frame.event() + ":" + frame.id() + ":" + frame.data()).toList()
+                            + ", generation=" + fixture.generation().state() + "/"
+                            + fixture.generation().stage() + ", streamEvents="
+                            + streamEventCount(jdbc, fixture.sessionId()) + ", completedEvents="
+                            + completedStreamEventCount(jdbc, fixture.sessionId()), failure);
+                }
                 List<SseFrame> frames = transport.frames();
                 assertThat(frames).filteredOn(frame -> StreamEvents.DELTA.equals(frame.event()))
                         .extracting(GenerationWorkerChainIT::deltaText)
-                        .containsExactly(GenerationWorkerChainFixture.SUFFIX);
+                        .containsExactly(SECOND_CONTENT);
                 SseFrame suffix = frames.stream()
                         .filter(frame -> StreamEvents.DELTA.equals(frame.event()))
                         .findFirst()
@@ -311,7 +384,7 @@ class GenerationWorkerChainIT {
     }
 
     private static void assertChainCompleted(GenerationWorkerChainFixture fixture, UUID epoch,
-            JdbcTemplate jdbc) throws Exception {
+            JdbcTemplate jdbc, WorkerInstance worker) throws Exception {
         assertThat(fixture.generation().state()).isEqualTo(GenerationState.COMPLETED);
         assertThat(fixture.generation().stage()).isEqualTo(GenerationStage.TERMINAL);
         assertThat(fixture.stages()).hasSize(3);
@@ -327,17 +400,54 @@ class GenerationWorkerChainIT {
         assertThat(receipt.attemptId()).isEqualTo(fixture.generation().streamAttemptId());
         assertThat(receipt.producerExecutionEpoch())
                 .isEqualTo(fixture.generation().streamProducerExecutionEpoch().longValue());
-        assertThat(receipt.finalBatchNo()).isEqualTo(3L);
+        assertThat(receipt.finalBatchNo()).isEqualTo(4L);
         assertThat(outboxCount(jdbc, epoch)).isEqualTo(6L);
         assertThat(confirmedCount(jdbc, epoch)).isEqualTo(6L);
         assertThat(outboxSourceTypeCount(jdbc, epoch, QaGenerationTopology.MODEL_TASK_TYPE))
                 .isEqualTo(3L);
         assertThat(outboxSourceTypeCount(jdbc, epoch, QaGenerationTopology.MODEL_COMPLETED_TYPE))
                 .isEqualTo(3L);
-        assertThat(streamEventCount(jdbc, fixture.sessionId())).isEqualTo(4L);
+        assertThat(streamEventCount(jdbc, fixture.sessionId())).isEqualTo(5L);
         assertThat(completedStreamEventCount(jdbc, fixture.sessionId())).isEqualTo(1L);
         verify(fixture.mutations(), times(1)).completeInTx(eq(fixture.generation().id()),
                 eq(fixture.answerId()), eq("COMPLETED"), isNull(), any(Instant.class));
+        assertTraceReadback(worker.context(), fixture, jdbc);
+    }
+
+    private static void assertTraceReadback(AnnotationConfigApplicationContext workerContext,
+            GenerationWorkerChainFixture fixture, JdbcTemplate jdbc) {
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_call", Long.class))
+                .isEqualTo(2L);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_call"
+                + " WHERE stage = 'RERANK'", Long.class)).isEqualTo(1L);
+        UUID generateCallId = jdbc.queryForObject(
+                "SELECT call_id FROM public.qa_llm_call WHERE stage = 'GENERATE'", UUID.class);
+        QaLlmTrace trace = workerContext.getBean(QaLlmTrace.class);
+        TransactionTemplate transactions = new TransactionTemplate(
+                workerContext.getBean(PlatformTransactionManager.class));
+        QaPorts.LlmCall call = transactions.execute(
+                status -> trace.readCall(generateCallId).orElseThrow());
+        assertThat(call.stage()).isEqualTo("GENERATE");
+        assertThat(call.status()).isEqualTo(QaPorts.CallStatus.SUCCEEDED);
+        assertThat(call.outputMessageId()).isEqualTo(fixture.answerId());
+        assertThat(call.outputStatus()).isEqualTo(QaPorts.OutputStatus.COMPLETE);
+        List<QaPorts.LlmCallInput> inputs = transactions.execute(
+                status -> trace.readInputs(generateCallId));
+        assertThat(inputs).isNotEmpty();
+        List<QaPorts.LlmMessage> messages = transactions.execute(
+                status -> trace.readMessages(generateCallId));
+        assertThat(messages).isNotEmpty();
+        QaPorts.LlmMessage output = transactions.execute(
+                status -> trace.readOutputMessage(generateCallId).orElseThrow());
+        assertThat(output.messageId()).isEqualTo(fixture.answerId());
+        assertThat(output.content()).isEqualTo(FULL_CONTENT);
+        assertThat(output.thinking()).isEqualTo(THINKING_TEXT);
+        assertThat(jdbc.queryForObject("SELECT content FROM public.qa_llm_message"
+                + " WHERE message_id = ?", String.class, fixture.answerId()))
+                .isEqualTo(FULL_CONTENT);
+        assertThat(jdbc.queryForObject("SELECT thinking FROM public.qa_llm_message"
+                + " WHERE message_id = ?", String.class, fixture.answerId()))
+                .isEqualTo(THINKING_TEXT);
     }
 
     private static void assertDuplicateReceiptsDoNotOutboxAgain(
@@ -364,7 +474,7 @@ class GenerationWorkerChainIT {
         }
         assertThat(outboxCount(jdbc, epoch)).isEqualTo(outboxBefore).isEqualTo(6L);
         assertThat(confirmedCount(jdbc, epoch)).isEqualTo(confirmedBefore).isEqualTo(6L);
-        assertThat(streamEventCount(jdbc, fixture.sessionId())).isEqualTo(eventsBefore).isEqualTo(4L);
+        assertThat(streamEventCount(jdbc, fixture.sessionId())).isEqualTo(eventsBefore).isEqualTo(5L);
         assertThat(fixture.streamCalls()).isEqualTo(1);
         assertThat(fixture.rerankCalls()).isEqualTo(1);
         assertThat(fixture.embeddingCalls()).isEqualTo(1);
@@ -380,7 +490,8 @@ class GenerationWorkerChainIT {
         var outbox = new GenerationOutbox(new JpaRuntimeStateStore(entities),
                 new JpaOutboxStore(entities, new PostgresOutboxNotification(entities), transactions),
                 topology);
-        var task = new GenerationPayloads.ModelTask(stage.taskId(), stage.itemId(), stage.dispatchNo());
+        var task = new GenerationPayloads.ModelTask(stage.taskId(), stage.itemId(), stage.dispatchNo(),
+                DEFAULT_FROZEN);
         new TransactionTemplate(transactions).executeWithoutResult(status ->
                 outbox.dispatchModelInTx(QaGenerationTopology.MODEL_QUERY_EMBEDDING, task,
                         Instant.now().minusSeconds(1)));
@@ -420,7 +531,11 @@ class GenerationWorkerChainIT {
     }
 
     private static String deltaText(SseFrame frame) {
-        return STREAM_CODEC.readTree(frame.data()).path("markdownAppend").asText();
+        return STREAM_CODEC.readTree(frame.data()).path("textAppend").asText();
+    }
+
+    private static String deltaChannel(SseFrame frame) {
+        return STREAM_CODEC.readTree(frame.data()).path("channel").asText();
     }
 
     private SchedulerInstance startScheduler(PGSimpleDataSource source, EntityManagerFactory factory,
@@ -481,6 +596,12 @@ class GenerationWorkerChainIT {
         registerClass(context, "io.github.iy88.project2.runtime.RuntimeRoleConfiguration");
         registerClass(context, "io.github.iy88.project2.runtime.SchedulerRoleConfiguration");
         registerClass(context, "io.github.iy88.project2.runtime.outbox.SchedulerOutboxConfiguration");
+        context.registerBean(QaGenerationRepository.class,
+                () -> mock(QaGenerationRepository.class));
+        context.registerBean(QaGenerationContextRepository.class,
+                () -> mock(QaGenerationContextRepository.class));
+        context.registerBean(QaGenerationModelStageRepository.class,
+                () -> mock(QaGenerationModelStageRepository.class));
         context.register(QaGenerationConfiguration.class);
         context.refresh();
         assertThat(context.getBean(QaGenerationTopology.class).shardCount())
@@ -492,7 +613,7 @@ class GenerationWorkerChainIT {
     private WorkerInstance productionWorkerContext(EntityManagerFactory factory,
             QaGenerationTopology topology, RabbitSettings rabbit,
             StatefulRedisConnection<String, String> redisConnection, String namespace,
-            GenerationWorkerChainFixture fixture) {
+            GenerationWorkerChainFixture fixture, JdbcTemplate jdbc) {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
         properties.put("APP_ROLE", "worker");
@@ -505,6 +626,7 @@ class GenerationWorkerChainIT {
         properties.put("QA_GENERATION_MQ_CONSUMER_PREFETCH", "1");
         properties.put("QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS", "3000");
         properties.put("QA_MQ_SHARD_COUNT", Integer.toString(topology.shardCount()));
+        properties.put("QA_STREAM_BATCH_MAX_ITEMS", "1");
         properties.put("DASHSCOPE_GENERAL_MODEL", "general-model");
         properties.put("DASHSCOPE_RERANKER_MODEL", "rerank-model");
         properties.put("LLM_CONTEXT_LIMIT_TOKENS", "10000");
@@ -520,6 +642,8 @@ class GenerationWorkerChainIT {
         context.registerBean(EntityManager.class, () -> entities);
         context.registerBean(PlatformTransactionManager.class, () -> transactions);
         context.registerBean(RuntimeStateStore.class, () -> new JpaRuntimeStateStore(entities));
+        context.registerBean(TransactionRunner.class,
+                () -> new SpringTransactionRunner(transactions));
         context.registerBean(OutboxStore.class, () -> new JpaOutboxStore(entities,
                 new PostgresOutboxNotification(entities), transactions));
         context.registerBean(StatefulRedisConnection.class, () -> redisConnection);
@@ -532,19 +656,95 @@ class GenerationWorkerChainIT {
         context.registerBean(QaPorts.DependencyAccess.class, fixture::dependencies);
         context.registerBean(EvidenceSearchPort.class, fixture::search);
         context.registerBean(RagPipeline.class, fixture::ragPipeline);
-        context.registerBean(QaModelCalls.class, fixture::modelCalls);
-        context.registerBean(GenerationProvider.class, fixture::provider);
+        context.registerBean(QaModelCalls.class, () -> tracedCalls(jdbc, fixture.modelCalls()));
+        context.registerBean(GenerationProvider.class, () -> tracedProvider(fixture.provider()));
         context.registerBean(EmbeddingService.class, fixture::embedding);
+        context.register(io.github.iy88.project2.qa.projection.QaProjectionConfiguration.class);
         registerClass(context, "io.github.iy88.project2.runtime.RuntimeRoleConfiguration");
         context.register(QaGenerationConfiguration.class, QaStageConfiguration.class,
-                StreamConfiguration.class, GenerationMessagingConfiguration.class);
+                StreamConfiguration.class, GenerationMessagingConfiguration.class,
+                QaCallConfiguration.class);
         context.refresh();
         assertThat(context.getBean(QaGenerationTopology.class).shardCount())
                 .isEqualTo(topology.shardCount());
         assertThat(context.getBean(ModelStageHandler.class)).isInstanceOf(QaModelStageWorker.class);
+        assertThat(context.getBean(QaLlmTrace.class)).isNotNull();
         var messaging = context.getBean(GenerationMessaging.class);
         messaging.startConsumer();
         return new WorkerInstance(context, messaging);
+    }
+
+    /** Records the real attempt fact expected by JpaQaLlmTrace before the gateway traces a call. */
+    private static QaModelCalls tracedCalls(JdbcTemplate jdbc, QaModelCalls delegate) {
+        return new QaModelCalls() {
+            @Override
+            public CallResult call(QaCall call, ProviderCallback callback) {
+                Timestamp startedAt = Timestamp.from(Instant.now());
+                jdbc.update("""
+                        INSERT INTO public.model_attempt
+                            (call_id, provider, model, operation, purpose, started_at, outcome,
+                             outbound_state, sent_at, answer_version_id, execution_epoch,
+                             input_count, retry_of_call_id, request_key, pricing_version)
+                        VALUES (?, ?, ?, ?, ?, ?, 'PREPARED', 'SENT', ?, ?, ?, ?, ?, ?, ?)
+                        """, call.callId(), call.provider(), call.model(), call.operation().name(),
+                        call.purpose().name(), startedAt, startedAt, call.answerVersionId(),
+                        call.executionEpoch(), call.inputCount(), call.retryOfCallId(),
+                        call.requestKey(), call.pricingVersion());
+                CallResult result = delegate.call(call, callback);
+                String outcome = result.succeeded() ? "SUCCEEDED"
+                        : result.state() == CallState.UNKNOWN ? "UNKNOWN" : "FAILED";
+                jdbc.update("UPDATE public.model_attempt SET outcome = ?, error_code = ?,"
+                        + " ended_at = ? WHERE call_id = ?", outcome, result.errorCode(),
+                        Timestamp.from(Instant.now()), call.callId());
+                return result;
+            }
+
+            @Override
+            public int recoverExpired() {
+                return delegate.recoverExpired();
+            }
+        };
+    }
+
+    /** Streams the fixture provider deltas as CONTENT plus one thinking frame and aggregates them. */
+    private static GenerationProvider tracedProvider(GenerationProvider delegate) {
+        return new GenerationProvider() {
+            @Override
+            public String provider() {
+                return delegate.provider();
+            }
+
+            @Override
+            public GenerationResult stream(GenerationRequest request,
+                    java.util.function.Consumer<GenerationDelta> onDelta) {
+                StringBuilder content = new StringBuilder();
+                StringBuilder thinking = new StringBuilder();
+                AtomicBoolean thinkingSent = new AtomicBoolean();
+                GenerationResult reply = delegate.stream(request, delta -> {
+                    if (thinkingSent.compareAndSet(false, true)) {
+                        GenerationDelta thought = GenerationDelta.thinking(THINKING_TEXT);
+                        thinking.append(thought.text());
+                        onDelta.accept(thought);
+                    }
+                    GenerationDelta forwarded = delta.kind().isContent()
+                            ? new GenerationDelta(GenerationProvider.DeltaKind.CONTENT, delta.text())
+                            : delta;
+                    if (forwarded.isThinking()) {
+                        thinking.append(forwarded.text());
+                    } else {
+                        content.append(forwarded.text());
+                    }
+                    onDelta.accept(forwarded);
+                });
+                return new GenerationResult(reply.providerRequestId(), reply.finishReason(),
+                        reply.usage(), content.toString(), thinking.toString());
+            }
+
+            @Override
+            public RerankResult rerank(RerankRequest request) {
+                return delegate.rerank(request);
+            }
+        };
     }
 
     private ApiInstance liveApiContext(EntityManagerFactory factory, String redisUrl,
@@ -575,6 +775,11 @@ class GenerationWorkerChainIT {
         context.refresh();
         when(reads.authorizeSubscription(eq(actorId), eq(sessionId), any()))
                 .thenReturn(new QaPorts.AccessStamp(actorId, 0, 1));
+        when(reads.readConsistentSnapshot(eq(actorId), eq(sessionId), isNull()))
+                .thenAnswer(ignored -> new QaPorts.ConsistentSnapshot(
+                        liveSnapshot(context.getBean(StreamReader.class),
+                                context.getBean(StreamPayloadCodec.class), sessionId, answerId),
+                        new QaPorts.AccessStamp(actorId, 0, 1)));
         when(reads.readOwnedSnapshot(eq(actorId), eq(sessionId), any()))
                 .thenAnswer(ignored -> liveSnapshot(context.getBean(StreamReader.class),
                         context.getBean(StreamPayloadCodec.class), sessionId, answerId));
@@ -594,7 +799,10 @@ class GenerationWorkerChainIT {
         for (StreamEvent event : result.events()) {
             through = event.seq();
             if (StreamEvents.DELTA.equals(event.eventType())) {
-                text.append(codec.readTree(event.data()).path("markdownAppend").asText());
+                var payload = codec.readTree(event.data());
+                if (!"THINKING".equals(payload.path("channel").asText())) {
+                    text.append(payload.path("textAppend").asText());
+                }
             } else if (StreamEvents.COMPLETED.equals(event.eventType())) {
                 terminalState = "COMPLETED";
             } else if (StreamEvents.FAILED.equals(event.eventType())) {
@@ -607,7 +815,7 @@ class GenerationWorkerChainIT {
         String state = terminalState == null ? "RUNNING" : terminalState;
         return new QaViews.SessionSnapshot(sessionId, null, "1", Long.toString(through), answerId,
                 new QaViews.ActiveGenerationView(answerId, state), null, null, messages, List.of(),
-                QaViews.ContextUsage.unavailable(), List.of());
+                QaViews.ContextUsage.unavailable(), List.of(), null, null, null);
     }
 
     private static void registerClass(AnnotationConfigApplicationContext context, String name) {

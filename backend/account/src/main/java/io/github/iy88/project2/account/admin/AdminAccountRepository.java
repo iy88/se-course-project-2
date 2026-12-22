@@ -65,7 +65,7 @@ public class AdminAccountRepository {
         return new ResultPage<>(items, page.page(), page.size(), total);
     }
 
-    AdminAccount adminView(UUID id) {
+    public AdminAccount adminView(UUID id) {
         return em.createQuery("""
                 SELECT NEW io.github.iy88.project2.account.admin.AdminAccountProjection(
                     a.id, a.email, a.displayName, a.role, a.teacherQualificationStatus,

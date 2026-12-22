@@ -30,6 +30,7 @@ final class QaTestDoubles {
 
     static final class FakeSourceAccess implements QaPorts.SourceAccess {
         boolean unavailable;
+        volatile QaPorts.OriginSnapshot override;
         final List<QaPorts.OriginType> verified = Collections.synchronizedList(new ArrayList<>());
 
         @Override
@@ -39,30 +40,55 @@ final class QaTestDoubles {
                 throw QaFailure.unavailable();
             }
             verified.add(type);
-            return new QaPorts.OriginSnapshot(type, courseId, sectionId, materialVersionId,
-                    new QaViews.TitleSnapshots("示例课程", "示例章节", "示例资料"));
+            QaPorts.OriginSnapshot forged = override;
+            if (forged != null) {
+                return forged;
+            }
+            return new QaPorts.OriginSnapshot(type, courseId, sectionId, materialVersionId, new QaViews.TitleSnapshots("示例课程", "示例章节", "示例资料"));
         }
     }
 
     static final class FakeAttachments implements QaPorts.Attachments {
         private final ConcurrentMap<UUID, StoredAttachment> stored = new ConcurrentHashMap<>();
         final AtomicInteger lockCalls = new AtomicInteger();
+        final AtomicInteger revokeCalls = new AtomicInteger();
+        volatile RuntimeException revokeFailure;
+        volatile JdbcTemplate jdbc;
+        volatile CountDownLatch lockEntered;
+        volatile CountDownLatch lockRelease;
+        volatile CountDownLatch revokeEntered;
+        volatile CountDownLatch revokeRelease;
 
         void add(UUID sessionId, UUID attachmentId, String filename, Instant expiresAt,
                 boolean available) {
-            stored.put(attachmentId, new StoredAttachment(sessionId, attachmentId, filename,
-                    expiresAt, available));
+            UUID objectId = UUID.randomUUID();
+            stored.put(attachmentId, new StoredAttachment(sessionId, attachmentId, objectId, filename, expiresAt, available));
+            JdbcTemplate db = jdbc;
+            if (db != null) {
+                db.update("""
+                        INSERT INTO public.qa_attachment_object
+                            (id, immutable_key, media_type, size_bytes, checksum, object_state, created_at)
+                        VALUES (?, ?, 'application/pdf', 128, 'test-checksum', 'CONFIRMED', now())
+                        ON CONFLICT (id) DO NOTHING
+                        """, objectId, "test/" + objectId);
+                db.update("""
+                        INSERT INTO public.qa_attachment
+                            (id, session_id, object_id, filename, media_type, size_bytes, stored_at, expires_at)
+                        VALUES (?, ?, ?, ?, 'application/pdf', 128, now(), ?)
+                        ON CONFLICT (id) DO NOTHING
+                        """, attachmentId, sessionId, objectId, filename, java.sql.Timestamp.from(expiresAt));
+            }
         }
 
         void expire(UUID attachmentId) {
-            stored.computeIfPresent(attachmentId, (id, item) -> new StoredAttachment(item.sessionId(),
-                    item.attachmentId(), item.filename(), item.expiresAt(), false));
+            stored.computeIfPresent(attachmentId, (id, item) -> new StoredAttachment(item.sessionId(), item.attachmentId(), item.objectId(), item.filename(), item.expiresAt(), false));
         }
 
         @Override
         public List<QaPorts.AttachmentRef> lockConfirmedInTx(UUID actorId, UUID sessionId,
                 List<UUID> attachmentIds) {
             lockCalls.incrementAndGet();
+            await(lockEntered, lockRelease);
             List<QaPorts.AttachmentRef> refs = new ArrayList<>();
             for (UUID id : attachmentIds) {
                 StoredAttachment item = stored.get(id);
@@ -89,17 +115,36 @@ final class QaTestDoubles {
 
         @Override
         public void revokeForSessionInTx(UUID sessionId, Instant now) {
+            revokeCalls.incrementAndGet();
+            await(revokeEntered, revokeRelease);
+            if (revokeFailure != null) {
+                throw revokeFailure;
+            }
             stored.replaceAll((id, item) -> item.sessionId().equals(sessionId)
-                    ? new StoredAttachment(item.sessionId(), item.attachmentId(), item.filename(),
-                            item.expiresAt(), false)
+                    ? new StoredAttachment(item.sessionId(), item.attachmentId(), item.objectId(), item.filename(), item.expiresAt(), false)
                     : item);
         }
 
-        private record StoredAttachment(UUID sessionId, UUID attachmentId, String filename,
-                Instant expiresAt, boolean available) {
+        private static void await(CountDownLatch entered, CountDownLatch release) {
+            if (entered != null) {
+                entered.countDown();
+            }
+            if (release != null) {
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS)) {
+                        throw QaFailure.unavailable();
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw QaFailure.unavailable();
+                }
+            }
+        }
+
+        private record StoredAttachment(UUID sessionId, UUID attachmentId, UUID objectId,
+                String filename, Instant expiresAt, boolean available) {
             QaPorts.AttachmentRef ref() {
-                return new QaPorts.AttachmentRef(attachmentId, filename, "application/pdf", 128,
-                        expiresAt, available);
+                return new QaPorts.AttachmentRef(attachmentId, filename, "application/pdf", 128, expiresAt, available, objectId);
             }
         }
     }
@@ -148,8 +193,7 @@ final class QaTestDoubles {
                         "SELECT state, reason FROM qa_test_dependency_state WHERE singleton = true");
                 String state = (String) row.get("state");
                 if ("INVALID".equals(state)) {
-                    return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
-                            (String) row.get("reason"));
+                    return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, (String) row.get("reason"));
                 }
                 if ("UNAVAILABLE".equals(state)) {
                     return new QaPorts.DependencyResult(QaPorts.DependencyState.UNAVAILABLE, null);
@@ -176,7 +220,8 @@ final class QaTestDoubles {
         }
     }
 
-    static final class FakeGenerationIntake implements QaPorts.GenerationIntake {
+    static final class FakeGenerationIntake implements QaPorts.GenerationIntake,
+            QaPorts.GenerationOptionsReader {
         final ConcurrentMap<String, QaPorts.GenerationHandle> byRequest = new ConcurrentHashMap<>();
         final ConcurrentMap<UUID, UUID> activeBySession = new ConcurrentHashMap<>();
         final List<QaPorts.NewGeneration> created =
@@ -191,9 +236,8 @@ final class QaTestDoubles {
                 failNextCreate = null;
                 throw failure;
             }
-            QaPorts.GenerationHandle handle = new QaPorts.GenerationHandle(generation.generationId(),
-                    generation.questionVersionId(), generation.answerVersionId(),
-                    generation.requestId(), generation.payloadHash(), generation.deadline());
+            QaGenerationOptions.Resolved options = resolve(generation.requestedOptions());
+            QaPorts.GenerationHandle handle = new QaPorts.GenerationHandle(generation.generationId(), generation.questionVersionId(), generation.answerVersionId(), generation.requestId(), generation.payloadHash(), generation.deadline(), options);
             String key = generation.sessionId() + ":" + generation.requestId();
             QaPorts.GenerationHandle existing = byRequest.putIfAbsent(key, handle);
             if (existing != null) {
@@ -209,6 +253,37 @@ final class QaTestDoubles {
         @Override
         public Optional<QaPorts.GenerationHandle> findByRequest(UUID sessionId, UUID requestId) {
             return Optional.ofNullable(byRequest.get(sessionId + ":" + requestId));
+        }
+
+        @Override
+        public QaGenerationOptions.Resolved resolve(QaGenerationOptions.Request requested) {
+            return QaGenerationOptions.resolve(requested, QaGenerationOptions.Policy.dashScopeVerified());
+        }
+
+        @Override
+        public Optional<QaGenerationOptions.Resolved> findResolvedByGeneration(UUID generationId) {
+            return byRequest.values().stream().filter(handle -> handle.generationId().equals(generationId))
+                    .findFirst().map(QaPorts.GenerationHandle::options);
+        }
+
+        @Override
+        public Optional<QaViews.GenerationOptionsView> readByAnswer(UUID answerVersionId) {
+            return byRequest.values().stream().filter(handle -> handle.answerVersionId().equals(answerVersionId))
+                    .findFirst().map(handle -> QaGenerationOptions.view(handle.options()));
+        }
+
+        @Override
+        public Map<UUID, QaViews.GenerationOptionsView> readByAnswers(Collection<UUID> answerVersionIds) {
+            Map<UUID, QaViews.GenerationOptionsView> options = new HashMap<>();
+            for (UUID answerVersionId : answerVersionIds) {
+                readByAnswer(answerVersionId).ifPresent(view -> options.put(answerVersionId, view));
+            }
+            return Map.copyOf(options);
+        }
+
+        @Override
+        public QaViews.GenerationCapabilitiesView capabilities() {
+            return QaGenerationOptions.capabilities(QaGenerationOptions.Policy.dashScopeVerified());
         }
 
         @Override
@@ -256,8 +331,7 @@ final class QaTestDoubles {
     }
 
     static final class FakeBudgetPrecheck implements QaPorts.BudgetPrecheck {
-        volatile QaPorts.BudgetResult result = new QaPorts.BudgetResult(QaPorts.BudgetState.ALLOW,
-                null);
+        volatile QaPorts.BudgetResult result = new QaPorts.BudgetResult(QaPorts.BudgetState.ALLOW, null);
         final AtomicInteger calls = new AtomicInteger();
 
         @Override
@@ -269,8 +343,8 @@ final class QaTestDoubles {
     }
 
     static final class FakeContextMeter implements QaPorts.ContextMeter {
-        volatile QaViews.ContextUsage result = new QaViews.ContextUsage(1000L, 128000L, 120000L,
-                119000L, 8000L, "EXACT");
+        volatile QaViews.ContextUsage result = new QaViews.ContextUsage(1000L, 128000L, 120000L, 119000L, 8000L, "EXACT");
+        volatile QaPorts.ContextPreflight preflightResult;
         final List<String> pendingTexts = Collections.synchronizedList(new ArrayList<>());
 
         @Override
@@ -278,6 +352,20 @@ final class QaTestDoubles {
                 String pendingQuestionText, List<UUID> pendingAttachmentIds) {
             pendingTexts.add(pendingQuestionText);
             return result;
+        }
+
+        @Override
+        public QaPorts.ContextPreflight preflight(UUID sessionId, List<QaPorts.MessageRef> orderedPath,
+                String pendingQuestionText, List<UUID> pendingAttachmentIds) {
+            pendingTexts.add(pendingQuestionText);
+            if (preflightResult != null) {
+                return preflightResult;
+            }
+            QaViews.ContextUsage usage = result;
+            if (usage == null || "UNAVAILABLE".equals(usage.countKind())) {
+                return new QaPorts.ContextPreflight(QaPorts.ContextPreflightDisposition.UNAVAILABLE, usage);
+            }
+            return new QaPorts.ContextPreflight(QaPorts.ContextPreflightDisposition.READY, usage);
         }
     }
 
@@ -290,34 +378,123 @@ final class QaTestDoubles {
 
         @Override
         public QaViews.QueryTokenUsage readAnswerUsage(UUID answerVersionId) {
-            return usage.get(answerVersionId);
+            return usage.getOrDefault(answerVersionId, QaViews.QueryTokenUsage.unknown());
         }
     }
 
     static final class FakeContentReader implements QaPorts.ContentReader {
-        private final ConcurrentMap<UUID, List<QaPorts.AnswerPart>> parts = new ConcurrentHashMap<>();
         private final ConcurrentMap<UUID, List<QaPorts.CitationRecord>> byAnswer =
                 new ConcurrentHashMap<>();
         private final ConcurrentMap<UUID, QaPorts.CitationRecord> byCitation =
                 new ConcurrentHashMap<>();
+        private final ConcurrentMap<UUID, QaPorts.AnswerContent> contents =
+                new ConcurrentHashMap<>();
+        private final ConcurrentMap<UUID, List<QaPorts.CitationRecord>> sent =
+                new ConcurrentHashMap<>();
+        volatile JdbcTemplate jdbc;
+        volatile CountDownLatch contentReadEntered;
+        volatile CountDownLatch contentReadRelease;
 
-        void put(UUID answerVersionId, List<QaPorts.AnswerPart> answerParts,
+        void put(UUID answerVersionId, String thinking, String content,
                 List<QaPorts.CitationRecord> citations) {
-            parts.put(answerVersionId, List.copyOf(answerParts));
+            putContent(answerVersionId, thinking, content);
             byAnswer.put(answerVersionId, List.copyOf(citations));
             for (QaPorts.CitationRecord citation : citations) {
                 byCitation.put(citation.citationId(), citation);
             }
+            persistCitations(citations);
         }
 
-        @Override
-        public List<QaPorts.AnswerPart> parts(UUID answerVersionId) {
-            return parts.getOrDefault(answerVersionId, List.of());
+        void putContent(UUID answerVersionId, String thinking, String content) {
+            contents.put(answerVersionId, new QaPorts.AnswerContent(answerVersionId, thinking, content));
+        }
+
+        void putSentSources(UUID answerVersionId, List<QaPorts.CitationRecord> sources) {
+            sent.put(answerVersionId, List.copyOf(sources));
+            for (QaPorts.CitationRecord citation : sources) {
+                byCitation.put(citation.citationId(), citation);
+            }
+            persistCitations(sources);
+        }
+
+        private void persistCitations(List<QaPorts.CitationRecord> citations) {
+            JdbcTemplate db = jdbc;
+            if (db == null || citations == null) {
+                return;
+            }
+            for (QaPorts.CitationRecord citation : citations) {
+                if (citation.materialId() == null || citation.materialVersionId() == null
+                        || citation.materialFileId() == null) {
+                    continue;
+                }
+                db.update("""
+                        INSERT INTO public.material (id, name, current_maintainer_id, created_by)
+                        VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING
+                        """, citation.materialId(), "测试资料", citation.materialId(),
+                        citation.materialId());
+                db.update("""
+                        INSERT INTO public.material_version
+                            (id, material_id, version_no, version_status, created_by)
+                        VALUES (?, ?, 1, 'EDITING', ?) ON CONFLICT (id) DO NOTHING
+                        """, citation.materialVersionId(), citation.materialId(),
+                        citation.materialId());
+                db.update("""
+                        INSERT INTO public.material_file
+                            (id, version_id, upload_id, file_name, media_type, size_bytes,
+                             upload_status, extraction_status)
+                        VALUES (?, ?, ?, ?, 'application/pdf', 128, 'CONFIRMED', 'READY')
+                        ON CONFLICT (id) DO NOTHING
+                        """, citation.materialFileId(), citation.materialVersionId(),
+                        UUID.randomUUID(), citation.fileNameSnapshot() == null ? "file.pdf"
+                                : citation.fileNameSnapshot());
+                db.update("""
+                        INSERT INTO public.qa_citation
+                            (citation_id, answer_version_id, material_id, material_version_id,
+                             material_file_id, title_snapshot, file_name_snapshot,
+                             course_title_snapshot, locator_snapshot, ordinal)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]'::jsonb, ?)
+                        ON CONFLICT (citation_id) DO NOTHING
+                        """, citation.citationId(), citation.answerVersionId(),
+                        citation.materialId(), citation.materialVersionId(),
+                        citation.materialFileId(), citation.titleSnapshot() == null ? "资料"
+                                : citation.titleSnapshot(),
+                        citation.fileNameSnapshot() == null ? "file.pdf"
+                                : citation.fileNameSnapshot(),
+                        citation.courseTitleSnapshot(), citation.ordinal() - 1);
+            }
         }
 
         @Override
         public List<QaPorts.CitationRecord> citationsByAnswer(UUID answerVersionId) {
             return byAnswer.getOrDefault(answerVersionId, List.of());
+        }
+
+        @Override
+        public List<QaPorts.CitationRecord> sentSources(UUID answerVersionId) {
+            return sent.getOrDefault(answerVersionId,
+                    byAnswer.getOrDefault(answerVersionId, List.of()));
+        }
+
+        @Override
+        public QaPorts.AnswerContent readAnswerContent(UUID answerVersionId) {
+            if (contentReadEntered != null) {
+                contentReadEntered.countDown();
+            }
+            if (contentReadRelease != null) {
+                try {
+                    if (!contentReadRelease.await(5, TimeUnit.SECONDS)) {
+                        throw QaFailure.unavailable();
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw QaFailure.unavailable();
+                }
+            }
+            QaPorts.AnswerContent override = contents.get(answerVersionId);
+            if (override != null) {
+                return override;
+            }
+            return new QaPorts.AnswerContent(answerVersionId, null, "");
         }
 
         @Override
@@ -335,6 +512,58 @@ final class QaTestDoubles {
                 }
             }
             return result;
+        }
+    }
+
+    static final class FakeFrozenGenerationReader implements QaPorts.FrozenGenerationReader {
+        volatile JdbcTemplate jdbc;
+        final ConcurrentMap<UUID, QaPorts.GenerationSnapshot> overrides =
+                new ConcurrentHashMap<>();
+
+        void override(UUID generationId, QaPorts.GenerationSnapshot snapshot) {
+            overrides.put(generationId, snapshot);
+        }
+
+        @Override
+        public Optional<QaPorts.GenerationSnapshot> findFrozenGeneration(UUID generationId) {
+            if (generationId == null) {
+                return Optional.empty();
+            }
+            QaPorts.GenerationSnapshot override = overrides.get(generationId);
+            if (override != null) {
+                return Optional.of(override);
+            }
+            JdbcTemplate db = jdbc;
+            if (db == null) {
+                return Optional.empty();
+            }
+            List<Map<String, Object>> rows = db.query("""
+                    SELECT id, session_id, actor_id, question_version_id, answer_version_id,
+                           requested_query_rewrite_enabled, effective_query_rewrite_enabled
+                    FROM public.qa_generation WHERE id = ?
+                    """, (rs, rowNum) -> mapOf(
+                            "id", rs.getObject("id", UUID.class),
+                            "session", rs.getObject("session_id", UUID.class),
+                            "actor", rs.getObject("actor_id", UUID.class),
+                            "question", rs.getObject("question_version_id", UUID.class),
+                            "answer", rs.getObject("answer_version_id", UUID.class),
+                            "requestedRewrite", rs.getBoolean("requested_query_rewrite_enabled"),
+                            "effectiveRewrite", rs.getBoolean("effective_query_rewrite_enabled")),
+                    generationId);
+            if (rows.isEmpty()) {
+                return Optional.empty();
+            }
+            Map<String, Object> row = rows.getFirst();
+            List<QaPorts.MessageRef> refs = db.query("""
+                    SELECT question_version_id, answer_version_id
+                    FROM public.qa_generation_context WHERE generation_id = ? ORDER BY ordinal ASC
+                    """, (rs, rowNum) -> {
+                        UUID question = rs.getObject("question_version_id", UUID.class);
+                        return question != null ? QaPorts.MessageRef.user(question)
+                                : QaPorts.MessageRef.assistant(
+                                        rs.getObject("answer_version_id", UUID.class));
+                    }, generationId);
+            return Optional.of(new QaPorts.GenerationSnapshot((UUID) row.get("id"), (UUID) row.get("session"), (UUID) row.get("actor"), (UUID) row.get("question"), (UUID) row.get("answer"), refs, (Boolean) row.get("requestedRewrite"), (Boolean) row.get("effectiveRewrite")));
         }
     }
 

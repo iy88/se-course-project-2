@@ -15,6 +15,8 @@ import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -33,18 +35,13 @@ class QaUnitTest {
                 ![图](https://example.test/a.png) [链接](https://example.test/b) <b>文本</b>
                 """)).isEqualTo("标题 重点 图 链接 文本");
         String longText = "😀".repeat(66);
-        QaSessionEntity session = QaSessionEntity.create(UUID.randomUUID(), UUID.randomUUID(), "DIRECT",
-                "{\"type\":\"DIRECT\"}", null, null, null, Instant.now());
-        assertThat(QaOriginCodec.decode(session).type()).isEqualTo("DIRECT");
         assertThat(QaSnapshotAssembler.plainText(longText).codePointCount(0,
                 QaSnapshotAssembler.plainText(longText).length())).isEqualTo(66);
     }
 
     @Test
-    void originSnapshotCodecRoundTripsTitlesAndRejectsMalformedJson() {
-        QaPorts.OriginSnapshot origin = new QaPorts.OriginSnapshot(QaPorts.OriginType.SECTION,
-                UUID.randomUUID(), UUID.randomUUID(), null,
-                new QaViews.TitleSnapshots("课程", "章节", null));
+    void originSnapshotCodecRoundTripsFrozenOriginAndRejectsIncompleteSnapshots() {
+        QaPorts.OriginSnapshot origin = new QaPorts.OriginSnapshot(QaPorts.OriginType.SECTION, UUID.randomUUID(), UUID.randomUUID(), null, new QaViews.TitleSnapshots("课程", "章节", null));
         QaSessionEntity session = QaSessionEntity.create(UUID.randomUUID(), UUID.randomUUID(),
                 "SECTION", QaOriginCodec.encode(origin), origin.courseId(), origin.sectionId(), null,
                 Instant.now());
@@ -56,21 +53,73 @@ class QaUnitTest {
         assertThat(decoded.titleSnapshots().sectionTitle()).isEqualTo("章节");
         assertThat(QaOriginCodec.snapshot(decoded).type()).isEqualTo(QaPorts.OriginType.SECTION);
 
-        QaSessionEntity fallback = QaSessionEntity.create(UUID.randomUUID(), UUID.randomUUID(),
-                "DIRECT", "{}", null, null, null, Instant.now());
-        assertThat(QaOriginCodec.decode(fallback).type()).isEqualTo("DIRECT");
+        QaSessionEntity direct = QaSessionEntity.create(UUID.randomUUID(), UUID.randomUUID(),
+                "DIRECT", "{\"type\":\"DIRECT\",\"titleSnapshots\":{}}", null, null, null, Instant.now());
+        assertThat(QaOriginCodec.decode(direct).type()).isEqualTo("DIRECT");
+
+        QaSessionEntity missingType = QaSessionEntity.create(UUID.randomUUID(), UUID.randomUUID(),
+                "DIRECT", "{\"titleSnapshots\":{}}", null, null, null, Instant.now());
+        assertThatThrownBy(() -> QaOriginCodec.decode(missingType))
+                .isInstanceOf(IllegalStateException.class);
+        QaSessionEntity missingSection = QaSessionEntity.create(UUID.randomUUID(), UUID.randomUUID(),
+                "SECTION", "{\"type\":\"SECTION\",\"courseId\":\"" + origin.courseId()
+                        + "\",\"titleSnapshots\":{}}", origin.courseId(), origin.sectionId(), null, Instant.now());
+        assertThatThrownBy(() -> QaOriginCodec.decode(missingSection))
+                .isInstanceOf(IllegalStateException.class);
         QaSessionEntity malformed = QaSessionEntity.create(UUID.randomUUID(), UUID.randomUUID(),
                 "DIRECT", "{not-json", null, null, null, Instant.now());
         assertThatThrownBy(() -> QaOriginCodec.decode(malformed)).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
+    void queuedAnswerSnapshotRequiresRealProjectionsAndAllowsEmptyOutput() {
+        UUID sessionId = UUID.randomUUID();
+        UUID ownerId = UUID.randomUUID();
+        UUID questionId = UUID.randomUUID();
+        UUID answerId = UUID.randomUUID();
+        Instant now = Instant.now();
+        QaSessionEntity session = QaSessionEntity.create(sessionId, ownerId, "DIRECT",
+                "{\"type\":\"DIRECT\",\"titleSnapshots\":{}}", null, null, null, now);
+        session.activeAnswerId = answerId;
+        QaQuestionVersionEntity question = QaQuestionVersionEntity.create(questionId, sessionId,
+                questionId, 1, null, "Question", now);
+        QaAnswerVersionEntity answer = QaAnswerVersionEntity.create(answerId, sessionId, questionId, 1, now);
+        QaRepository repo = mock(QaRepository.class);
+        when(repo.findQuestionIncludingDeleted(sessionId, questionId)).thenReturn(Optional.of(question));
+        when(repo.findAnswerIncludingDeleted(sessionId, answerId)).thenReturn(Optional.of(answer));
+        QaPorts.ContentReader content = mock(QaPorts.ContentReader.class);
+        QaPorts.GenerationOptionsReader options = mock(QaPorts.GenerationOptionsReader.class);
+        var policy = QaGenerationOptions.Policy.dashScopeVerified();
+        var frozen = QaGenerationOptions.view(QaGenerationOptions.resolve(null, policy));
+        when(content.readAnswerContent(answerId)).thenReturn(new QaPorts.AnswerContent(answerId, null, ""));
+        when(options.readByAnswers(List.of(answerId))).thenReturn(Map.of(answerId, frozen));
+        when(options.capabilities()).thenReturn(QaGenerationOptions.capabilities(policy));
+        var assembler = new QaSnapshotAssembler(repo, content, new QaTestDoubles.FakeUsageProjection(),
+                new QaTestDoubles.FakeContextMeter(), new QaTestDoubles.FakeAttachments(), options);
+
+        QaViews.SessionSnapshot snapshot = assembler.snapshot(session, null, ownerId);
+        assertThat(snapshot.generationOptionsCapabilities()).isEqualTo(QaGenerationOptions.capabilities(policy));
+        assertThat(snapshot.sourceSummaries()).isEmpty();
+        var assistant = (QaViews.AssistantMessageView) snapshot.messages().getLast();
+        assertThat(assistant.content()).isEmpty();
+        assertThat(assistant.thinking()).isNull();
+        assertThat(assistant.generationOptions()).isEqualTo(frozen);
+
+        when(options.readByAnswers(List.of(answerId))).thenReturn(Map.of());
+        assertThatThrownBy(() -> assembler.snapshot(session, null, ownerId))
+                .isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));
+        when(options.readByAnswers(List.of(answerId))).thenReturn(Map.of(answerId, frozen));
+        when(content.readAnswerContent(answerId)).thenReturn(null);
+        assertThatThrownBy(() -> assembler.snapshot(session, null, ownerId))
+                .isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));
+    }
+
+    @Test
     void activityOutboxFailsClosedWithoutDependenciesAndUsesTheProvidedRoute() {
-        QaPorts.QuestionActivity activity = new QaPorts.QuestionActivity(UUID.randomUUID(),
-                UUID.randomUUID(), "STUDENT", true, UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), null, null, null, Instant.now());
-        assertThatThrownBy(() -> new QaActivityOutbox((OutboxStore) null, (RuntimeStateStore) null,
-                (QaPorts.ActivityRouter) null).publish(activity))
+        QaPorts.QuestionActivity activity = new QaPorts.QuestionActivity(UUID.randomUUID(), UUID.randomUUID(), "STUDENT", true, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null, null, null, Instant.now());
+        assertThatThrownBy(() -> new QaActivityOutbox((OutboxStore) null, (RuntimeStateStore) null, (QaPorts.ActivityRouter) null).publish(activity))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.status()).isEqualTo(503));
 
@@ -83,15 +132,13 @@ class QaUnitTest {
         assertThatThrownBy(() -> new QaActivityOutbox(outbox, runtime, null).publish(activity))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.status()).isEqualTo(503));
-        when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(
-                AsyncRuntimeState.GateState.FENCED, UUID.randomUUID(), "v1")));
+        when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.FENCED, UUID.randomUUID(), "v1")));
         assertThatThrownBy(() -> new QaActivityOutbox(outbox, runtime, router).publish(activity))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.status()).isEqualTo(503));
 
         UUID epoch = UUID.randomUUID();
-        when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(
-                AsyncRuntimeState.GateState.OPEN, epoch, "v1")));
+        when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, epoch, "v1")));
         new QaActivityOutbox(outbox, runtime, router).publish(activity);
         ArgumentCaptor<MessageIntent> captor = ArgumentCaptor.forClass(MessageIntent.class);
         verify(outbox).persist(captor.capture());
@@ -113,11 +160,7 @@ class QaUnitTest {
 
     @Test
     void failureFactoriesExposeStableCodesAndRetryHints() {
-        QaViews.SessionSnapshot snapshot = new QaViews.SessionSnapshot(UUID.randomUUID(),
-                new QaViews.OriginView("DIRECT", null, null, null,
-                        new QaViews.TitleSnapshots(null, null, null)),
-                "1", "1", null, null, Instant.now(), "X", java.util.List.of(), java.util.List.of(),
-                QaViews.ContextUsage.unavailable(), java.util.List.of());
+        QaViews.SessionSnapshot snapshot = new QaViews.SessionSnapshot(UUID.randomUUID(), new QaViews.OriginView("DIRECT", null, null, null, new QaViews.TitleSnapshots(null, null, null)), "1", "1", null, null, Instant.now(), "X", java.util.List.of(), java.util.List.of(), QaViews.ContextUsage.unavailable(), java.util.List.of(), null, null, null);
         assertThat(QaFailure.input("field").status()).isEqualTo(422);
         assertThat(QaFailure.badRequest("bad").status()).isEqualTo(400);
         assertThat(QaFailure.notFound().status()).isEqualTo(404);

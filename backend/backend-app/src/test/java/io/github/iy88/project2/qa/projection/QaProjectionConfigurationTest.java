@@ -45,7 +45,7 @@ class QaProjectionConfigurationTest {
                 UUID.randomUUID(), new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null,
                         null, new QaViews.TitleSnapshots("course", null, null)),
                 1L, List.of(new QaPorts.FrozenMessage("USER", UUID.randomUUID(), "hi", List.of())),
-                Set.of(), orderedPath);
+                Set.of(), orderedPath, false, false);
 
         QaPorts.ContextMeter meter = configuration.qaContextMeter(environment, provider(reader));
         QaViews.ContextUsage usage = meter.measure(SESSION, List.of(), "q", List.of());
@@ -63,7 +63,7 @@ class QaProjectionConfigurationTest {
         PathContextReader reader = (sessionId, orderedPath) -> new QaPorts.FrozenPath(
                 UUID.randomUUID(), new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null,
                         null, null), 1L, List.of(new QaPorts.FrozenMessage("USER",
-                        UUID.randomUUID(), "hi", List.of())), Set.of(), orderedPath);
+                        UUID.randomUUID(), "hi", List.of())), Set.of(), orderedPath, false, false);
 
         QaPorts.ContextMeter missingPath = configuration.qaContextMeter(
                 environment("1000", "900", "100"), provider(null));

@@ -40,11 +40,9 @@ class QaGenerationOptionsJsonTest {
     }
 
     @Test
-    void legacyAssistantMessageWithoutOptionsStillSerializes() throws Exception {
-        QaViews.AssistantMessageView legacy = new QaViews.AssistantMessageView(
-                java.util.UUID.randomUUID(), null, "COMPLETED", java.util.List.of(),
-                QaViews.QueryTokenUsage.unknown(), null, null, null);
-        JsonNode json = mapper.readTree(mapper.writeValueAsString(legacy));
+    void assistantMessageWithoutOptionsSerializesNullGenerationOptions() throws Exception {
+        QaViews.AssistantMessageView view = new QaViews.AssistantMessageView(java.util.UUID.randomUUID(), null, "ASSISTANT", "COMPLETED", null, "", QaViews.QueryTokenUsage.unknown(), null, null, null, null);
+        JsonNode json = mapper.readTree(mapper.writeValueAsString(view));
         assertThat(json.at("/generationOptions").isNull()).isTrue();
         assertThat(json.at("/role").asText()).isEqualTo("ASSISTANT");
     }

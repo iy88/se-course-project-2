@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -144,23 +145,28 @@ public class QaAttachmentCleanup {
 
     private PendingDelete prepareAttachmentDelete(UUID attachmentId, UUID sessionId, Instant now) {
         QaAttachmentEntity attachment = attachments.findLocked(attachmentId, sessionId).orElse(null);
-        if (attachment == null || attachment.objectMissingAt() != null
-                || attachment.expiresAt() == null || attachment.expiresAt().isAfter(now)) {
+        if (attachment == null) {
             return null;
         }
-        Map<UUID, PendingObject> pending = new LinkedHashMap<>();
-        QaAttachmentObjectEntity original = objects.findLocked(attachment.objectId()).orElse(null);
-        if (original != null && original.objectState() == QaAttachmentObjectState.ISSUED) {
+        boolean due = attachment.objectMissingAt() != null
+                || (attachment.expiresAt() != null && !attachment.expiresAt().isAfter(now));
+        if (!due) {
             return null;
         }
-        addPendingObject(pending, original);
+        TreeSet<UUID> objectIds = new TreeSet<>();
+        if (attachment.objectId() != null) {
+            objectIds.add(attachment.objectId());
+        }
         for (QaAttachmentExtractionEntity extraction : extractions.findByAttachmentId(attachmentId)) {
             for (QaAttachmentImageEntity image : images.findByExtractionIdOrderByOrdinalAsc(extraction.id())) {
-                if (image.objectId().equals(attachment.objectId())) {
-                    continue;
+                if (image.objectId() != null && !image.objectId().equals(attachment.objectId())) {
+                    objectIds.add(image.objectId());
                 }
-                addPendingObject(pending, objects.findLocked(image.objectId()).orElse(null));
             }
+        }
+        Map<UUID, PendingObject> pending = new LinkedHashMap<>();
+        for (UUID objectId : objectIds) {
+            addPendingObject(pending, objects.findLocked(objectId).orElse(null));
         }
         return new PendingDelete(List.copyOf(pending.values()));
     }
@@ -188,6 +194,38 @@ public class QaAttachmentCleanup {
             }
         }
         return true;
+    }
+
+    /** Cleans one unreferenced staged/orphan object outside the business transaction. */
+    public void processObjectCleanup(UUID objectId, Instant now) {
+        PendingDelete pending = transactions.execute(status -> prepareObjectDelete(objectId, now));
+        if (pending == null) {
+            return;
+        }
+        if (!deleteAll(pending.objects())) {
+            throw QaAttachmentFailure.storageUnavailable();
+        }
+        transactions.executeWithoutResult(status -> finishObjectDelete(pending.objects()));
+    }
+
+    private PendingDelete prepareObjectDelete(UUID objectId, Instant now) {
+        QaAttachmentObjectEntity object = objects.findLocked(objectId).orElse(null);
+        if (object == null || object.objectState() == QaAttachmentObjectState.DELETED) {
+            return null;
+        }
+        if (attachments.existsByObjectId(objectId) || uploads.existsByObjectId(objectId)
+                || images.existsByObjectId(objectId)) {
+            return null;
+        }
+        if (object.objectState() == QaAttachmentObjectState.ISSUED
+                && object.createdAt().isAfter(now.minus(UPLOAD_CLEANUP_GRACE))) {
+            return null;
+        }
+        if (object.objectState() != QaAttachmentObjectState.CLEANUP_PENDING) {
+            object.cleanupPending();
+        }
+        objects.save(object);
+        return new PendingDelete(List.of(new PendingObject(object.id(), object.immutableKey())));
     }
 
     private void finishObjectDelete(List<PendingObject> pending) {

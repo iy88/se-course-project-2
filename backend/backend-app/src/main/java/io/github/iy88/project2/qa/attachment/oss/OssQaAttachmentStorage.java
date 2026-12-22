@@ -5,15 +5,21 @@ import com.aliyun.sdk.service.oss2.PresignOptions;
 import com.aliyun.sdk.service.oss2.exceptions.ServiceException;
 import com.aliyun.sdk.service.oss2.models.DeleteObjectRequest;
 import com.aliyun.sdk.service.oss2.models.GetObjectRequest;
+import com.aliyun.sdk.service.oss2.models.HeadObjectRequest;
 import com.aliyun.sdk.service.oss2.models.PutObjectRequest;
 import io.github.iy88.project2.oss.OssConnection;
 import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
 import io.github.iy88.project2.qa.attachment.QaAttachmentStorage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,6 +37,7 @@ import org.springframework.core.env.Environment;
 public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(OssQaAttachmentStorage.class);
     private static final int HEADER_BYTES = 64;
+    private static final long STAT_READ_MAX_BYTES = 64L * 1024 * 1024;
 
     private final Environment environment;
     private OSSClient client;
@@ -42,10 +49,40 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
         this.environment = environment;
     }
 
+    OssQaAttachmentStorage(Environment environment, OSSClient client, OSSClient signer, String bucket,
+            String prefix) {
+        this.environment = environment;
+        this.client = client;
+        this.signer = signer;
+        this.bucket = bucket;
+        this.prefix = prefix;
+    }
+
     @Override
     public String allocateKey(UUID objectId) {
         ensureConfigured();
         return prefix + "/qa/attachment/original/" + objectId;
+    }
+
+    @Override
+    public String allocateDerivedKey(UUID objectId) {
+        ensureConfigured();
+        return prefix + "/qa/attachment/derived/" + objectId;
+    }
+
+    @Override
+    public void put(String objectKey, String mediaType, byte[] content) throws IOException {
+        ensureConfigured();
+        if (objectKey == null || content == null || content.length == 0) {
+            throw new IOException("QA derived object content must not be empty.");
+        }
+        try {
+            client.putObject(PutObjectRequest.newBuilder().bucket(bucket).key(objectKey)
+                    .contentType(mediaType).forbidOverwrite(true)
+                    .body(com.aliyun.sdk.service.oss2.transport.BinaryData.fromBytes(content)).build());
+        } catch (RuntimeException failure) {
+            throw new IOException("QA derived object write failed (" + failureClasses(failure) + ").", failure);
+        }
     }
 
     @Override
@@ -82,33 +119,64 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
     }
 
     @Override
+    public Optional<ObjectMeta> probe(String objectKey) throws IOException {
+        ensureConfigured();
+        try {
+            var head = client.headObject(HeadObjectRequest.newBuilder().bucket(bucket).key(objectKey).build());
+            Long length = head.contentLength();
+            if (length == null || length < 0) {
+                throw new IOException("QA attachment storage metadata is incomplete.");
+            }
+            return Optional.of(new ObjectMeta(length, head.contentType(), toInstant(head.lastModified())));
+        } catch (IOException incomplete) {
+            throw incomplete;
+        } catch (ServiceException failure) {
+            if (isMissing(failure)) {
+                return Optional.empty();
+            }
+            throw new IOException("QA attachment storage metadata read failed: status=" + failure.statusCode()
+                    + " code=" + failure.errorCode());
+        } catch (RuntimeException failure) {
+            if (isMissing(failure)) {
+                return Optional.empty();
+            }
+            throw new IOException("QA attachment storage metadata read failed (" + failureClasses(failure) + ").");
+        } catch (Exception failure) {
+            if (isMissing(failure)) {
+                return Optional.empty();
+            }
+            throw new IOException("QA attachment storage metadata read failed (" + failureClasses(failure) + ").");
+        }
+    }
+
+    @Override
+    public Optional<ObjectStat> inspect(String objectKey, long maxBytes) throws IOException {
+        if (maxBytes < 1 || maxBytes > Integer.MAX_VALUE - 8) {
+            throw new IOException("QA attachment inspection bound is invalid.");
+        }
+        return readObject(objectKey, maxBytes, true);
+    }
+
+    @Override
     public Optional<ObjectStat> stat(String objectKey) throws IOException {
+        return readObject(objectKey, STAT_READ_MAX_BYTES, false);
+    }
+
+    private Optional<ObjectStat> readObject(String objectKey, long maxBytes, boolean collectContent)
+            throws IOException {
         ensureConfigured();
         try (var result = client.getObject(GetObjectRequest.newBuilder().bucket(bucket).key(objectKey).build())) {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] header = new byte[HEADER_BYTES];
-            int headerLength = 0;
-            long size = 0;
-            byte[] buffer = new byte[8192];
+            BodyRead read;
             try (InputStream body = result.body()) {
-                int read;
-                while ((read = body.read(buffer)) >= 0) {
-                    if (read == 0) {
-                        continue;
-                    }
-                    digest.update(buffer, 0, read);
-                    int copy = Math.min(read, HEADER_BYTES - headerLength);
-                    if (copy > 0) {
-                        System.arraycopy(buffer, 0, header, headerLength, copy);
-                        headerLength += copy;
-                    }
-                    size += read;
-                }
+                read = readBody(body, maxBytes, collectContent);
             }
-            byte[] actualHeader = new byte[headerLength];
-            System.arraycopy(header, 0, actualHeader, 0, headerLength);
-            return Optional.of(new ObjectStat(size, result.contentType(),
-                    HexFormat.of().formatHex(digest.digest()), actualHeader));
+            Instant lastModified = toInstant(result.lastModified());
+            if (read.overflow()) {
+                return Optional.of(new ObjectStat(read.sizeBytes(), result.contentType(), null,
+                        read.header(), lastModified, null));
+            }
+            return Optional.of(new ObjectStat(read.sizeBytes(), result.contentType(), read.checksum(),
+                    read.header(), lastModified, read.content()));
         } catch (ServiceException failure) {
             if (isMissing(failure)) {
                 return Optional.empty();
@@ -118,16 +186,123 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IOException("QA attachment storage read interrupted.");
-        } catch (NoSuchAlgorithmException missing) {
-            throw new IllegalStateException("SHA-256 is unavailable.", missing);
         } catch (RuntimeException failure) {
             if (isMissing(failure)) {
                 return Optional.empty();
             }
             throw new IOException("QA attachment storage read failed (" + failureClasses(failure) + ").");
         } catch (Exception failure) {
+            if (isMissing(failure)) {
+                return Optional.empty();
+            }
             throw new IOException("QA attachment storage read failed (" + failureClasses(failure) + ").");
         }
+    }
+
+    private static BodyRead readBody(InputStream body, long maxBytes, boolean collectContent)
+            throws IOException {
+        MessageDigest digest = sha256();
+        byte[] header = new byte[HEADER_BYTES];
+        int headerLength = 0;
+        long size = 0;
+        ByteArrayOutputStream collected = collectContent
+                ? new ByteArrayOutputStream((int) Math.min(maxBytes, 64 * 1024)) : null;
+        byte[] buffer = new byte[8192];
+        boolean overflow = false;
+        int read;
+        while ((read = body.read(buffer)) >= 0) {
+            if (read == 0) {
+                continue;
+            }
+            if (size + read > maxBytes) {
+                overflow = true;
+                size = maxBytes + 1;
+                break;
+            }
+            digest.update(buffer, 0, read);
+            int copy = Math.min(read, HEADER_BYTES - headerLength);
+            if (copy > 0) {
+                System.arraycopy(buffer, 0, header, headerLength, copy);
+                headerLength += copy;
+            }
+            if (collected != null) {
+                collected.write(buffer, 0, read);
+            }
+            size += read;
+        }
+        byte[] actualHeader = new byte[headerLength];
+        System.arraycopy(header, 0, actualHeader, 0, headerLength);
+        if (overflow) {
+            return new BodyRead(size, actualHeader, null, null, true);
+        }
+        byte[] content = collected == null ? new byte[0] : collected.toByteArray();
+        return new BodyRead(size, actualHeader, HexFormat.of().formatHex(digest.digest()), content, false);
+    }
+
+    private record BodyRead(long sizeBytes, byte[] header, String checksum, byte[] content,
+            boolean overflow) { }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException missing) {
+            throw new IllegalStateException("SHA-256 is unavailable.", missing);
+        }
+    }
+
+    private static Instant toInstant(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Instant instant) {
+            return instant;
+        }
+        if (value instanceof java.util.Date date) {
+            return date.toInstant();
+        }
+        if (value instanceof OffsetDateTime offsetDateTime) {
+            return offsetDateTime.toInstant();
+        }
+        if (value instanceof ZonedDateTime zonedDateTime) {
+            return zonedDateTime.toInstant();
+        }
+        if (value instanceof Number number) {
+            return epochToInstant(number.longValue());
+        }
+        String text = value.toString().trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return Instant.parse(text);
+        } catch (DateTimeParseException ignored) {
+            // Try the HTTP date format below.
+        }
+        try {
+            return ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+        } catch (DateTimeParseException ignored) {
+            // Try an explicit offset format below.
+        }
+        try {
+            return OffsetDateTime.parse(text, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant();
+        } catch (DateTimeParseException ignored) {
+            // Try a numeric string last.
+        }
+        if (text.matches("\\d+")) {
+            try {
+                return epochToInstant(Long.parseLong(text));
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static Instant epochToInstant(long value) {
+        if (value <= 0) {
+            return null;
+        }
+        return value < 100_000_000_000L ? Instant.ofEpochSecond(value) : Instant.ofEpochMilli(value);
     }
 
     private static String failureClasses(Throwable failure) {
@@ -209,9 +384,11 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
     }
 
     private synchronized void ensureConfigured() {
-        if (client != null) {
+        if (client != null && signer != null && bucket != null && prefix != null) {
             return;
         }
+        OSSClient opened = null;
+        OSSClient openedSigner = null;
         try {
             String region = environment.getProperty("OSS_QA_REGION");
             String endpoint = environment.getProperty("OSS_QA_ENDPOINT");
@@ -219,28 +396,32 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
                 region = requiredValue(region, "OSS_QA_REGION");
                 endpoint = requiredValue(endpoint, "OSS_QA_ENDPOINT");
             } else {
-                region = environment.getRequiredProperty("OSS_REGION");
-                endpoint = environment.getRequiredProperty("OSS_ENDPOINT");
+                region = requiredValue(environment.getProperty("OSS_REGION"), "OSS_REGION");
+                endpoint = requiredValue(environment.getProperty("OSS_ENDPOINT"), "OSS_ENDPOINT");
             }
-            String id = environment.getRequiredProperty("OSS_ACCESS_KEY_ID");
-            String secret = environment.getRequiredProperty("OSS_ACCESS_KEY_SECRET");
-            String configuredBucket = environment.getRequiredProperty("OSS_QA_BUCKET");
-            String configuredPrefix = environment.getRequiredProperty("OSS_PREFIX");
-            if (configuredBucket.isBlank() || configuredPrefix.isBlank()) {
-                throw new IllegalArgumentException("QA attachment bucket and prefix must be configured.");
+            String id = requiredValue(environment.getProperty("OSS_ACCESS_KEY_ID"), "OSS_ACCESS_KEY_ID");
+            String secret = requiredValue(environment.getProperty("OSS_ACCESS_KEY_SECRET"),
+                    "OSS_ACCESS_KEY_SECRET");
+            String configuredBucket = requiredValue(environment.getProperty("OSS_QA_BUCKET"),
+                    "OSS_QA_BUCKET");
+            String configuredPrefix = requiredValue(environment.getProperty("OSS_PREFIX"), "OSS_PREFIX");
+            String normalizedPrefix = configuredPrefix.replaceAll("^/+|/+$", "");
+            if (normalizedPrefix.isBlank()) {
+                throw new IllegalArgumentException("QA attachment prefix must not be blank.");
             }
             String browserEndpoint = "https://oss-" + region + ".aliyuncs.com";
-            OSSClient opened = OssConnection.open(region, endpoint, id, secret);
-            OSSClient openedSigner = OssConnection.open(region, browserEndpoint, id, secret,
+            opened = OssConnection.open(region, endpoint, id, secret);
+            openedSigner = OssConnection.open(region, browserEndpoint, id, secret,
                     List.of("content-length"));
             client = opened;
             signer = openedSigner;
             bucket = configuredBucket;
-            prefix = configuredPrefix.replaceAll("^/+|/+$", "");
-            if (prefix.isBlank()) {
-                throw new IllegalArgumentException("QA attachment prefix must not be blank.");
-            }
+            prefix = normalizedPrefix;
         } catch (RuntimeException unavailable) {
+            closeQuietly(openedSigner);
+            if (opened != openedSigner) {
+                closeQuietly(opened);
+            }
             throw QaAttachmentFailure.storageUnavailable();
         }
     }

@@ -26,8 +26,9 @@ public interface QaMediaPort {
         }
     }
 
-    record InlineMedia(UUID imageId, UUID attachmentId, UUID materialId, UUID materialVersionId,
-            UUID materialFileId, String mediaType, String locator, byte[] content) {
+    record InlineMedia(UUID imageId, UUID objectId, UUID attachmentId, UUID materialId,
+            UUID materialVersionId, UUID materialFileId, String mediaType, String locator,
+            byte[] content) {
         public InlineMedia {
             if (imageId == null) {
                 throw new IllegalArgumentException("Inline media requires an image ID");
@@ -53,12 +54,13 @@ public interface QaMediaPort {
         }
     }
 
-    record TextSegment(UUID attachmentId, String filename, String text) {
+    record TextSegment(UUID attachmentId, UUID objectId, String filename, String text) {
         public TextSegment {
             if (text == null) {
                 throw new IllegalArgumentException("A text segment requires text");
             }
         }
+
     }
 
     record MissingMedia(UUID attachmentId, String evidenceId, UUID mediaId, String reason) {

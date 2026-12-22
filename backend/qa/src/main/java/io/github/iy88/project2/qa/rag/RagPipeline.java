@@ -168,7 +168,7 @@ public final class RagPipeline {
     public record Outcome(List<RagMessage> messages, List<RagEvidence> evidence,
             List<QaMediaPort.InlineMedia> images, List<QaMediaPort.MissingMedia> missingMedia,
             QaViews.ContextUsage contextUsage, boolean generalKnowledgeOnly,
-            EvidenceStatus evidenceStatus) {
+            EvidenceStatus evidenceStatus, List<String> uncoveredFacts) {
         public Outcome {
             messages = List.copyOf(messages);
             evidence = List.copyOf(evidence);
@@ -180,13 +180,23 @@ public final class RagPipeline {
             if (evidenceStatus == null) {
                 throw new IllegalArgumentException("An evidence status is required");
             }
+            uncoveredFacts = uncoveredFacts == null ? List.of() : List.copyOf(uncoveredFacts);
+        }
+
+        public Outcome(List<RagMessage> messages, List<RagEvidence> evidence,
+                List<QaMediaPort.InlineMedia> images, List<QaMediaPort.MissingMedia> missingMedia,
+                QaViews.ContextUsage contextUsage, boolean generalKnowledgeOnly,
+                EvidenceStatus evidenceStatus) {
+            this(messages, evidence, images, missingMedia, contextUsage, generalKnowledgeOnly,
+                    evidenceStatus, List.of());
         }
 
         public Outcome(List<RagMessage> messages, List<RagEvidence> evidence,
                 List<QaMediaPort.InlineMedia> images, List<QaMediaPort.MissingMedia> missingMedia,
                 QaViews.ContextUsage contextUsage, boolean generalKnowledgeOnly) {
             this(messages, evidence, images, missingMedia, contextUsage, generalKnowledgeOnly,
-                    evidence == null || evidence.isEmpty() ? EvidenceStatus.EMPTY : EvidenceStatus.STRONG);
+                    evidence == null || evidence.isEmpty() ? EvidenceStatus.EMPTY : EvidenceStatus.STRONG,
+                    List.of());
         }
     }
 
@@ -197,7 +207,7 @@ public final class RagPipeline {
 
     public Outcome prepare(QaPorts.FrozenPath path, Request request, QueryEmbedder queryEmbedder,
             Reranker reranker, EvidenceGate rerankGate) {
-        return prepare(path, request, queryEmbedder, reranker, rerankGate, RetrievalContext.legacy());
+        return prepare(path, request, queryEmbedder, reranker, rerankGate, RetrievalContext.defaults());
     }
 
     public Outcome prepare(QaPorts.FrozenPath path, Request request, QueryEmbedder queryEmbedder,
@@ -233,7 +243,7 @@ public final class RagPipeline {
             List<EvidenceSearchPort.Evidence> candidates, Reranker reranker,
             EvidenceGate rerankGate) {
         return prepareFromCandidates(path, request, candidates, reranker, rerankGate,
-                RetrievalContext.legacy(), Map.of());
+                RetrievalContext.defaults(), Map.of());
     }
 
     public Outcome prepareFromCandidates(QaPorts.FrozenPath path, Request request,
@@ -328,18 +338,20 @@ public final class RagPipeline {
         EvidenceStatus status = sentEvidence.isEmpty()
                 ? (ranked.weakExcluded() > 0 ? EvidenceStatus.WEAK_RELEVANCE : EvidenceStatus.EMPTY)
                 : EvidenceStatus.STRONG;
-        String contextText = promptAssembler.renderContext(origin, rag, attachmentContext, status);
+        List<String> uncoveredFacts = EvidenceSelector.missingFacts(sentEvidence, plan);
+        String contextText = promptAssembler.renderContext(origin, rag, attachmentContext, status,
+                uncoveredFacts);
         List<RagMessage.ImagePart> imageParts = images.stream()
-                .map(image -> new RagMessage.ImagePart(image.imageId(), image.attachmentId(),
-                        image.materialId(), image.materialVersionId(), image.materialFileId(),
-                        image.mediaType(), image.locator(), image.content()))
+                .map(image -> new RagMessage.ImagePart(image.imageId(), image.objectId(),
+                        image.attachmentId(), image.materialId(), image.materialVersionId(),
+                        image.materialFileId(), image.mediaType(), image.locator(), image.content()))
                 .toList();
         PromptAssembler.AssembledPrompt assembled = promptAssembler.assemble(split.history(),
                 contextText, question, imageParts);
         List<RagMessage> messages = assembled.messages();
         QaViews.ContextUsage usage = meter.enforce(messages, request.limits());
         return new Outcome(List.copyOf(messages), sentEvidence, images, List.copyOf(missing),
-                usage, sentEvidence.isEmpty(), status);
+                usage, sentEvidence.isEmpty(), status, uncoveredFacts);
     }
 
     /** Builds the exact evidence revalidation request for the model generation request. */
@@ -465,7 +477,7 @@ public final class RagPipeline {
         var scope = scopeFor(path.origin());
         List<String> queries = question.isBlank() ? List.of() : List.of(question);
         HybridRetrieval.Retrieved found = HybridRetrieval.retrieveExplicit(search, question, scope,
-                request, queries, ignored -> vector, RetrievalContext.legacy());
+                request, queries, ignored -> vector, RetrievalContext.defaults());
         return revalidationForRerank(scope, found.candidates());
     }
 

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationStageResultCodec;
@@ -31,6 +32,8 @@ import org.junit.jupiter.api.Test;
 
 class QaStageResultsTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
 
     private final QaGenerationModelStageRepository stageStore =
             mock(QaGenerationModelStageRepository.class);
@@ -43,7 +46,7 @@ class QaStageResultsTest {
     void loadEmbeddingReturnsPersistedVectorAndQueriesSucceededEmbeddingResult() {
         String fingerprint = "embedding-fp";
         String payload = codec.encodeEmbedding(
-                new QueryEmbedding(fingerprint, new float[] {0.25f, -0.5f}));
+                new QueryEmbedding(fingerprint, new float[] {0.25f, -0.5f}, List.of(), null, null));
         storeResult(GenerationStage.QUERY_EMBEDDING,
                 succeeded(GenerationStage.QUERY_EMBEDDING, fingerprint, payload));
 
@@ -79,7 +82,7 @@ class QaStageResultsTest {
         assertThat(failure.getCause()).isInstanceOf(IllegalArgumentException.class);
 
         String rerankPayload = codec.encodeRerank(new Rerank(fingerprint, "embedding-fp",
-                List.of(new Score("ev-1", 0.5))));
+                List.of(), List.of(new Score("ev-1", 0.5)), java.util.Map.of(), null, false));
         storeResult(GenerationStage.QUERY_EMBEDDING,
                 succeeded(GenerationStage.QUERY_EMBEDDING, fingerprint, rerankPayload));
         failure = assertFailure(() -> results.loadEmbedding(claim),
@@ -90,7 +93,7 @@ class QaStageResultsTest {
     @Test
     void loadEmbeddingRejectsFingerprintMismatch() {
         String payload = codec.encodeEmbedding(
-                new QueryEmbedding("replaced-fingerprint", new float[] {0.5f}));
+                new QueryEmbedding("replaced-fingerprint", new float[] {0.5f}, List.of(), null, null));
         storeResult(GenerationStage.QUERY_EMBEDDING,
                 succeeded(GenerationStage.QUERY_EMBEDDING, "stored-fingerprint", payload));
 
@@ -101,7 +104,7 @@ class QaStageResultsTest {
     @Test
     void loadEmbeddingRejectsNonFiniteVector() {
         String fingerprint = "embedding-fp";
-        String payload = "{\"fingerprint\":\"" + fingerprint + "\",\"vector\":[1e39]}";
+        String payload = "{\"fingerprint\":\"" + fingerprint + "\",\"vector\":[1e39],\"queries\":[]}";
         storeResult(GenerationStage.QUERY_EMBEDDING,
                 succeeded(GenerationStage.QUERY_EMBEDDING, fingerprint, payload));
 
@@ -122,7 +125,7 @@ class QaStageResultsTest {
                         "chunk-2", "scope-1", "gen-1", 2L, 4L, 2));
         List<Score> scores = List.of(new Score("ev-1", 0.75), new Score("ev-2", 0.25));
         String payload = codec.encodeRerank(new Rerank(fingerprint, "embedding-fp", candidates,
-                scores));
+                scores, java.util.Map.of(), null, false));
         storeResult(GenerationStage.RERANK,
                 succeeded(GenerationStage.RERANK, fingerprint, payload));
 
@@ -159,7 +162,7 @@ class QaStageResultsTest {
         assertThat(failure.getCause()).isInstanceOf(IllegalArgumentException.class);
 
         String embeddingPayload = codec.encodeEmbedding(
-                new QueryEmbedding(fingerprint, new float[] {0.5f}));
+                new QueryEmbedding(fingerprint, new float[] {0.5f}, List.of(), null, null));
         storeResult(GenerationStage.RERANK,
                 succeeded(GenerationStage.RERANK, fingerprint, embeddingPayload));
         failure = assertFailure(() -> results.loadRerank(claim),
@@ -170,7 +173,7 @@ class QaStageResultsTest {
     @Test
     void loadRerankRejectsFingerprintMismatch() {
         String payload = codec.encodeRerank(new Rerank("replaced-fingerprint", "embedding-fp",
-                List.of(new Score("ev-1", 0.5))));
+                List.of(), List.of(new Score("ev-1", 0.5)), java.util.Map.of(), null, false));
         storeResult(GenerationStage.RERANK,
                 succeeded(GenerationStage.RERANK, "stored-fingerprint", payload));
 
@@ -248,7 +251,7 @@ class QaStageResultsTest {
                 UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), List.of(), GenerationStage.QUERY_EMBEDDING,
                 1L, 1, 1, UUID.randomUUID(), 1L, 0L, NOW, NOW.plusSeconds(120),
-                NOW.plusSeconds(60));
+                NOW.plusSeconds(60), DEFAULT_OPTIONS);
     }
 
     private static GenerationWorkFailure assertFailure(ThrowingCallable action, String code,

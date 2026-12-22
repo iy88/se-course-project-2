@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { Identity } from "../../identity";
 import { useQaAssistantRuntime } from "./assistant-runtime";
 import type { QaComponents } from "./component-types";
-import { useQaQuota } from "./hooks";
+import { useMyQuota } from "../account/quota";
 import { QaHistorySidebar } from "./QaHistorySidebar";
 import { QaMainColumn } from "./QaMainColumn";
 import type { QaCreateSessionRequest } from "./types";
@@ -104,7 +104,7 @@ export function QaWorkspace({
     newSession,
     runtime,
   } = state;
-  const quota = useQaQuota(identity);
+  const quotaQuery = useMyQuota(identity);
   const QuotaIndicator = components.QuotaIndicator;
 
   return (
@@ -128,11 +128,11 @@ export function QaWorkspace({
         onAfterDeleteCurrent={() => gateway.navigate("/qa")}
         footer={
           <QuotaIndicator
-            view={quota.query.data ?? null}
-            admin={quota.admin}
-            loading={quota.query.isFetching}
-            failed={quota.query.isError}
-            onRefresh={() => void quota.query.refetch()}
+            view={quotaQuery.data ?? null}
+            admin={identity.accessLevel === "ADMIN"}
+            loading={quotaQuery.isFetching}
+            failed={quotaQuery.isError}
+            onRefresh={() => void quotaQuery.refetch()}
           />
         }
       />

@@ -21,8 +21,6 @@ class QaGenerationOptionsTest {
         assertThat(resolved.version()).isEqualTo("qa-generation-options-v1");
         assertThat(resolved.fingerprint())
                 .isEqualTo("46097a14a67b4a7685175ff25634824bbe5c550dbc16fcd56080009db29ffe96");
-        assertThat(resolved.fingerprint()).isEqualTo(QaGenerationOptions.defaultResolved().fingerprint());
-        assertThat(resolved.defaultFreeze()).isTrue();
     }
 
     @Test
@@ -45,8 +43,6 @@ class QaGenerationOptionsTest {
         assertThat(both.effective().providerEnableThinking()).isFalse();
         assertThat(Set.of(rewriteOnly.fingerprint(), thinkingOnly.fingerprint(), both.fingerprint()))
                 .hasSize(3);
-        assertThat(rewriteOnly.defaultFreeze()).isFalse();
-        assertThat(thinkingOnly.defaultFreeze()).isFalse();
     }
 
     @Test
@@ -72,8 +68,7 @@ class QaGenerationOptionsTest {
         assertThat(detachedRewrite.effective().queryRewriteEnabled()).isTrue();
         assertThat(detachedRewrite.effective().thinkingLevel())
                 .isEqualTo(QaGenerationOptions.PROVIDER_DEFAULT);
-        QaGenerationOptions.Policy rewriteDisabled = new QaGenerationOptions.Policy(
-                QaGenerationOptions.OPTIONS_VERSION, false, Set.of());
+        QaGenerationOptions.Policy rewriteDisabled = new QaGenerationOptions.Policy(QaGenerationOptions.OPTIONS_VERSION, false, Set.of());
         assertThatThrownBy(() -> QaGenerationOptions.resolve(
                 new QaGenerationOptions.Request(true, null), rewriteDisabled))
                 .isInstanceOfSatisfying(QaGenerationOptions.UnsupportedOptionException.class, failure -> {
@@ -81,7 +76,8 @@ class QaGenerationOptionsTest {
                     assertThat(failure.errorCode()).isEqualTo("QA_MODEL_OPTION_UNSUPPORTED");
                 });
         QaGenerationOptions.Resolved defaults = QaGenerationOptions.resolve(null, providerOnly);
-        assertThat(defaults.defaultFreeze()).isTrue();
+        assertThat(defaults.requested()).isEqualTo(QaGenerationOptions.Request.defaults());
+        assertThat(defaults.effective()).isEqualTo(QaGenerationOptions.Effective.defaults());
     }
 
     @Test

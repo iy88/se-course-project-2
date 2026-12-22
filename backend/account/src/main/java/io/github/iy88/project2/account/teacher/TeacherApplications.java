@@ -1,5 +1,6 @@
 package io.github.iy88.project2.account.teacher;
 
+import io.github.iy88.project2.account.admin.AdminAccountRepository;
 import io.github.iy88.project2.account.kernel.AccountEntity;
 import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
@@ -28,12 +29,14 @@ public class TeacherApplications {
     private final AccountLifecycleRepository accounts;
     private final TeacherApplicationRepository applications;
     private final AccountIdentityEvents events;
+    private final AdminAccountRepository adminAccounts;
 
     TeacherApplications(AccountLifecycleRepository accounts, TeacherApplicationRepository applications,
-            AccountIdentityEvents events) {
+            AccountIdentityEvents events, AdminAccountRepository adminAccounts) {
         this.accounts = accounts;
         this.applications = applications;
         this.events = events;
+        this.adminAccounts = adminAccounts;
     }
 
     @Transactional
@@ -90,7 +93,7 @@ public class TeacherApplications {
                 now);
         events.identityChange(account, "QUALIFICATION_" + decision.name(),
                 approve ? "教师资格批准" : reason, now);
-        return new Decision(application.adminView(), account.adminView());
+        return new Decision(application.adminView(), adminAccounts.adminView(account.id()));
     }
 
     public void recordTeacherInvitation(AccountEntity teacher, AccountEntity inviter, Instant now) {

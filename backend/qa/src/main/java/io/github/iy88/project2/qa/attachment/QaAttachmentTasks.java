@@ -41,6 +41,10 @@ public class QaAttachmentTasks {
         persist("upload", uploadId, when);
     }
 
+    public void cleanupObject(UUID objectId, Instant when) {
+        persist("object", objectId, when);
+    }
+
     private void persist(String kind, UUID id, Instant when) {
         UUID epoch = runtime.current()
                 .filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN)

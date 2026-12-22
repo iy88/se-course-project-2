@@ -44,12 +44,6 @@ public interface QaModelCalls {
             }
         }
 
-        public QaCall(UUID callId, String provider, String model, ModelUsagePort.Operation operation,
-                ModelUsagePort.Purpose purpose, ModelBudgetPort.Actor actor, String pricingVersion,
-                ModelCosting.Rates rates, long estimatedTokens, Instant deadline) {
-            this(null, null, callId, null, 0L, null, null, null, null, null, provider, model, operation,
-                    purpose, actor, pricingVersion, rates, estimatedTokens, deadline, null, null, null);
-        }
     }
 
     record ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
@@ -67,11 +61,6 @@ public interface QaModelCalls {
 
     record ProviderReply(boolean success, ModelBudgetPort.Usage usage, String providerRequestId,
             String errorCode, boolean unknownOutcome, boolean retryable, ModelCompletionReceipt receipt) {
-        public ProviderReply(boolean success, ModelBudgetPort.Usage usage, String providerRequestId,
-                String errorCode, boolean unknownOutcome, boolean retryable) {
-            this(success, usage, providerRequestId, errorCode, unknownOutcome, retryable, null);
-        }
-
         public ProviderReply {
             usage = usage == null ? ModelBudgetPort.Usage.EMPTY : usage;
             if (!success && (errorCode == null || errorCode.isBlank())) {
@@ -80,15 +69,16 @@ public interface QaModelCalls {
         }
 
         public static ProviderReply success(String providerRequestId, ModelBudgetPort.Usage usage) {
-            return new ProviderReply(true, usage, providerRequestId, null, false, false);
+            return new ProviderReply(true, usage, providerRequestId, null, false, false, null);
         }
 
         public static ProviderReply failure(String errorCode, boolean retryable) {
-            return new ProviderReply(false, ModelBudgetPort.Usage.EMPTY, null, errorCode, false, retryable);
+            return new ProviderReply(false, ModelBudgetPort.Usage.EMPTY, null, errorCode, false, retryable,
+                    null);
         }
 
         public static ProviderReply unknown(String errorCode) {
-            return new ProviderReply(false, ModelBudgetPort.Usage.EMPTY, null, errorCode, true, false);
+            return new ProviderReply(false, ModelBudgetPort.Usage.EMPTY, null, errorCode, true, false, null);
         }
     }
 

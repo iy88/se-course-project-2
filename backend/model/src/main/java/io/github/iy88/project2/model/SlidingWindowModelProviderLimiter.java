@@ -6,12 +6,14 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Objects;
 
 /**
  * Process-local sliding-window limiter with deterministic clock input for single-instance tests.
- * Deployments use a shared store adapter with the same admission contract.
+ * Each provider/model pair has its own bucket so draining one model never consumes another model.
+ * Deployments use the shared Redis limiter with the same routing key convention.
  */
 public final class SlidingWindowModelProviderLimiter implements ModelProviderLimiter {
     private static final Duration WINDOW = Duration.ofMinutes(1);
@@ -23,13 +25,8 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
     private final int maxInFlight;
     private final Duration callTimeout;
     private final Duration sendWindow;
-    private final Map<String, Active> active = new HashMap<>();
-    private final Deque<Entry> window = new ArrayDeque<>();
-
-    public SlidingWindowModelProviderLimiter(Clock clock, String quotaGroup, int requestsPerMinute,
-            long tokensPerMinute, int maxInFlight, Duration callTimeout) {
-        this(clock, quotaGroup, requestsPerMinute, tokensPerMinute, maxInFlight, callTimeout, Duration.ofSeconds(1));
-    }
+    private final Map<String, GroupState> groups = new HashMap<>();
+    private final Map<String, String> permitGroups = new HashMap<>();
 
     public SlidingWindowModelProviderLimiter(Clock clock, String quotaGroup, int requestsPerMinute,
             long tokensPerMinute, int maxInFlight, Duration callTimeout, Duration sendWindow) {
@@ -55,24 +52,32 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
     @Override
     public synchronized Decision acquire(PermitRequest request) {
         Instant now = clock.instant();
-        prune(now);
         if (!quotaGroup.equals(request.quotaGroup())) {
             return new Denied(DenialReason.UNAVAILABLE, null);
         }
+        String effectiveGroup = effectiveGroup(request.provider(), request.model());
         String permitRef = request.callId().toString();
-        Active existing = active.get(permitRef);
+        String existingGroup = permitGroups.get(permitRef);
+        if (existingGroup != null && !existingGroup.equals(effectiveGroup)) {
+            return new Denied(DenialReason.UNAVAILABLE, null);
+        }
+        GroupState group = groups.computeIfAbsent(effectiveGroup, key -> new GroupState());
+        prune(effectiveGroup, group, now);
+        Active existing = group.active.get(permitRef);
         if (existing != null && existing.permit().expiresAt().isAfter(now)) {
             return existing.permit();
         }
-        if (active.size() >= maxInFlight) {
-            Instant retryAt = active.values().stream().map(activePermit -> activePermit.permit().expiresAt())
+        if (group.active.size() >= maxInFlight) {
+            Instant retryAt = group.active.values().stream()
+                    .map(activePermit -> activePermit.permit().expiresAt())
                     .min(Instant::compareTo).orElse(now);
             return new Denied(DenialReason.IN_FLIGHT, retryAt);
         }
-        long usedTokens = window.stream().mapToLong(Entry::tokens).sum();
+        long usedTokens = group.window.stream().mapToLong(Entry::tokens).sum();
         long requested = Math.max(1L, request.estimatedTokens());
-        Instant windowEnd = window.isEmpty() ? now.plus(WINDOW) : window.peekFirst().at().plus(WINDOW);
-        if (window.size() >= requestsPerMinute) {
+        Instant windowEnd = group.window.isEmpty() ? now.plus(WINDOW)
+                : group.window.peekFirst().at().plus(WINDOW);
+        if (group.window.size() >= requestsPerMinute) {
             return new Denied(DenialReason.REQUEST_LIMIT, windowEnd);
         }
         if (usedTokens + requested > tokensPerMinute) {
@@ -83,42 +88,100 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
         if (!sendBefore.isBefore(request.deadline())) {
             sendBefore = request.deadline();
         }
-        window.addLast(new Entry(now, requested));
-        var permit = Permit.of(request.callId(), quotaGroup, now, sendBefore, expiresAt);
-        active.put(permitRef, new Active(permit));
+        group.window.addLast(new Entry(now, requested));
+        var permit = Permit.of(request.callId(), effectiveGroup, now, sendBefore, expiresAt);
+        group.active.put(permitRef, new Active(permit));
+        permitGroups.put(permitRef, effectiveGroup);
         return permit;
     }
 
     @Override
     public synchronized boolean verify(Permit permit, Instant now) {
-        if (permit == null || now == null || !quotaGroup.equals(permit.quotaGroup())) {
+        if (permit == null || now == null || !isOwnedGroup(permit.quotaGroup())) {
             return false;
         }
-        Active activePermit = active.get(permit.permitRef());
+        GroupState group = groups.get(permit.quotaGroup());
+        if (group == null) {
+            return false;
+        }
+        Active activePermit = group.active.get(permit.permitRef());
         return activePermit != null && activePermit.permit().equals(permit)
                 && now.isBefore(permit.sendBefore()) && now.isBefore(permit.expiresAt());
     }
 
     @Override
     public synchronized void release(String permitRef) {
-        if (permitRef != null) {
-            active.remove(permitRef);
+        if (permitRef == null) {
+            return;
         }
+        String groupKey = permitGroups.remove(permitRef);
+        if (groupKey == null) {
+            return;
+        }
+        GroupState group = groups.get(groupKey);
+        if (group != null) {
+            group.active.remove(permitRef);
+        }
+    }
+
+    @Override
+    public synchronized void release(Permit permit) {
+        if (permit == null) {
+            return;
+        }
+        if (isOwnedGroup(permit.quotaGroup())) {
+            permitGroups.remove(permit.permitRef(), permit.quotaGroup());
+            GroupState group = groups.get(permit.quotaGroup());
+            if (group != null) {
+                group.active.remove(permit.permitRef());
+            }
+            return;
+        }
+        release(permit.permitRef());
     }
 
     public synchronized int activeCount() {
-        return active.size();
+        return groups.values().stream().mapToInt(group -> group.active.size()).sum();
     }
 
-    private void prune(Instant now) {
+    private void prune(String groupKey, GroupState group, Instant now) {
         Instant cutoff = now.minus(WINDOW);
-        while (!window.isEmpty() && !window.peekFirst().at().isAfter(cutoff)) {
-            window.removeFirst();
+        while (!group.window.isEmpty() && !group.window.peekFirst().at().isAfter(cutoff)) {
+            group.window.removeFirst();
         }
-        active.values().removeIf(entry -> !entry.permit().expiresAt().isAfter(now));
+        Iterator<Map.Entry<String, Active>> activeEntries = group.active.entrySet().iterator();
+        while (activeEntries.hasNext()) {
+            Map.Entry<String, Active> entry = activeEntries.next();
+            if (!entry.getValue().permit().expiresAt().isAfter(now)) {
+                permitGroups.remove(entry.getKey(), groupKey);
+                activeEntries.remove();
+            }
+        }
+    }
+
+    private String effectiveGroup(String provider, String model) {
+        return quotaGroup + "." + token(provider) + "." + token(model);
+    }
+
+    private boolean isOwnedGroup(String value) {
+        return value != null && value.startsWith(quotaGroup + ".")
+                && value.matches("[A-Za-z0-9_.-]+");
+    }
+
+    private static String token(String raw) {
+        String safe = raw.replaceAll("[^A-Za-z0-9_.-]", "_");
+        if (safe.equals(raw)) {
+            return safe;
+        }
+        return safe + "-" + Integer.toUnsignedString(raw.hashCode(), 16);
     }
 
     private record Entry(Instant at, long tokens) { }
 
     private record Active(Permit permit) { }
+
+    private static final class GroupState {
+        private final Deque<Entry> window = new ArrayDeque<>();
+        private final Map<String, Active> active = new HashMap<>();
+    }
 }

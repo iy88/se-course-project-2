@@ -2,6 +2,7 @@ package io.github.iy88.project2.qa;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -17,8 +18,6 @@ import java.util.UUID;
 public interface QaPorts {
     enum OriginType { DIRECT, COURSE, SECTION, MATERIAL }
 
-    enum PartKind { REASONING_SUMMARY, MATERIAL, GENERAL, NOTICE }
-
     enum CountKind { EXACT, UPPER_BOUND, UNAVAILABLE }
 
     enum UsageStatus { PENDING, KNOWN, PARTIAL, UNKNOWN }
@@ -26,6 +25,45 @@ public interface QaPorts {
     enum DependencyState { VALID, INVALID, UNAVAILABLE }
 
     enum BudgetState { ALLOW, EXHAUSTED, CONCURRENCY_LIMITED, UNAVAILABLE }
+
+    enum RecoveryConfirmation {
+        CONFIRMED,
+        PENDING;
+
+        public String wireValue() {
+            return name();
+        }
+
+        public static RecoveryConfirmation from(String value) {
+            if (value == null) {
+                throw new IllegalArgumentException("A recovery confirmation value is required");
+            }
+            return valueOf(value);
+        }
+    }
+
+    /** Two independent original output channels bound to one answer version. */
+    enum MessageChannel { CONTENT, THINKING }
+
+    enum ObjectDomain {
+        TEMP_ATTACHMENT_ORIGINAL,
+        TEMP_ATTACHMENT_IMAGE,
+        MATERIAL_FILE,
+        MATERIAL_DERIVED_IMAGE
+    }
+
+    enum CallStatus {
+        PREPARED,
+        OUTBOUND_AUTHORIZED,
+        SENT,
+        SUCCEEDED,
+        FAILED,
+        UNKNOWN
+    }
+
+    enum OutputStatus { NONE, PARTIAL, COMPLETE }
+
+    enum StreamLeaseKind { USER, SESSION, INSTANCE }
 
     record MessageRef(String role, UUID versionId) {
         public static MessageRef user(UUID questionVersionId) {
@@ -46,7 +84,8 @@ public interface QaPorts {
     }
 
     record AttachmentRef(UUID attachmentId, String filename, String mediaType, long sizeBytes,
-            Instant expiresAt, boolean available) { }
+            Instant expiresAt, boolean available, UUID objectId) {
+    }
 
     interface Attachments {
         List<AttachmentRef> lockConfirmedInTx(UUID actorId, UUID sessionId, List<UUID> attachmentIds);
@@ -94,26 +133,15 @@ public interface QaPorts {
                     ? QaGenerationOptions.Request.defaults() : requestedOptions;
         }
 
-        public NewGeneration(UUID generationId, UUID sessionId, UUID actorId, AccessLevel accessLevel,
-                UUID questionVersionId, UUID answerVersionId, UUID requestId, String payloadHash,
-                List<MessageRef> orderedContext, OriginSnapshot origin, Instant deadline) {
-            this(generationId, sessionId, actorId, accessLevel, questionVersionId, answerVersionId,
-                    requestId, payloadHash, orderedContext, origin, deadline,
-                    QaGenerationOptions.Request.defaults());
-        }
     }
 
     record GenerationHandle(UUID generationId, UUID questionVersionId, UUID answerVersionId,
             UUID requestId, String payloadHash, Instant deadline,
             QaGenerationOptions.Resolved options) {
         public GenerationHandle {
-            options = options == null ? QaGenerationOptions.defaultResolved() : options;
-        }
-
-        public GenerationHandle(UUID generationId, UUID questionVersionId, UUID answerVersionId,
-                UUID requestId, String payloadHash, Instant deadline) {
-            this(generationId, questionVersionId, answerVersionId, requestId, payloadHash, deadline,
-                    QaGenerationOptions.defaultResolved());
+            if (options == null) {
+                throw new IllegalArgumentException("generation options are required");
+            }
         }
     }
 
@@ -132,12 +160,6 @@ public interface QaPorts {
 
     interface BudgetPrecheck {
         BudgetResult precheck(UUID actorId, AccessLevel accessLevel);
-
-        /** Options-aware overload; frozen effective options must come from the accepted generation. */
-        default BudgetResult precheck(UUID actorId, AccessLevel accessLevel,
-                QaGenerationOptions.Resolved options) {
-            return precheck(actorId, accessLevel);
-        }
     }
 
     enum ContextPreflightDisposition {
@@ -160,15 +182,8 @@ public interface QaPorts {
          * Internal acceptance preflight. Pending attachments may defer their token measurement to
          * generation, while known text/history metering failures still fail closed.
          */
-        default ContextPreflight preflight(UUID sessionId, List<MessageRef> orderedPath,
-                String pendingQuestionText, List<UUID> pendingAttachmentIds) {
-            QaViews.ContextUsage usage = measure(sessionId, orderedPath, pendingQuestionText,
-                    pendingAttachmentIds);
-            if (usage == null || "UNAVAILABLE".equals(usage.countKind())) {
-                return new ContextPreflight(ContextPreflightDisposition.UNAVAILABLE, usage);
-            }
-            return new ContextPreflight(ContextPreflightDisposition.READY, usage);
-        }
+        ContextPreflight preflight(UUID sessionId, List<MessageRef> orderedPath,
+                String pendingQuestionText, List<UUID> pendingAttachmentIds);
     }
 
     interface UsageProjection {
@@ -177,44 +192,154 @@ public interface QaPorts {
 
     /** Read-only frozen generation option projection for snapshots, stages and API wiring. */
     interface GenerationOptionsReader {
-        /** Resolves options with the configured model policy for callers performing a precheck. */
-        default QaGenerationOptions.Resolved resolve(QaGenerationOptions.Request requested) {
-            return QaGenerationOptions.resolve(requested, QaGenerationOptions.Policy.providerDefaultOnly());
-        }
+        QaGenerationOptions.Resolved resolve(QaGenerationOptions.Request requested);
 
         Optional<QaGenerationOptions.Resolved> findResolvedByGeneration(UUID generationId);
 
         Optional<QaViews.GenerationOptionsView> readByAnswer(UUID answerVersionId);
 
-        default Map<UUID, QaViews.GenerationOptionsView> readByAnswers(Collection<UUID> answerVersionIds) {
-            if (answerVersionIds == null || answerVersionIds.isEmpty()) {
-                return Map.of();
-            }
-            java.util.LinkedHashMap<UUID, QaViews.GenerationOptionsView> result =
-                    new java.util.LinkedHashMap<>();
-            for (UUID answerVersionId : answerVersionIds) {
-                readByAnswer(answerVersionId).ifPresent(view -> result.put(answerVersionId, view));
-            }
-            return Map.copyOf(result);
-        }
+        Map<UUID, QaViews.GenerationOptionsView> readByAnswers(Collection<UUID> answerVersionIds);
 
         QaViews.GenerationCapabilitiesView capabilities();
     }
 
-    record AnswerPart(UUID partId, PartKind kind, String markdown, List<UUID> citationIds) { }
+    /** Authoritative original text projection; thinking stays null when absent. */
+    record AnswerContent(UUID answerVersionId, String thinking, String content) {
+        public AnswerContent {
+            if (answerVersionId == null) {
+                throw new IllegalArgumentException("answerVersionId is required");
+            }
+            thinking = thinking == null || thinking.isEmpty() ? null : thinking;
+            if (content == null) {
+                throw new IllegalArgumentException("answer content is required");
+            }
+        }
+    }
+
+    /** One ordered object reference kept in call history; no bytes, URI or key. */
+    record ObjectReference(UUID objectId, ObjectDomain domain, UUID attachmentId,
+            UUID materialId, UUID materialVersionId, UUID materialFileId, UUID messageId,
+            int messageOrdinal, int contentPosition, String channel) {
+        public ObjectReference {
+            if (objectId == null || domain == null) {
+                throw new IllegalArgumentException("An object reference requires identity and domain");
+            }
+            if (messageOrdinal < 0 || contentPosition < 0) {
+                throw new IllegalArgumentException("Object reference positions must not be negative");
+            }
+            if (channel != null && !MessageChannel.CONTENT.name().equals(channel)
+                    && !MessageChannel.THINKING.name().equals(channel)) {
+                throw new IllegalArgumentException("Unknown object reference channel");
+            }
+        }
+
+    }
+
+    /** Immutable model input/output message; binary media is referenced only by objectId. */
+    record LlmMessage(UUID messageId, String role, String source, UUID sourceVersionId,
+            String content, String thinking, List<ObjectReference> objectReferences) {
+        public LlmMessage {
+            if (messageId == null) {
+                throw new IllegalArgumentException("A message requires an immutable ID");
+            }
+            if (role == null || role.isBlank()) {
+                throw new IllegalArgumentException("A message requires a role");
+            }
+            thinking = thinking == null || thinking.isEmpty() ? null : thinking;
+            content = content == null ? "" : content;
+            objectReferences = objectReferences == null ? List.of() : List.copyOf(objectReferences);
+        }
+
+    }
+
+    /** Ordered association of one actual model input message. */
+    record LlmCallInput(UUID callId, int ordinal, UUID messageId) {
+        public LlmCallInput {
+            if (callId == null || messageId == null) {
+                throw new IllegalArgumentException("A call input requires callId and messageId");
+            }
+            if (ordinal < 0) {
+                throw new IllegalArgumentException("Call input ordinal must not be negative");
+            }
+        }
+    }
+
+    /** Business metadata recorded for one actual model invocation callId. */
+    record LlmCall(UUID callId, UUID answerVersionId, UUID taskId, UUID itemId, String purpose,
+            String stage, String provider, String model, String pricingVersion, CallStatus status,
+            UUID outputMessageId, OutputStatus outputStatus, Instant startedAt, Instant sentAt,
+            Instant endedAt, String failureCode) {
+        public LlmCall {
+            if (callId == null) {
+                throw new IllegalArgumentException("A call trace requires callId");
+            }
+            if (status == null) {
+                throw new IllegalArgumentException("A call trace requires a status");
+            }
+            outputStatus = outputStatus == null ? OutputStatus.NONE : outputStatus;
+            if (outputMessageId == null && outputStatus != OutputStatus.NONE) {
+                throw new IllegalArgumentException("An output status requires an output message ID");
+            }
+        }
+
+        public LlmCall withOutput(UUID messageId, OutputStatus status) {
+            return new LlmCall(callId, answerVersionId, taskId, itemId, purpose, stage, provider,
+                    model, pricingVersion, this.status, messageId, status, startedAt, sentAt,
+                    endedAt, failureCode);
+        }
+    }
+
+    /** Output association is nullable for calls that produced no text. */
+    record CallOutputBinding(UUID callId, UUID outputMessageId, OutputStatus outputStatus,
+            Instant boundAt) {
+        public CallOutputBinding {
+            if (callId == null || outputStatus == null) {
+                throw new IllegalArgumentException("An output binding requires callId and status");
+            }
+            if (outputMessageId == null && outputStatus != OutputStatus.NONE) {
+                throw new IllegalArgumentException("An output binding status requires a message ID");
+            }
+        }
+    }
+
+    /** Implemented by the QA call-trace package (L); inputs stay ordered by ordinal. */
+    interface LlmTracePort {
+        void recordCallInTx(LlmCall call);
+
+        void recordInputsInTx(UUID callId, List<LlmMessage> orderedMessages);
+
+        void recordSentInTx(UUID callId, Instant sentAt);
+
+        void recordOutputInTx(CallOutputBinding binding);
+
+        /** Promotes a generation output binding after its raw message is terminally sealed. */
+        void promoteGenerationOutputInTx(UUID answerVersionId);
+
+        void recordOutcomeInTx(UUID callId, CallStatus status, Instant endedAt, String failureCode);
+
+        List<LlmCallInput> readInputs(UUID callId);
+
+        Optional<LlmCall> readCall(UUID callId);
+
+        List<LlmMessage> readMessages(UUID callId);
+
+        List<ObjectReference> readReferences(UUID answerVersionId);
+    }
+
+    /** Implemented by the generation output writer (R) inside its stream transaction. */
+    interface OutputMessageStore {
+        UUID openOutputMessageInTx(UUID answerVersionId);
+
+        void appendChannelInTx(UUID messageId, String channel, String textAppend);
+
+        void sealOutputMessageInTx(UUID messageId, String terminalState);
+    }
 
     record Locator(String unitRef, Integer start, Integer end) { }
 
     record CitationRecord(UUID citationId, UUID answerVersionId, UUID materialId,
             UUID materialVersionId, UUID materialFileId, String titleSnapshot, String fileNameSnapshot,
             String courseTitleSnapshot, List<Locator> locators, String availability, Integer ordinal) {
-        public CitationRecord(UUID citationId, UUID answerVersionId, UUID materialId,
-                UUID materialVersionId, UUID materialFileId, String titleSnapshot,
-                String fileNameSnapshot, String courseTitleSnapshot, List<Locator> locators,
-                String availability) {
-            this(citationId, answerVersionId, materialId, materialVersionId, materialFileId,
-                    titleSnapshot, fileNameSnapshot, courseTitleSnapshot, locators, availability, null);
-        }
         public QaViews.CitationView view() {
             List<QaViews.LocatorView> views = locators == null ? List.of() : locators.stream()
                     .map(locator -> new QaViews.LocatorView(locator.unitRef(), locator.start(),
@@ -227,13 +352,18 @@ public interface QaPorts {
     }
 
     interface ContentReader {
-        List<AnswerPart> parts(UUID answerVersionId);
-
         List<CitationRecord> citationsByAnswer(UUID answerVersionId);
+
+        /** All sent sources, including sources not cited by the answer. */
+        List<CitationRecord> sentSources(UUID answerVersionId);
 
         Optional<CitationRecord> citation(UUID citationId);
 
         List<CitationRecord> citationsByIds(Collection<UUID> citationIds);
+
+        /** Authoritative original-channel read; implementations must explicitly supply both channels. */
+        AnswerContent readAnswerContent(UUID answerVersionId);
+
     }
 
     /**
@@ -252,6 +382,10 @@ public interface QaPorts {
         void publish(QuestionActivity activity);
     }
 
+    interface QuestionActivityReader {
+        Optional<QuestionActivity> readByEventId(UUID eventId);
+    }
+
     /** Shared messaging topology supplies the logical event destination and shard routing key. */
     interface ActivityRouter {
         String destination();
@@ -260,6 +394,73 @@ public interface QaPorts {
     }
 
     record LockedQa(long historyRevision, long deleteRevision, UUID activeAnswerId) { }
+
+    /** Unified read view bound to one delete revision and stream watermark (X02). */
+    record ConsistentSnapshot(QaViews.SessionSnapshot snapshot, AccessStamp access, long throughSeq) {
+        public ConsistentSnapshot {
+            if (snapshot == null || access == null) {
+                throw new IllegalArgumentException("A consistent snapshot requires snapshot and access");
+            }
+        }
+
+        public ConsistentSnapshot(QaViews.SessionSnapshot snapshot, AccessStamp access) {
+            this(snapshot, access, parseSeq(snapshot.throughSeq()));
+        }
+
+        public UUID ownerId() {
+            return access.ownerId();
+        }
+
+        public long historyRevision() {
+            return access.historyRevision();
+        }
+
+        public long deleteRevision() {
+            return access.deleteRevision();
+        }
+
+        public long watermark() {
+            return throughSeq;
+        }
+
+        private static long parseSeq(String value) {
+            if (value == null || !value.matches("[0-9]{1,18}")) {
+                throw new IllegalArgumentException("throughSeq must be a decimal string");
+            }
+            return Long.parseLong(value);
+        }
+    }
+
+    /** Recovery confirmation returned by safe critical writes (X01). */
+    record RecoveryReceipt(UUID operationId, RecoveryConfirmation confirmation) {
+        public RecoveryReceipt {
+            if (operationId == null || confirmation == null) {
+                throw new IllegalArgumentException("A recovery receipt requires operationId and state");
+            }
+        }
+    }
+
+    /** Scoped SSE lease projection shared by account, session and instance limits (X15). */
+    record StreamLease(StreamLeaseKind kind, UUID subjectId, String token, Instant expiresAt) {
+        public StreamLease {
+            if (kind == null || subjectId == null || token == null || token.isBlank()
+                    || expiresAt == null) {
+                throw new IllegalArgumentException("A stream lease requires scope, token and expiry");
+            }
+        }
+    }
+
+    /** Implemented by the runtime stream lease store (R); renewAll must be atomic. */
+    interface StreamLeasePort {
+        Optional<StreamLease> acquire(StreamLeaseKind kind, UUID subjectId, Duration ttl,
+                int maximumConnections);
+
+        boolean renew(StreamLeaseKind kind, UUID subjectId, String token, Duration ttl);
+
+        boolean renewAll(List<StreamLease> leases, Duration ttl);
+
+        void release(StreamLeaseKind kind, UUID subjectId, String token);
+    }
 
     interface QaMutationPort {
         long nextStreamSeqInTx(UUID sessionId);
@@ -285,17 +486,18 @@ public interface QaPorts {
             effectiveQueryRewriteEnabled = requestedQueryRewriteEnabled && effectiveQueryRewriteEnabled;
         }
 
-        public FrozenPath(UUID ownerId, OriginSnapshot origin, long historyRevision,
-                List<FrozenMessage> orderedMessages, Set<UUID> attachmentIds,
-                List<MessageRef> orderedRefs) {
-            this(ownerId, origin, historyRevision, orderedMessages, attachmentIds, orderedRefs,
-                    false, false);
-        }
+    }
 
-        /** Alias used by retrieval stages; only the effective frozen value enables planning. */
-        public boolean queryRewriteEnabled() {
-            return effectiveQueryRewriteEnabled;
+    record GenerationSnapshot(UUID generationId, UUID sessionId, UUID actorId,
+            UUID questionVersionId, UUID answerVersionId, List<MessageRef> orderedRefs,
+            boolean requestedQueryRewriteEnabled, boolean effectiveQueryRewriteEnabled) {
+        public GenerationSnapshot {
+            orderedRefs = List.copyOf(orderedRefs);
         }
+    }
+
+    interface FrozenGenerationReader {
+        Optional<GenerationSnapshot> findFrozenGeneration(UUID generationId);
     }
 
     interface QaReadPort {
@@ -306,6 +508,9 @@ public interface QaPorts {
         FrozenPath readFrozenPath(UUID generationId, UUID sessionId, List<MessageRef> orderedRefs);
 
         FrozenPath readCurrentPath(UUID sessionId, List<MessageRef> orderedRefs);
+
+        /** Reads snapshot and access stamp in one consistent view. */
+        ConsistentSnapshot readConsistentSnapshot(UUID actorId, UUID sessionId, UUID answerVersionId);
     }
 
     record EvidenceBinding(String fingerprint, UUID questionVersionId, UUID answerVersionId,

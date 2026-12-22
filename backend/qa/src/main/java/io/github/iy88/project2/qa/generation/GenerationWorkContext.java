@@ -43,20 +43,7 @@ public record GenerationWorkContext(
         Objects.requireNonNull(acceptedAt, "acceptedAt");
         Objects.requireNonNull(generationDeadline, "generationDeadline");
         Objects.requireNonNull(executionDeadline, "executionDeadline");
-        generationOptions = generationOptions == null
-                ? QaGenerationOptions.defaultResolved() : generationOptions;
-    }
-
-    public GenerationWorkContext(UUID generationId, UUID sessionId, UUID actorId,
-            AccessLevel accessLevel, UUID questionVersionId, UUID answerVersionId, UUID requestId,
-            List<QaPorts.MessageRef> orderedContext, GenerationStage stage, long stageRevision,
-            int dispatchNo, int executionEpoch, UUID streamAttemptId, long streamProducerExecutionEpoch,
-            long committedBatchNo, Instant acceptedAt, Instant generationDeadline,
-            Instant executionDeadline) {
-        this(generationId, sessionId, actorId, accessLevel, questionVersionId, answerVersionId,
-                requestId, orderedContext, stage, stageRevision, dispatchNo, executionEpoch,
-                streamAttemptId, streamProducerExecutionEpoch, committedBatchNo, acceptedAt,
-                generationDeadline, executionDeadline, QaGenerationOptions.defaultResolved());
+        Objects.requireNonNull(generationOptions, "generationOptions");
     }
 
     private static void occupiedStreamAttempt(UUID attemptId, long producerEpoch) {

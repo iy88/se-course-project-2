@@ -66,6 +66,18 @@ public class MaterialExtractionImageRepository {
                 .getResultList().stream().findFirst();
     }
 
+    public Optional<MaterialExtractionImageEntity> findByExtractionAndDerivedObjectId(UUID extractionId,
+            UUID objectId) {
+        return em.createQuery("""
+                FROM MaterialExtractionImageEntity i
+                WHERE i.extractionId = :extractionId AND i.derivedObjectId = :objectId
+                ORDER BY i.imageOrdinal, i.id
+                """, MaterialExtractionImageEntity.class)
+                .setParameter("extractionId", extractionId)
+                .setParameter("objectId", objectId)
+                .getResultList().stream().findFirst();
+    }
+
     public void deleteByExtraction(UUID extractionId) {
         em.createQuery("DELETE FROM MaterialExtractionImageEntity i WHERE i.extractionId = :extractionId")
                 .setParameter("extractionId", extractionId)

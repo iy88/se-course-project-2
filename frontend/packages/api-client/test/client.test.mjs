@@ -563,10 +563,7 @@ test("the published lifecycle contract covers I01 with only the read-only self q
     ["/account/llm-quota"],
   );
   assert.deepEqual(Object.keys(doc.paths["/account/llm-quota"]), ["get"]);
-  assert.equal(
-    Object.hasOwn(accountLifecycleFixtures.adminAccounts.items[0], "quotaSummary"),
-    false,
-  );
+  assert.equal(accountLifecycleFixtures.adminAccounts.items[0].quotaSummary.accountResetEpoch, 1);
   assert.deepEqual(
     accountLifecycleFixtures.emailVerification.requests.map((item) => item.side),
     ["OLD", "NEW"],
@@ -592,7 +589,7 @@ test("I02 navigation uses stable course IDs and a same-origin authorized referen
   assert.equal(searchParams.get("contentId"), id(3));
   assert.equal(searchParams.get("visitId"), id(5));
   assert.equal(searchParams.get("versionId"), id(6));
-  const legacy = sectionReferenceHref(
+  const withoutVersion = sectionReferenceHref(
     {
       courseId: id(1),
       sectionId: id(2),
@@ -601,7 +598,10 @@ test("I02 navigation uses stable course IDs and a same-origin authorized referen
     },
     id(5),
   );
-  assert.equal(new URL(legacy, "https://test.invalid").searchParams.has("versionId"), false);
+  assert.equal(
+    new URL(withoutVersion, "https://test.invalid").searchParams.has("versionId"),
+    false,
+  );
   assert.throws(() => courseHref("//other.invalid"), TypeError);
   assert.deepEqual(parseCourseReadingPath(courseHref(id(1), id(2))), {
     courseId: id(1),

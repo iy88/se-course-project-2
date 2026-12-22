@@ -234,14 +234,9 @@ public class ModelCallEntity {
     }
 
     ModelCall toCall() {
-        boolean sent = sentAt != null || (outcome != ModelUsagePort.Outcome.PREPARED
-                && !"EMBEDDING_RECOVERY_UNKNOWN".equals(errorCode)
-                && !"MODEL_RECOVERY_UNCONFIRMED".equals(errorCode)
-                && !"AUTHORIZED".equals(outboundState));
-        Instant effectiveSentAt = sent ? (sentAt != null ? sentAt : startedAt) : null;
         return new ModelCall(callId, provider, model, operation, purpose, startedAt, outcome, latencyMs,
                 inputCount, dimensions, tokensIn, tokensOut, totalTokens, providerRequestId, errorCode,
-                retryOfCallId, requestKey, answerVersionId, cacheHitInputTokens, effectiveSentAt, endedAt);
+                retryOfCallId, requestKey, answerVersionId, cacheHitInputTokens, sentAt, endedAt);
     }
 
     static ModelCallEntity prepared(ModelCall call) {

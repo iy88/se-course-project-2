@@ -47,14 +47,4 @@ class JpaGenerationOptionsReaderTest {
         assertThat(reader.readByAnswers(List.of())).isEmpty();
     }
 
-    @Test
-    void legacyEntityFactoryUsesDefaultFrozenConfiguration() {
-        QaGenerationEntity entity = QaGenerationEntity.queued(UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT,
-                UUID.randomUUID(), "hash", NOW.plusSeconds(60), NOW);
-
-        assertThat(entity.generationOptions().defaultFreeze()).isTrue();
-        assertThat(entity.generationOptions().effective().thinkingLevel())
-                .isEqualTo(QaGenerationOptions.PROVIDER_DEFAULT);
-    }
 }

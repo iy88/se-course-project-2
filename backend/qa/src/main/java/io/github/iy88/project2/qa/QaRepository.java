@@ -26,6 +26,11 @@ class QaRepository {
         return Optional.ofNullable(em.find(QaSessionEntity.class, sessionId, LockModeType.PESSIMISTIC_WRITE));
     }
 
+    Optional<QaSessionEntity> findSessionShared(UUID sessionId) {
+        return Optional.ofNullable(em.find(QaSessionEntity.class, sessionId,
+                LockModeType.PESSIMISTIC_READ));
+    }
+
     void addSession(QaSessionEntity session) {
         em.persist(session);
         em.flush();
@@ -93,13 +98,15 @@ class QaRepository {
                 .getResultList();
     }
 
-    List<QaQuestionVersionEntity> childQuestions(Collection<UUID> parentAnswerIds) {
+    List<QaQuestionVersionEntity> childQuestions(UUID sessionId, Collection<UUID> parentAnswerIds) {
         if (parentAnswerIds.isEmpty()) {
             return List.of();
         }
         return em.createQuery("SELECT q FROM QaQuestionVersionEntity q"
-                        + " WHERE q.parentAnswerId IN :parentAnswerIds ORDER BY q.createdAt, q.id",
+                        + " WHERE q.sessionId = :sessionId AND q.parentAnswerId IN :parentAnswerIds"
+                        + " ORDER BY q.createdAt, q.id",
                         QaQuestionVersionEntity.class)
+                .setParameter("sessionId", sessionId)
                 .setParameter("parentAnswerIds", parentAnswerIds)
                 .getResultList();
     }
@@ -202,6 +209,10 @@ class QaRepository {
                         QaQuestionAttachmentEntity.class)
                 .setParameter("ids", questionVersionIds)
                 .getResultList();
+    }
+
+    Optional<QaQuestionActivityEntity> activityByEventId(UUID eventId) {
+        return Optional.ofNullable(em.find(QaQuestionActivityEntity.class, eventId));
     }
 
     void addActivity(QaQuestionActivityEntity activity) {

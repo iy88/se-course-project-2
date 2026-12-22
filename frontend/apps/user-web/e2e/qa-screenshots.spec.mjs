@@ -60,7 +60,7 @@ test("captures the QA new session and conversation states", async ({ page }) => 
   await page.goto(`/qa/${QA_IDS.session}`);
   await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
   await capture(page, "53-qa-conversation");
-  await page.getByRole("button", { name: "展开思考摘要" }).click();
+  await page.getByRole("button", { name: "展开模型思考" }).click();
   await expect(page.getByText("先核对定义。")).toBeVisible();
   await capture(page, "54-qa-reasoning-expanded");
   await page.getByRole("button", { name: "查看引用 1" }).click();
@@ -102,14 +102,8 @@ test("captures QA branch, failure, archive and attachment states", async ({ page
         role: "ASSISTANT",
         status: "FAILED",
         failureCode: "MODEL_FAILURE",
-        parts: [
-          {
-            partId: "99999999-9999-4999-8999-999999999981",
-            kind: "GENERAL",
-            markdown: "采样前需要先抗混叠滤波，否则高频分量会混叠到低频。",
-            citationIds: [],
-          },
-        ],
+        thinking: null,
+        content: "采样前需要先抗混叠滤波，否则高频分量会混叠到低频。",
         queryTokenUsage: unknownUsage(),
         createdAt: new Date().toISOString(),
         endedAt: new Date().toISOString(),
@@ -186,14 +180,8 @@ test("captures QA attachment error and expired states", async ({ page }) => {
         parentMessageId: QA_IDS.question,
         role: "ASSISTANT",
         status: "COMPLETED",
-        parts: [
-          {
-            partId: "99999999-9999-4999-8999-999999999982",
-            kind: "NOTICE",
-            markdown: "附件已过期，无法读取其中的内容。",
-            citationIds: [],
-          },
-        ],
+        thinking: null,
+        content: "附件已过期，无法读取其中的内容。",
         queryTokenUsage: unknownUsage(),
         createdAt: new Date().toISOString(),
         endedAt: new Date().toISOString(),
@@ -275,14 +263,8 @@ test("captures QA streaming answer state", async ({ page }) => {
           parentMessageId: QA_IDS.question,
           role: "ASSISTANT",
           status: "RUNNING",
-          parts: [
-            {
-              partId: "99999999-9999-4999-8999-999999999983",
-              kind: "GENERAL",
-              markdown: "低通滤波会保留低频成分，抑制高频噪声，",
-              citationIds: [],
-            },
-          ],
+          thinking: null,
+          content: "低通滤波会保留低频成分，抑制高频噪声，",
           queryTokenUsage: unknownUsage(),
           createdAt: now,
         },

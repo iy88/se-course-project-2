@@ -74,6 +74,10 @@ body {
   padding: 0 0 3.2rem;
 }
 
+.app-main.qa-main {
+  padding: 0;
+}
+
 .app-main > :where(.page, .auth, .status-card, .app-notice, .notice) {
   width: min(calc(100% - 2rem), 1120px);
   margin-inline: auto;

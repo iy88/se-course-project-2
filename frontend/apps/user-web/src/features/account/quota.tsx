@@ -155,18 +155,6 @@ export function QuotaIndicator({ view, admin, loading, failed, onRefresh }: Indi
     </section>
   );
 }
-export function SidebarQuota({ identity }: { identity: Identity }) {
-  const query = useMyQuota(identity);
-  return (
-    <QuotaIndicator
-      view={query.data ?? null}
-      admin={identity.accessLevel === "ADMIN"}
-      loading={query.isFetching}
-      failed={query.isError}
-      onRefresh={() => void query.refetch()}
-    />
-  );
-}
 export function AccountQuotaPanel({ identity }: { identity: Identity }) {
   const query = useMyQuota(identity);
   if (identity.accessLevel === "ADMIN") return <p>管理员额度豁免</p>;

@@ -895,7 +895,7 @@ class CourseSearchServiceTest {
                         "rag-chunks-gtest-pending"),
                 Clock.fixed(NOW, ZoneOffset.UTC));
         var snapshots = new FakeSnapshotStore();
-        var service = new CourseSearchService(courses, materials, embedding, projection, scopes,
+        var service = new CourseSearchService(courses, materials.port, embedding, projection, scopes,
                 (GenerationReader) () -> java.util.Optional.of(generation.get()), snapshots, revision::get);
         return new Fixture(service, courses, materials, projection, model, snapshots, revision);
     }

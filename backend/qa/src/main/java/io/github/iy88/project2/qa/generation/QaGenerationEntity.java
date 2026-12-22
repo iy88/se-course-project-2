@@ -92,13 +92,6 @@ public class QaGenerationEntity {
 
     public static QaGenerationEntity queued(UUID id, UUID sessionId, UUID questionVersionId,
             UUID answerVersionId, UUID actorId, AccessLevel accessLevel, UUID requestId, String payloadHash,
-            Instant deadline, Instant acceptedAt) {
-        return queued(id, sessionId, questionVersionId, answerVersionId, actorId, accessLevel, requestId,
-                payloadHash, deadline, acceptedAt, QaGenerationOptions.defaultResolved());
-    }
-
-    public static QaGenerationEntity queued(UUID id, UUID sessionId, UUID questionVersionId,
-            UUID answerVersionId, UUID actorId, AccessLevel accessLevel, UUID requestId, String payloadHash,
             Instant deadline, Instant acceptedAt, QaGenerationOptions.Resolved options) {
         QaGenerationEntity generation = new QaGenerationEntity();
         generation.id = Objects.requireNonNull(id, "id");
@@ -136,7 +129,10 @@ public class QaGenerationEntity {
     public UUID requestId() { return requestId; }
     public String payloadHash() { return payloadHash; }
     public QaGenerationOptions.Resolved generationOptions() {
-        return options == null ? QaGenerationOptions.defaultResolved() : options.resolved();
+        if (options == null) {
+            throw new IllegalStateException("generation options are missing");
+        }
+        return options.resolved();
     }
     public GenerationState state() { return state; }
     public GenerationStage stage() { return stage; }

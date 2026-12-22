@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.attachment.oss;
 
 import io.github.iy88.project2.qa.attachment.QaAttachmentStorage;
+import io.github.iy88.project2.qa.attachment.QaAttachmentPdfInspector;
 import io.github.iy88.project2.qa.attachment.QaAttachmentTasks;
 import io.github.iy88.project2.runtime.outbox.SchedulerOutboxRouteContributor;
 import java.util.List;
@@ -15,6 +16,11 @@ public class QaAttachmentConfiguration {
     @Bean(destroyMethod = "close")
     QaAttachmentStorage qaAttachmentStorage(Environment environment) {
         return new OssQaAttachmentStorage(environment);
+    }
+
+    @Bean
+    QaAttachmentPdfInspector qaAttachmentPdfInspector() {
+        return new PdfBoxQaAttachmentPdfInspector();
     }
 
     @Bean

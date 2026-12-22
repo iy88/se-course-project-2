@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.WebRequest;
 
+import java.util.List;
 import java.util.Map;
 
 @Order(-1)
@@ -36,6 +37,23 @@ public class QaErrorAdvice {
         }
         return response.body(new ApiErrorAdvice.ErrorBody(failure.code(), failure.getMessage(),
                 failure.details().isEmpty() ? null : failure.details(), traceId(request)));
+    }
+
+    @ExceptionHandler(io.github.iy88.project2.qa.QaGenerationOptions.UnsupportedOptionException.class)
+    ResponseEntity<ApiErrorAdvice.ErrorBody> unsupportedOption(
+            io.github.iy88.project2.qa.QaGenerationOptions.UnsupportedOptionException failure,
+            WebRequest request) {
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(new ApiErrorAdvice.ErrorBody(
+                failure.errorCode(), "当前模型不支持所选生成选项，请调整生成选项。",
+                Map.of("fields", List.of(failure.field())), traceId(request)));
+    }
+
+    @ExceptionHandler(io.github.iy88.project2.qa.QaGenerationOptions.RequestConflictException.class)
+    ResponseEntity<ApiErrorAdvice.ErrorBody> requestConflict(
+            io.github.iy88.project2.qa.QaGenerationOptions.RequestConflictException failure,
+            WebRequest request) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(new ApiErrorAdvice.ErrorBody(
+                failure.errorCode(), "请求标识已用于不同的请求内容。", null, traceId(request)));
     }
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class})

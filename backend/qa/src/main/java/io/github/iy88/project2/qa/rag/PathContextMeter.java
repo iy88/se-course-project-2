@@ -80,7 +80,8 @@ public final class PathContextMeter implements QaPorts.ContextMeter {
                         List.of()));
             }
             QaPorts.FrozenPath effective = new QaPorts.FrozenPath(path.ownerId(), path.origin(),
-                    path.historyRevision(), messages, path.attachmentIds(), path.orderedRefs());
+                    path.historyRevision(), messages, path.attachmentIds(), path.orderedRefs(),
+                    path.requestedQueryRewriteEnabled(), path.effectiveQueryRewriteEnabled());
             QaViews.ContextUsage usage = meter.measureCurrentPath(effective, systemPrompt, limits);
             return usage == null ? QaViews.ContextUsage.unavailable() : usage;
         } catch (RuntimeException unavailable) {

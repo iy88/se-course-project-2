@@ -5744,7 +5744,7 @@
       "get": {
         "operationId": "listAdminAccounts",
         "summary": "A-13 账号列表（含额度摘要）",
-        "description": "Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker.",
+        "description": "Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker. Each quotaSummary exposes policyRevision, globalResetEpoch and effective accountResetEpoch from the same consistent read view used for SELECTED reset selection; reads never create quota state rows or windows.",
         "security": [
           {
             "session": []
@@ -5871,7 +5871,7 @@
       "get": {
         "operationId": "getAdminAccount",
         "summary": "A-14 账号基础详情",
-        "description": "Administrator only. Includes the base account identity fields and optional quotaSummary computed from the current policy and reset generation.",
+        "description": "Administrator only. Includes the base account identity fields and required quotaSummary computed from the current policy and reset generation, including policyRevision, globalResetEpoch and effective accountResetEpoch in the same consistent read view; reads never create quota state rows or windows.",
         "security": [
           {
             "session": []
@@ -7027,7 +7027,9 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["items"],
+                  "required": [
+                    "items"
+                  ],
                   "properties": {
                     "items": {
                       "type": "array",
@@ -7195,7 +7197,9 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["items"],
+                  "required": [
+                    "items"
+                  ],
                   "properties": {
                     "items": {
                       "type": "array",
@@ -8294,7 +8298,12 @@
             "name": "source",
             "schema": {
               "type": "string",
-              "enum": ["COURSE_PAGE", "SECTION_PAGE", "REFERENCE", "DIRECT_LINK"]
+              "enum": [
+                "COURSE_PAGE",
+                "SECTION_PAGE",
+                "REFERENCE",
+                "DIRECT_LINK"
+              ]
             }
           },
           {
@@ -8868,7 +8877,9 @@
                     "totalTokens",
                     "unknownUsage",
                     "byModel",
-                    "asOf"
+                    "asOf",
+                    "cacheHitInputTokens",
+                    "authorizedUnsentCount"
                   ],
                   "properties": {
                     "prepared": {
@@ -8927,7 +8938,9 @@
                           "tokensIn",
                           "tokensOut",
                           "totalTokens",
-                          "unknownUsage"
+                          "unknownUsage",
+                          "cacheHitInputTokens",
+                          "authorizedUnsentCount"
                         ],
                         "properties": {
                           "provider": {
@@ -9117,7 +9130,14 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["items", "page", "size", "total", "hasNext", "asOf"],
+                  "required": [
+                    "items",
+                    "page",
+                    "size",
+                    "total",
+                    "hasNext",
+                    "asOf"
+                  ],
                   "properties": {
                     "items": {
                       "type": "array",
@@ -9304,7 +9324,7 @@
       "get": {
         "operationId": "getQaSession",
         "summary": "QA-05 read owned QA session snapshot",
-        "description": "Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose frozen generationOptions when recorded (absent on legacy rows), and the snapshot exposes verified generationOptionsCapabilities for new inputs.",
+        "description": "Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose one raw thinking field (null when the provider returned no thinking) and one raw content string. Every assistant message carries its frozen generationOptions, and the snapshot always exposes verified generationOptionsCapabilities for new inputs.",
         "security": [
           {
             "session": []
@@ -9370,7 +9390,7 @@
       "delete": {
         "operationId": "deleteQaSession",
         "summary": "QA-07 soft-delete owned QA session",
-        "description": "Soft-delete the current account's session. Active generation returns 409 GENERATION_IN_PROGRESS; repeated deletion is idempotent.",
+        "description": "Soft-delete the current account's session. Active generation returns 409 GENERATION_IN_PROGRESS; repeated deletion is idempotent. The 204 response always carries X-Recovery-Operation-Id and X-Recovery-Confirmation (CONFIRMED or PENDING); PENDING does not mean the business deletion was not committed.",
         "security": [
           {
             "session": []
@@ -9416,7 +9436,10 @@
                 "required": true,
                 "schema": {
                   "type": "string",
-                  "enum": ["CONFIRMED", "PENDING"]
+                  "enum": [
+                    "CONFIRMED",
+                    "PENDING"
+                  ]
                 }
               }
             }
@@ -9443,7 +9466,7 @@
       "post": {
         "operationId": "acceptQaGeneration",
         "summary": "QA-02 accept QA generation",
-        "description": "Accept ASK, EDIT or REGENERATE as a discriminated request. Optional options are resolved, validated and frozen in the acceptance transaction; changes affect only newly accepted generations. The same session and requestId with the same payload and options is idempotent; a different payload or different options returns REQUEST_ID_REUSED. Unsupported options return 422 QA_MODEL_OPTION_UNSUPPORTED. Active generation conflicts return GENERATION_IN_PROGRESS.",
+        "description": "Accept ASK, EDIT or REGENERATE as a discriminated request. Optional options are resolved, validated and frozen in the acceptance transaction; changes affect only newly accepted generations. The same session and requestId with the same payload and options is idempotent; a different payload or different options returns REQUEST_ID_REUSED. Unsupported options return 422 QA_MODEL_OPTION_UNSUPPORTED. Active generation conflicts return GENERATION_IN_PROGRESS. Invalid or expired history dependencies archive the session in the same transaction and return 409 SESSION_ARCHIVED with the snapshot without creating new messages, tasks or budget; unknown dependency state returns 503 without archive.",
         "security": [
           {
             "session": []
@@ -9515,11 +9538,11 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           },
-          "503": {
-            "$ref": "#/components/responses/Unavailable"
-          },
           "429": {
             "$ref": "#/components/responses/ModelBudgetDenied"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
           }
         }
       }
@@ -9528,7 +9551,7 @@
       "get": {
         "operationId": "streamQaSessionEvents",
         "summary": "QA-03 subscribe QA session SSE",
-        "description": "Read committed session stream events after Last-Event-ID, rechecking ownership and deletion watermark before each batch. Closing the connection does not cancel generation.",
+        "description": "Read committed session stream events after Last-Event-ID, rechecking ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. 429 QA_SSE_CONNECTION_LIMITED uses Retry-After. Closing the connection does not cancel generation.",
         "security": [
           {
             "session": []
@@ -9689,7 +9712,7 @@
       "get": {
         "operationId": "openQaCitation",
         "summary": "QA-08 open QA citation",
-        "description": "Authorize the frozen citation against the current material version and file, commit one MATERIAL visit fact, then redirect to the authorized short-lived open location.",
+        "description": "Authorize the frozen citation against the current material version and file, commit one MATERIAL visit fact, then redirect to the authorized short-lived open location. Missing or no-longer-authorized source returns 409 SOURCE_UNAVAILABLE; reusing a visitId for a different target returns 409 VISIT_TARGET_CONFLICT; refused or failed issuance records no visit fact. The browser follows Location and never calls M-20.",
         "security": [
           {
             "session": []
@@ -9947,7 +9970,7 @@
       "get": {
         "operationId": "openQaAttachment",
         "summary": "QA-12 open QA attachment",
-        "description": "Redirect to a short-lived GET location for an owned confirmed attachment. Expired or missing confirmed objects return 410 ATTACHMENT_EXPIRED; storage outages return 503.",
+        "description": "Redirect to a short-lived GET location for an owned confirmed attachment. Expired or confirmed missing objects return 410 ATTACHMENT_EXPIRED; storage state unknown returns 503; unknown or other users' attachments return 404.",
         "security": [
           {
             "session": []
@@ -10023,7 +10046,7 @@
       "delete": {
         "operationId": "deleteQaUserMessage",
         "summary": "QA-13 delete owned QA user message",
-        "description": "Soft-delete one owned user question version and all descendants. Replaying the same deletion returns the current snapshot without advancing historyRevision; assistant targets return 422.",
+        "description": "Soft-delete one owned user question version and all descendants. Replaying the same deletion returns the current snapshot without advancing historyRevision; assistant targets return 422; unknown or other items return 404. The 200 snapshot carries recoveryOperationId and recoveryConfirmation (CONFIRMED or PENDING) for the recovery ledger.",
         "security": [
           {
             "session": []
@@ -10114,7 +10137,7 @@
       "get": {
         "operationId": "getAdminAccountLlmQuota",
         "summary": "A-29 admin account quota detail",
-        "description": "Administrator read of one account's quota windows, raw and grouped usage, debt and recent resets from a consistent snapshot.",
+        "description": "Administrator read of one account's quota windows, raw and grouped usage, debt, recent resets and effective reset epochs from a consistent snapshot. Stale policy/global generations project as reset/unstarted without creating windows.",
         "security": [
           {
             "session": []
@@ -10207,7 +10230,7 @@
       "put": {
         "operationId": "updateLlmQuotaPolicy",
         "summary": "A-31 update LLM quota policy and reset globally",
-        "description": "Update the singleton policy limits and pricing version, increment its revision and global reset epoch, and record a policy reset. Same Idempotency-Key and payload replays the original result.",
+        "description": "Update the singleton policy limits and pricing version, increment its revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits/version return 422 QUOTA_LIMIT_INVALID. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.",
         "security": [
           {
             "session": []
@@ -10273,14 +10296,19 @@
           "503": {
             "$ref": "#/components/responses/Unavailable"
           }
-        }
+        },
+        "x-error-codes": [
+          "QUOTA_POLICY_REVISION_CONFLICT",
+          "QUOTA_LIMIT_INVALID",
+          "IDEMPOTENCY_CONFLICT"
+        ]
       }
     },
     "/admin/llm-quota-resets": {
       "post": {
         "operationId": "resetLlmQuota",
         "summary": "A-32 reset selected or all account quotas",
-        "description": "Reset quotas for 1-100 selected accounts or all accounts. SELECTED advances each account reset epoch in accountId order; ALL requires confirmation RESET_ALL_USERS and advances only the global reset epoch.",
+        "description": "Reset quotas for 1-100 selected accounts or all accounts. SELECTED requires selectedAccounts with expectedAccountResetEpoch pairs, expectedPolicyRevision, expectedGlobalResetEpoch and reason; it locks policy then accounts in stable accountId order and rejects the whole batch on stale policy (409 QUOTA_POLICY_REVISION_CONFLICT) or stale/missing/inapplicable selection (409 ACCOUNT_SELECTION_STALE). Idempotency fingerprint covers scope, sorted (accountId, expectedAccountResetEpoch) pairs, expectedPolicyRevision, expectedGlobalResetEpoch and reason; same key and payload replays the stored receipt, same key with a different payload conflicts. ALL preserves confirmation RESET_ALL_USERS and advances only globalResetEpoch. Disabled accounts remain selectable; normal consumption, window expiry, enable/disable and role transitions do not stale a selection. SELECTED advances each selected account reset epoch by one only after all validations pass; conflicts leave no partial reset.",
         "security": [
           {
             "session": []
@@ -10349,7 +10377,21 @@
           "503": {
             "$ref": "#/components/responses/Unavailable"
           }
-        }
+        },
+        "x-error-codes": [
+          "QUOTA_POLICY_REVISION_CONFLICT",
+          "ACCOUNT_SELECTION_STALE",
+          "QUOTA_RESET_CONFIRMATION_REQUIRED",
+          "INPUT_INVALID",
+          "IDEMPOTENCY_CONFLICT"
+        ],
+        "x-idempotency-fingerprint": [
+          "scope",
+          "selectedAccounts(accountId,expectedAccountResetEpoch sorted by accountId)",
+          "expectedPolicyRevision",
+          "expectedGlobalResetEpoch",
+          "reason"
+        ]
       }
     }
   },
@@ -12642,7 +12684,11 @@
           },
           "stage": {
             "type": "string",
-            "enum": ["pending", "in_progress", "replied"]
+            "enum": [
+              "pending",
+              "in_progress",
+              "replied"
+            ]
           },
           "revision": {
             "type": "integer",
@@ -12650,7 +12696,14 @@
           },
           "targetType": {
             "type": "string",
-            "enum": ["course", "chapter", "section", "material", "answer", "citation"]
+            "enum": [
+              "course",
+              "chapter",
+              "section",
+              "material",
+              "answer",
+              "citation"
+            ]
           },
           "targetLabel": {
             "type": "string"
@@ -13675,7 +13728,9 @@
           "tokensIn",
           "tokensOut",
           "totalTokens",
-          "unknownUsage"
+          "unknownUsage",
+          "cacheHitInputTokens",
+          "authorizedUnsentCount"
         ],
         "additionalProperties": false
       },
@@ -15539,7 +15594,10 @@
       },
       "ApiError": {
         "type": "object",
-        "required": ["code", "message"],
+        "required": [
+          "code",
+          "message"
+        ],
         "properties": {
           "code": {
             "type": "string"
@@ -15559,7 +15617,10 @@
       },
       "SignInRequest": {
         "type": "object",
-        "required": ["email", "password"],
+        "required": [
+          "email",
+          "password"
+        ],
         "properties": {
           "email": {
             "type": "string",
@@ -15573,7 +15634,11 @@
       },
       "EntryContext": {
         "type": "object",
-        "required": ["csrfToken", "expiresAt", "limits"],
+        "required": [
+          "csrfToken",
+          "expiresAt",
+          "limits"
+        ],
         "properties": {
           "csrfToken": {
             "type": "string"
@@ -15590,7 +15655,12 @@
       },
       "AccessLevel": {
         "type": "string",
-        "enum": ["PENDING_TEACHER", "STUDENT", "TEACHER", "ADMIN"]
+        "enum": [
+          "PENDING_TEACHER",
+          "STUDENT",
+          "TEACHER",
+          "ADMIN"
+        ]
       },
       "IdentityView": {
         "type": "object",
@@ -15622,15 +15692,26 @@
           },
           "role": {
             "type": "string",
-            "enum": ["STUDENT", "TEACHER", "ADMIN"]
+            "enum": [
+              "STUDENT",
+              "TEACHER",
+              "ADMIN"
+            ]
           },
           "teacherQualificationStatus": {
             "type": "string",
-            "enum": ["NONE", "PENDING", "APPROVED", "REJECTED"]
+            "enum": [
+              "NONE",
+              "PENDING",
+              "APPROVED",
+              "REJECTED"
+            ]
           },
           "accountStatus": {
             "type": "string",
-            "enum": ["ENABLED"]
+            "enum": [
+              "ENABLED"
+            ]
           },
           "revision": {
             "type": "integer",
@@ -15638,7 +15719,11 @@
           },
           "session": {
             "type": "object",
-            "required": ["issuedAt", "absoluteExpiresAt", "idleExpiresAt"],
+            "required": [
+              "issuedAt",
+              "absoluteExpiresAt",
+              "idleExpiresAt"
+            ],
             "properties": {
               "issuedAt": {
                 "type": "string",
@@ -15658,19 +15743,35 @@
       },
       "AccountRole": {
         "type": "string",
-        "enum": ["STUDENT", "TEACHER", "ADMIN"]
+        "enum": [
+          "STUDENT",
+          "TEACHER",
+          "ADMIN"
+        ]
       },
       "TeacherQualificationStatus": {
         "type": "string",
-        "enum": ["NONE", "PENDING", "APPROVED", "REJECTED"]
+        "enum": [
+          "NONE",
+          "PENDING",
+          "APPROVED",
+          "REJECTED"
+        ]
       },
       "AccountStatus": {
         "type": "string",
-        "enum": ["ENABLED", "DISABLED"]
+        "enum": [
+          "ENABLED",
+          "DISABLED"
+        ]
       },
       "TeacherApplicationStatus": {
         "type": "string",
-        "enum": ["PENDING", "APPROVED", "REJECTED"]
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "REJECTED"
+        ]
       },
       "AccountSummary": {
         "type": "object",
@@ -15745,7 +15846,13 @@
           },
           "accessLevel": {
             "type": "string",
-            "enum": ["STUDENT", "PENDING_TEACHER", "TEACHER", "ADMIN", "DISABLED"]
+            "enum": [
+              "STUDENT",
+              "PENDING_TEACHER",
+              "TEACHER",
+              "ADMIN",
+              "DISABLED"
+            ]
           },
           "hasAvatar": {
             "type": "boolean"
@@ -15764,14 +15871,7 @@
             "format": "date-time"
           },
           "quotaSummary": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AdminAccountQuotaSummary"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AdminAccountQuotaSummary"
           }
         },
         "required": [
@@ -15785,7 +15885,8 @@
           "hasAvatar",
           "revision",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "quotaSummary"
         ]
       },
       "AccountProfile": {
@@ -15826,7 +15927,11 @@
       },
       "QuotaWindowState": {
         "type": "string",
-        "enum": ["UNSTARTED", "ACTIVE", "EXHAUSTED"]
+        "enum": [
+          "UNSTARTED",
+          "ACTIVE",
+          "EXHAUSTED"
+        ]
       },
       "QuotaWindow": {
         "type": "object",
@@ -15892,11 +15997,15 @@
           },
           "quotaMode": {
             "type": "string",
-            "enum": ["STUDENT_OR_TEACHER"]
+            "enum": [
+              "STUDENT_OR_TEACHER"
+            ]
           },
           "costUnit": {
             "type": "string",
-            "enum": ["CREDIT"]
+            "enum": [
+              "CREDIT"
+            ]
           },
           "sevenDay": {
             "$ref": "#/components/schemas/QuotaWindow"
@@ -15934,7 +16043,12 @@
             "writeOnly": true
           }
         },
-        "required": ["email", "verificationCode", "displayName", "password"]
+        "required": [
+          "email",
+          "verificationCode",
+          "displayName",
+          "password"
+        ]
       },
       "ActivateInvitationRequest": {
         "type": "object",
@@ -15946,7 +16060,10 @@
           },
           "inviteRole": {
             "type": "string",
-            "enum": ["TEACHER", "ADMIN"]
+            "enum": [
+              "TEACHER",
+              "ADMIN"
+            ]
           },
           "displayName": {
             "type": "string"
@@ -15957,7 +16074,12 @@
             "writeOnly": true
           }
         },
-        "required": ["token", "inviteRole", "displayName", "password"]
+        "required": [
+          "token",
+          "inviteRole",
+          "displayName",
+          "password"
+        ]
       },
       "InvitationStatusRequest": {
         "type": "object",
@@ -15968,21 +16090,37 @@
             "writeOnly": true
           }
         },
-        "required": ["token"]
+        "required": [
+          "token"
+        ]
       },
       "InvitationStatusResponse": {
         "type": "object",
         "properties": {
           "status": {
             "type": "string",
-            "enum": ["ACTIVE", "EXPIRED", "INVALID"]
+            "enum": [
+              "ACTIVE",
+              "EXPIRED",
+              "INVALID"
+            ]
           },
           "inviteRole": {
-            "type": ["string", "null"],
-            "enum": ["TEACHER", "ADMIN", null]
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "TEACHER",
+              "ADMIN",
+              null
+            ]
           }
         },
-        "required": ["status", "inviteRole"]
+        "required": [
+          "status",
+          "inviteRole"
+        ]
       },
       "InvitationResendRequest": {
         "type": "object",
@@ -15997,7 +16135,10 @@
             "format": "email"
           }
         },
-        "required": ["token", "email"]
+        "required": [
+          "token",
+          "email"
+        ]
       },
       "InvitationResendResponse": {
         "type": "object",
@@ -16007,7 +16148,9 @@
             "minimum": 0
           }
         },
-        "required": ["resendAfterSeconds"]
+        "required": [
+          "resendAfterSeconds"
+        ]
       },
       "ChangePasswordRequest": {
         "type": "object",
@@ -16023,7 +16166,10 @@
             "writeOnly": true
           }
         },
-        "required": ["currentPassword", "newPassword"]
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ]
       },
       "ResetPasswordRequest": {
         "type": "object",
@@ -16040,10 +16186,15 @@
             "writeOnly": true
           }
         },
-        "required": ["code", "newPassword"],
+        "required": [
+          "code",
+          "newPassword"
+        ],
         "oneOf": [
           {
-            "required": ["verificationId"],
+            "required": [
+              "verificationId"
+            ],
             "properties": {
               "verificationId": {
                 "type": "string",
@@ -16053,7 +16204,9 @@
             }
           },
           {
-            "required": ["email"],
+            "required": [
+              "email"
+            ],
             "properties": {
               "email": {
                 "type": "string",
@@ -16091,7 +16244,11 @@
             "writeOnly": true
           }
         },
-        "required": ["newEmail", "oldCode", "newCode"]
+        "required": [
+          "newEmail",
+          "oldCode",
+          "newCode"
+        ]
       },
       "ChangedEmail": {
         "type": "object",
@@ -16105,11 +16262,18 @@
             "format": "email"
           }
         },
-        "required": ["accountId", "email"]
+        "required": [
+          "accountId",
+          "email"
+        ]
       },
       "EmailVerificationPurpose": {
         "type": "string",
-        "enum": ["REGISTER", "PASSWORD_RESET", "EMAIL_CHANGE"]
+        "enum": [
+          "REGISTER",
+          "PASSWORD_RESET",
+          "EMAIL_CHANGE"
+        ]
       },
       "EntryVerificationRequest": {
         "type": "object",
@@ -16120,10 +16284,15 @@
           },
           "purpose": {
             "type": "string",
-            "enum": ["REGISTER"]
+            "enum": [
+              "REGISTER"
+            ]
           }
         },
-        "required": ["email", "purpose"]
+        "required": [
+          "email",
+          "purpose"
+        ]
       },
       "PasswordResetVerificationRequest": {
         "type": "object",
@@ -16134,10 +16303,15 @@
           },
           "purpose": {
             "type": "string",
-            "enum": ["PASSWORD_RESET"]
+            "enum": [
+              "PASSWORD_RESET"
+            ]
           }
         },
-        "required": ["email", "purpose"]
+        "required": [
+          "email",
+          "purpose"
+        ]
       },
       "EmailChangeVerificationRequest": {
         "type": "object",
@@ -16148,10 +16322,15 @@
           },
           "purpose": {
             "type": "string",
-            "enum": ["EMAIL_CHANGE"]
+            "enum": [
+              "EMAIL_CHANGE"
+            ]
           }
         },
-        "required": ["email", "purpose"]
+        "required": [
+          "email",
+          "purpose"
+        ]
       },
       "VerificationCooldown": {
         "type": "object",
@@ -16161,7 +16340,9 @@
             "minimum": 0
           }
         },
-        "required": ["resendAfterSeconds"]
+        "required": [
+          "resendAfterSeconds"
+        ]
       },
       "VerificationReference": {
         "type": "object",
@@ -16175,7 +16356,10 @@
             "format": "date-time"
           }
         },
-        "required": ["verificationId", "expiresAt"]
+        "required": [
+          "verificationId",
+          "expiresAt"
+        ]
       },
       "SidedVerificationReference": {
         "allOf": [
@@ -16187,10 +16371,15 @@
             "properties": {
               "side": {
                 "type": "string",
-                "enum": ["OLD", "NEW"]
+                "enum": [
+                  "OLD",
+                  "NEW"
+                ]
               }
             },
-            "required": ["side"]
+            "required": [
+              "side"
+            ]
           }
         ]
       },
@@ -16199,7 +16388,9 @@
         "properties": {
           "purpose": {
             "type": "string",
-            "enum": ["PASSWORD_RESET"]
+            "enum": [
+              "PASSWORD_RESET"
+            ]
           },
           "requests": {
             "type": "array",
@@ -16214,14 +16405,20 @@
             "minimum": 0
           }
         },
-        "required": ["purpose", "requests", "resendAfterSeconds"]
+        "required": [
+          "purpose",
+          "requests",
+          "resendAfterSeconds"
+        ]
       },
       "EmailChangeVerification": {
         "type": "object",
         "properties": {
           "purpose": {
             "type": "string",
-            "enum": ["EMAIL_CHANGE"]
+            "enum": [
+              "EMAIL_CHANGE"
+            ]
           },
           "requests": {
             "type": "array",
@@ -16240,7 +16437,11 @@
             "minimum": 0
           }
         },
-        "required": ["purpose", "requests", "resendAfterSeconds"]
+        "required": [
+          "purpose",
+          "requests",
+          "resendAfterSeconds"
+        ]
       },
       "TeacherApplicationRequest": {
         "type": "object",
@@ -16249,7 +16450,9 @@
             "type": "string"
           }
         },
-        "required": ["statement"]
+        "required": [
+          "statement"
+        ]
       },
       "MyTeacherApplicationView": {
         "type": "object",
@@ -16281,7 +16484,13 @@
             "format": "int64"
           }
         },
-        "required": ["applicationId", "applicationStatus", "statement", "submittedAt", "revision"]
+        "required": [
+          "applicationId",
+          "applicationStatus",
+          "statement",
+          "submittedAt",
+          "revision"
+        ]
       },
       "AdminTeacherApplicationView": {
         "type": "object",
@@ -16308,11 +16517,19 @@
                 "type": "boolean"
               }
             },
-            "required": ["accountId", "displayName", "email", "hasAvatar"]
+            "required": [
+              "accountId",
+              "displayName",
+              "email",
+              "hasAvatar"
+            ]
           },
           "source": {
             "type": "string",
-            "enum": ["SELF_APPLIED", "ADMIN_CREATED"]
+            "enum": [
+              "SELF_APPLIED",
+              "ADMIN_CREATED"
+            ]
           },
           "applicationStatus": {
             "$ref": "#/components/schemas/TeacherApplicationStatus"
@@ -16345,7 +16562,11 @@
                 "$ref": "#/components/schemas/AccountRole"
               }
             },
-            "required": ["accountId", "displayName", "role"]
+            "required": [
+              "accountId",
+              "displayName",
+              "role"
+            ]
           },
           "revision": {
             "type": "integer",
@@ -16371,7 +16592,9 @@
             "format": "int64"
           }
         },
-        "required": ["expectedRevision"]
+        "required": [
+          "expectedRevision"
+        ]
       },
       "RejectTeacherApplication": {
         "type": "object",
@@ -16385,7 +16608,10 @@
             "type": "string"
           }
         },
-        "required": ["expectedRevision", "reason"]
+        "required": [
+          "expectedRevision",
+          "reason"
+        ]
       },
       "TeacherDecisionResult": {
         "type": "object",
@@ -16397,7 +16623,10 @@
             "$ref": "#/components/schemas/AdminAccountView"
           }
         },
-        "required": ["application", "account"]
+        "required": [
+          "application",
+          "account"
+        ]
       },
       "InviteTeacherRequest": {
         "type": "object",
@@ -16407,7 +16636,9 @@
             "format": "email"
           }
         },
-        "required": ["email"]
+        "required": [
+          "email"
+        ]
       },
       "TeacherInvitation": {
         "type": "object",
@@ -16455,7 +16686,12 @@
       },
       "TeacherInvitationStatus": {
         "type": "string",
-        "enum": ["PENDING", "ACCEPTED", "CANCELLED", "EXPIRED"]
+        "enum": [
+          "PENDING",
+          "ACCEPTED",
+          "CANCELLED",
+          "EXPIRED"
+        ]
       },
       "ChangeAccountStatusRequest": {
         "type": "object",
@@ -16469,7 +16705,9 @@
             "type": "string"
           }
         },
-        "required": ["expectedRevision"]
+        "required": [
+          "expectedRevision"
+        ]
       },
       "ChangeProfileRequest": {
         "type": "object",
@@ -16483,7 +16721,10 @@
             "format": "int64"
           }
         },
-        "required": ["displayName", "expectedRevision"]
+        "required": [
+          "displayName",
+          "expectedRevision"
+        ]
       },
       "SetAvatarRequest": {
         "type": "object",
@@ -16498,7 +16739,10 @@
             "format": "int64"
           }
         },
-        "required": ["uploadReceiptId", "expectedRevision"]
+        "required": [
+          "uploadReceiptId",
+          "expectedRevision"
+        ]
       },
       "AvatarUrl": {
         "type": "object",
@@ -16512,7 +16756,10 @@
             "format": "date-time"
           }
         },
-        "required": ["url", "expiresAt"]
+        "required": [
+          "url",
+          "expiresAt"
+        ]
       },
       "AvatarUploadRequest": {
         "type": "object",
@@ -16528,7 +16775,11 @@
           },
           "mediaType": {
             "type": "string",
-            "enum": ["image/png", "image/jpeg", "image/webp"]
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ]
           },
           "checksumAlgorithm": {
             "type": "string"
@@ -16537,7 +16788,13 @@
             "type": "string"
           }
         },
-        "required": ["requestId", "sizeBytes", "mediaType", "checksumAlgorithm", "checksum"]
+        "required": [
+          "requestId",
+          "sizeBytes",
+          "mediaType",
+          "checksumAlgorithm",
+          "checksum"
+        ]
       },
       "AvatarUploadTicket": {
         "type": "object",
@@ -16561,7 +16818,12 @@
             "format": "date-time"
           }
         },
-        "required": ["uploadId", "putUrl", "requiredHeaders", "expiresAt"]
+        "required": [
+          "uploadId",
+          "putUrl",
+          "requiredHeaders",
+          "expiresAt"
+        ]
       },
       "AvatarUploadReceipt": {
         "type": "object",
@@ -16571,7 +16833,9 @@
             "format": "uuid"
           }
         },
-        "required": ["uploadReceiptId"]
+        "required": [
+          "uploadReceiptId"
+        ]
       },
       "MyTeacherApplicationViewPage": {
         "type": "object",
@@ -16596,7 +16860,12 @@
             "minimum": 0
           }
         },
-        "required": ["items", "page", "size", "total"]
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total"
+        ]
       },
       "AdminTeacherApplicationViewPage": {
         "type": "object",
@@ -16621,7 +16890,12 @@
             "minimum": 0
           }
         },
-        "required": ["items", "page", "size", "total"]
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total"
+        ]
       },
       "AdminAccountViewPage": {
         "type": "object",
@@ -16646,7 +16920,12 @@
             "minimum": 0
           }
         },
-        "required": ["items", "page", "size", "total"]
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total"
+        ]
       },
       "TeacherInvitationViewPage": {
         "type": "object",
@@ -16671,7 +16950,12 @@
             "minimum": 0
           }
         },
-        "required": ["items", "page", "size", "total"]
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total"
+        ]
       },
       "PublicCourseTag": {
         "type": "object",
@@ -16712,7 +16996,10 @@
       },
       "CourseCategory": {
         "type": "object",
-        "required": ["categoryId", "name"],
+        "required": [
+          "categoryId",
+          "name"
+        ],
         "properties": {
           "categoryId": {
             "type": "string",
@@ -16726,7 +17013,14 @@
       },
       "PublicCourse": {
         "type": "object",
-        "required": ["courseId", "name", "intro", "category", "tagIds", "cover"],
+        "required": [
+          "courseId",
+          "name",
+          "intro",
+          "category",
+          "tagIds",
+          "cover"
+        ],
         "properties": {
           "courseId": {
             "type": "string",
@@ -16767,11 +17061,17 @@
           },
           "match": {
             "type": "object",
-            "required": ["kind", "excerpt"],
+            "required": [
+              "kind",
+              "excerpt"
+            ],
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["COURSE_METADATA", "OUTLINE_TITLE"]
+                "enum": [
+                  "COURSE_METADATA",
+                  "OUTLINE_TITLE"
+                ]
               },
               "excerpt": {
                 "type": "string"
@@ -16784,12 +17084,22 @@
       },
       "CoursePageResetReason": {
         "type": "string",
-        "enum": ["MISSING_INDEX_VERSION", "INDEX_VERSION_CHANGED"],
+        "enum": [
+          "MISSING_INDEX_VERSION",
+          "INDEX_VERSION_CHANGED"
+        ],
         "description": "MISSING_INDEX_VERSION starts at page 1, including first requests. INDEX_VERSION_CHANGED restarts at page 1 and notifies the user. Omitted on matching versions and directory pages."
       },
       "CourseSearchResult": {
         "type": "object",
-        "required": ["courseId", "name", "intro", "category", "tagIds", "cover"],
+        "required": [
+          "courseId",
+          "name",
+          "intro",
+          "category",
+          "tagIds",
+          "cover"
+        ],
         "properties": {
           "courseId": {
             "type": "string",
@@ -16830,11 +17140,19 @@
           },
           "match": {
             "type": "object",
-            "required": ["kind", "excerpt"],
+            "required": [
+              "kind",
+              "excerpt"
+            ],
             "properties": {
               "kind": {
                 "type": "string",
-                "enum": ["COURSE_METADATA", "OUTLINE_TITLE", "SECTION_CONTENT", "MATERIAL"]
+                "enum": [
+                  "COURSE_METADATA",
+                  "OUTLINE_TITLE",
+                  "SECTION_CONTENT",
+                  "MATERIAL"
+                ]
               },
               "excerpt": {
                 "type": "string"
@@ -16855,7 +17173,14 @@
       },
       "CourseDiscoveryItem": {
         "type": "object",
-        "required": ["courseId", "name", "intro", "category", "tagIds", "cover"],
+        "required": [
+          "courseId",
+          "name",
+          "intro",
+          "category",
+          "tagIds",
+          "cover"
+        ],
         "properties": {
           "courseId": {
             "type": "string",
@@ -16896,7 +17221,9 @@
           },
           "accessSummary": {
             "type": "object",
-            "required": ["studentCount"],
+            "required": [
+              "studentCount"
+            ],
             "properties": {
               "studentCount": {
                 "type": "integer",
@@ -16910,7 +17237,12 @@
       },
       "SectionMaterialReference": {
         "type": "object",
-        "required": ["referenceId", "logicalFileId", "displayMode", "materialName"],
+        "required": [
+          "referenceId",
+          "logicalFileId",
+          "displayMode",
+          "materialName"
+        ],
         "properties": {
           "referenceId": {
             "type": "string",
@@ -16922,7 +17254,11 @@
           },
           "displayMode": {
             "type": "string",
-            "enum": ["IMAGE", "PDF", "DOWNLOAD"]
+            "enum": [
+              "IMAGE",
+              "PDF",
+              "DOWNLOAD"
+            ]
           },
           "materialName": {
             "type": "string"
@@ -16937,7 +17273,15 @@
       },
       "CourseSectionBody": {
         "type": "object",
-        "required": ["courseId", "contentId", "sectionId", "title", "bodyMarkdown", "references", "prefetchBytes"],
+        "required": [
+          "courseId",
+          "contentId",
+          "sectionId",
+          "title",
+          "bodyMarkdown",
+          "references",
+          "prefetchBytes"
+        ],
         "properties": {
           "courseId": {
             "type": "string",
@@ -16972,7 +17316,10 @@
           },
           "prev": {
             "type": "object",
-            "required": ["sectionId", "title"],
+            "required": [
+              "sectionId",
+              "title"
+            ],
             "properties": {
               "sectionId": {
                 "type": "string",
@@ -16986,7 +17333,10 @@
           },
           "next": {
             "type": "object",
-            "required": ["sectionId", "title"],
+            "required": [
+              "sectionId",
+              "title"
+            ],
             "properties": {
               "sectionId": {
                 "type": "string",
@@ -17003,7 +17353,11 @@
       },
       "SectionPrefetchTooLarge": {
         "type": "object",
-        "required": ["prefetchOutcome", "requiredBytes", "contentId"],
+        "required": [
+          "prefetchOutcome",
+          "requiredBytes",
+          "contentId"
+        ],
         "properties": {
           "prefetchOutcome": {
             "type": "string",
@@ -17032,7 +17386,12 @@
       },
       "CourseChapter": {
         "type": "object",
-        "required": ["chapterId", "title", "seq", "sections"],
+        "required": [
+          "chapterId",
+          "title",
+          "seq",
+          "sections"
+        ],
         "properties": {
           "chapterId": {
             "type": "string",
@@ -17049,7 +17408,11 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["sectionId", "title", "seq"],
+              "required": [
+                "sectionId",
+                "title",
+                "seq"
+              ],
               "properties": {
                 "sectionId": {
                   "type": "string",
@@ -17071,7 +17434,11 @@
       },
       "CourseOutline": {
         "type": "object",
-        "required": ["courseId", "contentId", "chapters"],
+        "required": [
+          "courseId",
+          "contentId",
+          "chapters"
+        ],
         "properties": {
           "courseId": {
             "type": "string",
@@ -17092,7 +17459,14 @@
       },
       "CourseDetail": {
         "type": "object",
-        "required": ["courseId", "contentId", "name", "intro", "chapters", "materials"],
+        "required": [
+          "courseId",
+          "contentId",
+          "name",
+          "intro",
+          "chapters",
+          "materials"
+        ],
         "properties": {
           "courseId": {
             "type": "string",
@@ -17118,7 +17492,11 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["materialId", "materialName", "targetType"],
+              "required": [
+                "materialId",
+                "materialName",
+                "targetType"
+              ],
               "properties": {
                 "materialId": {
                   "type": "string",
@@ -17129,7 +17507,10 @@
                 },
                 "targetType": {
                   "type": "string",
-                  "enum": ["COURSE", "SECTION"]
+                  "enum": [
+                    "COURSE",
+                    "SECTION"
+                  ]
                 },
                 "targetId": {
                   "type": "string",
@@ -17141,7 +17522,9 @@
           },
           "accessSummary": {
             "type": "object",
-            "required": ["studentCount"],
+            "required": [
+              "studentCount"
+            ],
             "properties": {
               "studentCount": {
                 "type": "integer",
@@ -17155,7 +17538,11 @@
       },
       "CourseDraftSectionBody": {
         "type": "object",
-        "required": ["draftRevision", "bodyMarkdown", "references"],
+        "required": [
+          "draftRevision",
+          "bodyMarkdown",
+          "references"
+        ],
         "properties": {
           "draftRevision": {
             "type": "integer",
@@ -17175,7 +17562,11 @@
       },
       "LearningVisitRequest": {
         "type": "object",
-        "required": ["visitId", "courseId", "contentId"],
+        "required": [
+          "visitId",
+          "courseId",
+          "contentId"
+        ],
         "properties": {
           "visitId": {
             "type": "string",
@@ -17198,7 +17589,12 @@
       },
       "CourseVisitCount": {
         "type": "object",
-        "required": ["objectType", "objectId", "studentVisits", "asOf"],
+        "required": [
+          "objectType",
+          "objectId",
+          "studentVisits",
+          "asOf"
+        ],
         "properties": {
           "objectType": {
             "type": "string",
@@ -17220,7 +17616,10 @@
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["sectionId", "studentVisits"],
+              "required": [
+                "sectionId",
+                "studentVisits"
+              ],
               "properties": {
                 "sectionId": {
                   "type": "string",
@@ -17239,7 +17638,10 @@
       },
       "FeedbackRelatedMaterial": {
         "type": "object",
-        "required": ["materialId", "materialVersionId"],
+        "required": [
+          "materialId",
+          "materialVersionId"
+        ],
         "properties": {
           "materialId": {
             "type": "string",
@@ -17254,7 +17656,11 @@
       },
       "FeedbackAssignee": {
         "type": "object",
-        "required": ["id", "name", "role"],
+        "required": [
+          "id",
+          "name",
+          "role"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -17271,7 +17677,14 @@
       },
       "FeedbackSubmitResult": {
         "type": "object",
-        "required": ["feedbackId", "stage", "revision", "assignee", "transferReason", "duplicate"],
+        "required": [
+          "feedbackId",
+          "stage",
+          "revision",
+          "assignee",
+          "transferReason",
+          "duplicate"
+        ],
         "properties": {
           "feedbackId": {
             "type": "string",
@@ -17314,7 +17727,12 @@
       },
       "ModelCallOutcome": {
         "type": "string",
-        "enum": ["PREPARED", "SUCCEEDED", "FAILED", "UNKNOWN"]
+        "enum": [
+          "PREPARED",
+          "SUCCEEDED",
+          "FAILED",
+          "UNKNOWN"
+        ]
       },
       "ModelCallPurpose": {
         "type": "string",
@@ -17346,12 +17764,16 @@
           "totalTokens",
           "providerRequestId",
           "errorCode",
-          "retryOfCallId"
+          "retryOfCallId",
+          "cacheHitInputTokens",
+          "sentAt",
+          "endedAt"
         ],
         "properties": {
           "callId": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "Actual provider invocation callId (model_attempt.call_id). Distinct from generationId, business requestId and logical streamAttemptId; each real retry gets a new callId."
           },
           "provider": {
             "type": "string"
@@ -17361,7 +17783,11 @@
           },
           "operation": {
             "type": "string",
-            "enum": ["EMBEDDING", "GENERATION", "RERANK"]
+            "enum": [
+              "EMBEDDING",
+              "GENERATION",
+              "RERANK"
+            ]
           },
           "purpose": {
             "$ref": "#/components/schemas/ModelCallPurpose"
@@ -17468,7 +17894,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Previous actual callId when this attempt is a real retry of a safe failed call; null for first attempts and replays."
           },
           "cacheHitInputTokens": {
             "anyOf": [
@@ -17510,7 +17937,13 @@
         "oneOf": [
           {
             "type": "object",
-            "required": ["targetType", "targetId", "type", "description", "materialOpenVisitId"],
+            "required": [
+              "targetType",
+              "targetId",
+              "type",
+              "description",
+              "materialOpenVisitId"
+            ],
             "properties": {
               "targetType": {
                 "type": "string",
@@ -17537,7 +17970,13 @@
           },
           {
             "type": "object",
-            "required": ["targetType", "targetId", "type", "description", "contentId"],
+            "required": [
+              "targetType",
+              "targetId",
+              "type",
+              "description",
+              "contentId"
+            ],
             "properties": {
               "targetType": {
                 "type": "string",
@@ -17569,7 +18008,14 @@
           },
           {
             "type": "object",
-            "required": ["targetType", "targetId", "type", "description", "contentId", "courseId"],
+            "required": [
+              "targetType",
+              "targetId",
+              "type",
+              "description",
+              "contentId",
+              "courseId"
+            ],
             "properties": {
               "targetType": {
                 "type": "string",
@@ -17605,7 +18051,14 @@
           },
           {
             "type": "object",
-            "required": ["targetType", "targetId", "type", "description", "contentId", "courseId"],
+            "required": [
+              "targetType",
+              "targetId",
+              "type",
+              "description",
+              "contentId",
+              "courseId"
+            ],
             "properties": {
               "targetType": {
                 "type": "string",
@@ -17641,7 +18094,12 @@
           },
           {
             "type": "object",
-            "required": ["targetType", "targetId", "type", "description"],
+            "required": [
+              "targetType",
+              "targetId",
+              "type",
+              "description"
+            ],
             "properties": {
               "targetType": {
                 "type": "string",
@@ -17665,7 +18123,12 @@
           },
           {
             "type": "object",
-            "required": ["targetType", "targetId", "type", "description"],
+            "required": [
+              "targetType",
+              "targetId",
+              "type",
+              "description"
+            ],
             "properties": {
               "targetType": {
                 "type": "string",
@@ -17724,7 +18187,14 @@
           },
           "targetType": {
             "type": "string",
-            "enum": ["course", "chapter", "section", "material", "answer", "citation"]
+            "enum": [
+              "course",
+              "chapter",
+              "section",
+              "material",
+              "answer",
+              "citation"
+            ]
           },
           "assignee": {
             "anyOf": [
@@ -17750,7 +18220,12 @@
             "anyOf": [
               {
                 "type": "object",
-                "required": ["result", "basis", "needRevision", "recordedAt"],
+                "required": [
+                  "result",
+                  "basis",
+                  "needRevision",
+                  "recordedAt"
+                ],
                 "properties": {
                   "result": {
                     "type": "string"
@@ -17775,7 +18250,9 @@
           },
           "evidenceSummary": {
             "type": "object",
-            "required": ["count"],
+            "required": [
+              "count"
+            ],
             "properties": {
               "count": {
                 "type": "integer",
@@ -17824,7 +18301,9 @@
                   "anyOf": [
                     {
                       "type": "object",
-                      "required": ["versionId"],
+                      "required": [
+                        "versionId"
+                      ],
                       "properties": {
                         "versionId": {
                           "type": "string",
@@ -17843,7 +18322,9 @@
                 },
                 "candidateVersion": {
                   "type": "object",
-                  "required": ["versionId"],
+                  "required": [
+                    "versionId"
+                  ],
                   "properties": {
                     "versionId": {
                       "type": "string",
@@ -17903,7 +18384,14 @@
           },
           "targetType": {
             "type": "string",
-            "enum": ["course", "chapter", "section", "material", "answer", "citation"]
+            "enum": [
+              "course",
+              "chapter",
+              "section",
+              "material",
+              "answer",
+              "citation"
+            ]
           },
           "assignee": {
             "anyOf": [
@@ -17929,7 +18417,12 @@
             "anyOf": [
               {
                 "type": "object",
-                "required": ["result", "basis", "needRevision", "recordedAt"],
+                "required": [
+                  "result",
+                  "basis",
+                  "needRevision",
+                  "recordedAt"
+                ],
                 "properties": {
                   "result": {
                     "type": "string"
@@ -17954,7 +18447,9 @@
           },
           "evidenceSummary": {
             "type": "object",
-            "required": ["count"],
+            "required": [
+              "count"
+            ],
             "properties": {
               "count": {
                 "type": "integer",
@@ -18030,7 +18525,14 @@
               },
               "targetType": {
                 "type": "string",
-                "enum": ["course", "chapter", "section", "material", "answer", "citation"]
+                "enum": [
+                  "course",
+                  "chapter",
+                  "section",
+                  "material",
+                  "answer",
+                  "citation"
+                ]
               },
               "assignee": {
                 "anyOf": [
@@ -18056,7 +18558,12 @@
                 "anyOf": [
                   {
                     "type": "object",
-                    "required": ["result", "basis", "needRevision", "recordedAt"],
+                    "required": [
+                      "result",
+                      "basis",
+                      "needRevision",
+                      "recordedAt"
+                    ],
                     "properties": {
                       "result": {
                         "type": "string"
@@ -18081,7 +18588,9 @@
               },
               "evidenceSummary": {
                 "type": "object",
-                "required": ["count"],
+                "required": [
+                  "count"
+                ],
                 "properties": {
                   "count": {
                     "type": "integer",
@@ -18118,7 +18627,14 @@
       },
       "FeedbackEvidence": {
         "type": "object",
-        "required": ["versionId", "targetType", "targetId", "label", "fileId", "relatedMaterials"],
+        "required": [
+          "versionId",
+          "targetType",
+          "targetId",
+          "label",
+          "fileId",
+          "relatedMaterials"
+        ],
         "properties": {
           "versionId": {
             "type": "string",
@@ -18192,15 +18708,20 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Question or raw answer CONTENT text only for authorized handlers; never THINKING, planning, attachments or unrelated citations."
           }
         },
         "additionalProperties": false
-      }
-    ,
+      },
       "QaOriginType": {
         "type": "string",
-        "enum": ["DIRECT", "COURSE", "SECTION", "MATERIAL"]
+        "enum": [
+          "DIRECT",
+          "COURSE",
+          "SECTION",
+          "MATERIAL"
+        ]
       },
       "QaTitleSnapshots": {
         "type": "object",
@@ -18240,7 +18761,9 @@
       },
       "QaOrigin": {
         "type": "object",
-        "required": ["type"],
+        "required": [
+          "type"
+        ],
         "properties": {
           "type": {
             "$ref": "#/components/schemas/QaOriginType"
@@ -18291,37 +18814,14 @@
         },
         "additionalProperties": false
       },
-      "QaPartKind": {
-        "type": "string",
-        "enum": ["REASONING_SUMMARY", "MATERIAL", "GENERAL", "NOTICE"]
-      },
-      "QaPartView": {
-        "type": "object",
-        "required": ["partId", "kind", "markdown", "citationIds"],
-        "properties": {
-          "partId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/QaPartKind"
-          },
-          "markdown": {
-            "type": "string"
-          },
-          "citationIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        },
-        "additionalProperties": false
-      },
       "QaUsageFieldStatus": {
         "type": "string",
-        "enum": ["PENDING", "KNOWN", "PARTIAL", "UNKNOWN"]
+        "enum": [
+          "PENDING",
+          "KNOWN",
+          "PARTIAL",
+          "UNKNOWN"
+        ]
       },
       "QueryTokenUsage": {
         "type": "object",
@@ -18381,7 +18881,11 @@
       },
       "QaCountKind": {
         "type": "string",
-        "enum": ["EXACT", "UPPER_BOUND", "UNAVAILABLE"]
+        "enum": [
+          "EXACT",
+          "UPPER_BOUND",
+          "UNAVAILABLE"
+        ]
       },
       "ContextUsage": {
         "type": "object",
@@ -18457,7 +18961,14 @@
       },
       "QaUserMessage": {
         "type": "object",
-        "required": ["messageId", "parentMessageId", "role", "text", "attachments", "createdAt"],
+        "required": [
+          "messageId",
+          "parentMessageId",
+          "role",
+          "text",
+          "attachments",
+          "createdAt"
+        ],
         "properties": {
           "messageId": {
             "type": "string",
@@ -18496,7 +19007,12 @@
       },
       "QaAssistantStatus": {
         "type": "string",
-        "enum": ["QUEUED", "RUNNING", "COMPLETED", "FAILED"]
+        "enum": [
+          "QUEUED",
+          "RUNNING",
+          "COMPLETED",
+          "FAILED"
+        ]
       },
       "QaAssistantMessage": {
         "type": "object",
@@ -18505,9 +19021,11 @@
           "parentMessageId",
           "role",
           "status",
-          "parts",
+          "thinking",
+          "content",
           "queryTokenUsage",
-          "createdAt"
+          "createdAt",
+          "generationOptions"
         ],
         "properties": {
           "messageId": {
@@ -18532,11 +19050,20 @@
           "status": {
             "$ref": "#/components/schemas/QaAssistantStatus"
           },
-          "parts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/QaPartView"
-            }
+          "thinking": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Original THINKING channel text exactly as returned by the model; null when the provider returned no thinking."
+          },
+          "content": {
+            "type": "string",
+            "description": "Original CONTENT channel Markdown text exactly as returned by the model; empty while not yet received. Do not include THINKING, planning or business notices."
           },
           "queryTokenUsage": {
             "$ref": "#/components/schemas/QueryTokenUsage"
@@ -18567,15 +19094,7 @@
             ]
           },
           "generationOptions": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QaGenerationOptionsView"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Frozen requested/effective options and version for this answer version; absent on legacy rows."
+            "$ref": "#/components/schemas/QaGenerationOptionsView"
           }
         },
         "additionalProperties": false
@@ -18592,7 +19111,10 @@
       },
       "QaActiveGeneration": {
         "type": "object",
-        "required": ["answerVersionId", "state"],
+        "required": [
+          "answerVersionId",
+          "state"
+        ],
         "properties": {
           "answerVersionId": {
             "type": "string",
@@ -18607,7 +19129,11 @@
       },
       "QaSiblingNavigation": {
         "type": "object",
-        "required": ["messageId", "siblingIds", "selectedIndex"],
+        "required": [
+          "messageId",
+          "siblingIds",
+          "selectedIndex"
+        ],
         "properties": {
           "messageId": {
             "type": "string",
@@ -18636,7 +19162,9 @@
       },
       "QaLocatorView": {
         "type": "object",
-        "required": ["unitRef"],
+        "required": [
+          "unitRef"
+        ],
         "properties": {
           "unitRef": {
             "type": "string",
@@ -18678,7 +19206,8 @@
           "titleSnapshot",
           "fileNameSnapshot",
           "locators",
-          "availability"
+          "availability",
+          "ordinal"
         ],
         "properties": {
           "citationId": {
@@ -18725,12 +19254,17 @@
           },
           "availability": {
             "type": "string",
-            "enum": ["AVAILABLE", "UNAVAILABLE", "UNKNOWN"]
+            "enum": [
+              "AVAILABLE",
+              "UNAVAILABLE",
+              "UNKNOWN"
+            ],
+            "description": "Current availability projection; opening still reauthorizes the frozen version, file and locator."
           },
           "ordinal": {
-            "type": ["integer", "null"],
+            "type": "integer",
             "minimum": 1,
-            "description": "The 1-based citation number assigned to this evidence in this answer."
+            "description": "Stable 1-based citation number frozen for this answer version in the model input. The numbers are unique within the answer and may be sparse. Unmatched numbers grant no access."
           }
         },
         "additionalProperties": false
@@ -18749,7 +19283,8 @@
           "messages",
           "sourceSummaries",
           "contextUsage",
-          "siblings"
+          "siblings",
+          "generationOptionsCapabilities"
         ],
         "properties": {
           "sessionId": {
@@ -18821,7 +19356,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CitationView"
-            }
+            },
+            "description": "Full answer-basis citation views for the snapshot path, each with a stable answer-scoped ordinal; finalCitations on terminal events is only the cited subset."
           },
           "contextUsage": {
             "$ref": "#/components/schemas/ContextUsage"
@@ -18841,36 +19377,38 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Recovery ledger operation id when this snapshot is returned by a recovery-tracked mutation such as QA-13."
           },
           "recoveryConfirmation": {
             "anyOf": [
               {
                 "type": "string",
-                "enum": ["CONFIRMED", "PENDING"]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "generationOptionsCapabilities": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QaGenerationCapabilities"
+                "enum": [
+                  "CONFIRMED",
+                  "PENDING"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Verified model option capabilities for new generations; absent responses fall back to provider default only."
+            "description": "CONFIRMED or PENDING for the recovery ledger; PENDING does not mean the business change was not committed and must not trigger a duplicate delete."
+          },
+          "generationOptionsCapabilities": {
+            "$ref": "#/components/schemas/QaGenerationCapabilities"
           }
         },
         "additionalProperties": false
       },
       "QaSessionListItem": {
         "type": "object",
-        "required": ["sessionId", "title", "origin", "lastActivityAt"],
+        "required": [
+          "sessionId",
+          "title",
+          "origin",
+          "lastActivityAt"
+        ],
         "properties": {
           "sessionId": {
             "type": "string",
@@ -18913,7 +19451,12 @@
       },
       "QaSessionPage": {
         "type": "object",
-        "required": ["items", "page", "size", "total"],
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total"
+        ],
         "properties": {
           "items": {
             "type": "array",
@@ -18941,7 +19484,9 @@
         "oneOf": [
           {
             "type": "object",
-            "required": ["origin"],
+            "required": [
+              "origin"
+            ],
             "properties": {
               "origin": {
                 "type": "string",
@@ -18952,7 +19497,10 @@
           },
           {
             "type": "object",
-            "required": ["origin", "courseId"],
+            "required": [
+              "origin",
+              "courseId"
+            ],
             "properties": {
               "origin": {
                 "type": "string",
@@ -18967,7 +19515,11 @@
           },
           {
             "type": "object",
-            "required": ["origin", "courseId", "sectionId"],
+            "required": [
+              "origin",
+              "courseId",
+              "sectionId"
+            ],
             "properties": {
               "origin": {
                 "type": "string",
@@ -18986,7 +19538,10 @@
           },
           {
             "type": "object",
-            "required": ["origin", "materialVersionId"],
+            "required": [
+              "origin",
+              "materialVersionId"
+            ],
             "properties": {
               "origin": {
                 "type": "string",
@@ -19007,7 +19562,10 @@
       },
       "QaAskBase": {
         "type": "object",
-        "required": ["tailAnswerVersionId", "historyRevision"],
+        "required": [
+          "tailAnswerVersionId",
+          "historyRevision"
+        ],
         "properties": {
           "tailAnswerVersionId": {
             "anyOf": [
@@ -19030,16 +19588,30 @@
       },
       "QaGenerationSync": {
         "type": "string",
-        "enum": ["CURRENT", "REFRESH_REQUIRED"]
+        "enum": [
+          "CURRENT",
+          "REFRESH_REQUIRED"
+        ]
       },
       "QaThinkingLevel": {
         "type": "string",
-        "enum": ["OFF", "LOW", "MEDIUM", "HIGH"],
+        "enum": [
+          "OFF",
+          "LOW",
+          "MEDIUM",
+          "HIGH"
+        ],
         "description": "Explicit thinking level requested by the caller. Omitted means the provider default is preserved; unsupported levels are rejected with QA_MODEL_OPTION_UNSUPPORTED."
       },
       "QaEffectiveThinkingLevel": {
         "type": "string",
-        "enum": ["PROVIDER_DEFAULT", "OFF", "LOW", "MEDIUM", "HIGH"]
+        "enum": [
+          "PROVIDER_DEFAULT",
+          "OFF",
+          "LOW",
+          "MEDIUM",
+          "HIGH"
+        ]
       },
       "QaGenerationOptionsRequest": {
         "type": "object",
@@ -19057,7 +19629,10 @@
       },
       "QaRequestedGenerationOptions": {
         "type": "object",
-        "required": ["queryRewriteEnabled", "thinkingLevel"],
+        "required": [
+          "queryRewriteEnabled",
+          "thinkingLevel"
+        ],
         "properties": {
           "queryRewriteEnabled": {
             "type": "boolean"
@@ -19077,7 +19652,10 @@
       },
       "QaEffectiveGenerationOptions": {
         "type": "object",
-        "required": ["queryRewriteEnabled", "thinkingLevel"],
+        "required": [
+          "queryRewriteEnabled",
+          "thinkingLevel"
+        ],
         "properties": {
           "queryRewriteEnabled": {
             "type": "boolean"
@@ -19090,7 +19668,11 @@
       },
       "QaGenerationOptionsView": {
         "type": "object",
-        "required": ["requested", "effective", "version"],
+        "required": [
+          "requested",
+          "effective",
+          "version"
+        ],
         "properties": {
           "requested": {
             "$ref": "#/components/schemas/QaRequestedGenerationOptions"
@@ -19142,7 +19724,11 @@
         "oneOf": [
           {
             "type": "object",
-            "required": ["requestId", "operation", "base"],
+            "required": [
+              "requestId",
+              "operation",
+              "base"
+            ],
             "properties": {
               "requestId": {
                 "type": "string",
@@ -19173,17 +19759,26 @@
             },
             "anyOf": [
               {
-                "required": ["text"]
+                "required": [
+                  "text"
+                ]
               },
               {
-                "required": ["attachmentIds"]
+                "required": [
+                  "attachmentIds"
+                ]
               }
             ],
             "additionalProperties": false
           },
           {
             "type": "object",
-            "required": ["requestId", "operation", "targetMessageId", "text"],
+            "required": [
+              "requestId",
+              "operation",
+              "targetMessageId",
+              "text"
+            ],
             "properties": {
               "requestId": {
                 "type": "string",
@@ -19216,7 +19811,11 @@
           },
           {
             "type": "object",
-            "required": ["requestId", "operation", "targetMessageId"],
+            "required": [
+              "requestId",
+              "operation",
+              "targetMessageId"
+            ],
             "properties": {
               "requestId": {
                 "type": "string",
@@ -19246,7 +19845,8 @@
           "historyRevision",
           "requestId",
           "sync",
-          "streamUrl"
+          "streamUrl",
+          "generationOptions"
         ],
         "properties": {
           "questionVersionId": {
@@ -19284,22 +19884,17 @@
             ]
           },
           "generationOptions": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/QaGenerationOptionsView"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Frozen options resolved for this accepted generation."
+            "$ref": "#/components/schemas/QaGenerationOptionsView"
           }
         },
         "additionalProperties": false
       },
       "QaActivateAnswerRequest": {
         "type": "object",
-        "required": ["answerVersionId", "expectedHistoryRevision"],
+        "required": [
+          "answerVersionId",
+          "expectedHistoryRevision"
+        ],
         "properties": {
           "answerVersionId": {
             "type": "string",
@@ -19315,7 +19910,11 @@
       },
       "QaAttachmentUploadRequest": {
         "type": "object",
-        "required": ["requestId", "filename", "fileSpec"],
+        "required": [
+          "requestId",
+          "filename",
+          "fileSpec"
+        ],
         "properties": {
           "requestId": {
             "type": "string",
@@ -19327,7 +19926,12 @@
           },
           "fileSpec": {
             "type": "object",
-            "required": ["mediaType", "sizeBytes", "checksumAlgorithm", "checksum"],
+            "required": [
+              "mediaType",
+              "sizeBytes",
+              "checksumAlgorithm",
+              "checksum"
+            ],
             "properties": {
               "mediaType": {
                 "type": "string",
@@ -19353,7 +19957,12 @@
       },
       "QaAttachmentUploadTicket": {
         "type": "object",
-        "required": ["uploadId", "putUrl", "requiredHeaders", "uploadExpiresAt"],
+        "required": [
+          "uploadId",
+          "putUrl",
+          "requiredHeaders",
+          "uploadExpiresAt"
+        ],
         "properties": {
           "uploadId": {
             "type": "string",
@@ -19423,7 +20032,8 @@
             "items": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+            "description": "Bound citation identifiers only; same set as citations."
           },
           "questionText": {
             "anyOf": [
@@ -19433,7 +20043,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Original user question text; null when content is not authorized."
           },
           "answerText": {
             "anyOf": [
@@ -19443,16 +20054,19 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Raw answer CONTENT channel text only; never THINKING, planning, business notices, unrelated citations, attachments or full context."
           },
           "citations": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CitationView"
-            }
+            },
+            "description": "Only citations bound to this feedback, with frozen version, file, locator and stable ordinal."
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "Minimal authorized QA feedback evidence projection: the original question and raw CONTENT answer only, plus only citations bound to this feedback. THINKING, planning input/output, unrelated citations, attachments, object keys, signatures and full session context are excluded."
       },
       "QaSseEventName": {
         "type": "string",
@@ -19470,7 +20084,11 @@
       },
       "QaSseSnapshotEvent": {
         "type": "object",
-        "required": ["id", "event", "data"],
+        "required": [
+          "id",
+          "event",
+          "data"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -19489,7 +20107,11 @@
       },
       "QaSsePathChangedEvent": {
         "type": "object",
-        "required": ["id", "event", "data"],
+        "required": [
+          "id",
+          "event",
+          "data"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -19521,34 +20143,43 @@
             "format": "uuid"
           },
           "basisChanged": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True when addedVersionIds or removedVersionIds differ from the previous complete selected answer."
           },
           "addedVersionIds": {
             "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+            "uniqueItems": true
           },
           "removedVersionIds": {
             "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
-            }
+            },
+            "uniqueItems": true
           },
           "sourceSummaries": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CitationView"
-            }
+            },
+            "description": "Actual evidence items sent to the model for this answer version, ordered by stable 1-based ordinal. Reconnect and branch switch restore this full basis."
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "Evidence basis for this answer version sent before the first delta on either channel. addedVersionIds/removedVersionIds describe source-version changes relative to the previous complete selected answer; sourceSummaries lists the actual evidence items sent with stable 1-based ordinals and is not an access grant."
       },
       "QaSseSourcesEvent": {
         "type": "object",
-        "required": ["id", "event", "data"],
+        "required": [
+          "id",
+          "event",
+          "data"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -19567,35 +20198,35 @@
       },
       "QaSseDeltaData": {
         "type": "object",
-        "required": ["answerVersionId", "partId", "kind", "markdownAppend", "citationIds"],
+        "description": "Raw incremental append for one answer channel. THINKING and CONTENT are delivered independently and in original character order.",
+        "required": [
+          "answerVersionId",
+          "channel",
+          "textAppend"
+        ],
         "properties": {
           "answerVersionId": {
             "type": "string",
             "format": "uuid"
           },
-          "partId": {
+          "channel": {
+            "$ref": "#/components/schemas/QaSseDeltaChannel"
+          },
+          "textAppend": {
             "type": "string",
-            "format": "uuid"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/QaPartKind"
-          },
-          "markdownAppend": {
-            "type": "string"
-          },
-          "citationIds": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid"
-            }
+            "minLength": 1,
+            "description": "Exact raw text appended to the channel without trimming or newline normalization."
           }
         },
         "additionalProperties": false
       },
       "QaSseDeltaEvent": {
         "type": "object",
-        "required": ["id", "event", "data"],
+        "required": [
+          "id",
+          "event",
+          "data"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -19614,7 +20245,14 @@
       },
       "QaSseCompletedData": {
         "type": "object",
-        "required": ["answerVersionId", "state", "historyRevision", "finalCitations"],
+        "required": [
+          "answerVersionId",
+          "state",
+          "historyRevision",
+          "finalCitations",
+          "queryTokenUsage",
+          "contextUsage"
+        ],
         "properties": {
           "answerVersionId": {
             "type": "string",
@@ -19633,20 +20271,28 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CitationView"
-            }
+            },
+            "description": "Actual valid citations referenced in this answer CONTENT; subset of the answer basis."
           },
           "queryTokenUsage": {
-            "$ref": "#/components/schemas/QueryTokenUsage"
+            "$ref": "#/components/schemas/QueryTokenUsage",
+            "description": "Query usage projection for the answer version; late corrections use query_usage_updated."
           },
           "contextUsage": {
-            "$ref": "#/components/schemas/ContextUsage"
+            "$ref": "#/components/schemas/ContextUsage",
+            "description": "Context usage for the active path after terminal state."
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "Successful terminal projection. finalCitations is only the effective cited subset of the answer basis, never a replacement for full historical sourceSummaries."
       },
       "QaSseCompletedEvent": {
         "type": "object",
-        "required": ["id", "event", "data"],
+        "required": [
+          "id",
+          "event",
+          "data"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -19655,7 +20301,8 @@
           },
           "event": {
             "type": "string",
-            "const": "completed"
+            "const": "completed",
+            "description": "Successful answer terminal event."
           },
           "data": {
             "$ref": "#/components/schemas/QaSseCompletedData"
@@ -19670,6 +20317,8 @@
           "state",
           "historyRevision",
           "finalCitations",
+          "queryTokenUsage",
+          "contextUsage",
           "code",
           "message",
           "retryable"
@@ -19692,13 +20341,16 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CitationView"
-            }
+            },
+            "description": "Actual valid citations referenced in the committed answer CONTENT prefix; subset of the answer basis."
           },
           "queryTokenUsage": {
-            "$ref": "#/components/schemas/QueryTokenUsage"
+            "$ref": "#/components/schemas/QueryTokenUsage",
+            "description": "Query usage projection for the answer version; late corrections use query_usage_updated."
           },
           "contextUsage": {
-            "$ref": "#/components/schemas/ContextUsage"
+            "$ref": "#/components/schemas/ContextUsage",
+            "description": "Context usage for the active path after terminal state."
           },
           "code": {
             "type": "string",
@@ -19711,11 +20363,16 @@
             "type": "boolean"
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "Failed terminal projection. Committed THINKING/CONTENT prefixes remain visible and finalCitations is only the valid cited subset."
       },
       "QaSseFailedEvent": {
         "type": "object",
-        "required": ["id", "event", "data"],
+        "required": [
+          "id",
+          "event",
+          "data"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -19724,7 +20381,8 @@
           },
           "event": {
             "type": "string",
-            "const": "failed"
+            "const": "failed",
+            "description": "Failed answer terminal event; committed THINKING/CONTENT prefixes stay visible."
           },
           "data": {
             "$ref": "#/components/schemas/QaSseFailedData"
@@ -19734,7 +20392,10 @@
       },
       "QaSseQueryUsageUpdatedData": {
         "type": "object",
-        "required": ["answerVersionId", "queryTokenUsage"],
+        "required": [
+          "answerVersionId",
+          "queryTokenUsage"
+        ],
         "properties": {
           "answerVersionId": {
             "type": "string",
@@ -19744,11 +20405,16 @@
             "$ref": "#/components/schemas/QueryTokenUsage"
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "Full replacement of queryTokenUsage for the answer version; duplicates and replays replace the same projection without double counting."
       },
       "QaSseQueryUsageUpdatedEvent": {
         "type": "object",
-        "required": ["id", "event", "data"],
+        "required": [
+          "id",
+          "event",
+          "data"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -19777,7 +20443,11 @@
       },
       "QaSseSessionDeletedEvent": {
         "type": "object",
-        "required": ["id", "event", "data"],
+        "required": [
+          "id",
+          "event",
+          "data"
+        ],
         "properties": {
           "id": {
             "type": "string",
@@ -19796,7 +20466,10 @@
       },
       "QaSseSubscriptionClosedEvent": {
         "type": "object",
-        "required": ["event", "data"],
+        "required": [
+          "event",
+          "data"
+        ],
         "properties": {
           "event": {
             "type": "string",
@@ -19842,7 +20515,10 @@
       },
       "BudgetMode": {
         "type": "string",
-        "enum": ["STUDENT_OR_TEACHER", "ADMIN_EXEMPT"]
+        "enum": [
+          "STUDENT_OR_TEACHER",
+          "ADMIN_EXEMPT"
+        ]
       },
       "AdminQuotaState": {
         "type": "string",
@@ -19865,7 +20541,7 @@
           "remainingCost",
           "windowStartedAt",
           "windowEndsAt",
-          "state"
+          "quotaWindowState"
         ],
         "properties": {
           "limit": {
@@ -19906,7 +20582,7 @@
               }
             ]
           },
-          "state": {
+          "quotaWindowState": {
             "$ref": "#/components/schemas/QuotaWindowState"
           }
         },
@@ -20016,7 +20692,12 @@
       },
       "QuotaUsageByStage": {
         "type": "object",
-        "required": ["stage", "attempts", "settledCost", "rawUsage"],
+        "required": [
+          "stage",
+          "attempts",
+          "settledCost",
+          "rawUsage"
+        ],
         "properties": {
           "stage": {
             "type": "string",
@@ -20038,7 +20719,13 @@
       },
       "QuotaUsageByModel": {
         "type": "object",
-        "required": ["modelId", "pricingVersion", "attempts", "settledCost", "rawUsage"],
+        "required": [
+          "modelId",
+          "pricingVersion",
+          "attempts",
+          "settledCost",
+          "rawUsage"
+        ],
         "properties": {
           "modelId": {
             "type": "string",
@@ -20064,7 +20751,13 @@
       },
       "LLMQuotaResetReceipt": {
         "type": "object",
-        "required": ["resetId", "scope", "affectedAccounts", "globalResetEpoch", "effectiveAt"],
+        "required": [
+          "resetId",
+          "scope",
+          "affectedAccounts",
+          "globalResetEpoch",
+          "effectiveAt"
+        ],
         "properties": {
           "resetId": {
             "type": "string",
@@ -20072,7 +20765,10 @@
           },
           "scope": {
             "type": "string",
-            "enum": ["SELECTED", "ALL"]
+            "enum": [
+              "SELECTED",
+              "ALL"
+            ]
           },
           "affectedAccounts": {
             "anyOf": [
@@ -20083,7 +20779,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Number of reset accounts for SELECTED, or the all-account projection (possibly null) for ALL."
           },
           "globalResetEpoch": {
             "type": "integer",
@@ -20094,7 +20791,8 @@
             "additionalProperties": {
               "type": "integer",
               "minimum": 0
-            }
+            },
+            "description": "New account reset epochs for SELECTED keyed by accountId; omitted for ALL."
           },
           "effectiveAt": {
             "type": "string",
@@ -20131,19 +20829,23 @@
           },
           "policyRevision": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "Policy revision in the same consistent read view."
           },
           "globalResetEpoch": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "Policy global reset epoch in the same consistent read view."
           },
           "accountResetEpoch": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Effective account reset epoch for SELECTED selection baseline; unaffected by consumption or window changes."
           },
           "rowVersion": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Account state row version for optimistic display refresh only; changes on consumption and must never be used as the reset selection baseline."
           },
           "sevenDay": {
             "$ref": "#/components/schemas/AdminQuotaWindow"
@@ -20184,7 +20886,7 @@
           "recentResets": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LLMQuotaResetReceipt"
+              "$ref": "#/components/schemas/LLMQuotaRecentReset"
             }
           }
         },
@@ -20235,18 +20937,29 @@
             "format": "date-time"
           },
           "updatedBy": {
-            "type": "object",
-            "required": ["accountId", "displayName"],
-            "properties": {
-              "accountId": {
-                "type": "string",
-                "format": "uuid"
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "accountId",
+                  "displayName"
+                ],
+                "properties": {
+                  "accountId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "displayName": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
               },
-              "displayName": {
-                "type": "string"
+              {
+                "type": "null"
               }
-            },
-            "additionalProperties": false
+            ],
+            "description": "Policy editor account, or null when the policy source is BOOTSTRAP_ENV."
           },
           "source": {
             "type": "string",
@@ -20291,7 +21004,11 @@
       },
       "LLMQuotaPolicyUpdateResult": {
         "type": "object",
-        "required": ["policy", "globalResetEpoch", "effectiveAt"],
+        "required": [
+          "policy",
+          "globalResetEpoch",
+          "effectiveAt"
+        ],
         "properties": {
           "policy": {
             "$ref": "#/components/schemas/LLMQuotaPolicyView"
@@ -20311,23 +21028,51 @@
         "oneOf": [
           {
             "type": "object",
-            "required": ["scope", "accountIds", "expectedPolicyRevision", "reason"],
+            "description": "SELECTED variant using the D7 selection baseline; legacy accountIds-only payloads are rejected with 422 INPUT_INVALID.",
+            "required": [
+              "scope",
+              "selectedAccounts",
+              "expectedPolicyRevision",
+              "expectedGlobalResetEpoch",
+              "reason"
+            ],
             "properties": {
               "scope": {
                 "type": "string",
                 "const": "SELECTED"
               },
-              "accountIds": {
+              "selectedAccounts": {
                 "type": "array",
-                "items": {
-                  "type": "string",
-                  "format": "uuid"
-                },
                 "minItems": 1,
                 "maxItems": 100,
-                "uniqueItems": true
+                "uniqueItems": true,
+                "description": "1-100 distinct (accountId, expectedAccountResetEpoch) pairs. Duplicate accountId, missing epochs or legacy accountIds are rejected with 422 INPUT_INVALID.",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "accountId",
+                    "expectedAccountResetEpoch"
+                  ],
+                  "properties": {
+                    "accountId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "expectedAccountResetEpoch": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Expected effective account reset epoch captured with the same selection baseline."
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                "x-unique-by": "accountId"
               },
               "expectedPolicyRevision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "expectedGlobalResetEpoch": {
                 "type": "integer",
                 "minimum": 1
               },
@@ -20336,11 +21081,23 @@
                 "minLength": 1
               }
             },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "x-idempotency-fingerprint": [
+              "scope",
+              "selectedAccounts(accountId,expectedAccountResetEpoch sorted by accountId)",
+              "expectedPolicyRevision",
+              "expectedGlobalResetEpoch",
+              "reason"
+            ]
           },
           {
             "type": "object",
-            "required": ["scope", "expectedPolicyRevision", "reason", "confirmation"],
+            "required": [
+              "scope",
+              "expectedPolicyRevision",
+              "reason",
+              "confirmation"
+            ],
             "properties": {
               "scope": {
                 "type": "string",
@@ -20359,19 +21116,45 @@
                 "const": "RESET_ALL_USERS"
               }
             },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "ALL variant kept unchanged: requires RESET_ALL_USERS confirmation and advances only globalResetEpoch."
           }
-        ]
+        ],
+        "description": "SELECTED requires per-account expected reset epochs plus policy and global baselines; ALL preserves its independent confirmation and does not accept SELECTED baseline fields."
       },
       "AdminAccountQuotaSummary": {
         "type": "object",
-        "required": ["quotaMode", "quotaState", "sevenDay", "fiveHour", "lastConsumedAt"],
+        "required": [
+          "quotaMode",
+          "quotaState",
+          "policyRevision",
+          "globalResetEpoch",
+          "accountResetEpoch",
+          "sevenDay",
+          "fiveHour",
+          "lastConsumedAt"
+        ],
         "properties": {
           "quotaMode": {
             "$ref": "#/components/schemas/BudgetMode"
           },
           "quotaState": {
             "$ref": "#/components/schemas/AdminQuotaState"
+          },
+          "policyRevision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Policy revision visible in the same consistent read view."
+          },
+          "globalResetEpoch": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Policy global reset epoch visible in the same consistent read view."
+          },
+          "accountResetEpoch": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Effective account reset epoch for SELECTED selection baseline; unaffected by consumption, window expiry, enable/disable or role changes."
           },
           "sevenDay": {
             "$ref": "#/components/schemas/AdminQuotaWindow"
@@ -20391,7 +21174,8 @@
             ]
           }
         },
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "Same-read-view quota summary and reset selection baseline for one account; reading never creates windows or state rows."
       },
       "AttachmentView": {
         "type": "object",
@@ -20426,10 +21210,65 @@
           },
           "availability": {
             "type": "string",
-            "enum": ["AVAILABLE", "EXPIRED"]
+            "enum": [
+              "AVAILABLE",
+              "EXPIRED"
+            ]
           }
         },
         "additionalProperties": false
+      },
+      "LLMQuotaRecentReset": {
+        "type": "object",
+        "required": [
+          "resetId",
+          "scope",
+          "actorId",
+          "reason",
+          "effectiveAt"
+        ],
+        "properties": {
+          "resetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "SELECTED",
+              "ALL",
+              "POLICY"
+            ]
+          },
+          "actorId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "effectiveAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "QaSseDeltaChannel": {
+        "type": "string",
+        "enum": [
+          "THINKING",
+          "CONTENT"
+        ],
+        "description": "The two independent raw-text channels of one answer version."
       }
     },
     "responses": {
@@ -20599,7 +21438,7 @@
         }
       },
       "AttachmentExpired": {
-        "description": "ATTACHMENT_EXPIRED: the confirmed attachment is expired or missing.",
+        "description": "ATTACHMENT_EXPIRED: the confirmed attachment is expired or its stored object is confirmed missing. Storage state unknown returns 503; unknown or other users' attachments return 404.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"
@@ -20625,8 +21464,10 @@
         }
       },
       "NoStore": {
+        "description": "Private responses and errors must not be cached.",
         "schema": {
-          "type": "string"
+          "type": "string",
+          "const": "no-store"
         }
       },
       "RetryAfter": {

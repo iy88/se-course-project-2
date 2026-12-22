@@ -18,36 +18,31 @@ import org.springframework.transaction.annotation.Transactional;
 public class JpaModelCallRepository implements ModelCallRepository {
     private static final String ORDER = " ORDER BY call.startedAt DESC, call.callId DESC";
 
-    // A call is sent only after the one-time SENT confirmation. Legacy I02 terminal rows without
-    // sent_at stay compatible, while recovered unconfirmed rows remain unsent.
-    private static final String SENT = """
-            (sent_at IS NOT NULL
-             OR (outcome <> 'PREPARED'
-                 AND error_code IS DISTINCT FROM 'EMBEDDING_RECOVERY_UNKNOWN'
-                 AND error_code IS DISTINCT FROM 'MODEL_RECOVERY_UNCONFIRMED'
-                 AND outbound_state <> 'AUTHORIZED'))
-            """;
+    private static final String SENT = "(sent_at IS NOT NULL)";
+    private static final String TERMINAL_SENT = "(" + SENT + " AND outcome <> 'PREPARED')";
 
     // Aggregation stays in PostgreSQL so large windows never materialize in the application; JPQL
     // cannot express the Asia/Shanghai timezone conversion used for daily buckets.
     private static final String AGGREGATES = """
             count(*) FILTER (WHERE outcome = 'PREPARED') AS prepared_count,
             count(*) FILTER (WHERE %s) AS sent_count,
-            count(*) FILTER (WHERE outcome = 'SUCCEEDED') AS succeeded_count,
-            count(*) FILTER (WHERE outcome = 'FAILED') AS failed_count,
-            count(*) FILTER (WHERE outcome = 'UNKNOWN') AS unknown_outcome_count,
+            count(*) FILTER (WHERE %s AND outcome = 'SUCCEEDED') AS succeeded_count,
+            count(*) FILTER (WHERE %s AND outcome = 'FAILED') AS failed_count,
+            count(*) FILTER (WHERE %s AND outcome = 'UNKNOWN') AS unknown_outcome_count,
             count(*) FILTER (WHERE %s AND retry_of_call_id IS NOT NULL) AS retry_count,
             COALESCE(SUM(COALESCE(tokens_in, 0))
-                FILTER (WHERE outcome <> 'PREPARED'), 0)::bigint AS tokens_in,
+                FILTER (WHERE %s), 0)::bigint AS tokens_in,
             COALESCE(SUM(COALESCE(tokens_out, 0))
-                FILTER (WHERE outcome <> 'PREPARED'), 0)::bigint AS tokens_out,
+                FILTER (WHERE %s), 0)::bigint AS tokens_out,
             COALESCE(SUM(COALESCE(total_tokens, 0))
-                FILTER (WHERE outcome <> 'PREPARED'), 0)::bigint AS total_tokens,
-            count(*) FILTER (WHERE outcome <> 'PREPARED' AND total_tokens IS NULL) AS unknown_usage_count,
+                FILTER (WHERE %s), 0)::bigint AS total_tokens,
+            count(*) FILTER (WHERE %s AND total_tokens IS NULL) AS unknown_usage_count,
             COALESCE(SUM(COALESCE(cache_hit_input_tokens, 0))
-                FILTER (WHERE outcome <> 'PREPARED'), 0)::bigint AS cache_hit_input_tokens,
-            count(*) FILTER (WHERE authorized_at IS NOT NULL AND NOT %s) AS authorized_unsent_count
-            """.formatted(SENT, SENT, SENT);
+                FILTER (WHERE %s), 0)::bigint AS cache_hit_input_tokens,
+            count(*) FILTER (WHERE (authorized_at IS NOT NULL OR outbound_state = 'AUTHORIZED')
+                AND NOT %s) AS authorized_unsent_count
+            """.formatted(SENT, SENT, SENT, SENT, SENT, TERMINAL_SENT, TERMINAL_SENT, TERMINAL_SENT,
+                    TERMINAL_SENT, TERMINAL_SENT, SENT);
 
     private final EntityManager entities;
 
@@ -350,17 +345,10 @@ public class JpaModelCallRepository implements ModelCallRepository {
         return entities.createQuery("""
                 SELECT call FROM ModelCallEntity call
                 WHERE call.requestKey = :requestKey
-                  AND (call.sentAt IS NOT NULL
-                       OR (call.outcome <> :prepared
-                           AND (call.errorCode IS NULL OR (call.errorCode <> :embeddingRecovery
-                                AND call.errorCode <> :modelRecovery))
-                           AND (call.outboundState IS NULL OR call.outboundState <> :authorized)))
+                  AND call.sentAt IS NOT NULL
                 ORDER BY call.startedAt DESC, call.callId DESC
                 """, ModelCallEntity.class).setParameter("requestKey", requestKey)
-                .setParameter("prepared", ModelUsagePort.Outcome.PREPARED)
-                .setParameter("embeddingRecovery", "EMBEDDING_RECOVERY_UNKNOWN")
-                .setParameter("modelRecovery", "MODEL_RECOVERY_UNCONFIRMED")
-                .setParameter("authorized", "AUTHORIZED").setMaxResults(1).getResultList()
+                .setMaxResults(1).getResultList()
                 .stream().findFirst().map(ModelCallEntity::toCall);
     }
 

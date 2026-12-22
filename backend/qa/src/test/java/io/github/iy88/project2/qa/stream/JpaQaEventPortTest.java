@@ -32,13 +32,11 @@ class JpaQaEventPortTest {
         StreamRepository repository = mock(StreamRepository.class);
         when(mutation.nextStreamSeqInTx(sessionId)).thenReturn(7L);
         List<String> wakes = new ArrayList<>();
-        var port = new JpaQaEventPort(mutation, repository, new StreamPayloadCodec(),
-                new AfterCommitStreamWake((id, seq) -> wakes.add(id + ":" + seq)),
-                Clock.fixed(now, ZoneOffset.UTC));
+        var port = new JpaQaEventPort(mutation, repository, new StreamPayloadCodec(), new AfterCommitStreamWake((id, seq) -> wakes.add(id + ":" + seq)), Clock.fixed(now, ZoneOffset.UTC));
         TransactionSynchronizationManager.initSynchronization();
         try {
             long seq = port.appendInTx(sessionId, answerId, StreamEvents.DELTA,
-                    new StreamEvents.Delta(answerId, UUID.randomUUID(), "GENERAL", "文本", List.of()));
+                    new StreamEvents.Delta(answerId, StreamEvents.CHANNEL_CONTENT, "文本"));
             assertThat(seq).isEqualTo(7L);
             verify(repository).addEvent(eq(sessionId), eq(7L), eq(StreamEvents.DELTA), eq(answerId),
                     any(String.class), eq(now));
@@ -57,8 +55,7 @@ class JpaQaEventPortTest {
     void rejectsConnectionOnlyEventsAndMissingPayloads() {
         QaPorts.QaMutationPort mutation = mock(QaPorts.QaMutationPort.class);
         StreamRepository repository = mock(StreamRepository.class);
-        var port = new JpaQaEventPort(mutation, repository, new StreamPayloadCodec(),
-                new AfterCommitStreamWake((id, seq) -> { }), Clock.systemUTC());
+        var port = new JpaQaEventPort(mutation, repository, new StreamPayloadCodec(), new AfterCommitStreamWake((id, seq) -> { }), Clock.systemUTC());
         UUID sessionId = UUID.randomUUID();
         assertThatThrownBy(() -> port.appendInTx(sessionId, null, StreamEvents.SNAPSHOT, "{}"))
                 .isInstanceOfSatisfying(StreamException.class,
@@ -72,41 +69,60 @@ class JpaQaEventPortTest {
     }
 
     @Test
-    void contentReaderProjectsPartsCitationsAndLocators() {
+    void contentReaderProjectsRawChannelsCitationsAndLocators() {
         UUID answerId = UUID.randomUUID();
-        UUID partId = UUID.randomUUID();
         UUID citationId = UUID.randomUUID();
+        UUID materialId = UUID.randomUUID();
+        UUID versionId = UUID.randomUUID();
+        UUID fileId = UUID.randomUUID();
+        String content = "正文\n[cite:1]";
+        String thinking = "思考";
         var em = mock(jakarta.persistence.EntityManager.class);
-        var partsQuery = mock(jakarta.persistence.Query.class);
-        var partCitationsQuery = mock(jakarta.persistence.Query.class);
-        var citationQuery = mock(jakarta.persistence.Query.class);
-        when(partsQuery.setParameter(anyInt(), any())).thenReturn(partsQuery);
-        when(partsQuery.getResultList()).thenReturn(List.<Object[]>of(
-                new Object[] { partId, "GENERAL", "正文" }));
-        when(partCitationsQuery.setParameter(anyInt(), any())).thenReturn(partCitationsQuery);
-        when(partCitationsQuery.getResultList()).thenReturn(List.<Object[]>of(
-                new Object[] { partId, citationId }));
-        when(citationQuery.setParameter(anyInt(), any())).thenReturn(citationQuery);
-        when(citationQuery.getResultList()).thenReturn(List.<Object[]>of(
-                new Object[] { citationId, answerId, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-                        "资料", "file.pdf", null, "[{\"unitRef\":\"p=1\",\"start\":0,\"end\":4}]", 0 }));
+        var rawQuery = mock(jakarta.persistence.Query.class);
+        var countQuery = mock(jakarta.persistence.Query.class);
+        var sentQuery = mock(jakarta.persistence.Query.class);
+        var byIdQuery = mock(jakarta.persistence.Query.class);
+        var byIdsQuery = mock(jakarta.persistence.Query.class);
+        List<Object[]> citationRows = List.<Object[]>of(new Object[] { citationId, answerId,
+                materialId, versionId, fileId, "资料", "file.pdf", null,
+                "[{\"unitRef\":\"p=1\",\"start\":0,\"end\":4}]", 0 });
+        when(rawQuery.setParameter(anyInt(), any())).thenReturn(rawQuery);
+        when(rawQuery.getResultList()).thenReturn(List.<Object[]>of(new Object[] { content, thinking, "COMPLETED" }));
+        when(countQuery.getSingleResult()).thenReturn(1L);
+        when(sentQuery.setParameter(anyInt(), any())).thenReturn(sentQuery);
+        when(sentQuery.getResultList()).thenReturn(citationRows);
+        when(byIdQuery.setParameter(anyInt(), any())).thenReturn(byIdQuery);
+        when(byIdQuery.getResultList()).thenReturn(citationRows);
+        when(byIdsQuery.setParameter(anyInt(), any())).thenReturn(byIdsQuery);
+        when(byIdsQuery.getResultList()).thenReturn(citationRows);
         when(em.createNativeQuery(any(String.class))).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
-            if (sql.contains("pc.part_id")) {
-                return partCitationsQuery;
+            if (sql.contains("LEFT JOIN public.qa_llm_message")) {
+                return rawQuery;
             }
-            if (sql.contains("qa_citation")) {
-                return citationQuery;
+            if (sql.contains("SELECT COUNT(*) FROM public.qa_llm_message")) {
+                return countQuery;
             }
-            return partsQuery;
+            if (sql.contains("WHERE citation_id IN")) {
+                return byIdsQuery;
+            }
+            if (sql.contains("WHERE citation_id = ?")) {
+                return byIdQuery;
+            }
+            if (sql.contains("WHERE answer_version_id = ?")) {
+                return sentQuery;
+            }
+            throw new IllegalArgumentException("Unexpected query: " + sql);
         });
-        var reader = new JpaContentReader(em, new StreamPayloadCodec());
-        var parts = reader.parts(answerId);
-        assertThat(parts).hasSize(1);
-        assertThat(parts.getFirst().partId()).isEqualTo(partId);
-        assertThat(parts.getFirst().citationIds()).containsExactly(citationId);
+        var reader = new JpaContentReader(em,
+                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()));
+        QaPorts.AnswerContent raw = reader.readAnswerContent(answerId);
+        assertThat(raw.thinking()).isEqualTo(thinking);
+        assertThat(raw.content()).isEqualTo(content);
         var citations = reader.citationsByAnswer(answerId);
         assertThat(citations).hasSize(1);
+        assertThat(citations.getFirst().citationId()).isEqualTo(citationId);
+        assertThat(citations.getFirst().ordinal()).isEqualTo(1);
         assertThat(citations.getFirst().locators()).singleElement()
                 .satisfies(locator -> assertThat(locator.unitRef()).isEqualTo("p=1"));
         assertThat(reader.citation(citationId)).isPresent();

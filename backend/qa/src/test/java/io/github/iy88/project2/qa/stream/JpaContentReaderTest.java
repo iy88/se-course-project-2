@@ -12,123 +12,157 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 class JpaContentReaderTest {
     @Test
-    void ordersCitationsByOrdinalAndFiltersInvalidLegacyLocators() {
+    void readsRawChannelsAndAuthorizesOnlyLegalCitedOrdinals() {
         UUID answerId = UUID.randomUUID();
-        UUID partId = UUID.randomUUID();
-        UUID citationOne = UUID.randomUUID();
-        UUID citationTwo = UUID.randomUUID();
-        EntityManager em = mock(EntityManager.class);
-        List<String> sqlStatements = new ArrayList<>();
-        Query parts = query(List.<Object[]>of(new Object[] { partId, "MATERIAL", "正文" }));
-        Query partCitations = query(List.<Object[]>of(
-                new Object[] { partId, citationTwo }, new Object[] { partId, citationOne }));
-        Query answerCitations = query(List.<Object[]>of(new Object[] { citationTwo, answerId,
-                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "资料", "file.pdf",
-                "课程", legacyLocatorArray(), 3 }));
-        Query oneCitation = query(List.<Object[]>of(new Object[] { citationOne, answerId,
-                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "资料", "file.pdf",
-                null, "{\"unitRef\":\"p=2\"}", null }));
-        Query selectedCitations = query(List.<Object[]>of(new Object[] { citationTwo, answerId,
-                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "资料", "file.pdf",
-                null, "{\"locators\":[{\"unitRef\":\"p=3\",\"start\":0,\"end\":2},"
-                        + "{\"unitRef\":\"\"}]}", 3 }));
-        when(em.createNativeQuery(anyString())).thenAnswer(invocation -> {
-            String sql = invocation.getArgument(0);
-            sqlStatements.add(sql);
-            if (sql.contains("FROM public.qa_answer_part")) {
-                return parts;
-            }
-            if (sql.contains("pc.part_id")) {
-                return partCitations;
-            }
-            if (sql.contains("WHERE citation_id IN")) {
-                return selectedCitations;
-            }
-            if (sql.contains("WHERE citation_id = ?")) {
-                return oneCitation;
-            }
-            return answerCitations;
-        });
-        JpaContentReader reader = new JpaContentReader(em, new StreamPayloadCodec());
+        UUID citation1 = UUID.randomUUID();
+        UUID citation3 = UUID.randomUUID();
+        UUID citation5 = UUID.randomUUID();
+        UUID material = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        UUID file = UUID.randomUUID();
+        List<Object[]> citations = List.of(
+                citationRow(citation1, answerId, material, version, file, 0),
+                citationRow(citation3, answerId, material, version, file, 2),
+                citationRow(citation5, answerId, material, version, file, 4));
+        String content = "正文。\n[cite:3]\n\n说明。\n[cite:1,99]\r\n\r\n"
+                + "```text\n[cite:5]\n```\n\n[cite:01]\n行内 [cite:3]";
+        List<String> statements = new ArrayList<>();
+        EntityManager em = em(statements,
+                List.<Object[]>of(new Object[] { content, "思考", "COMPLETED" }),
+                citations, citations.stream().filter(row -> row[0].equals(citation3)).toList(),
+                citations.stream().filter(row -> List.of(citation5, citation1).contains(row[0])).toList(),
+                List.of());
+        JpaContentReader reader = new JpaContentReader(em,
+                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()));
 
-        List<QaPorts.AnswerPart> partsResult = reader.parts(answerId);
-        assertThat(partsResult).singleElement().satisfies(part -> {
-            assertThat(part.kind()).isEqualTo(QaPorts.PartKind.MATERIAL);
-            assertThat(part.citationIds()).containsExactly(citationTwo, citationOne);
-        });
-        List<QaPorts.CitationRecord> citations = reader.citationsByAnswer(answerId);
-        assertThat(citations).singleElement().satisfies(citation -> assertThat(citation.locators())
-                .containsExactly(new QaPorts.Locator("p=1", 0, 4),
-                        new QaPorts.Locator("p=5", 0, 4)));
-        assertThat(citations.getFirst().view().ordinal()).isEqualTo(4);
-        assertThat(reader.citation(citationOne)).get().satisfies(citation ->
-                assertThat(citation.locators()).containsExactly(
-                        new QaPorts.Locator("p=2", null, null)));
-        assertThat(reader.citationsByIds(List.of(citationTwo))).singleElement().satisfies(citation ->
-                assertThat(citation.locators()).containsExactly(
-                        new QaPorts.Locator("p=3", 0, 2)));
-        assertThat(sqlStatements).anyMatch(sql -> sql.contains("ORDER BY ordinal NULLS LAST"));
-        assertThat(sqlStatements).anyMatch(sql -> sql.contains(
-                "ORDER BY pc.part_id, pc.ordinal NULLS LAST, pc.citation_id"));
+        QaPorts.AnswerContent raw = reader.readAnswerContent(answerId);
+        assertThat(raw.thinking()).isEqualTo("思考");
+        assertThat(raw.content()).isEqualTo(content);
+
+        assertThat(reader.sentSources(answerId)).extracting(QaPorts.CitationRecord::citationId)
+                .containsExactly(citation1, citation3, citation5);
+        assertThat(reader.citationsByAnswer(answerId)).extracting(QaPorts.CitationRecord::citationId)
+                .containsExactly(citation1, citation3);
+        assertThat(reader.citationsByAnswer(answerId)).extracting(QaPorts.CitationRecord::ordinal)
+                .containsExactly(1, 3);
+        assertThat(reader.citation(citation3)).isPresent();
+        assertThat(reader.citation(citation3).orElseThrow().locators())
+                .containsExactly(new QaPorts.Locator("p=1", 0, 4));
+        assertThat(reader.citation(citation5)).isEmpty();
+        assertThat(reader.citationsByIds(List.of(citation5, citation1)))
+                .extracting(QaPorts.CitationRecord::citationId).containsExactly(citation1);
+        assertThat(statements).anyMatch(sql -> sql.contains("JOIN public.qa_llm_message"));
+        assertThat(statements).allMatch(sql -> sql.contains("qa_llm_message")
+                || sql.contains("qa_citation") || sql.contains("qa_answer_basis"));
     }
 
     @Test
-    void readsAnswerBasisWithCitationFallbackForLegacyRows() {
+    void sentSourcesWithoutRawMessageAreNeverLegalCitationsOrParts() {
+        UUID answerId = UUID.randomUUID();
+        UUID citation = UUID.randomUUID();
+        UUID material = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        UUID file = UUID.randomUUID();
+        List<Object[]> citations = List.<Object[]>of(
+                citationRow(citation, answerId, material, version, file, 0));
+        EntityManager em = em(new ArrayList<>(), List.<Object[]>of(new Object[] { null, null, "RUNNING" }),
+                citations, citations, citations, List.of());
+        JpaContentReader reader = new JpaContentReader(em,
+                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()));
+
+        assertThat(reader.sentSources(answerId)).hasSize(1);
+        assertThat(reader.citationsByAnswer(answerId)).isEmpty();
+        assertThat(reader.citation(citation)).isEmpty();
+        assertThat(reader.citationsByIds(List.of(citation))).isEmpty();
+        QaPorts.AnswerContent content = reader.readAnswerContent(answerId);
+        assertThat(content.thinking()).isNull();
+        assertThat(content.content()).isEmpty();
+    }
+
+    @Test
+    void readsAnswerBasisFromBasisRowsInOrdinalOrderWithoutCitationFallback() {
         UUID answerId = UUID.randomUUID();
         UUID materialA = UUID.randomUUID();
-        UUID materialC = UUID.randomUUID();
+        UUID materialB = UUID.randomUUID();
         UUID versionA = UUID.randomUUID();
         UUID versionB = UUID.randomUUID();
-        UUID versionC = UUID.randomUUID();
-        EntityManager em = mock(EntityManager.class);
-        Query basis = query(List.<Object[]>of(new Object[] { versionA, materialA },
-                new Object[] { versionB, null }));
-        Query legacy = query(List.<Object[]>of(new Object[] { versionC, materialC }));
-        when(em.createNativeQuery(anyString())).thenAnswer(invocation -> {
-            String sql = invocation.getArgument(0);
-            return sql.contains("FROM public.qa_answer_basis") ? basis : legacy;
-        });
-        JpaContentReader reader = new JpaContentReader(em, new StreamPayloadCodec());
+        List<String> statements = new ArrayList<>();
+        List<Object[]> citations = List.<Object[]>of(citationRow(UUID.randomUUID(), answerId,
+                materialB, versionB, UUID.randomUUID(), 0));
+        EntityManager em = em(statements, List.of(), citations, citations, citations,
+                List.<Object[]>of(new Object[] { versionA, materialA },
+                        new Object[] { versionB, materialB }));
+        JpaContentReader reader = new JpaContentReader(em,
+                new JpaAnswerBasisRepository(em, new StreamPayloadCodec()));
 
         assertThat(reader.readAnswerBasis(answerId)).containsExactly(
                 new QaBasisEntry(materialA, versionA),
-                new QaBasisEntry(null, versionB));
-        assertThat(reader.readAnswerBasis(null)).isEmpty();
+                new QaBasisEntry(materialB, versionB));
+        assertThat(statements).anyMatch(sql -> sql.contains("ORDER BY c.ordinal"));
+        assertThat(statements).anyMatch(sql -> sql.contains("FROM public.qa_answer_basis"));
+        assertThat(statements).noneMatch(sql -> sql.contains("COALESCE(b.material_id"));
 
-        when(legacy.getResultList()).thenReturn(List.<Object[]>of(new Object[] { versionC, materialC }));
-        EntityManager fallbackEm = mock(EntityManager.class);
-        Query emptyBasis = query(List.of());
-        Query fallbackLegacy = query(List.<Object[]>of(new Object[] { versionC, materialC }));
-        when(fallbackEm.createNativeQuery(anyString())).thenAnswer(invocation -> {
+        List<String> fallbackStatements = new ArrayList<>();
+        EntityManager fallbackEm = em(fallbackStatements, List.of(), citations, citations,
+                citations, List.of());
+        JpaContentReader fallbackReader = new JpaContentReader(fallbackEm,
+                new JpaAnswerBasisRepository(fallbackEm, new StreamPayloadCodec()));
+        assertThat(fallbackReader.readAnswerBasis(answerId)).isEmpty();
+        assertThat(fallbackReader.readAnswerBasis(null)).isEmpty();
+        assertThat(fallbackStatements).noneMatch(sql -> sql.contains("DISTINCT ON"));
+    }
+
+    private static Object[] citationRow(UUID citationId, UUID answerId, UUID materialId,
+            UUID materialVersionId, UUID fileId, int zeroBasedOrdinal) {
+        return new Object[] { citationId, answerId, materialId, materialVersionId, fileId,
+                "资料", "file.pdf", "课程",
+                "[{\"unitRef\":\"p=1\",\"start\":0,\"end\":4},"
+                        + "{\"unitRef\":\" \",\"start\":0,\"end\":2}]",
+                zeroBasedOrdinal };
+    }
+
+    private static EntityManager em(List<String> statements, List<?> rawMessages,
+            List<Object[]> citations, List<Object[]> oneCitation,
+            List<Object[]> selectedCitations, List<Object[]> basis) {
+        EntityManager em = mock(EntityManager.class);
+        when(em.createNativeQuery(anyString())).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
-            return sql.contains("FROM public.qa_answer_basis") ? emptyBasis : fallbackLegacy;
+            statements.add(sql);
+            Query query = mock(Query.class);
+            Object[] params = new Object[8];
+            when(query.setParameter(anyInt(), any())).thenAnswer(parameter -> {
+                params[parameter.getArgument(0, Integer.class)] = parameter.getArgument(1);
+                return query;
+            });
+            when(query.getResultList()).thenAnswer(ignored -> {
+                if (sql.contains("LEFT JOIN public.qa_llm_message")) {
+                    return rawMessages;
+                }
+                if (sql.contains("FROM public.qa_answer_basis")) {
+                    return basis;
+                }
+                if (sql.contains("WHERE citation_id IN")) {
+                    return selectedCitations;
+                }
+                if (sql.contains("WHERE citation_id = ?")) {
+                    return oneCitation.stream()
+                            .filter(row -> Objects.equals(row[0], params[1]))
+                            .toList();
+                }
+                if (sql.contains("FROM public.qa_citation")) {
+                    return citations;
+                }
+                return List.of();
+            });
+            when(query.getSingleResult()).thenReturn(null);
+            return query;
         });
-        JpaContentReader fallbackReader = new JpaContentReader(fallbackEm, new StreamPayloadCodec());
-        assertThat(fallbackReader.readAnswerBasis(answerId)).containsExactly(
-                new QaBasisEntry(materialC, versionC));
-    }
-
-    private static String legacyLocatorArray() {
-        return "["
-                + "{\"unitRef\":\"p=1\",\"start\":0,\"end\":4},"
-                + "{\"unitRef\":\" \",\"start\":0,\"end\":2},"
-                + "{\"unitRef\":\"p=2\",\"start\":-1,\"end\":2},"
-                + "{\"unitRef\":\"p=3\",\"start\":5,\"end\":2},"
-                + "{\"unitRef\":\"p=4\",\"start\":1,\"end\":null},"
-                + "{\"unitRef\":\"p=5\",\"start\":0,\"end\":4},"
-                + "{\"unitRef\":\"p=1\",\"start\":0,\"end\":4}"
-                + "]";
-    }
-
-    private static Query query(List<?> rows) {
-        Query query = mock(Query.class);
-        when(query.setParameter(anyInt(), any())).thenReturn(query);
-        when(query.getResultList()).thenReturn(rows);
-        return query;
+        return em;
     }
 }

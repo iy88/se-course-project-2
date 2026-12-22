@@ -9,15 +9,15 @@ import org.junit.jupiter.api.Test;
 
 class GenerationPayloadCodecTest {
     private final GenerationPayloadCodec codec = new GenerationPayloadCodec();
+    private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
+            new QaGenerationOptions.Request(true, QaGenerationOptions.ThinkingLevel.OFF),
+            QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     @Test
     void roundTripsModelTaskAndCompletionPayloadsIncludingOptionalResultRef() {
-        GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(
-                UUID.randomUUID(), UUID.randomUUID(), 3);
-        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
-                task.taskId(), UUID.randomUUID(), "SUCCEEDED", "result-1");
-        GenerationPayloads.ModelCompleted failed = new GenerationPayloads.ModelCompleted(
-                UUID.randomUUID(), UUID.randomUUID(), "FAILED", null);
+        GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 3, FROZEN);
+        GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(task.taskId(), UUID.randomUUID(), "SUCCEEDED", "result-1");
+        GenerationPayloads.ModelCompleted failed = new GenerationPayloads.ModelCompleted(UUID.randomUUID(), UUID.randomUUID(), "FAILED", null);
 
         assertThat(codec.decodeModelTask(codec.encodeModelTask(task))).isEqualTo(task);
         assertThat(codec.decodeModelCompleted(codec.encodeModelCompleted(completed))).isEqualTo(completed);
@@ -30,9 +30,8 @@ class GenerationPayloadCodecTest {
         UUID taskId = UUID.randomUUID();
         UUID itemId = UUID.randomUUID();
         UUID businessRef = UUID.randomUUID();
-        String taskJson = codec.encodeModelTask(new GenerationPayloads.ModelTask(taskId, itemId, 1));
-        String completedJson = codec.encodeModelCompleted(new GenerationPayloads.ModelCompleted(
-                taskId, businessRef, "SUCCEEDED", "result-1"));
+        String taskJson = codec.encodeModelTask(new GenerationPayloads.ModelTask(taskId, itemId, 1, FROZEN));
+        String completedJson = codec.encodeModelCompleted(new GenerationPayloads.ModelCompleted(taskId, businessRef, "SUCCEEDED", "result-1"));
 
         for (String invalid : new String[] {null, "", "not json", "[]", "{}", taskJson + " {}",
                 "{\"taskId\":\"" + taskId + "\",\"itemId\":\"" + itemId
@@ -51,13 +50,12 @@ class GenerationPayloadCodecTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> codec.decodeModelCompleted(completedJson + " {}"))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new GenerationPayloads.ModelCompleted(
-                taskId, businessRef, "FAILED", " "))
+        assertThatThrownBy(() -> new GenerationPayloads.ModelCompleted(taskId, businessRef, "FAILED", " "))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
-    void roundTripsFrozenOptionsAndKeepsLegacyMessagesReadable() {
+    void roundTripsFrozenOptionsAndRejectsPayloadsWithoutOptions() {
         UUID taskId = UUID.randomUUID();
         UUID itemId = UUID.randomUUID();
         QaGenerationOptions.Frozen frozen = QaGenerationOptions.resolve(
@@ -67,15 +65,16 @@ class GenerationPayloadCodecTest {
 
         assertThat(codec.decodeModelTask(codec.encodeModelTask(task))).isEqualTo(task);
 
-        String legacyTask = "{\"taskId\":\"" + taskId + "\",\"itemId\":\"" + itemId
+        String withoutOptions = "{\"taskId\":\"" + taskId + "\",\"itemId\":\"" + itemId
                 + "\",\"dispatchNo\":1}";
-        assertThat(codec.decodeModelTask(legacyTask).options()).isNull();
-        String legacyGeneration = "{\"generationId\":\"" + UUID.randomUUID()
+        assertThatThrownBy(() -> codec.decodeModelTask(withoutOptions))
+                .isInstanceOf(IllegalArgumentException.class);
+        String generationWithoutOptions = "{\"generationId\":\"" + UUID.randomUUID()
                 + "\",\"stageRevision\":0,\"dispatchNo\":1}";
-        assertThat(codec.decodeTask(legacyGeneration).options()).isNull();
+        assertThatThrownBy(() -> codec.decodeTask(generationWithoutOptions))
+                .isInstanceOf(IllegalArgumentException.class);
 
-        GenerationPayloads.GenerationTask withOptions = new GenerationPayloads.GenerationTask(
-                UUID.randomUUID(), 1, 2, frozen);
+        GenerationPayloads.GenerationTask withOptions = new GenerationPayloads.GenerationTask(UUID.randomUUID(), 1, 2, frozen);
         assertThat(codec.decodeTask(codec.encodeTask(withOptions))).isEqualTo(withOptions);
         assertThatThrownBy(() -> new QaGenerationOptions.Frozen(true, "LOW", " ", frozen.fingerprint()))
                 .isInstanceOf(IllegalArgumentException.class);

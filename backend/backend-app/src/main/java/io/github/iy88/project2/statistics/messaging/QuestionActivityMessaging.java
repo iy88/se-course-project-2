@@ -76,7 +76,7 @@ public final class QuestionActivityMessaging implements QueueSubscriptionSource,
             Limits limits) {
         this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.consumer = new IdempotentConsumer(runtime, receipts, transactions);
-        this.facts = facts;
+        this.facts = Objects.requireNonNull(facts, "facts");
         this.projector = Objects.requireNonNull(projector, "projector");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.connection = Objects.requireNonNull(connection, "connection");
@@ -101,10 +101,6 @@ public final class QuestionActivityMessaging implements QueueSubscriptionSource,
 
     @EventListener(ApplicationReadyEvent.class)
     public synchronized void start() {
-        if (facts == null) {
-            LOG.debug("Question activity consumer stays idle until the question activity reader is installed");
-            return;
-        }
         if (started) {
             return;
         }
@@ -163,9 +159,6 @@ public final class QuestionActivityMessaging implements QueueSubscriptionSource,
     }
 
     private void project(MessageEnvelope envelope) {
-        if (facts == null) {
-            throw new IllegalStateException("Question activity reader is not installed");
-        }
         var fact = facts.read(envelope.eventOrTaskId());
         if (fact == null || !envelope.eventOrTaskId().equals(fact.eventId())
                 || !envelope.sourceId().equals(fact.sessionId())) {

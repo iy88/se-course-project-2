@@ -7,7 +7,12 @@ import io.github.iy88.project2.account.quota.AdminQuotaViews.Policy;
 import io.github.iy88.project2.account.quota.AdminQuotaViews.PolicyChange;
 import io.github.iy88.project2.account.quota.AdminQuotaViews.Reset;
 import io.github.iy88.project2.account.quota.AdminQuotaViews.ResetResult;
+import io.github.iy88.project2.account.quota.AdminQuotaViews.SelectedAccount;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,8 +78,8 @@ public class QuotaAdministration {
 
     @Transactional
     public ResetResult reset(UUID actor, String key, Reset input) {
+        validate(input);
         return execute(actor, "RESET", key, input, ResetResult.class, () -> {
-            validate(input);
             boolean all = "ALL".equals(input.scope());
             QuotaPolicy policy = checkRevision(input.expectedPolicyRevision(), all ? "UPDATE" : "SHARE",
                     "expectedPolicyRevision");
@@ -83,7 +88,12 @@ public class QuotaAdministration {
                 long epoch = quotas.resetAll(actor, input.reason(), resetId);
                 return new ResetResult(resetId, input.scope(), null, epoch, null, effectiveAt(resetId));
             }
-            int affected = quotas.resetAccounts(input.accountIds(), actor, input.reason(), resetId);
+            Map<UUID, Long> expected = new LinkedHashMap<>();
+            for (SelectedAccount account : input.selectedAccounts()) {
+                expected.put(account.accountId(), account.expectedAccountResetEpoch());
+            }
+            int affected = quotas.resetAccounts(expected, input.expectedGlobalResetEpoch(), actor,
+                    input.reason(), resetId);
             Map<UUID, Long> epochs = new LinkedHashMap<>();
             jdbc.query("""
                     SELECT account_id, new_account_reset_epoch FROM public.account_llm_quota_reset_event
@@ -102,25 +112,35 @@ public class QuotaAdministration {
     }
 
     private static void validate(Reset input) {
-        boolean reasonMissing = input.reason() == null || input.reason().isBlank();
-        List<UUID> ids = input.accountIds();
+        if (input == null) {
+            throw AccountLifecycleFailure.input("scope");
+        }
         if ("ALL".equals(input.scope())) {
-            if (reasonMissing || !"RESET_ALL_USERS".equals(input.confirmation())) {
-                throw new AccountLifecycleFailure(422, "QUOTA_RESET_CONFIRMATION_REQUIRED",
+            boolean reasonMissing = input.reason() == null || input.reason().isBlank();
+            if (reasonMissing || !AdminQuotaViews.CONFIRM_RESET_ALL.equals(input.confirmation())) {
+                throw new AccountLifecycleFailure(422, AdminQuotaViews.CODE_RESET_CONFIRMATION_REQUIRED,
                         "Confirm the reset and supply a reason.");
             }
-            if (ids != null) {
-                throw AccountLifecycleFailure.input("accountIds");
+            if (input.selectedAccounts() != null) {
+                throw inputFailure(List.of("selectedAccounts"));
+            }
+            if (input.hasObsoleteAccountIds()) {
+                throw inputFailure(List.of("accountIds"));
+            }
+            if (input.expectedGlobalResetEpoch() != null) {
+                throw inputFailure(List.of("expectedGlobalResetEpoch"));
             }
             return;
         }
-        if (!"SELECTED".equals(input.scope()) || input.confirmation() != null || reasonMissing) {
-            throw AccountLifecycleFailure.input("scope");
+        List<String> errors = input.validationErrors();
+        if (!errors.isEmpty()) {
+            throw inputFailure(errors);
         }
-        if (ids == null || ids.isEmpty() || ids.size() > 100 || ids.stream().anyMatch(java.util.Objects::isNull)
-                || ids.stream().distinct().count() != ids.size()) {
-            throw AccountLifecycleFailure.input("accountIds");
-        }
+    }
+
+    private static AccountLifecycleFailure inputFailure(List<String> fields) {
+        return new AccountLifecycleFailure(422, AdminQuotaViews.CODE_INPUT_INVALID,
+                "Check the supplied fields.", Map.of("fields", List.copyOf(fields)));
     }
 
     private QuotaPolicy checkRevision(Long expected, String lock, String field) {
@@ -139,12 +159,11 @@ public class QuotaAdministration {
         if (key == null || key.isBlank() || key.length() > 128) {
             throw AccountLifecycleFailure.input("Idempotency-Key");
         }
+        String digest = digest(input);
         // Serialize the same command across instances, including shared-lock selected resets.
         jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", row -> null,
                 "account.quota:" + actor + ":" + operation + ":" + key);
         try {
-            String digest = jdbc.queryForObject("SELECT encode(sha256(convert_to(?, 'UTF8')), 'hex')",
-                    String.class, JSON.writeValueAsString(input));
             var history = jdbc.query("""
                     SELECT request_digest, response_body FROM public.account_llm_quota_command
                     WHERE actor_id = ? AND operation = ? AND idempotency_key = ?
@@ -164,6 +183,18 @@ public class QuotaAdministration {
             return result;
         } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Cannot persist quota command", invalid);
+        }
+    }
+
+    private static String digest(Object input) {
+        if (input instanceof Reset reset) {
+            return reset.idempotencyFingerprint();
+        }
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(JSON.writeValueAsString(input).getBytes(StandardCharsets.UTF_8)));
+        } catch (JsonProcessingException | NoSuchAlgorithmException invalid) {
+            throw new IllegalStateException("Cannot fingerprint quota command", invalid);
         }
     }
 

@@ -32,18 +32,18 @@ import org.mockito.ArgumentCaptor;
 
 class GenerationIntakeTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaGenerationContextRepository contexts = mock(QaGenerationContextRepository.class);
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final OutboxStore outboxStore = mock(OutboxStore.class);
     private final QaGenerationTopology topology = new QaGenerationTopology(4);
     private final GenerationOutbox outbox = new GenerationOutbox(runtime, outboxStore, topology);
-    private final GenerationIntake intake = new GenerationIntake(generations, contexts, outbox,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+    private final GenerationIntake intake = new GenerationIntake(generations, contexts, outbox, Clock.fixed(NOW, ZoneOffset.UTC), QaGenerationOptions.Policy.providerDefaultOnly());
 
     GenerationIntakeTest() {
-        when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(
-                AsyncRuntimeState.GateState.OPEN, UUID.randomUUID(), "v1")));
+        when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, UUID.randomUUID(), "v1")));
         when(generations.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(contexts.saveAllAndFlush(anyList())).thenAnswer(invocation -> invocation.getArgument(0));
     }
@@ -85,9 +85,14 @@ class GenerationIntakeTest {
         QaPorts.NewGeneration request = request(UUID.randomUUID(), UUID.randomUUID(), "hash-a");
         QaGenerationEntity existing = QaGenerationEntity.queued(request.generationId(), request.sessionId(),
                 request.questionVersionId(), request.answerVersionId(), request.actorId(),
-                request.accessLevel(), request.requestId(), request.payloadHash(), request.deadline(), NOW);
+                request.accessLevel(), request.requestId(), request.payloadHash(), request.deadline(), NOW,
+                DEFAULT_OPTIONS);
         when(generations.findBySessionIdAndRequestId(request.sessionId(), request.requestId()))
                 .thenReturn(Optional.of(existing));
+        when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(request.generationId()))
+                .thenReturn(List.of(
+                        new QaGenerationContextEntity(request.generationId(), request.sessionId(), 0, request.questionVersionId(), null),
+                        new QaGenerationContextEntity(request.generationId(), request.sessionId(), 1, null, request.orderedContext().get(1).versionId())));
 
         QaPorts.GenerationHandle handle = intake.createInTx(request);
 
@@ -97,11 +102,34 @@ class GenerationIntakeTest {
     }
 
     @Test
+    void replayedRequestWithDifferentFrozenContextIsRejected() {
+        UUID generationId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        QaPorts.NewGeneration request = request(generationId, requestId, "hash-a");
+        QaGenerationEntity existing = QaGenerationEntity.queued(generationId, request.sessionId(),
+                request.questionVersionId(), request.answerVersionId(), request.actorId(),
+                request.accessLevel(), request.requestId(), request.payloadHash(), request.deadline(), NOW,
+                DEFAULT_OPTIONS);
+        when(generations.findBySessionIdAndRequestId(request.sessionId(), requestId))
+                .thenReturn(Optional.of(existing));
+        when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(generationId)).thenReturn(List.of(
+                new QaGenerationContextEntity(generationId, request.sessionId(), 0, request.questionVersionId(), null),
+                new QaGenerationContextEntity(generationId, request.sessionId(), 1, null, UUID.randomUUID())));
+
+        assertThatThrownBy(() -> intake.createInTx(request))
+                .isInstanceOfSatisfying(QaGenerationOptions.RequestConflictException.class,
+                        failure -> assertThat(failure.errorCode()).isEqualTo("REQUEST_ID_REUSED"));
+        verify(generations, never()).saveAndFlush(any());
+        verify(outboxStore, never()).persist(any());
+    }
+
+    @Test
     void conflictingPayloadForExistingRequestIsRejected() {
         QaPorts.NewGeneration request = request(UUID.randomUUID(), UUID.randomUUID(), "hash-a");
         QaGenerationEntity existing = QaGenerationEntity.queued(request.generationId(), request.sessionId(),
                 request.questionVersionId(), request.answerVersionId(), request.actorId(),
-                request.accessLevel(), request.requestId(), "different-hash", request.deadline(), NOW);
+                request.accessLevel(), request.requestId(), "different-hash", request.deadline(), NOW,
+                DEFAULT_OPTIONS);
         when(generations.findBySessionIdAndRequestId(request.sessionId(), request.requestId()))
                 .thenReturn(Optional.of(existing));
 
@@ -129,7 +157,7 @@ class GenerationIntakeTest {
         assertThat(frozen.effective().queryRewriteEnabled()).isTrue();
         assertThat(frozen.effective().thinkingLevel()).isEqualTo("OFF");
         assertThat(frozen.version()).isEqualTo("qa-generation-options-v1");
-        assertThat(frozen.fingerprint()).hasSize(64).isNotEqualTo(QaGenerationOptions.defaultResolved().fingerprint());
+        assertThat(frozen.fingerprint()).hasSize(64).isNotEqualTo(DEFAULT_OPTIONS.fingerprint());
 
         ArgumentCaptor<MessageIntent> intents = ArgumentCaptor.forClass(MessageIntent.class);
         verify(outboxStore, times(2)).persist(intents.capture());
@@ -154,6 +182,10 @@ class GenerationIntakeTest {
                 original.deadline(), NOW, storedOptions);
         when(generations.findBySessionIdAndRequestId(original.sessionId(), requestId))
                 .thenReturn(Optional.of(existing));
+        when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(generationId))
+                .thenReturn(List.of(
+                        new QaGenerationContextEntity(generationId, original.sessionId(), 0, original.questionVersionId(), null),
+                        new QaGenerationContextEntity(generationId, original.sessionId(), 1, null, original.orderedContext().get(1).versionId())));
 
         assertThat(optionIntake.createInTx(original).generationId()).isEqualTo(generationId);
         QaPorts.NewGeneration rewriteChanged = withOptions(original,
@@ -201,7 +233,7 @@ class GenerationIntakeTest {
         ArgumentCaptor<QaGenerationEntity> saved = ArgumentCaptor.forClass(QaGenerationEntity.class);
         verify(generations, times(2)).saveAndFlush(saved.capture());
         assertThat(saved.getAllValues().get(0).generationOptions().fingerprint())
-                .isEqualTo(QaGenerationOptions.defaultResolved().fingerprint());
+                .isEqualTo(DEFAULT_OPTIONS.fingerprint());
         assertThat(saved.getAllValues().get(0).generationOptions().effective().thinkingLevel())
                 .isEqualTo(QaGenerationOptions.PROVIDER_DEFAULT);
         assertThat(saved.getAllValues().get(1).generationOptions().effective().queryRewriteEnabled())
@@ -230,24 +262,15 @@ class GenerationIntakeTest {
         UUID session = UUID.randomUUID();
         UUID question = UUID.randomUUID();
         UUID answer = UUID.randomUUID();
-        return new QaPorts.NewGeneration(generationId, session, UUID.randomUUID(), AccessLevel.STUDENT,
-                question, answer, requestId, hash,
-                List.of(QaPorts.MessageRef.user(question), QaPorts.MessageRef.assistant(answer)),
-                new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null,
-                        new io.github.iy88.project2.qa.QaViews.TitleSnapshots(null, null, null)),
-                NOW.plusSeconds(120), options);
+        return new QaPorts.NewGeneration(generationId, session, UUID.randomUUID(), AccessLevel.STUDENT, question, answer, requestId, hash, List.of(QaPorts.MessageRef.user(question), QaPorts.MessageRef.assistant(answer)), new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, new io.github.iy88.project2.qa.QaViews.TitleSnapshots(null, null, null)), NOW.plusSeconds(120), options);
     }
 
     private GenerationIntake optionIntake() {
-        return new GenerationIntake(generations, contexts, outbox, Clock.fixed(NOW, ZoneOffset.UTC),
-                QaGenerationOptions.Policy.dashScopeVerified());
+        return new GenerationIntake(generations, contexts, outbox, Clock.fixed(NOW, ZoneOffset.UTC), QaGenerationOptions.Policy.dashScopeVerified());
     }
 
     private static QaPorts.NewGeneration withOptions(QaPorts.NewGeneration original,
             QaGenerationOptions.Request options) {
-        return new QaPorts.NewGeneration(original.generationId(), original.sessionId(),
-                original.actorId(), original.accessLevel(), original.questionVersionId(),
-                original.answerVersionId(), original.requestId(), original.payloadHash(),
-                original.orderedContext(), original.origin(), original.deadline(), options);
+        return new QaPorts.NewGeneration(original.generationId(), original.sessionId(), original.actorId(), original.accessLevel(), original.questionVersionId(), original.answerVersionId(), original.requestId(), original.payloadHash(), original.orderedContext(), original.origin(), original.deadline(), options);
     }
 }

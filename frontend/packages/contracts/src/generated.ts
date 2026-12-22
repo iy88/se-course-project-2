@@ -1352,7 +1352,7 @@ export interface paths {
         };
         /**
          * A-13 账号列表（含额度摘要）
-         * @description Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker.
+         * @description Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker. Each quotaSummary exposes policyRevision, globalResetEpoch and effective accountResetEpoch from the same consistent read view used for SELECTED reset selection; reads never create quota state rows or windows.
          */
         get: operations["listAdminAccounts"];
         put?: never;
@@ -1372,7 +1372,7 @@ export interface paths {
         };
         /**
          * A-14 账号基础详情
-         * @description Administrator only. Includes the base account identity fields and optional quotaSummary computed from the current policy and reset generation.
+         * @description Administrator only. Includes the base account identity fields and required quotaSummary computed from the current policy and reset generation, including policyRevision, globalResetEpoch and effective accountResetEpoch in the same consistent read view; reads never create quota state rows or windows.
          */
         get: operations["getAdminAccount"];
         put?: never;
@@ -2029,14 +2029,14 @@ export interface paths {
         };
         /**
          * QA-05 read owned QA session snapshot
-         * @description Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose frozen generationOptions when recorded (absent on legacy rows), and the snapshot exposes verified generationOptionsCapabilities for new inputs.
+         * @description Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose one raw thinking field (null when the provider returned no thinking) and one raw content string. Every assistant message carries its frozen generationOptions, and the snapshot always exposes verified generationOptionsCapabilities for new inputs.
          */
         get: operations["getQaSession"];
         put?: never;
         post?: never;
         /**
          * QA-07 soft-delete owned QA session
-         * @description Soft-delete the current account's session. Active generation returns 409 GENERATION_IN_PROGRESS; repeated deletion is idempotent.
+         * @description Soft-delete the current account's session. Active generation returns 409 GENERATION_IN_PROGRESS; repeated deletion is idempotent. The 204 response always carries X-Recovery-Operation-Id and X-Recovery-Confirmation (CONFIRMED or PENDING); PENDING does not mean the business deletion was not committed.
          */
         delete: operations["deleteQaSession"];
         options?: never;
@@ -2055,7 +2055,7 @@ export interface paths {
         put?: never;
         /**
          * QA-02 accept QA generation
-         * @description Accept ASK, EDIT or REGENERATE as a discriminated request. Optional options are resolved, validated and frozen in the acceptance transaction; changes affect only newly accepted generations. The same session and requestId with the same payload and options is idempotent; a different payload or different options returns REQUEST_ID_REUSED. Unsupported options return 422 QA_MODEL_OPTION_UNSUPPORTED. Active generation conflicts return GENERATION_IN_PROGRESS.
+         * @description Accept ASK, EDIT or REGENERATE as a discriminated request. Optional options are resolved, validated and frozen in the acceptance transaction; changes affect only newly accepted generations. The same session and requestId with the same payload and options is idempotent; a different payload or different options returns REQUEST_ID_REUSED. Unsupported options return 422 QA_MODEL_OPTION_UNSUPPORTED. Active generation conflicts return GENERATION_IN_PROGRESS. Invalid or expired history dependencies archive the session in the same transaction and return 409 SESSION_ARCHIVED with the snapshot without creating new messages, tasks or budget; unknown dependency state returns 503 without archive.
          */
         post: operations["acceptQaGeneration"];
         delete?: never;
@@ -2073,7 +2073,7 @@ export interface paths {
         };
         /**
          * QA-03 subscribe QA session SSE
-         * @description Read committed session stream events after Last-Event-ID, rechecking ownership and deletion watermark before each batch. Closing the connection does not cancel generation.
+         * @description Read committed session stream events after Last-Event-ID, rechecking ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. 429 QA_SSE_CONNECTION_LIMITED uses Retry-After. Closing the connection does not cancel generation.
          */
         get: operations["streamQaSessionEvents"];
         put?: never;
@@ -2113,7 +2113,7 @@ export interface paths {
         };
         /**
          * QA-08 open QA citation
-         * @description Authorize the frozen citation against the current material version and file, commit one MATERIAL visit fact, then redirect to the authorized short-lived open location.
+         * @description Authorize the frozen citation against the current material version and file, commit one MATERIAL visit fact, then redirect to the authorized short-lived open location. Missing or no-longer-authorized source returns 409 SOURCE_UNAVAILABLE; reusing a visitId for a different target returns 409 VISIT_TARGET_CONFLICT; refused or failed issuance records no visit fact. The browser follows Location and never calls M-20.
          */
         get: operations["openQaCitation"];
         put?: never;
@@ -2173,7 +2173,7 @@ export interface paths {
         };
         /**
          * QA-12 open QA attachment
-         * @description Redirect to a short-lived GET location for an owned confirmed attachment. Expired or missing confirmed objects return 410 ATTACHMENT_EXPIRED; storage outages return 503.
+         * @description Redirect to a short-lived GET location for an owned confirmed attachment. Expired or confirmed missing objects return 410 ATTACHMENT_EXPIRED; storage state unknown returns 503; unknown or other users' attachments return 404.
          */
         get: operations["openQaAttachment"];
         put?: never;
@@ -2196,7 +2196,7 @@ export interface paths {
         post?: never;
         /**
          * QA-13 delete owned QA user message
-         * @description Soft-delete one owned user question version and all descendants. Replaying the same deletion returns the current snapshot without advancing historyRevision; assistant targets return 422.
+         * @description Soft-delete one owned user question version and all descendants. Replaying the same deletion returns the current snapshot without advancing historyRevision; assistant targets return 422; unknown or other items return 404. The 200 snapshot carries recoveryOperationId and recoveryConfirmation (CONFIRMED or PENDING) for the recovery ledger.
          */
         delete: operations["deleteQaUserMessage"];
         options?: never;
@@ -2213,7 +2213,7 @@ export interface paths {
         };
         /**
          * A-29 admin account quota detail
-         * @description Administrator read of one account's quota windows, raw and grouped usage, debt and recent resets from a consistent snapshot.
+         * @description Administrator read of one account's quota windows, raw and grouped usage, debt, recent resets and effective reset epochs from a consistent snapshot. Stale policy/global generations project as reset/unstarted without creating windows.
          */
         get: operations["getAdminAccountLlmQuota"];
         put?: never;
@@ -2238,7 +2238,7 @@ export interface paths {
         get: operations["getLlmQuotaPolicy"];
         /**
          * A-31 update LLM quota policy and reset globally
-         * @description Update the singleton policy limits and pricing version, increment its revision and global reset epoch, and record a policy reset. Same Idempotency-Key and payload replays the original result.
+         * @description Update the singleton policy limits and pricing version, increment its revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits/version return 422 QUOTA_LIMIT_INVALID. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.
          */
         put: operations["updateLlmQuotaPolicy"];
         post?: never;
@@ -2259,7 +2259,7 @@ export interface paths {
         put?: never;
         /**
          * A-32 reset selected or all account quotas
-         * @description Reset quotas for 1-100 selected accounts or all accounts. SELECTED advances each account reset epoch in accountId order; ALL requires confirmation RESET_ALL_USERS and advances only the global reset epoch.
+         * @description Reset quotas for 1-100 selected accounts or all accounts. SELECTED requires selectedAccounts with expectedAccountResetEpoch pairs, expectedPolicyRevision, expectedGlobalResetEpoch and reason; it locks policy then accounts in stable accountId order and rejects the whole batch on stale policy (409 QUOTA_POLICY_REVISION_CONFLICT) or stale/missing/inapplicable selection (409 ACCOUNT_SELECTION_STALE). Idempotency fingerprint covers scope, sorted (accountId, expectedAccountResetEpoch) pairs, expectedPolicyRevision, expectedGlobalResetEpoch and reason; same key and payload replays the stored receipt, same key with a different payload conflicts. ALL preserves confirmation RESET_ALL_USERS and advances only globalResetEpoch. Disabled accounts remain selectable; normal consumption, window expiry, enable/disable and role transitions do not stale a selection. SELECTED advances each selected account reset epoch by one only after all validations pass; conflicts leave no partial reset.
          */
         post: operations["resetLlmQuota"];
         delete?: never;
@@ -3017,8 +3017,8 @@ export interface components {
             tokensOut: number;
             totalTokens: number;
             unknownUsage: number;
-            cacheHitInputTokens?: number;
-            authorizedUnsentCount?: number;
+            cacheHitInputTokens: number;
+            authorizedUnsentCount: number;
         };
         ContentAccountSummary: {
             /** Format: uuid */
@@ -3541,7 +3541,7 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
-            quotaSummary?: components["schemas"]["AdminAccountQuotaSummary"] | null;
+            quotaSummary: components["schemas"]["AdminAccountQuotaSummary"];
         };
         AccountProfile: {
             /** Format: uuid */
@@ -4054,7 +4054,10 @@ export interface components {
         /** @enum {string} */
         ModelCallPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX" | "QA_PLAN" | "QA_QUERY" | "QA_RERANK" | "QA_GENERATION";
         ModelCallAttempt: {
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Actual provider invocation callId (model_attempt.call_id). Distinct from generationId, business requestId and logical streamAttemptId; each real retry gets a new callId.
+             */
             callId: string;
             provider: string;
             model: string;
@@ -4072,10 +4075,11 @@ export interface components {
             totalTokens: number | null;
             providerRequestId: string | null;
             errorCode: string | null;
+            /** @description Previous actual callId when this attempt is a real retry of a safe failed call; null for first attempts and replays. */
             retryOfCallId: string | null;
-            cacheHitInputTokens?: number | null;
-            sentAt?: string | null;
-            endedAt?: string | null;
+            cacheHitInputTokens: number | null;
+            sentAt: string | null;
+            endedAt: string | null;
         };
         SubmitFeedbackRequest: {
             /** @constant */
@@ -4257,6 +4261,7 @@ export interface components {
             questionVersionId?: string | null;
             answerVersionId?: string | null;
             citationId?: string | null;
+            /** @description Question or raw answer CONTENT text only for authorized handlers; never THINKING, planning, attachments or unrelated citations. */
             text?: string | null;
         };
         /** @enum {string} */
@@ -4272,15 +4277,6 @@ export interface components {
             sectionId?: string | null;
             materialVersionId?: string | null;
             titleSnapshots?: components["schemas"]["QaTitleSnapshots"] | null;
-        };
-        /** @enum {string} */
-        QaPartKind: "REASONING_SUMMARY" | "MATERIAL" | "GENERAL" | "NOTICE";
-        QaPartView: {
-            /** Format: uuid */
-            partId: string;
-            kind: components["schemas"]["QaPartKind"];
-            markdown: string;
-            citationIds: string[];
         };
         /** @enum {string} */
         QaUsageFieldStatus: "PENDING" | "KNOWN" | "PARTIAL" | "UNKNOWN";
@@ -4322,14 +4318,16 @@ export interface components {
             /** @constant */
             role: "ASSISTANT";
             status: components["schemas"]["QaAssistantStatus"];
-            parts: components["schemas"]["QaPartView"][];
+            /** @description Original THINKING channel text exactly as returned by the model; null when the provider returned no thinking. */
+            thinking: string | null;
+            /** @description Original CONTENT channel Markdown text exactly as returned by the model; empty while not yet received. Do not include THINKING, planning or business notices. */
+            content: string;
             queryTokenUsage: components["schemas"]["QueryTokenUsage"];
             /** Format: date-time */
             createdAt: string;
             endedAt?: string | null;
             failureCode?: string | null;
-            /** @description Frozen requested/effective options and version for this answer version; absent on legacy rows. */
-            generationOptions?: components["schemas"]["QaGenerationOptionsView"] | null;
+            generationOptions: components["schemas"]["QaGenerationOptionsView"];
         };
         QaMessage: components["schemas"]["QaUserMessage"] | components["schemas"]["QaAssistantMessage"];
         QaActiveGeneration: {
@@ -4364,10 +4362,13 @@ export interface components {
             fileNameSnapshot: string;
             courseTitleSnapshot?: string | null;
             locators: components["schemas"]["QaLocatorView"][];
-            /** @enum {string} */
+            /**
+             * @description Current availability projection; opening still reauthorizes the frozen version, file and locator.
+             * @enum {string}
+             */
             availability: "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN";
-            /** @description The 1-based citation number assigned to this evidence in this answer. */
-            ordinal?: number | null;
+            /** @description Stable 1-based citation number frozen for this answer version in the model input. The numbers are unique within the answer and may be sparse. Unmatched numbers grant no access. */
+            ordinal: number;
         };
         SessionSnapshot: {
             /** Format: uuid */
@@ -4382,13 +4383,15 @@ export interface components {
             archivedAt: string | null;
             archiveReason: string | null;
             messages: components["schemas"]["QaMessage"][];
+            /** @description Full answer-basis citation views for the snapshot path, each with a stable answer-scoped ordinal; finalCitations on terminal events is only the cited subset. */
             sourceSummaries: components["schemas"]["CitationView"][];
             contextUsage: components["schemas"]["ContextUsage"];
             siblings: components["schemas"]["QaSiblingNavigation"][];
+            /** @description Recovery ledger operation id when this snapshot is returned by a recovery-tracked mutation such as QA-13. */
             recoveryOperationId?: string | null;
+            /** @description CONFIRMED or PENDING for the recovery ledger; PENDING does not mean the business change was not committed and must not trigger a duplicate delete. */
             recoveryConfirmation?: ("CONFIRMED" | "PENDING") | null;
-            /** @description Verified model option capabilities for new generations; absent responses fall back to provider default only. */
-            generationOptionsCapabilities?: components["schemas"]["QaGenerationCapabilities"] | null;
+            generationOptionsCapabilities: components["schemas"]["QaGenerationCapabilities"];
         };
         QaSessionListItem: {
             /** Format: uuid */
@@ -4511,8 +4514,7 @@ export interface components {
             sync: components["schemas"]["QaGenerationSync"];
             streamUrl: string;
             snapshot?: components["schemas"]["SessionSnapshot"] | null;
-            /** @description Frozen options resolved for this accepted generation. */
-            generationOptions?: components["schemas"]["QaGenerationOptionsView"] | null;
+            generationOptions: components["schemas"]["QaGenerationOptionsView"];
         };
         QaActivateAnswerRequest: {
             /** Format: uuid */
@@ -4542,14 +4544,19 @@ export interface components {
             /** Format: date-time */
             uploadExpiresAt: string;
         };
+        /** @description Minimal authorized QA feedback evidence projection: the original question and raw CONTENT answer only, plus only citations bound to this feedback. THINKING, planning input/output, unrelated citations, attachments, object keys, signatures and full session context are excluded. */
         ReadOnlyEvidence: {
             contentAuthorized: boolean;
             evidenceCount: number;
             questionVersionId: string | null;
             answerVersionId: string | null;
+            /** @description Bound citation identifiers only; same set as citations. */
             citationIds: string[];
+            /** @description Original user question text; null when content is not authorized. */
             questionText: string | null;
+            /** @description Raw answer CONTENT channel text only; never THINKING, planning, business notices, unrelated citations, attachments or full context. */
             answerText: string | null;
+            /** @description Only citations bound to this feedback, with frozen version, file, locator and stable ordinal. */
             citations: components["schemas"]["CitationView"][];
         };
         /** @enum {string} */
@@ -4568,12 +4575,15 @@ export interface components {
             event: "path_changed";
             data: components["schemas"]["SessionSnapshot"];
         };
+        /** @description Evidence basis for this answer version sent before the first delta on either channel. addedVersionIds/removedVersionIds describe source-version changes relative to the previous complete selected answer; sourceSummaries lists the actual evidence items sent with stable 1-based ordinals and is not an access grant. */
         QaSseSourcesData: {
             /** Format: uuid */
             answerVersionId: string;
+            /** @description True when addedVersionIds or removedVersionIds differ from the previous complete selected answer. */
             basisChanged: boolean;
             addedVersionIds: string[];
             removedVersionIds: string[];
+            /** @description Actual evidence items sent to the model for this answer version, ordered by stable 1-based ordinal. Reconnect and branch switch restore this full basis. */
             sourceSummaries: components["schemas"]["CitationView"][];
         };
         QaSseSourcesEvent: {
@@ -4583,14 +4593,13 @@ export interface components {
             event: "sources";
             data: components["schemas"]["QaSseSourcesData"];
         };
+        /** @description Raw incremental append for one answer channel. THINKING and CONTENT are delivered independently and in original character order. */
         QaSseDeltaData: {
             /** Format: uuid */
             answerVersionId: string;
-            /** Format: uuid */
-            partId: string;
-            kind: components["schemas"]["QaPartKind"];
-            markdownAppend: string;
-            citationIds: string[];
+            channel: components["schemas"]["QaSseDeltaChannel"];
+            /** @description Exact raw text appended to the channel without trimming or newline normalization. */
+            textAppend: string;
         };
         QaSseDeltaEvent: {
             /** @description Unsigned decimal integer encoded as a string. */
@@ -4599,6 +4608,7 @@ export interface components {
             event: "delta";
             data: components["schemas"]["QaSseDeltaData"];
         };
+        /** @description Successful terminal projection. finalCitations is only the effective cited subset of the answer basis, never a replacement for full historical sourceSummaries. */
         QaSseCompletedData: {
             /** Format: uuid */
             answerVersionId: string;
@@ -4606,17 +4616,24 @@ export interface components {
             state: "COMPLETED";
             /** @description Unsigned decimal integer encoded as a string. */
             historyRevision: string;
+            /** @description Actual valid citations referenced in this answer CONTENT; subset of the answer basis. */
             finalCitations: components["schemas"]["CitationView"][];
-            queryTokenUsage?: components["schemas"]["QueryTokenUsage"];
-            contextUsage?: components["schemas"]["ContextUsage"];
+            /** @description Query usage projection for the answer version; late corrections use query_usage_updated. */
+            queryTokenUsage: components["schemas"]["QueryTokenUsage"];
+            /** @description Context usage for the active path after terminal state. */
+            contextUsage: components["schemas"]["ContextUsage"];
         };
         QaSseCompletedEvent: {
             /** @description Unsigned decimal integer encoded as a string. */
             id: string;
-            /** @constant */
+            /**
+             * @description Successful answer terminal event.
+             * @constant
+             */
             event: "completed";
             data: components["schemas"]["QaSseCompletedData"];
         };
+        /** @description Failed terminal projection. Committed THINKING/CONTENT prefixes remain visible and finalCitations is only the valid cited subset. */
         QaSseFailedData: {
             /** Format: uuid */
             answerVersionId: string;
@@ -4624,9 +4641,12 @@ export interface components {
             state: "FAILED";
             /** @description Unsigned decimal integer encoded as a string. */
             historyRevision: string;
+            /** @description Actual valid citations referenced in the committed answer CONTENT prefix; subset of the answer basis. */
             finalCitations: components["schemas"]["CitationView"][];
-            queryTokenUsage?: components["schemas"]["QueryTokenUsage"];
-            contextUsage?: components["schemas"]["ContextUsage"];
+            /** @description Query usage projection for the answer version; late corrections use query_usage_updated. */
+            queryTokenUsage: components["schemas"]["QueryTokenUsage"];
+            /** @description Context usage for the active path after terminal state. */
+            contextUsage: components["schemas"]["ContextUsage"];
             code: string;
             message: string;
             retryable: boolean;
@@ -4634,10 +4654,14 @@ export interface components {
         QaSseFailedEvent: {
             /** @description Unsigned decimal integer encoded as a string. */
             id: string;
-            /** @constant */
+            /**
+             * @description Failed answer terminal event; committed THINKING/CONTENT prefixes stay visible.
+             * @constant
+             */
             event: "failed";
             data: components["schemas"]["QaSseFailedData"];
         };
+        /** @description Full replacement of queryTokenUsage for the answer version; duplicates and replays replace the same projection without double counting. */
         QaSseQueryUsageUpdatedData: {
             /** Format: uuid */
             answerVersionId: string;
@@ -4678,7 +4702,7 @@ export interface components {
             remainingCost: number;
             windowStartedAt: string | null;
             windowEndsAt: string | null;
-            state: components["schemas"]["QuotaWindowState"];
+            quotaWindowState: components["schemas"]["QuotaWindowState"];
         };
         QuotaRawUsage: {
             inputTokens: number | null;
@@ -4709,8 +4733,10 @@ export interface components {
             resetId: string;
             /** @enum {string} */
             scope: "SELECTED" | "ALL";
+            /** @description Number of reset accounts for SELECTED, or the all-account projection (possibly null) for ALL. */
             affectedAccounts: number | null;
             globalResetEpoch: number;
+            /** @description New account reset epochs for SELECTED keyed by accountId; omitted for ALL. */
             accountResetEpochs?: {
                 [key: string]: number;
             };
@@ -4721,9 +4747,13 @@ export interface components {
             /** Format: uuid */
             accountId: string;
             quotaMode: components["schemas"]["BudgetMode"];
+            /** @description Policy revision in the same consistent read view. */
             policyRevision: number;
+            /** @description Policy global reset epoch in the same consistent read view. */
             globalResetEpoch: number;
+            /** @description Effective account reset epoch for SELECTED selection baseline; unaffected by consumption or window changes. */
             accountResetEpoch: number;
+            /** @description Account state row version for optimistic display refresh only; changes on consumption and must never be used as the reset selection baseline. */
             rowVersion: number;
             sevenDay: components["schemas"]["AdminQuotaWindow"];
             fiveHour: components["schemas"]["AdminQuotaWindow"];
@@ -4732,7 +4762,7 @@ export interface components {
             usageByModel: components["schemas"]["QuotaUsageByModel"][];
             debtCost: number;
             lastConsumedAt: string | null;
-            recentResets: components["schemas"]["LLMQuotaResetReceipt"][];
+            recentResets: components["schemas"]["LLMQuotaRecentReset"][];
         };
         LLMQuotaPolicyView: {
             revision: number;
@@ -4746,11 +4776,12 @@ export interface components {
             globalResetEpoch: number;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Policy editor account, or null when the policy source is BOOTSTRAP_ENV. */
             updatedBy: {
                 /** Format: uuid */
                 accountId: string;
                 displayName: string;
-            };
+            } | null;
             /** @description Policy source, for example BOOTSTRAP_ENV or ADMIN. */
             source: string;
         };
@@ -4767,11 +4798,19 @@ export interface components {
             /** Format: date-time */
             effectiveAt: string;
         };
+        /** @description SELECTED requires per-account expected reset epochs plus policy and global baselines; ALL preserves its independent confirmation and does not accept SELECTED baseline fields. */
         LLMQuotaResetRequest: {
             /** @constant */
             scope: "SELECTED";
-            accountIds: string[];
+            /** @description 1-100 distinct (accountId, expectedAccountResetEpoch) pairs. Duplicate accountId, missing epochs or legacy accountIds are rejected with 422 INPUT_INVALID. */
+            selectedAccounts: {
+                /** Format: uuid */
+                accountId: string;
+                /** @description Expected effective account reset epoch captured with the same selection baseline. */
+                expectedAccountResetEpoch: number;
+            }[];
             expectedPolicyRevision: number;
+            expectedGlobalResetEpoch: number;
             reason: string;
         } | {
             /** @constant */
@@ -4781,9 +4820,16 @@ export interface components {
             /** @constant */
             confirmation: "RESET_ALL_USERS";
         };
+        /** @description Same-read-view quota summary and reset selection baseline for one account; reading never creates windows or state rows. */
         AdminAccountQuotaSummary: {
             quotaMode: components["schemas"]["BudgetMode"];
             quotaState: components["schemas"]["AdminQuotaState"];
+            /** @description Policy revision visible in the same consistent read view. */
+            policyRevision: number;
+            /** @description Policy global reset epoch visible in the same consistent read view. */
+            globalResetEpoch: number;
+            /** @description Effective account reset epoch for SELECTED selection baseline; unaffected by consumption, window expiry, enable/disable or role changes. */
+            accountResetEpoch: number;
             sevenDay: components["schemas"]["AdminQuotaWindow"];
             fiveHour: components["schemas"]["AdminQuotaWindow"];
             lastConsumedAt: string | null;
@@ -4799,6 +4845,21 @@ export interface components {
             /** @enum {string} */
             availability: "AVAILABLE" | "EXPIRED";
         };
+        LLMQuotaRecentReset: {
+            /** Format: uuid */
+            resetId: string;
+            /** @enum {string} */
+            scope: "SELECTED" | "ALL" | "POLICY";
+            actorId: string | null;
+            reason: string;
+            /** Format: date-time */
+            effectiveAt: string;
+        };
+        /**
+         * @description The two independent raw-text channels of one answer version.
+         * @enum {string}
+         */
+        QaSseDeltaChannel: "THINKING" | "CONTENT";
     };
     responses: {
         /** @description Malformed request */
@@ -4901,7 +4962,7 @@ export interface components {
                 "application/json": components["schemas"]["ApiError"];
             };
         };
-        /** @description ATTACHMENT_EXPIRED: the confirmed attachment is expired or missing. */
+        /** @description ATTACHMENT_EXPIRED: the confirmed attachment is expired or its stored object is confirmed missing. Storage state unknown returns 503; unknown or other users' attachments return 404. */
         AttachmentExpired: {
             headers: {
                 "X-Request-Id": components["headers"]["RequestId"];
@@ -4933,7 +4994,8 @@ export interface components {
     requestBodies: never;
     headers: {
         RequestId: string;
-        NoStore: string;
+        /** @description Private responses and errors must not be cached. */
+        NoStore: "no-store";
         RetryAfter: number;
         ETag: string;
     };
@@ -9312,15 +9374,15 @@ export interface operations {
                             tokensOut: number;
                             totalTokens: number;
                             unknownUsage: number;
-                            cacheHitInputTokens?: number;
-                            authorizedUnsentCount?: number;
+                            cacheHitInputTokens: number;
+                            authorizedUnsentCount: number;
                         }[];
                         /** Format: date-time */
                         asOf: string;
                         /** @description Only days with matching facts; bucket bounds are clipped to the filter. */
                         daily?: components["schemas"]["AdminModelDailyUsage"][];
-                        cacheHitInputTokens?: number;
-                        authorizedUnsentCount?: number;
+                        cacheHitInputTokens: number;
+                        authorizedUnsentCount: number;
                     };
                 };
             };

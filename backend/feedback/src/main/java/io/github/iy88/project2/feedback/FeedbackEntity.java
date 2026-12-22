@@ -261,7 +261,7 @@ class FeedbackEntity {
 
     void accept(Instant now) {
         if (stage != FeedbackStage.PENDING) {
-            throw FeedbackFailure.stageConflict("反馈不在待处理阶段。");
+            throw new FeedbackFailure(409, "FB-4409", "反馈不在待处理阶段。");
         }
         stage = FeedbackStage.IN_PROGRESS;
         acceptedAt = now;
@@ -271,7 +271,7 @@ class FeedbackEntity {
     void conclude(String result, String basis, boolean needRevision, FeedbackViews.FeedbackAssignee handler,
             Instant now) {
         if (stage != FeedbackStage.IN_PROGRESS) {
-            throw FeedbackFailure.stageConflict("反馈不在处理中阶段。");
+            throw new FeedbackFailure(409, "FB-4410", "当前状态或处理方已变化，请刷新后重试。");
         }
         stage = FeedbackStage.REPLIED;
         conclusionResult = result;
@@ -290,7 +290,7 @@ class FeedbackEntity {
      */
     void dispute(Instant now) {
         if (stage != FeedbackStage.REPLIED) {
-            throw new FeedbackFailure(409, "FEEDBACK_DISPUTE_NOT_ALLOWED", "当前阶段不可提出异议。");
+            throw new FeedbackFailure(409, "FB-4409", "当前阶段不可提出异议。");
         }
         stage = FeedbackStage.IN_PROGRESS;
         assign(null, "DISPUTE_ESCALATED", now);
@@ -307,7 +307,7 @@ class FeedbackEntity {
     /** Removes an ineligible handler while preserving the current stage and original conclusion. */
     void clearAssignee(String reason, Instant now) {
         if (stage == FeedbackStage.REPLIED) {
-            throw FeedbackFailure.stageConflict("反馈已回复，不能清除处理人。");
+            throw new FeedbackFailure(409, "FB-4410", "当前状态或处理方已变化，请刷新后重试。");
         }
         assign(null, reason, now);
     }

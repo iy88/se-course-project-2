@@ -1,6 +1,7 @@
 package io.github.iy88.project2.model;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -14,6 +15,9 @@ public final class QaModelCallService implements QaModelCalls {
     private static final String RATE_LIMITED = "MODEL_PROVIDER_RATE_LIMITED";
     private static final String LIMITER_UNAVAILABLE = "MODEL_PROVIDER_LIMITER_UNAVAILABLE";
     private static final String SEND_WINDOW_EXPIRED = "MODEL_SEND_WINDOW_EXPIRED";
+    private static final String DISPATCH_NOT_CONFIRMED = "MODEL_DISPATCH_NOT_CONFIRMED";
+    private static final String DISPATCH_UNCONFIRMED = "MODEL_DISPATCH_UNCONFIRMED";
+    private static final String PRE_SEND_REJECTED = "MODEL_PRE_SEND_REJECTED";
 
     private final ModelAttemptStore attempts;
     private final ModelBudgetPort budget;
@@ -77,13 +81,13 @@ public final class QaModelCallService implements QaModelCalls {
         }
         var permit = (ModelProviderLimiter.Permit) admission;
         if (!call.callId().toString().equals(permit.permitRef())) {
-            limiter.release(permit.permitRef());
+            limiter.release(permit);
             return new PermitOutcome(null, null,
                     notSent(call.callId(), "MODEL_PROVIDER_PERMIT_INVALID"));
         }
         Instant sendBefore = earliest(permit.sendBefore(), call.deadline());
         if (!startedAt.isBefore(sendBefore) || !permit.expiresAt().isAfter(startedAt)) {
-            limiter.release(permit.permitRef());
+            limiter.release(permit);
             return new PermitOutcome(null, null, notSent(call.callId(), SEND_WINDOW_EXPIRED));
         }
         return new PermitOutcome(permit, sendBefore, null);
@@ -109,10 +113,10 @@ public final class QaModelCallService implements QaModelCalls {
         try {
             authorization = attempts.prepareAuthorized(prepared, authorizationRequest, budget);
         } catch (ModelCallRejectedException rejected) {
-            limiter.release(permit.permitRef());
+            limiter.release(permit);
             return new AuthorizationOutcome(null, null, rejected(call.callId(), rejected));
         } catch (RuntimeException failure) {
-            limiter.release(permit.permitRef());
+            limiter.release(permit);
             return new AuthorizationOutcome(null, null, notAuthorized(call.callId(), CallState.NOT_SENT,
                     ModelUsagePort.Outcome.PREPARED, "MODEL_AUTHORIZATION_UNCONFIRMED", true, null, null));
         }
@@ -124,7 +128,7 @@ public final class QaModelCallService implements QaModelCalls {
                     abortSendWindow(call.callId(), startedAt, authorization, permit));
         }
         if (!verifyPermit(permit, checkAt)) {
-            limiter.release(permit.permitRef());
+            limiter.release(permit);
             if (!clock.instant().isBefore(effectiveSendBefore)) {
                 return new AuthorizationOutcome(null, null,
                         cancelForSendWindow(call.callId(), startedAt, authorization));
@@ -147,73 +151,148 @@ public final class QaModelCallService implements QaModelCalls {
     private CallResult dispatchAndComplete(QaCall call, ProviderCallback callback, Instant startedAt,
             ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit,
             Instant effectiveSendBefore) {
-        Instant dispatchAt = clock.instant();
-        if (!dispatchAt.isBefore(effectiveSendBefore)) {
-            return abortSendWindow(call.callId(), startedAt, authorization, permit);
+        Instant invocationSentAt = clock.instant();
+        if (!invocationSentAt.isBefore(effectiveSendBefore)) {
+            limiter.release(permit);
+            return cancelForSendWindow(call.callId(), startedAt, authorization);
         }
-        CallResult confirmFailure = confirmDispatch(call.callId(), dispatchAt, permit);
-        if (confirmFailure != null) {
-            return confirmFailure;
-        }
-        ProviderReply reply = invokeProvider(call, callback, dispatchAt, effectiveSendBefore, permit);
-        return finish(call.callId(), startedAt, authorization, reply, call.purpose());
-    }
-
-    private CallResult confirmDispatch(UUID callId, Instant dispatchAt, ModelProviderLimiter.Permit permit) {
-        boolean confirmed;
+        DispatchGuard guard = new DispatchGuard(call.callId(), permit, effectiveSendBefore);
+        ProviderReply reply = null;
+        String preDispatchError = null;
+        boolean indeterminate = false;
         try {
-            confirmed = attempts.confirmDispatch(callId, dispatchAt);
-        } catch (RuntimeException unconfirmed) {
-            limiter.release(permit.permitRef());
-            return notAuthorized(callId, CallState.UNKNOWN, ModelUsagePort.Outcome.PREPARED,
-                    "MODEL_DISPATCH_UNCONFIRMED", false, null, null);
-        }
-        if (confirmed) {
-            return null;
-        }
-        limiter.release(permit.permitRef());
-        return notAuthorized(callId, CallState.NOT_SENT, ModelUsagePort.Outcome.PREPARED,
-                "MODEL_DISPATCH_NOT_CONFIRMED", false, null, null);
-    }
-
-    private ProviderReply invokeProvider(QaCall call, ProviderCallback callback, Instant sentAt,
-            Instant sendBefore, ModelProviderLimiter.Permit permit) {
-        ProviderReply reply;
-        try {
-            reply = callback.invoke(new ProviderInvocation(call.callId(), call.taskId(), call.itemId(),
+            ProviderInvocation invocation = new ProviderInvocation(call.callId(), call.taskId(), call.itemId(),
                     call.answerVersionId(), call.provider(), call.model(), call.operation(), call.purpose(),
-                    sentAt, sendBefore, () -> {
-                        Instant now = clock.instant();
-                        if (!now.isBefore(sendBefore) || !verifyPermit(permit, now)) {
-                            throw new IllegalStateException(SEND_WINDOW_EXPIRED);
-                        }
-                    }));
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            reply = ProviderReply.unknown("MODEL_PROVIDER_INTERRUPTED");
-        } catch (Exception failure) {
-            reply = ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN");
+                    invocationSentAt, effectiveSendBefore, guard::verify);
+            try {
+                reply = callback.invoke(invocation);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                if (guard.confirmed()) {
+                    reply = ProviderReply.unknown("MODEL_PROVIDER_INTERRUPTED");
+                } else {
+                    preDispatchError = guard.errorCodeOr("MODEL_PROVIDER_INTERRUPTED");
+                    indeterminate = guard.indeterminate();
+                }
+            } catch (Exception failure) {
+                if (guard.confirmed()) {
+                    reply = ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN");
+                } else {
+                    preDispatchError = guard.errorCodeOr(PRE_SEND_REJECTED);
+                    indeterminate = guard.indeterminate();
+                }
+            }
+            if (preDispatchError == null && !guard.confirmed()) {
+                preDispatchError = guard.errorCodeOr(DISPATCH_NOT_CONFIRMED);
+                indeterminate = guard.indeterminate();
+            }
         } finally {
-            limiter.release(permit.permitRef());
+            limiter.release(permit);
         }
-        return reply == null ? ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN") : reply;
+        if (preDispatchError != null) {
+            return abortPreDispatch(call.callId(), startedAt, authorization, preDispatchError, indeterminate);
+        }
+        if (reply == null) {
+            reply = ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN");
+        }
+        return finish(call.callId(), startedAt, authorization, call.rates(), reply, call.purpose());
     }
 
-    private CallResult abortSendWindow(UUID callId, Instant startedAt,
-            ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit) {
-        limiter.release(permit.permitRef());
-        return cancelForSendWindow(callId, startedAt, authorization);
+    private CallResult abortPreDispatch(UUID callId, Instant startedAt, ModelBudgetPort.Authorization authorization,
+            String errorCode, boolean indeterminate) {
+        Instant endedAt = clock.instant();
+        long latency = Math.max(0, Duration.between(startedAt, endedAt).toMillis());
+        ModelBudgetPort.ReleaseBasis basis = authorization.exempt() ? null
+                : new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
+                        "PRE_SEND_CANCELLED", errorCode);
+        if (indeterminate) {
+            try {
+                attempts.notSent(callId, endedAt, latency, errorCode, budget, basis);
+            } catch (RuntimeException ignored) {
+                // Recovery finalizes the authoritative attempt state after a lost confirmation.
+            }
+            return notAuthorized(callId, CallState.UNKNOWN, ModelUsagePort.Outcome.PREPARED, errorCode,
+                    false, null, null);
+        }
+        attempts.notSent(callId, endedAt, latency, errorCode, budget, basis);
+        return notSent(callId, errorCode);
     }
 
-    private CallResult cancelForSendWindow(UUID callId, Instant startedAt,
-            ModelBudgetPort.Authorization authorization) {
-        cancelBeforeDispatch(callId, startedAt, authorization, SEND_WINDOW_EXPIRED);
-        return notSent(callId, SEND_WINDOW_EXPIRED);
+    private final class DispatchGuard {
+        private final UUID callId;
+        private final ModelProviderLimiter.Permit permit;
+        private final Instant effectiveSendBefore;
+        private boolean confirmed;
+        private boolean failed;
+        private boolean indeterminate;
+        private String failureCode;
+
+        private DispatchGuard(UUID callId, ModelProviderLimiter.Permit permit, Instant effectiveSendBefore) {
+            this.callId = callId;
+            this.permit = permit;
+            this.effectiveSendBefore = effectiveSendBefore;
+        }
+
+        private synchronized void verify() {
+            if (failed) {
+                throw new DispatchGuardException(failureCode);
+            }
+            Instant now = clock.instant();
+            if (confirmed) {
+                if (!now.isBefore(effectiveSendBefore) || !verifyPermit(permit, now)) {
+                    throw new DispatchGuardException(SEND_WINDOW_EXPIRED);
+                }
+                return;
+            }
+            if (!now.isBefore(effectiveSendBefore)) {
+                fail(SEND_WINDOW_EXPIRED, false);
+                throw new DispatchGuardException(failureCode);
+            }
+            if (!verifyPermit(permit, now)) {
+                Instant recheck = clock.instant();
+                fail(recheck.isBefore(effectiveSendBefore) ? LIMITER_UNAVAILABLE : SEND_WINDOW_EXPIRED, false);
+                throw new DispatchGuardException(failureCode);
+            }
+            boolean dispatched;
+            try {
+                dispatched = attempts.confirmDispatch(callId, now);
+            } catch (RuntimeException unconfirmed) {
+                fail(DISPATCH_UNCONFIRMED, true);
+                throw new DispatchGuardException(failureCode);
+            }
+            if (!dispatched) {
+                fail(DISPATCH_NOT_CONFIRMED, false);
+                throw new DispatchGuardException(failureCode);
+            }
+            confirmed = true;
+        }
+
+        private void fail(String code, boolean uncertain) {
+            failureCode = code;
+            indeterminate = uncertain;
+            failed = true;
+        }
+
+        private synchronized boolean confirmed() {
+            return confirmed;
+        }
+
+        private synchronized boolean indeterminate() {
+            return indeterminate;
+        }
+
+        private synchronized String errorCodeOr(String fallback) {
+            return failed && failureCode != null ? failureCode : fallback;
+        }
     }
 
-    private static CallResult notSent(UUID callId, String errorCode) {
-        return notAuthorized(callId, CallState.NOT_SENT, ModelUsagePort.Outcome.PREPARED,
-                errorCode, false, null, null);
+    private static final class DispatchGuardException extends RuntimeException {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+
+        private DispatchGuardException(String code) {
+            super(code);
+        }
     }
 
     private record PermitOutcome(ModelProviderLimiter.Permit permit, Instant sendBefore,
@@ -223,11 +302,13 @@ public final class QaModelCallService implements QaModelCalls {
             Instant effectiveSendBefore, CallResult failure) { }
 
     private CallResult finish(UUID callId, Instant startedAt, ModelBudgetPort.Authorization authorization,
-            ProviderReply reply, ModelUsagePort.Purpose purpose) {
+            ModelCosting.Rates callRates, ProviderReply reply, ModelUsagePort.Purpose purpose) {
         ModelUsagePort.Outcome outcome = outcomeOf(reply);
         String errorCode = errorCodeOf(reply);
         ModelBudgetPort.Usage usage = normalizeUsage(reply.usage(), purpose);
-        BigDecimal cost = authorization.tokenCreditRates().cost(usage);
+        ModelCosting.Rates rates = authorization.tokenCreditRates() == null
+                ? callRates : authorization.tokenCreditRates();
+        BigDecimal cost = rates.cost(usage);
         Instant endedAt = clock.instant();
         long latency = Math.max(0, Duration.between(startedAt, endedAt).toMillis());
         if (cost != null) {
@@ -334,6 +415,23 @@ public final class QaModelCallService implements QaModelCalls {
         attempts.notSent(callId, endedAt, latency, errorCode, budget, basis);
     }
 
+    private CallResult abortSendWindow(UUID callId, Instant startedAt,
+            ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit) {
+        limiter.release(permit);
+        return cancelForSendWindow(callId, startedAt, authorization);
+    }
+
+    private CallResult cancelForSendWindow(UUID callId, Instant startedAt,
+            ModelBudgetPort.Authorization authorization) {
+        cancelBeforeDispatch(callId, startedAt, authorization, SEND_WINDOW_EXPIRED);
+        return notSent(callId, SEND_WINDOW_EXPIRED);
+    }
+
+    private static CallResult notSent(UUID callId, String errorCode) {
+        return notAuthorized(callId, CallState.NOT_SENT, ModelUsagePort.Outcome.PREPARED,
+                errorCode, false, null, null);
+    }
+
     private static CallResult rejected(UUID callId, ModelCallRejectedException rejected) {
         return switch (rejected.code()) {
             case BUDGET_DENIED -> {
@@ -341,13 +439,20 @@ public final class QaModelCallService implements QaModelCalls {
                         ? value : null;
                 yield new CallResult(callId, CallState.BUDGET_DENIED, ModelUsagePort.Outcome.PREPARED, false,
                         false, null, ModelBudgetPort.Usage.EMPTY, null,
-                        denied == null ? "MODEL_BUDGET_DENIED" : "MODEL_BUDGET_" + denied.reason().name(),
+                        denied == null ? "MODEL_BUDGET_DENIED" : budgetDenialCode(denied.reason()),
                         false, denied == null ? null : denied.retryAt(), denied == null ? null : denied.reason());
             }
             case STALE_EXECUTION -> notAuthorized(callId, CallState.STALE_EXECUTION,
                     ModelUsagePort.Outcome.PREPARED, "STALE_EXECUTION", false, null, null);
             case ALREADY_AUTHORIZED, DUPLICATE_CALL -> notAuthorized(callId, CallState.ALREADY_PREPARED,
                     ModelUsagePort.Outcome.PREPARED, "MODEL_CALL_ALREADY_PREPARED", false, null, null);
+        };
+    }
+
+    private static String budgetDenialCode(ModelBudgetPort.DenialReason reason) {
+        return switch (reason) {
+            case BUDGET_EXCEEDED -> "MODEL_BUDGET_EXCEEDED";
+            case BUDGET_CONCURRENCY_LIMITED -> "MODEL_BUDGET_CONCURRENCY_LIMITED";
         };
     }
 

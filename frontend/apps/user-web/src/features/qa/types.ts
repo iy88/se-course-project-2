@@ -3,8 +3,6 @@ export type {
   QaTitleSnapshots,
   QaOrigin,
   QaAttachmentView,
-  QaPartKind,
-  QaPartView,
   QaUsageFieldStatus,
   QaQueryTokenUsage,
   QaCountKind,
@@ -23,30 +21,21 @@ export type {
   QaGenerationSync,
   QaGenerationAccepted,
   QaGenerationRequest,
+  QaCreateSessionRequest,
   QaGenerationOptionsRequest,
   QaGenerationOptionsView,
   QaGenerationCapabilities,
   QaQuotaView,
+  QaSseEvent,
+  QaSseSourcesData,
+  QaSseDeltaChannel,
+  QaSseDeltaData,
+  QaSseCompletedData,
+  QaSseFailedData,
+  QaSseQueryUsageUpdatedData,
 } from "@project2/api-client";
 
-import type { QaPartKind, QaCitationView, QaContextUsage, QaQueryTokenUsage } from "@project2/api-client";
-
-export type QaCreateSessionRequest =
-  | { origin: "DIRECT" }
-  | { origin: "COURSE"; courseId: string }
-  | { origin: "SECTION"; courseId: string; sectionId: string }
-  | { origin: "MATERIAL"; materialVersionId: string; courseId?: string };
-
-export type QaStreamEventType =
-  | "snapshot"
-  | "path_changed"
-  | "sources"
-  | "delta"
-  | "completed"
-  | "failed"
-  | "query_usage_updated"
-  | "session_deleted"
-  | "subscription_closed";
+import type { QaCitationView, QaContextUsage, QaQueryTokenUsage } from "@project2/api-client";
 
 export type QaStreamEvent = {
   id: string | null;
@@ -56,17 +45,23 @@ export type QaStreamEvent = {
 
 export type QaDeltaEventData = {
   answerVersionId: string;
-  partId: string;
-  kind: QaPartKind;
-  markdownAppend: string;
-  citationIds: string[];
+  channel: "THINKING" | "CONTENT";
+  textAppend: string;
+};
+
+export type QaSourcesEventData = {
+  answerVersionId: string;
+  basisChanged: boolean;
+  addedVersionIds: string[];
+  removedVersionIds: string[];
+  sourceSummaries: QaCitationView[];
 };
 
 export type QaTerminalEventData = {
   answerVersionId: string;
   state: "COMPLETED" | "FAILED";
   historyRevision: string;
-  finalCitations?: QaCitationView[];
+  finalCitations: QaCitationView[];
   queryTokenUsage?: QaQueryTokenUsage;
   contextUsage?: QaContextUsage;
   code?: string;

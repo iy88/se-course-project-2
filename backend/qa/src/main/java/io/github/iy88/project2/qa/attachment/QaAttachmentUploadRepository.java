@@ -25,6 +25,10 @@ public interface QaAttachmentUploadRepository extends JpaRepository<QaAttachment
     @Query("select u from QaAttachmentUploadEntity u where u.id = :id")
     Optional<QaAttachmentUploadEntity> findLockedById(@Param("id") UUID id);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from QaAttachmentUploadEntity u where u.sessionId = :sessionId order by u.id")
+    List<QaAttachmentUploadEntity> lockBySessionId(@Param("sessionId") UUID sessionId);
+
     @Query("""
             select u from QaAttachmentUploadEntity u
             where u.confirmedAttachmentId is null and u.latestSignatureExpiry < :cutoff
@@ -34,4 +38,6 @@ public interface QaAttachmentUploadRepository extends JpaRepository<QaAttachment
             """)
     List<QaAttachmentUploadEntity> findUnconfirmedExpired(@Param("cutoff") Instant cutoff,
             @Param("deleted") QaAttachmentObjectState deleted, Pageable pageable);
+
+    boolean existsByObjectId(UUID objectId);
 }

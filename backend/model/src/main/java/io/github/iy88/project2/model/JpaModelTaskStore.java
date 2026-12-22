@@ -109,12 +109,14 @@ public class JpaModelTaskStore implements ModelTaskStore {
         String state = (String) row[8];
         Instant deadline = toInstant(row[9]);
         Instant leaseDeadline = toInstant(row[12]);
-        if (deadline == null || !now.isBefore(deadline)) {
+        if (!validClaimWindow(now, deadline, executionDeadline)) {
             return Optional.empty();
         }
-        boolean claimable = "QUEUED".equals(state) || "RETRY_WAIT".equals(state)
-                || "RUNNING".equals(state) && (leaseDeadline == null || !leaseDeadline.isAfter(now));
-        if (!claimable) {
+        Instant boundedDeadline = executionDeadline.isAfter(deadline) ? deadline : executionDeadline;
+        if (!boundedDeadline.isAfter(now)) {
+            return Optional.empty();
+        }
+        if (!claimable(state, leaseDeadline, now)) {
             return Optional.empty();
         }
         entities.createNativeQuery("""
@@ -123,7 +125,7 @@ public class JpaModelTaskStore implements ModelTaskStore {
                     execution_epoch = execution_epoch + 1, execution_deadline = :executionDeadline,
                     ended_at = NULL
                 WHERE id = :id
-                """).setParameter("executionDeadline", executionDeadline).setParameter("id", taskId)
+                """).setParameter("executionDeadline", boundedDeadline).setParameter("id", taskId)
                 .executeUpdate();
         return find(taskId);
     }
@@ -146,9 +148,12 @@ public class JpaModelTaskStore implements ModelTaskStore {
     @Transactional
     public boolean complete(UUID taskId, long executionEpoch, ModelTask.State state, String resultRef,
             Instant endedAt) {
+        if (endedAt == null) {
+            return false;
+        }
         List<?> rows = entities.createNativeQuery("""
-                SELECT state, execution_epoch, result_ref FROM public.model_task
-                WHERE id = :id FOR UPDATE
+                SELECT state, execution_epoch, result_ref, deadline, execution_deadline
+                FROM public.model_task WHERE id = :id FOR UPDATE
                 """).setParameter("id", taskId).getResultList();
         if (rows.isEmpty()) {
             return false;
@@ -157,10 +162,15 @@ public class JpaModelTaskStore implements ModelTaskStore {
         String currentState = (String) row[0];
         long currentEpoch = ((Number) row[1]).longValue();
         String currentResult = (String) row[2];
+        Instant deadline = toInstant(row[3]);
+        Instant leaseDeadline = toInstant(row[4]);
         if (isTerminal(currentState)) {
-            return currentState.equals(state.name()) && java.util.Objects.equals(currentResult, resultRef);
+            // Equal completion replays are accepted after the lease; no state or timestamp changes.
+            return currentState.equals(state.name())
+                    && java.util.Objects.equals(currentResult, resultRef);
         }
-        if (currentEpoch != executionEpoch) {
+        if (currentEpoch != executionEpoch || deadline == null || !endedAt.isBefore(deadline)
+                || leaseDeadline != null && !endedAt.isBefore(leaseDeadline)) {
             return false;
         }
         return entities.createNativeQuery("""
@@ -168,6 +178,8 @@ public class JpaModelTaskStore implements ModelTaskStore {
                 SET state = :state, result_ref = :resultRef, ended_at = :endedAt
                 WHERE id = :id AND execution_epoch = :epoch
                   AND state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT')
+                  AND deadline > :endedAt
+                  AND (execution_deadline IS NULL OR execution_deadline > :endedAt)
                 """).setParameter("state", state.name()).setParameter("resultRef", resultRef)
                 .setParameter("endedAt", endedAt).setParameter("id", taskId)
                 .setParameter("epoch", executionEpoch).executeUpdate() > 0;
@@ -176,14 +188,16 @@ public class JpaModelTaskStore implements ModelTaskStore {
     @Override
     @Transactional
     public boolean markRetryWait(UUID taskId, long executionEpoch, Instant nextAttemptAt) {
+        if (nextAttemptAt == null) {
+            return false;
+        }
         return entities.createNativeQuery("""
                 UPDATE public.model_task
-                SET state = 'RETRY_WAIT', execution_deadline = :nextAttemptAt
+                SET state = 'RETRY_WAIT', execution_deadline = :nextAttemptAt, ended_at = NULL
                 WHERE id = :id AND execution_epoch = :epoch
-                  AND state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT') AND deadline > :now
+                  AND state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT') AND deadline > :nextAttemptAt
                 """).setParameter("nextAttemptAt", nextAttemptAt).setParameter("id", taskId)
-                .setParameter("epoch", executionEpoch).setParameter("now", nextAttemptAt)
-                .executeUpdate() > 0;
+                .setParameter("epoch", executionEpoch).executeUpdate() > 0;
     }
 
     private List<ModelTask.Item> items(UUID taskId) {
@@ -199,6 +213,21 @@ public class JpaModelTaskStore implements ModelTaskStore {
                     ((Number) row[5]).intValue(), (String) row[6], (String) row[7]));
         }
         return items;
+    }
+
+    private static boolean validClaimWindow(Instant now, Instant deadline, Instant executionDeadline) {
+        return now != null && deadline != null && now.isBefore(deadline)
+                && executionDeadline != null && executionDeadline.isAfter(now);
+    }
+
+    private static boolean claimable(String state, Instant leaseDeadline, Instant now) {
+        if ("QUEUED".equals(state)) {
+            return true;
+        }
+        if ("RETRY_WAIT".equals(state)) {
+            return leaseDeadline != null && !leaseDeadline.isAfter(now);
+        }
+        return "RUNNING".equals(state) && (leaseDeadline == null || !leaseDeadline.isAfter(now));
     }
 
     private static ModelTask toTask(Object[] row, List<ModelTask.Item> items) {

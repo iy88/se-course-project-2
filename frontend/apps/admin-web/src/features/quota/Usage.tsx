@@ -12,15 +12,25 @@ import {
 } from "./api";
 import "./quota.css";
 
+function windowStatus(window: WindowUsage) {
+  if (window.quotaWindowState === "UNSTARTED") return "尚未开始";
+  if (window.quotaWindowState === "EXHAUSTED") return "已耗尽";
+  if (window.remainingCost === 0) return "额度暂被占用";
+  return "使用中";
+}
+
 function usageCell(title: string, window: WindowUsage | null | undefined, exempt: boolean) {
   return (
     <td data-field={title}>
       {window && !exempt ? (
         <>
-          <strong>已用 {amount(window.settledCost)}</strong>
-          <small>剩余 {amount(window.remainingCost)}</small>
+          <strong>已结算 {amount(window.settledCost)}</strong>
           <small>
-            {window.windowEndsAt ? `${dateText(window.windowEndsAt)} 到期` : "尚未开始"}
+            剩余 {amount(window.remainingCost)} · 在途 {amount(window.reservedCost)}
+          </small>
+          <small>
+            {windowStatus(window)}
+            {window.windowEndsAt ? ` · ${dateText(window.windowEndsAt)} 到期` : ""}
           </small>
         </>
       ) : exempt ? (
@@ -33,12 +43,24 @@ function usageCell(title: string, window: WindowUsage | null | undefined, exempt
 }
 export function SummaryCells({ summary }: { summary?: Summary | null }) {
   const exempt = summary?.quotaState === "EXEMPT";
+  const epochs = summary
+    ? [summary.policyRevision, summary.globalResetEpoch, summary.accountResetEpoch]
+    : [];
+  const hasEpochs =
+    epochs.length === 3 &&
+    epochs.every((value) => typeof value === "number" && Number.isFinite(value));
   return (
     <>
       <td data-field="额度状态">
         <span className="budget-badge" data-quota={summary?.quotaState}>
           {summary ? quotaLabels[summary.quotaState] : "未知"}
         </span>
+        {summary && hasEpochs ? (
+          <small>
+            策略 {summary.policyRevision} · 全局 {summary.globalResetEpoch} · 账号{" "}
+            {summary.accountResetEpoch}
+          </small>
+        ) : null}
       </td>
       {usageCell("5 小时", summary?.fiveHour, exempt)}
       {usageCell("7 天", summary?.sevenDay, exempt)}
@@ -48,8 +70,11 @@ export function SummaryCells({ summary }: { summary?: Summary | null }) {
 }
 function WindowFacts({ title, usage }: { title: string; usage: WindowUsage }) {
   return (
-    <article className="budget-summary">
-      <h4>{title}</h4>
+    <article className="budget-summary" data-window-status={usage.quotaWindowState}>
+      <h4>
+        {title}
+        <span className="budget-badge">{windowStatus(usage)}</span>
+      </h4>
       <div>
         <strong>剩余 {amount(usage.remainingCost)}</strong>
         <span>上限 {amount(usage.limit)}</span>

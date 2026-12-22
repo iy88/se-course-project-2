@@ -8,6 +8,10 @@ const errorMessages: Record<string, string> = {
   ATTACHMENT_NOT_AVAILABLE: "附件已不可用，请重新上传。",
   SESSION_ARCHIVED: "会话已归档，不能继续上传附件。",
   UPLOAD_NOT_CONFIRMED: "附件尚未确认，请重试。",
+  UPLOAD_NOT_FOUND: "附件上传未完成，请重试。",
+  UPLOAD_MISMATCH: "附件内容与声明不一致，请重新选择文件。",
+  STORAGE_UNAVAILABLE: "存储服务暂不可用，请稍后重试。",
+  DEPENDENCY_UNAVAILABLE: "附件服务暂不可用，请稍后重试。",
   SOURCE_UNAVAILABLE: "资料已不可打开，引用仍然保留。",
 };
 

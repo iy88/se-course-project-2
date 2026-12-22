@@ -14,8 +14,7 @@ import org.junit.jupiter.api.Test;
 class PathContextMeterTest {
     private static final UUID OWNER = UUID.fromString("30000000-0000-4000-8000-000000000021");
     private static final UUID SESSION = UUID.fromString("30000000-0000-4000-8000-000000000022");
-    private static final RagPipeline.ModelLimits LIMITS = new RagPipeline.ModelLimits(1000, 900,
-            100);
+    private static final RagPipeline.ModelLimits LIMITS = new RagPipeline.ModelLimits(1000, 900, 100);
 
     @Test
     void countsSystemHistoryAndPendingQuestionThroughPublicPathReader() {
@@ -69,8 +68,7 @@ class PathContextMeterTest {
         assertUnavailable(new PathContextMeter(nullPath, new ExactCounter(), "sys", LIMITS)
                 .measure(SESSION, refs, null, List.of()));
 
-        PathContextMeter noLimits = new PathContextMeter((sessionId, orderedPath) -> path(List.of()),
-                new ExactCounter(), "sys", null);
+        PathContextMeter noLimits = new PathContextMeter((sessionId, orderedPath) -> path(List.of()), new ExactCounter(), "sys", null);
         assertUnavailable(noLimits.measure(SESSION, refs, null, List.of()));
 
         AtomicBoolean called = new AtomicBoolean();
@@ -78,8 +76,7 @@ class PathContextMeterTest {
             called.set(true);
             return path(List.of());
         };
-        PathContextMeter withAttachments = new PathContextMeter(reader, new ExactCounter(), "sys",
-                LIMITS);
+        PathContextMeter withAttachments = new PathContextMeter(reader, new ExactCounter(), "sys", LIMITS);
         assertUnavailable(withAttachments.measure(SESSION, refs, null,
                 List.of(UUID.randomUUID())));
         assertThat(called).isFalse();
@@ -101,8 +98,7 @@ class PathContextMeterTest {
                 return new Count(1L, QaPorts.CountKind.EXACT);
             }
         };
-        PathContextMeter failingMeter = new PathContextMeter(
-                (sessionId, orderedPath) -> path(List.of()), failingCounter, "sys", LIMITS);
+        PathContextMeter failingMeter = new PathContextMeter((sessionId, orderedPath) -> path(List.of()), failingCounter, "sys", LIMITS);
         assertUnavailable(failingMeter.measure(SESSION, refs, null, List.of()));
     }
 
@@ -116,10 +112,7 @@ class PathContextMeterTest {
     }
 
     private static QaPorts.FrozenPath path(List<QaPorts.FrozenMessage> messages) {
-        return new QaPorts.FrozenPath(OWNER,
-                new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null,
-                        new QaViews.TitleSnapshots("course", null, null)),
-                2L, messages, Set.of(), List.of());
+        return new QaPorts.FrozenPath(OWNER, new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, new QaViews.TitleSnapshots("course", null, null)), 2L, messages, Set.of(), List.of(), false, false);
     }
 
     private static final class ExactCounter implements TokenCounter {

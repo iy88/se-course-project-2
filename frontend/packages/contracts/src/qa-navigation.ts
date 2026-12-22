@@ -27,10 +27,6 @@ export function qaSessionHref(sessionId?: string | null): string {
   return `${qaRoute}/${resourceId(sessionId)}`;
 }
 
-export function qaHref(sessionId?: string | null): string {
-  return qaSessionHref(sessionId);
-}
-
 export function qaEntryHref(search: QaRouteSearch = {}): string {
   const query = new URLSearchParams();
   if (search.courseId !== undefined) query.set("courseId", resourceId(search.courseId));

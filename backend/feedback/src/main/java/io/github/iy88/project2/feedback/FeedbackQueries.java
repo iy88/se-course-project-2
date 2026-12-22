@@ -89,7 +89,8 @@ public class FeedbackQueries {
         List<FeedbackViews.Evidence> evidence = feedback.type().isQa()
                 ? QaEvidenceScope.read(qa.orElseThrow(FeedbackFailure::unavailable), feedback)
                 : List.of(new FeedbackViews.FeedbackEvidence(targetVersion(feedback), feedback.type().targetWireValue(),
-                        feedback.targetId(), feedback.targetLabel(), feedback.targetFileId(), materials));
+                        feedback.targetId(), feedback.targetLabel(), feedback.targetFileId(), materials,
+                        null, null, null, null));
         return new FeedbackViews.HandlerFeedbackDetail(feedback.id(), feedback.type().wireValue(),
                 feedback.stage().wireValue(), feedback.revision(), feedback.type().targetWireValue(),
                 feedback.assignee(), feedback.transferReason(), feedback.conclusion(),

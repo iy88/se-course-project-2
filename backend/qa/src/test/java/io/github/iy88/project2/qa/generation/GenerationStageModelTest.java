@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.generation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.qa.QaPorts;
@@ -8,6 +9,7 @@ import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalPlan;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -53,15 +55,13 @@ class GenerationStageModelTest {
     void codecRoundTripsVectorAndRerankScoresOnly() {
         GenerationStageResultCodec codec = new GenerationStageResultCodec();
         GenerationStageResultCodec.QueryEmbedding embedding =
-                new GenerationStageResultCodec.QueryEmbedding("fp", new float[] {0.5f, 0.25f});
+                new GenerationStageResultCodec.QueryEmbedding("fp", new float[] {0.5f, 0.25f}, List.of(), null, null);
         String encoded = codec.encodeEmbedding(embedding);
         assertThat(encoded).doesNotContain("Explain");
         assertThat(codec.decodeEmbedding(encoded).vector()).containsExactly(0.5f, 0.25f);
 
-        CandidateRef candidate = new CandidateRef("e1", UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), "chunk-e1", "scope-m", "gen-1", 2L, 3L, 1);
-        GenerationStageResultCodec.Rerank rerank = new GenerationStageResultCodec.Rerank("rfp", "fp",
-                List.of(candidate), List.of(new GenerationStageResultCodec.Score("e1", 0.9)));
+        CandidateRef candidate = new CandidateRef("e1", UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "chunk-e1", "scope-m", "gen-1", 2L, 3L, 1);
+        GenerationStageResultCodec.Rerank rerank = new GenerationStageResultCodec.Rerank("rfp", "fp", List.of(candidate), List.of(new GenerationStageResultCodec.Score("e1", 0.9)), Map.of(), null, false);
         String encodedRerank = codec.encodeRerank(rerank);
         assertThat(encodedRerank).contains("candidates", "chunk-e1", "scope-m", "gen-1")
                 .doesNotContain("Title", "Material body");
@@ -70,9 +70,6 @@ class GenerationStageModelTest {
                 .containsExactly(new GenerationStageResultCodec.Score("e1", 0.9));
         assertThat(decoded.candidates()).containsExactly(candidate);
 
-        GenerationStageResultCodec.Rerank legacy = new GenerationStageResultCodec.Rerank("rfp", "fp",
-                List.of(new GenerationStageResultCodec.Score("e1", 0.9)));
-        assertThat(codec.decodeRerank(codec.encodeRerank(legacy)).candidates()).isEmpty();
     }
 
     @Test
@@ -99,7 +96,7 @@ class GenerationStageModelTest {
     }
 
     @Test
-    void codecRoundTripsPlanAndDecodesLegacyV84PayloadsWithDefaults() {
+    void codecRoundTripsPlanAndRejectsIncompleteLegacyPayloads() {
         GenerationStageResultCodec codec = new GenerationStageResultCodec();
         RetrievalPlan plan = new RetrievalPlan("fp-plan", List.of(
                 new RetrievalPlan.QueryPlan("问题", List.of("事实")),
@@ -110,18 +107,12 @@ class GenerationStageModelTest {
                 new RetrievalPlan.QueryPlan("问题")), true, "PLAN_INPUT_LIMIT");
         assertThat(codec.decodePlan(codec.encodePlan(fallback))).isEqualTo(fallback);
 
-        String legacyRerank = "{\"fingerprint\":\"rfp\",\"embeddingFingerprint\":\"efp\","
+        String incompleteRerank = "{\"fingerprint\":\"rfp\",\"embeddingFingerprint\":\"efp\","
                 + "\"candidates\":[],\"scores\":[{\"evidenceId\":\"e1\",\"score\":0.5}]}";
-        GenerationStageResultCodec.Rerank decoded = codec.decodeRerank(legacyRerank);
-        assertThat(decoded.sources()).isEmpty();
-        assertThat(decoded.planFingerprint()).isNull();
-        assertThat(decoded.scores()).containsExactly(new GenerationStageResultCodec.Score("e1", 0.5));
-        String legacyEmbedding = "{\"fingerprint\":\"efp\",\"vector\":[0.5,0.25]}";
-        GenerationStageResultCodec.QueryEmbedding decodedEmbedding =
-                codec.decodeEmbedding(legacyEmbedding);
-        assertThat(decodedEmbedding.vector()).containsExactly(0.5f, 0.25f);
-        assertThat(decodedEmbedding.queries()).isEmpty();
-        assertThat(decodedEmbedding.planFingerprint()).isNull();
-        assertThat(decodedEmbedding.target()).isNull();
+        assertThatThrownBy(() -> codec.decodeRerank(incompleteRerank))
+                .isInstanceOf(IllegalArgumentException.class);
+        String incompleteEmbedding = "{\"fingerprint\":\"efp\",\"vector\":[0.5,0.25]}";
+        assertThatThrownBy(() -> codec.decodeEmbedding(incompleteEmbedding))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

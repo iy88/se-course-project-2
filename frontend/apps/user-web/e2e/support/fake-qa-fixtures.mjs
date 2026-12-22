@@ -67,6 +67,7 @@ export function citation(id, answerVersionId, overrides = {}) {
     courseTitleSnapshot: "数据结构",
     locators: [{ unitRef: "PAGE/p=3", start: null, end: null }],
     availability: "AVAILABLE",
+    ordinal: 1,
     ...overrides,
   };
 }
@@ -102,20 +103,8 @@ export function completedSnapshot(overrides = {}) {
         parentMessageId: QA_IDS.question,
         role: "ASSISTANT",
         status: "COMPLETED",
-        parts: [
-          {
-            partId: "99999999-9999-4999-8999-999999999991",
-            kind: "REASONING_SUMMARY",
-            markdown: "先核对定义。",
-            citationIds: [],
-          },
-          {
-            partId: "99999999-9999-4999-8999-999999999992",
-            kind: "MATERIAL",
-            markdown: "低通滤波保留低频成分，抑制高频噪声。",
-            citationIds: [QA_IDS.citation],
-          },
-        ],
+        thinking: "先核对定义。",
+        content: "低通滤波保留低频成分，抑制高频噪声。\n[cite:1]",
         queryTokenUsage: knownUsage(30, 12, 4),
         createdAt: now,
         endedAt: now,
@@ -148,14 +137,8 @@ export function branchSnapshot() {
         parentMessageId: editedQuestion,
         role: "ASSISTANT",
         status: "COMPLETED",
-        parts: [
-          {
-            partId: "99999999-9999-4999-8999-999999999993",
-            kind: "GENERAL",
-            markdown: "修改后的回答：低通滤波用于保留低频信号。",
-            citationIds: [],
-          },
-        ],
+        thinking: null,
+        content: "修改后的回答：低通滤波用于保留低频信号。",
         queryTokenUsage: knownUsage(22, 9, 0),
         createdAt: new Date().toISOString(),
         endedAt: new Date().toISOString(),

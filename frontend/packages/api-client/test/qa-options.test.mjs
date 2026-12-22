@@ -2,15 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import axios from "axios";
 import {
-  QA_GENERATION_CAPABILITIES_FALLBACK,
   createApiClient,
   defaultGenerationOptionsDraft,
   generationOptionsRequest,
   isGenerationOptionSupported,
-  isUnsupportedOptionError,
   normalizeOptionsForCapabilities,
   qaMethods,
-  summarizeGenerationOptions,
   supportedThinkingLevels,
   thinkingLevelLabel,
 } from "../src/index.ts";
@@ -47,7 +44,6 @@ test("only capability-declared thinking levels are offered", () => {
     ["OFF", "HIGH"],
   );
   assert.deepEqual(supportedThinkingLevels(null), []);
-  assert.deepEqual(supportedThinkingLevels(QA_GENERATION_CAPABILITIES_FALLBACK), []);
 });
 
 test("unsupported levels are hidden and normalized without touching rewrite independently", () => {
@@ -89,53 +85,21 @@ test("unsupported levels are hidden and normalized without touching rewrite inde
     false,
   );
   assert.equal(
-    isGenerationOptionSupported(
-      { queryRewriteEnabled: true, thinkingLevel: null },
-      QA_GENERATION_CAPABILITIES_FALLBACK,
-    ),
+    isGenerationOptionSupported({ queryRewriteEnabled: true, thinkingLevel: null }, null),
     false,
   );
 });
 
-test("history summary shows requested and effective options or an explicit legacy state", () => {
-  const summary = summarizeGenerationOptions(view);
-  assert.equal(summary.legacy, false);
-  assert.equal(summary.queryRewriteLabel, "开启");
-  assert.equal(summary.requestedThinkingLabel, "关闭思考");
-  assert.equal(summary.effectiveThinkingLabel, "关闭思考");
-  assert.equal(summary.version, "qa-generation-options-v1");
-  assert.equal(summary.differsFromRequested, false);
-
-  const defaultSummary = summarizeGenerationOptions({
-    requested: { queryRewriteEnabled: false, thinkingLevel: null },
-    effective: { queryRewriteEnabled: false, thinkingLevel: "PROVIDER_DEFAULT" },
-    version: "qa-generation-options-v1",
-  });
-  assert.equal(defaultSummary.queryRewriteLabel, "关闭");
-  assert.equal(defaultSummary.requestedThinkingLabel, "供应商默认");
-  assert.equal(defaultSummary.effectiveThinkingLabel, "供应商默认");
-  assert.equal(defaultSummary.differsFromRequested, false);
-
-  const legacy = summarizeGenerationOptions(undefined);
-  assert.equal(legacy.legacy, true);
-  assert.equal(legacy.effectiveThinkingLabel, "未记录");
+test("thinking labels distinguish provider default from explicit levels", () => {
   assert.equal(thinkingLevelLabel("PROVIDER_DEFAULT"), "供应商默认");
   assert.equal(thinkingLevelLabel("OFF"), "关闭思考");
-  assert.equal(isUnsupportedOptionError({ code: "QA_MODEL_OPTION_UNSUPPORTED" }), true);
-  assert.equal(isUnsupportedOptionError({ code: "OTHER" }), false);
-  assert.equal(isUnsupportedOptionError(null), false);
 });
 
 test("QA-02 and QA-05 client methods use owned paths and preserve option payloads", async (t) => {
   const requests = [];
   const adapter = t.mock.fn(async (config) => {
     requests.push(config);
-    return {
-      data: config.method === "POST" ? view : view,
-      status: 200,
-      headers: {},
-      config,
-    };
+    return { data: view, status: 200, headers: {}, config };
   });
   t.mock.method(
     axios,

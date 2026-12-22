@@ -199,11 +199,7 @@ class EmbeddingServiceQaQueryTest {
             sentConfirmations.add(callId);
             ModelCall call = calls.get(callId);
             if (call != null) {
-                calls.put(callId, new ModelCall(call.callId(), call.provider(), call.model(), call.operation(),
-                        call.purpose(), call.startedAt(), call.outcome(), call.latencyMs(), call.inputCount(),
-                        call.dimensions(), call.tokensIn(), call.tokensOut(), call.totalTokens(),
-                        call.providerRequestId(), call.errorCode(), call.retryOfCallId(), call.requestKey(),
-                        call.answerVersionId(), call.cacheHitInputTokens(), sentAt, call.endedAt()));
+                calls.put(callId, new ModelCall(call.callId(), call.provider(), call.model(), call.operation(), call.purpose(), call.startedAt(), call.outcome(), call.latencyMs(), call.inputCount(), call.dimensions(), call.tokensIn(), call.tokensOut(), call.totalTokens(), call.providerRequestId(), call.errorCode(), call.retryOfCallId(), call.requestKey(), call.answerVersionId(), call.cacheHitInputTokens(), sentAt, call.endedAt()));
             }
         }
 
@@ -215,11 +211,7 @@ class EmbeddingServiceQaQueryTest {
             if (original == null || original.outcome() != ModelUsagePort.Outcome.PREPARED) {
                 return;
             }
-            calls.put(callId, new ModelCall(original.callId(), original.provider(), original.model(),
-                    original.operation(), original.purpose(), original.startedAt(), outcome, latencyMs,
-                    original.inputCount(), dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
-                    errorCode, original.retryOfCallId(), original.requestKey(), original.answerVersionId(), null,
-                    original.sentAt(), finishedAt));
+            calls.put(callId, new ModelCall(original.callId(), original.provider(), original.model(), original.operation(), original.purpose(), original.startedAt(), outcome, latencyMs, original.inputCount(), dimensions, tokensIn, tokensOut, totalTokens, providerRequestId, errorCode, original.retryOfCallId(), original.requestKey(), original.answerVersionId(), null, original.sentAt(), finishedAt));
         }
 
         @Override
@@ -228,11 +220,7 @@ class EmbeddingServiceQaQueryTest {
             if (original == null) {
                 return;
             }
-            calls.put(callId, new ModelCall(original.callId(), original.provider(), original.model(),
-                    original.operation(), original.purpose(), original.startedAt(), original.outcome(), latencyMs,
-                    original.inputCount(), original.dimensions(), null, null, null, null, errorCode,
-                    original.retryOfCallId(), original.requestKey(), original.answerVersionId(), null, null,
-                    original.endedAt()));
+            calls.put(callId, new ModelCall(original.callId(), original.provider(), original.model(), original.operation(), original.purpose(), original.startedAt(), original.outcome(), latencyMs, original.inputCount(), original.dimensions(), null, null, null, null, errorCode, original.retryOfCallId(), original.requestKey(), original.answerVersionId(), null, null, original.endedAt()));
         }
 
         @Override
@@ -247,7 +235,7 @@ class EmbeddingServiceQaQueryTest {
 
         @Override
         public ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter) {
-            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L);
         }
 
         @Override

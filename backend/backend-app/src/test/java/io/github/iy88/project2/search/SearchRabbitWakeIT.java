@@ -638,7 +638,8 @@ class SearchRabbitWakeIT {
         @Bean(destroyMethod = "close")
         SearchMessaging searchMessaging(PublicationPort publications, RuntimeStateStore runtime,
                 IndexWorker worker) {
-            return new SearchMessaging(publications, runtime, consumerConnectionFactory, worker::wake);
+            return new SearchMessaging(publications, runtime, consumerConnectionFactory, worker::wake,
+                    2, 8);
         }
     }
 }

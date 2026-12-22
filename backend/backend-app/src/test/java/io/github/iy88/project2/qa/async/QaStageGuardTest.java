@@ -13,6 +13,7 @@ import static org.mockito.Mockito.when;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationState;
@@ -39,6 +40,8 @@ import org.mockito.InOrder;
 class QaStageGuardTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
 
     private final TransactionRunner transactions = Supplier::get;
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
@@ -75,7 +78,7 @@ class QaStageGuardTest {
         itemId = UUID.randomUUID();
         UUID requestId = UUID.randomUUID();
         generation = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, questionId, answerId,
-                actorId, AccessLevel.STUDENT, requestId, "hash", NOW.plusSeconds(120), NOW);
+                actorId, AccessLevel.STUDENT, requestId, "hash", NOW.plusSeconds(120), NOW, DEFAULT_OPTIONS);
         assertThat(generation.startExecution(0, 1, NOW, NOW.plusSeconds(60))).isTrue();
         assertThat(generation.advanceStage(GenerationStage.QUERY_EMBEDDING, taskId, 0, null))
                 .isTrue();
@@ -87,7 +90,7 @@ class QaStageGuardTest {
                 AccessLevel.STUDENT, questionId, answerId, requestId,
                 List.of(QaPorts.MessageRef.user(questionId)), GenerationStage.QUERY_EMBEDDING, 1L,
                 1, 1, generation.streamAttemptId(), 1L, 0L, NOW, NOW.plusSeconds(120),
-                NOW.plusSeconds(60));
+                NOW.plusSeconds(60), generation.generationOptions());
         UUID attachmentId = UUID.randomUUID();
         dependencySet = new QaPorts.DependencySet(actorId, sessionId, claim.orderedContext(),
                 Set.of(attachmentId));
@@ -95,7 +98,7 @@ class QaStageGuardTest {
         path = new QaPorts.FrozenPath(actorId,
                 new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, null), 1L,
                 List.of(new QaPorts.FrozenMessage("USER", questionId, "Explain X", List.of())),
-                Set.of(attachmentId), List.of(QaPorts.MessageRef.user(questionId)));
+                Set.of(attachmentId), List.of(QaPorts.MessageRef.user(questionId)), false, false);
         EvidenceSearchPort.Evidence evidence = new EvidenceSearchPort.Evidence("ev-1",
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "chunk-1", "scope-1",
                 "gen-1", 1L, 1L, new EvidenceSearchPort.Locator("unit-1", 0, 10),

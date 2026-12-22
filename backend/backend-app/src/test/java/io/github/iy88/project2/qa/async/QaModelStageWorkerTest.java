@@ -13,9 +13,14 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Channel;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelHit;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelResults;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.RankedChannel;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.bridge.QaModelCallGateway;
@@ -33,13 +38,16 @@ import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity.TaskSt
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
+import io.github.iy88.project2.qa.rag.PlanSettings;
 import io.github.iy88.project2.qa.rag.QaMediaPort;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.rag.RetrievalOptions;
 import io.github.iy88.project2.qa.rag.Utf8UpperBoundTokenCounter;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Comparator;
@@ -58,6 +66,8 @@ import org.mockito.ArgumentCaptor;
 public class QaModelStageWorkerTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaGenerationContextRepository contexts = mock(QaGenerationContextRepository.class);
     private final QaGenerationModelStageRepository stageStore =
@@ -99,7 +109,7 @@ public class QaModelStageWorkerTest {
         taskId = UUID.randomUUID();
         itemId = UUID.randomUUID();
         generation = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, questionId, answerId, actorId,
-                AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(120), NOW);
+                AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(120), NOW, DEFAULT_OPTIONS);
         generation.startExecution(0, 1, NOW, NOW.plusSeconds(60));
         assertThat(generation.advanceStage(GenerationStage.QUERY_EMBEDDING, taskId, 0, null)).isTrue();
         stage = QaGenerationModelStageEntity.queued(taskId, itemId, generation.id(), 1,
@@ -134,7 +144,7 @@ public class QaModelStageWorkerTest {
         QaPorts.FrozenPath path = new QaPorts.FrozenPath(actorId,
                 new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, null), 1L,
                 List.of(new QaPorts.FrozenMessage("USER", questionId, "Explain X", List.of())),
-                Set.of(), List.of(QaPorts.MessageRef.user(questionId)));
+                Set.of(), List.of(QaPorts.MessageRef.user(questionId)), false, false);
         when(reads.readFrozenPath(eq(generation.id()), eq(sessionId), any())).thenReturn(path);
         when(dependencies.probe(any())).thenReturn(new QaPorts.ProbeStamp("stamp"));
         when(dependencies.validateLockedDependenciesInTx(any(), any()))
@@ -149,7 +159,8 @@ public class QaModelStageWorkerTest {
                 "Y is defined in another course material.", List.of(), 2, "Second material title");
         evidenceById.put(evidenceOne.evidenceId(), evidenceOne);
         evidenceById.put(evidenceTwo.evidenceId(), evidenceTwo);
-        when(search.search(any())).thenReturn(List.of(evidenceOne, evidenceTwo));
+        when(search.searchByChannel(any())).thenReturn(new ChannelResults(List.of(new RankedChannel(
+                Channel.BM25, List.of(new ChannelHit(evidenceOne, 1), new ChannelHit(evidenceTwo, 2))))));
         when(search.restore(any())).thenAnswer(invocation -> {
             List<CandidateRef> refs = invocation.getArgument(0);
             return refs.stream().map(ref -> evidenceById.get(ref.evidenceId())).toList();
@@ -185,7 +196,7 @@ public class QaModelStageWorkerTest {
                                     new GenerationProvider.Usage(10L, 5L, 15L, 0L), "", "");
                     beforeProvider.run();
                     onDelta.accept(new GenerationProvider.GenerationDelta(
-                            GenerationProvider.DeltaKind.TEXT, "Generated answer"));
+                            GenerationProvider.DeltaKind.CONTENT, "Generated answer"));
                     seal.applyAsLong(result);
                     return result;
                 });
@@ -194,12 +205,14 @@ public class QaModelStageWorkerTest {
         when(streams.delta(any(), any()))
                 .thenReturn(new StreamWriter.WriteResult(2L, 2L, 2L, false));
         embedding = (text, actor, answer) -> new float[] {0.5f, 0.25f};
+        RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(10_000, 8_000, 200);
         settings = new QaGenerationBridgeSettings("general-model", "rerank-model",
-                new RagPipeline.ModelLimits(10_000, 8_000, 200), RagPipeline.Budget.defaults(), "price", 100L);
+                limits, RagPipeline.Budget.defaults(), "price", 100L,
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
         ragPipeline = new RagPipeline(search, media, new Utf8UpperBoundTokenCounter(100L));
         worker = new QaModelStageWorker(transactions, generations, contexts, stageStore, mutations, reads,
                 dependencies, search, ragPipeline, embedding, gateway, streams, batchPolicy, stream, outbox,
-                settings, CLOCK);
+                settings, CLOCK, 3, Duration.ofSeconds(1), ignored -> List.of());
     }
 
     @Test
@@ -317,7 +330,7 @@ public class QaModelStageWorkerTest {
     @Test
     void generationRestoresPersistedOriginalBatchWithoutRecallAndKeepsMedia() {
         when(media.readForEvidence(any(), any(), any())).thenReturn(new QaMediaPort.PreparedMedia(
-                List.of(new QaMediaPort.InlineMedia(UUID.randomUUID(), null, evidenceOne.materialId(),
+                List.of(new QaMediaPort.InlineMedia(UUID.randomUUID(), null, null, evidenceOne.materialId(),
                         evidenceOne.materialVersionId(), evidenceOne.materialFileId(), "image/png",
                         evidenceOne.locator().unitRef(), new byte[] {1, 2, 3})), List.of(), List.of()));
         worker.processModel(stage.route(), modelTask(stage));
@@ -327,16 +340,18 @@ public class QaModelStageWorkerTest {
         assertThat(rerankStage.resultPayload()).contains("ev-1", "ev-2")
                 .doesNotContain(evidenceOne.text(), evidenceOne.title(), evidenceTwo.text(),
                         evidenceTwo.title());
-        when(search.search(any())).thenReturn(List.of(new EvidenceSearchPort.Evidence("ev-new",
+        var newEvidence = new EvidenceSearchPort.Evidence("ev-new",
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "chunk-new", "scope-1",
                 "gen-1", 3L, 9L, new EvidenceSearchPort.Locator("section-new", 0, 5),
-                "New index candidate text.", List.of(), 1, "New index title")));
+                "New index candidate text.", List.of(), 1, "New index title");
+        when(search.searchByChannel(any())).thenReturn(new ChannelResults(List.of(
+                new RankedChannel(Channel.BM25, List.of(new ChannelHit(newEvidence, 1))))));
         worker.processCompleted(completedReceipt(rerankStage));
         QaGenerationModelStageEntity generateStage = activeStage();
         worker.processModel(generateStage.route(), modelTask(generateStage));
 
         assertThat(generateStage.taskState()).isEqualTo(TaskState.SUCCEEDED);
-        verify(search, times(1)).search(any());
+        verify(search, times(1)).searchByChannel(any());
         verify(search).restore(List.of(CandidateRef.from(evidenceOne), CandidateRef.from(evidenceTwo)));
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<RagMessage>> sent = ArgumentCaptor.forClass(List.class);
@@ -412,7 +427,8 @@ public class QaModelStageWorkerTest {
     }
 
     private GenerationPayloads.ModelTask modelTask(QaGenerationModelStageEntity row) {
-        return new GenerationPayloads.ModelTask(row.taskId(), row.itemId(), row.dispatchNo());
+        return new GenerationPayloads.ModelTask(row.taskId(), row.itemId(), row.dispatchNo(),
+                generation.generationOptions().frozen());
     }
 
     private GenerationPayloads.ModelCompleted completedReceipt(QaGenerationModelStageEntity row) {
@@ -423,7 +439,7 @@ public class QaModelStageWorkerTest {
     public QaModelStageWorker workerFor(GenerationOutbox actualOutbox, TransactionRunner actualTransactions) {
         return new QaModelStageWorker(actualTransactions, generations, contexts, stageStore, mutations, reads,
                 dependencies, search, ragPipeline, embedding, gateway, streams, batchPolicy, stream,
-                actualOutbox, settings, CLOCK);
+                actualOutbox, settings, CLOCK, 3, Duration.ofSeconds(1), ignored -> List.of());
     }
 
     public QaGenerationEntity generation() {
@@ -463,7 +479,7 @@ public class QaModelStageWorkerTest {
                 new RagPipeline(actualSearch, media, new Utf8UpperBoundTokenCounter(100L));
         return new QaModelStageWorker(transactions, generations, contexts, stageStore, mutations, reads,
                 dependencies, actualSearch, actualPipeline, embedding, gateway, streams, batchPolicy,
-                stream, outbox, settings, CLOCK);
+                stream, outbox, settings, CLOCK, 3, Duration.ofSeconds(1), ignored -> List.of());
     }
 
     public static Instant fixtureNow() {

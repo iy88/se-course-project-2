@@ -134,11 +134,8 @@ public interface EvidenceSearchPort {
         }
     }
 
-    /** Returns verified evidence for a query; failures throw {@link Unavailable} instead of empty. */
-    List<Evidence> search(Query query);
-
-    /** Retrieval channel that produced one ranked hit; legacy ports keep a merged list. */
-    enum Channel { BM25, KNN, LEGACY }
+    /** Retrieval channel that produced one ranked hit. */
+    enum Channel { BM25, KNN }
 
     record ChannelHit(Evidence evidence, int rank) {
         public ChannelHit {
@@ -177,25 +174,10 @@ public interface EvidenceSearchPort {
     }
 
     /**
-     * Returns separate BM25 and kNN ranked lists; legacy implementations keep one merged list.
-     * Failures throw {@link Unavailable} instead of returning an empty result.
+     * Returns separate BM25 and kNN ranked lists. Failures throw {@link Unavailable} instead of
+     * returning an empty result.
      */
-    default ChannelResults searchByChannel(Query query) {
-        List<Evidence> results = search(query);
-        if (results == null) {
-            throw new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE", "Evidence search returned no result");
-        }
-        java.util.List<ChannelHit> hits = new java.util.ArrayList<>(results.size());
-        int rank = 0;
-        for (Evidence evidence : results) {
-            if (evidence == null) {
-                throw new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE",
-                        "Evidence search returned an empty candidate");
-            }
-            hits.add(new ChannelHit(evidence, ++rank));
-        }
-        return new ChannelResults(List.of(new RankedChannel(Channel.LEGACY, hits)));
-    }
+    ChannelResults searchByChannel(Query query);
 
     /** Returns the current active index embedding binding, or null when the port cannot expose it. */
     default EmbeddingTarget activeEmbeddingTarget() {

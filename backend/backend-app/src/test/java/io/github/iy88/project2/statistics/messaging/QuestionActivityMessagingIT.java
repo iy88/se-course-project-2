@@ -1,14 +1,12 @@
 package io.github.iy88.project2.statistics.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.ConnectionFactory;
+import io.github.iy88.project2.core.async.consumer.ConsumerReceiptKey;
+import io.github.iy88.project2.core.async.consumer.ConsumerReceiptStore;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
@@ -17,6 +15,7 @@ import io.github.iy88.project2.notification.runtime.NotificationDatabaseFixture;
 import io.github.iy88.project2.postgresql.JpaConsumerReceiptStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.SpringTransactionRunner;
+import io.github.iy88.project2.qa.QaActivityReader;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 import io.github.iy88.project2.statistics.LearningStatistics;
 import io.github.iy88.project2.statistics.QuestionActivityPort;
@@ -25,10 +24,15 @@ import io.github.iy88.project2.statistics.QuestionActivityProjector;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.Test;
@@ -76,6 +80,9 @@ class QuestionActivityMessagingIT {
     @EnabledIf("rabbitConfigured")
     void rabbitListenerCommitsBeforeAckAndDeduplicatesRepublishedAsk() throws Exception {
         NotificationDatabaseFixture.withIsolatedDatabase("question_rabbit_", (source, epoch) -> {
+            var jdbc = new JdbcTemplate(source);
+            var seeded = seedAsk(jdbc, "STUDENT", true, UUID.randomUUID(),
+                    Instant.parse("2026-10-05T11:00:00Z"));
             var client = isolatedBroker();
             try (var connection = client.newConnection(); var channel = connection.createChannel()) {
                 channel.exchangeDeclare(EXCHANGE, "topic", true);
@@ -84,15 +91,15 @@ class QuestionActivityMessagingIT {
                 channel.queueBind(QUEUE, EXCHANGE, ROUTE);
                 channel.confirmSelect();
                 assertThat(queueMessageCount(channel)).isZero();
-                var facts = mock(QuestionActivityPort.class);
-                try (var context = context(source, facts)) {
+                try (var context = context(source)) {
+                    var receipts = new InterruptingReceiptStore(context.getBean(JpaConsumerReceiptStore.class));
                     var consumerFactory = new CachingConnectionFactory(client);
-                    try (var messaging = messaging(context, facts, consumerFactory)) {
+                    try (var messaging = messaging(context, receipts, consumerFactory)) {
                         messaging.start();
                         await("question activity consumer subscribed",
                                 () -> Boolean.TRUE.equals(messaging.queueSubscriptions().get(QUEUE)));
-                        assertRabbitReplay(channel, epoch, facts, new JdbcTemplate(source),
-                                context.getBean(LearningStatistics.class), messaging, consumerFactory);
+                        assertRabbitReplay(channel, jdbc, epoch, seeded, context.getBean(LearningStatistics.class),
+                                receipts, messaging, consumerFactory);
                     }
                 }
                 await("processed deliveries acknowledged", () -> queueMessageCount(channel) == 0);
@@ -101,37 +108,33 @@ class QuestionActivityMessagingIT {
         });
     }
 
-    private static void assertRabbitReplay(Channel channel, UUID epoch, QuestionActivityPort facts, JdbcTemplate jdbc,
-            LearningStatistics statistics, QuestionActivityMessaging messaging,
+    private static void assertRabbitReplay(Channel channel, JdbcTemplate jdbc, UUID epoch, SeededAsk ask,
+            LearningStatistics statistics, InterruptingReceiptStore receipts, QuestionActivityMessaging messaging,
             CachingConnectionFactory consumerFactory) throws Exception {
-        var now = Instant.parse("2026-10-05T11:00:00Z");
-        var ask = new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), UUID.randomUUID(), "STUDENT", true,
-                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null, null, null, now);
-        when(facts.read(ask.eventId())).thenThrow(new IllegalStateException("Unavailable")).thenReturn(ask);
-        assertThat(statistics.overview(now, now.plusSeconds(1)).newQuestionCount()).isZero();
+        assertThat(statistics.overview(ask.occurredAt(), ask.occurredAt().plusSeconds(1)).questionCount()).isZero();
 
-        // The first delivery fails after the claim and is requeued; the redelivery commits receipt and
-        // projection in one transaction before the broker acknowledges the delivery.
+        // The first delivery commits the projection and then fails before the receipt commits. Both rows
+        // roll back and the broker redelivers the same committed activity through the real reader bridge.
         publish(channel, message(epoch, ask.sessionId(), ask.eventId(), false));
+        await("redelivered claim entered after rollback", () -> receipts.redeliveredClaimEntered.getCount() == 0);
+        assertThat(projections(jdbc, ask.eventId())).isZero();
+        assertThat(totalReceipts(jdbc, ask.eventId())).isZero();
+        assertThat(statistics.overview(ask.occurredAt(), ask.occurredAt().plusSeconds(1)).questionCount()).isZero();
+        receipts.releaseRedeliveredClaim.countDown();
         await("question activity committed after redelivery",
                 () -> completedReceipts(jdbc, ask.eventId()) == 1 && projections(jdbc, ask.eventId()) == 1);
         assertThat(projections(jdbc, ask.eventId())).isOne();
-        assertThat(statistics.overview(now, now.plusSeconds(1)).newQuestionCount()).isOne();
-        verify(facts, times(2)).read(ask.eventId());
+        assertThat(totalReceipts(jdbc, ask.eventId())).isOne();
+        assertThat(statistics.overview(ask.occurredAt(), ask.occurredAt().plusSeconds(1)).questionCount()).isOne();
+        assertThat(receipts.claimAttempts.get()).isEqualTo(2);
 
-        // The republished event is acknowledged as a duplicate without reading the fact again. The
-        // single consumer with prefetch one only settles the sentinel after the duplicate is acknowledged.
-        var sentinel = new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), UUID.randomUUID(), "TEACHER",
-                false, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null, null, null, now);
-        when(facts.read(sentinel.eventId())).thenReturn(sentinel);
+        // Republishing the same event ID is acknowledged as a duplicate without inserting a second projection.
         publish(channel, message(epoch, ask.sessionId(), ask.eventId(), true));
-        publish(channel, message(epoch, sentinel.sessionId(), sentinel.eventId(), false));
-        await("sentinel committed after the duplicate was acknowledged",
-                () -> completedReceipts(jdbc, sentinel.eventId()) == 1);
+        await("duplicate delivery acknowledged", () -> receipts.claimAttempts.get() == 3
+                && queueMessageCount(channel) == 0);
         assertThat(projections(jdbc, ask.eventId())).isOne();
-        assertThat(statistics.overview(now, now.plusSeconds(1)).newQuestionCount()).isOne();
-        verify(facts, times(2)).read(ask.eventId());
-        verify(facts, times(1)).read(sentinel.eventId());
+        assertThat(completedReceipts(jdbc, ask.eventId())).isOne();
+        assertThat(statistics.overview(ask.occurredAt(), ask.occurredAt().plusSeconds(1)).questionCount()).isOne();
 
         consumerFactory.resetConnection();
         await("lost subscription is unready",
@@ -147,49 +150,81 @@ class QuestionActivityMessagingIT {
     }
 
     @Test
-    void unavailableFactRollsBackThenFirstAskCommitsOnceBeforeAcknowledgement() throws Exception {
+    void realQaReaderBridgeRollsBackThenCommitsOnceAndFiltersStudentEligibility() throws Exception {
         NotificationDatabaseFixture.withIsolatedDatabase("question_receipt_", (source, epoch) -> {
-            UUID event = UUID.randomUUID();
-            UUID session = UUID.randomUUID();
+            var jdbc = new JdbcTemplate(source);
             var now = Instant.parse("2026-10-05T11:00:00Z");
-            var ask = new QuestionActivityPort.QuestionActivity(event, UUID.randomUUID(), "STUDENT", true,
-                    session, UUID.randomUUID(), UUID.randomUUID(), null, null, null, now);
-            var facts = mock(QuestionActivityPort.class);
-            when(facts.read(event)).thenThrow(new IllegalStateException("Unavailable")).thenReturn(ask);
-            try (var context = context(source, facts);
-                    var messaging = messaging(context, facts, mock(CachingConnectionFactory.class))) {
+            var student = seedAsk(jdbc, "STUDENT", true, UUID.randomUUID(), now);
+            try (var context = context(source)) {
                 var statistics = context.getBean(LearningStatistics.class);
-                var jdbc = new JdbcTemplate(source);
-                assertThat(messaging.process(message(epoch, session, event, false), SHARD))
-                        .isEqualTo(DeliveryDisposition.DEFERRED);
-                assertThat(jdbc.queryForObject("SELECT count(*) FROM public.event_consumer_receipt", Long.class))
-                        .isZero();
-                assertThat(jdbc.queryForObject("SELECT count(*) FROM public.student_question_projection", Long.class))
-                        .isZero();
-                assertThat(statistics.overview(now, now.plusSeconds(1)).newQuestionCount()).isZero();
+                var receipts = new InterruptingReceiptStore(context.getBean(JpaConsumerReceiptStore.class));
+                receipts.releaseRedeliveredClaim.countDown();
+                try (var messaging = messaging(context, receipts, new CachingConnectionFactory())) {
+                    assertThat(messaging.process(message(epoch, student.sessionId(), student.eventId(), false), SHARD))
+                            .isEqualTo(DeliveryDisposition.DEFERRED);
+                    assertThat(totalReceipts(jdbc, student.eventId())).isZero();
+                    assertThat(projections(jdbc, student.eventId())).isZero();
+                    assertThat(statistics.overview(now, now.plusSeconds(1)).questionCount()).isZero();
 
-                assertThat(messaging.process(message(epoch, session, event, true), SHARD))
-                        .isEqualTo(DeliveryDisposition.PROCESSED);
-                assertThat(jdbc.queryForObject("SELECT receipt_state FROM public.event_consumer_receipt"
-                        + " WHERE event_or_task_id = ?", String.class, event)).isEqualTo("COMPLETED");
-                assertThat(jdbc.queryForObject("SELECT count(*) FROM public.student_question_projection", Long.class))
-                        .isOne();
-                assertThat(statistics.overview(now, now.plusSeconds(1)).newQuestionCount()).isOne();
+                    assertThat(messaging.process(message(epoch, student.sessionId(), student.eventId(), false), SHARD))
+                            .isEqualTo(DeliveryDisposition.PROCESSED);
+                    assertThat(jdbc.queryForObject("SELECT receipt_state FROM public.event_consumer_receipt"
+                            + " WHERE event_or_task_id = ?", String.class, student.eventId()))
+                            .isEqualTo("COMPLETED");
+                    assertThat(projections(jdbc, student.eventId())).isOne();
+                    assertThat(statistics.overview(now, now.plusSeconds(1)).questionCount()).isOne();
 
-                assertThat(messaging.process(message(epoch, session, event, true), SHARD))
-                        .isEqualTo(DeliveryDisposition.DUPLICATE);
-                assertThat(statistics.overview(now, now.plusSeconds(1)).newQuestionCount()).isOne();
-                verify(facts, times(2)).read(event);
+                    assertThat(messaging.process(message(epoch, student.sessionId(), student.eventId(), true), SHARD))
+                            .isEqualTo(DeliveryDisposition.DUPLICATE);
+                    assertThat(projections(jdbc, student.eventId())).isOne();
+                    assertThat(statistics.overview(now, now.plusSeconds(1)).questionCount()).isOne();
+
+                    var wrongEpoch = seedAsk(jdbc, "STUDENT", true, UUID.randomUUID(), now);
+                    assertThat(messaging.process(message(UUID.randomUUID(), wrongEpoch.sessionId(),
+                            wrongEpoch.eventId(), false), SHARD)).isEqualTo(DeliveryDisposition.STALE);
+                    assertThat(totalReceipts(jdbc, wrongEpoch.eventId())).isZero();
+                    assertThat(projections(jdbc, wrongEpoch.eventId())).isZero();
+                    assertThat(statistics.overview(now, now.plusSeconds(1)).questionCount()).isOne();
+
+                    var wrongSource = seedAsk(jdbc, "STUDENT", true, UUID.randomUUID(), now);
+                    assertThat(messaging.process(message(epoch, UUID.randomUUID(), wrongSource.eventId(), false), SHARD))
+                            .isEqualTo(DeliveryDisposition.DEFERRED);
+                    assertThat(totalReceipts(jdbc, wrongSource.eventId())).isZero();
+                    assertThat(projections(jdbc, wrongSource.eventId())).isZero();
+                    assertThat(statistics.overview(now, now.plusSeconds(1)).questionCount()).isOne();
+
+                    for (var ineligible : java.util.List.of(
+                            seedAsk(jdbc, "TEACHER", false, UUID.randomUUID(), now),
+                            seedAsk(jdbc, "ADMIN", false, UUID.randomUUID(), now),
+                            seedAsk(jdbc, "PENDING_TEACHER", false, UUID.randomUUID(), now),
+                            seedAsk(jdbc, "STUDENT", false, UUID.randomUUID(), now),
+                            seedAsk(jdbc, "TEACHER", true, UUID.randomUUID(), now))) {
+                        assertThat(messaging.process(message(epoch, ineligible.sessionId(), ineligible.eventId(), false),
+                                SHARD)).isEqualTo(DeliveryDisposition.PROCESSED);
+                        assertThat(completedReceipts(jdbc, ineligible.eventId())).isOne();
+                        assertThat(projections(jdbc, ineligible.eventId())).isZero();
+                    }
+                    assertThat(statistics.overview(now, now.plusSeconds(1)).questionCount()).isOne();
+                }
             }
         });
     }
 
     private static QuestionActivityMessaging messaging(AnnotationConfigApplicationContext context,
-            QuestionActivityPort facts, CachingConnectionFactory connection) {
-        return new QuestionActivityMessaging(context.getBean(JpaRuntimeStateStore.class),
-                context.getBean(JpaConsumerReceiptStore.class), context.getBean(SpringTransactionRunner.class),
-                facts, context.getBean(QuestionActivityProjector.class), Clock.systemUTC(), connection, SHARDS,
+            ConsumerReceiptStore receipts, CachingConnectionFactory connection) {
+        return new QuestionActivityMessaging(context.getBean(JpaRuntimeStateStore.class), receipts,
+                context.getBean(SpringTransactionRunner.class), context.getBean(QuestionActivityPort.class),
+                context.getBean(QuestionActivityProjector.class), Clock.systemUTC(), connection, SHARDS,
                 new QuestionActivityMessaging.Limits(1, 1));
+    }
+
+    private static int totalReceipts(JdbcTemplate jdbc, UUID event) {
+        Integer count = jdbc.queryForObject("""
+                SELECT count(*) FROM public.event_consumer_receipt
+                WHERE event_or_task_id = ? AND consumer_name = ? AND scope_key = ?
+                """, Integer.class, event, QuestionActivityMessaging.CONSUMER_NAME,
+                QuestionActivityMessaging.SCOPE_KEY);
+        return count == null ? 0 : count;
     }
 
     private static int completedReceipts(JdbcTemplate jdbc, UUID event) {
@@ -238,24 +273,90 @@ class QuestionActivityMessagingIT {
         throw new AssertionError("Timed out waiting for " + description);
     }
 
-    private static AnnotationConfigApplicationContext context(PGSimpleDataSource source, QuestionActivityPort facts) {
+    private static AnnotationConfigApplicationContext context(PGSimpleDataSource source) {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("question-it", Map.of(
-                "spring.flyway.enabled", "false", "spring.jpa.hibernate.ddl-auto", "none")));
+                "spring.flyway.enabled", "false", "spring.jpa.hibernate.ddl-auto", "none",
+                "APP_ROLE", "worker")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(Clock.class, Clock::systemUTC);
-        context.registerBean(QuestionActivityPort.class, () -> facts);
         context.register(ConfigurationForTest.class, JpaRuntimeStateStore.class, JpaConsumerReceiptStore.class,
-                SpringTransactionRunner.class, QuestionActivityProjector.class, LearningStatistics.class);
+                SpringTransactionRunner.class, QuestionActivityProjector.class, LearningStatistics.class,
+                QaActivityReader.class, QuestionActivityBridgeConfiguration.class);
         context.refresh();
         return context;
     }
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @EntityScan(basePackageClasses = {LearningStatistics.class, JpaRuntimeStateStore.class})
-    @ComponentScan(basePackageClasses = LearningStatistics.class, useDefaultFilters = false,
+    @EntityScan(basePackageClasses = {LearningStatistics.class, JpaRuntimeStateStore.class, QaActivityReader.class})
+    @ComponentScan(basePackageClasses = {LearningStatistics.class, QaActivityReader.class}, useDefaultFilters = false,
             includeFilters = @ComponentScan.Filter(Repository.class))
     static class ConfigurationForTest {
+    }
+
+    private record SeededAsk(UUID eventId, UUID sessionId, UUID questionId, UUID questionVersionId,
+            Instant occurredAt) {
+    }
+
+    private static SeededAsk seedAsk(JdbcTemplate jdbc, String role, boolean countsAsStudent, UUID actorId,
+            Instant occurredAt) {
+        UUID eventId = UUID.randomUUID();
+        UUID sessionId = UUID.randomUUID();
+        UUID questionId = UUID.randomUUID();
+        UUID questionVersionId = UUID.randomUUID();
+        var at = OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC);
+        jdbc.update("""
+                INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot, last_activity_at)
+                VALUES (?, ?, 'DIRECT', jsonb_build_object('type','DIRECT','titleSnapshots','{}'::jsonb), ?)
+                """, sessionId, actorId, at);
+        jdbc.update("""
+                INSERT INTO public.qa_question_version
+                    (id, session_id, question_id, version_no, prompt_markdown, created_at)
+                VALUES (?, ?, ?, 1, 'synthetic question', ?)
+                """, questionVersionId, sessionId, questionId, at);
+        jdbc.update("""
+                INSERT INTO public.qa_question_activity
+                    (event_id, actor_id, actor_role_snapshot, counts_as_student, session_id,
+                     question_id, question_version_id, occurred_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, eventId, actorId, role, countsAsStudent, sessionId, questionId, questionVersionId, at);
+        return new SeededAsk(eventId, sessionId, questionId, questionVersionId, occurredAt);
+    }
+
+    private static final class InterruptingReceiptStore implements ConsumerReceiptStore {
+        private final ConsumerReceiptStore delegate;
+        private final AtomicBoolean failNextCompletion = new AtomicBoolean(true);
+        private final AtomicInteger claimAttempts = new AtomicInteger();
+        private final CountDownLatch redeliveredClaimEntered = new CountDownLatch(1);
+        private final CountDownLatch releaseRedeliveredClaim = new CountDownLatch(1);
+
+        private InterruptingReceiptStore(ConsumerReceiptStore delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public boolean claim(ConsumerReceiptKey key, Instant claimedAt) {
+            if (claimAttempts.incrementAndGet() == 2) {
+                redeliveredClaimEntered.countDown();
+                try {
+                    if (!releaseRedeliveredClaim.await(20, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting for the redelivered claim");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Interrupted while waiting for the redelivered claim", interrupted);
+                }
+            }
+            return delegate.claim(key, claimedAt);
+        }
+
+        @Override
+        public void complete(ConsumerReceiptKey key) {
+            if (failNextCompletion.getAndSet(false)) {
+                throw new IllegalStateException("receipt completion interrupted before commit");
+            }
+            delegate.complete(key);
+        }
     }
 }

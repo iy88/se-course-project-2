@@ -25,7 +25,7 @@ public final class GenerationStageResultCodec {
                 throw new IllegalArgumentException("vector is required");
             }
             if (queries == null) {
-                queries = List.of();
+                throw new IllegalArgumentException("queries are required");
             }
             if (queries.stream().anyMatch(Objects::isNull)) {
                 throw new IllegalArgumentException("queries must not contain null entries");
@@ -35,10 +35,6 @@ public final class GenerationStageResultCodec {
                 throw new IllegalArgumentException("planFingerprint must not be blank");
             }
             vector = vector.clone();
-        }
-
-        public QueryEmbedding(String fingerprint, float[] vector) {
-            this(fingerprint, vector, List.of(), null, null);
         }
 
         @Override
@@ -56,32 +52,22 @@ public final class GenerationStageResultCodec {
         public Rerank {
             Objects.requireNonNull(fingerprint, "fingerprint");
             Objects.requireNonNull(embeddingFingerprint, "embeddingFingerprint");
-            candidates = candidates == null ? List.of() : List.copyOf(candidates);
-            scores = scores == null ? List.of() : List.copyOf(scores);
+            if (candidates == null || scores == null || sources == null) {
+                throw new IllegalArgumentException("rerank result is incomplete");
+            }
+            candidates = List.copyOf(candidates);
+            scores = List.copyOf(scores);
             sources = compactSources(sources);
             if (planFingerprint != null && planFingerprint.isBlank()) {
                 throw new IllegalArgumentException("planFingerprint must not be blank");
             }
         }
 
-        public Rerank(String fingerprint, String embeddingFingerprint, List<CandidateRef> candidates,
-                List<Score> scores, Map<String, List<EvidenceSource>> sources, String planFingerprint) {
-            this(fingerprint, embeddingFingerprint, candidates, scores, sources, planFingerprint, false);
-        }
-
-        public Rerank(String fingerprint, String embeddingFingerprint,
-                List<CandidateRef> candidates, List<Score> scores) {
-            this(fingerprint, embeddingFingerprint, candidates, scores, Map.of(), null);
-        }
-
-        public Rerank(String fingerprint, String embeddingFingerprint, List<Score> scores) {
-            this(fingerprint, embeddingFingerprint, List.of(), scores, Map.of(), null);
-        }
     }
 
     private static Map<String, List<EvidenceSource>> compactSources(
             Map<String, List<EvidenceSource>> sources) {
-        if (sources == null || sources.isEmpty()) {
+        if (sources.isEmpty()) {
             return Map.of();
         }
         java.util.LinkedHashMap<String, List<EvidenceSource>> copy = new java.util.LinkedHashMap<>();

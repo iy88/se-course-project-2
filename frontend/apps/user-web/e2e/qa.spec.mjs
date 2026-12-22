@@ -45,7 +45,8 @@ const assistantMessage = (overrides = {}) => ({
   parentMessageId: QA_IDS.question,
   role: "ASSISTANT",
   status: "COMPLETED",
-  parts: [],
+  thinking: null,
+  content: "",
   queryTokenUsage: unknownUsage(),
   createdAt: new Date().toISOString(),
   endedAt: new Date().toISOString(),
@@ -118,11 +119,11 @@ test("渲染会话、引用面板、上下文圆环、编辑分支和重新生�
   await expect(page.getByText("输入 30 · 输出 12 · 缓存命中 4")).toHaveCount(0);
   await page.getByRole("button", { name: "查看用量" }).click();
   await expect(page.getByText("输入 30 · 输出 12 · 缓存命中 4")).toBeVisible();
-  await expect(page.getByRole("button", { name: "展开思考摘要" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "展开模型思考" })).toBeVisible();
   await expect(page.getByText("先核对定义。")).toHaveCount(0);
-  await page.getByRole("button", { name: "展开思考摘要" }).click();
+  await page.getByRole("button", { name: "展开模型思考" }).click();
   await expect(page.getByText("先核对定义。")).toBeVisible();
-  await page.getByRole("button", { name: "收起思考摘要" }).click();
+  await page.getByRole("button", { name: "收起模型思考" }).click();
   await expect(page.getByText("先核对定义。")).toHaveCount(0);
 
   const ring = page.getByRole("button", { name: /上下文用量 15%/ });
@@ -138,7 +139,7 @@ test("渲染会话、引用面板、上下文圆环、编辑分支和重新生�
   const citationPanel = page.getByRole("complementary", { name: "引用来源" });
   await expect(citationPanel).toBeVisible();
   await expect(citationPanel.getByRole("heading", { name: "信号与系统" })).toBeVisible();
-  await expect(citationPanel.getByText("PAGE/p=3").first()).toBeVisible();
+  await expect(citationPanel.locator('dd[title="PAGE/p=3"]')).toHaveText("第 3 页");
   const openLink = citationPanel.getByRole("link", { name: "打开资料" });
   await expect(openLink).toHaveAttribute(
     "href",
@@ -225,14 +226,7 @@ test("删除用户消息及归档只读和失败回答重试", async ({ page }) 
       assistantMessage({
         status: "FAILED",
         failureCode: "MODEL_FAILURE",
-        parts: [
-          {
-            partId: "99999999-9999-4999-8999-999999999994",
-            kind: "GENERAL",
-            markdown: "失败前已生成的片段。",
-            citationIds: [],
-          },
-        ],
+        content: "失败前已生成的片段。",
         queryTokenUsage: unknownUsage(),
       }),
     ],
@@ -284,10 +278,7 @@ test("SSE 增量幂等、完成事件与游标缺口重连", async ({ page }) =>
     historyRevision: "10",
     throughSeq: "10",
     activeGeneration: { answerVersionId: QA_IDS.answer, state: "RUNNING" },
-    messages: [
-      userMessage(),
-      assistantMessage({ status: "RUNNING", parts: [], endedAt: undefined }),
-    ],
+    messages: [userMessage(), assistantMessage({ status: "RUNNING", endedAt: undefined })],
     sourceSummaries: [],
   });
   qa.seedSession(queuedSnapshot, { title: "流式会话" });
@@ -296,24 +287,18 @@ test("SSE 增量幂等、完成事件与游标缺口重连", async ({ page }) =>
       sseFrame("10", "snapshot", queuedSnapshot),
       sseFrame("11", "delta", {
         answerVersionId: QA_IDS.answer,
-        partId: "99999999-9999-4999-8999-999999999995",
-        kind: "GENERAL",
-        markdownAppend: "低通",
-        citationIds: [],
+        channel: "CONTENT",
+        textAppend: "低通",
       }),
       sseFrame("11", "delta", {
         answerVersionId: QA_IDS.answer,
-        partId: "99999999-9999-4999-8999-999999999995",
-        kind: "GENERAL",
-        markdownAppend: "重复",
-        citationIds: [],
+        channel: "CONTENT",
+        textAppend: "重复",
       }),
       sseFrame("12", "delta", {
         answerVersionId: QA_IDS.answer,
-        partId: "99999999-9999-4999-8999-999999999995",
-        kind: "GENERAL",
-        markdownAppend: "滤波。",
-        citationIds: [],
+        channel: "CONTENT",
+        textAppend: "滤波。",
       }),
       sseFrame("13", "completed", {
         answerVersionId: QA_IDS.answer,
@@ -344,10 +329,7 @@ test("SSE 游标缺口时重建快照并按 Last-Event-ID 重连", async ({ page
     historyRevision: "10",
     throughSeq: "10",
     activeGeneration: { answerVersionId: QA_IDS.answer, state: "RUNNING" },
-    messages: [
-      userMessage(),
-      assistantMessage({ status: "RUNNING", parts: [], endedAt: undefined }),
-    ],
+    messages: [userMessage(), assistantMessage({ status: "RUNNING", endedAt: undefined })],
     sourceSummaries: [],
   });
   qa.seedSession(gapSnapshot, { title: "缺口会话" });
@@ -360,14 +342,7 @@ test("SSE 游标缺口时重建快照并按 Last-Event-ID 重连", async ({ page
       userMessage(),
       assistantMessage({
         status: "RUNNING",
-        parts: [
-          {
-            partId: "99999999-9999-4999-8999-999999999996",
-            kind: "GENERAL",
-            markdown: "已恢复片段",
-            citationIds: [],
-          },
-        ],
+        content: "已恢复片段",
         endedAt: undefined,
       }),
     ],
@@ -379,10 +354,8 @@ test("SSE 游标缺口时重建快照并按 Last-Event-ID 重连", async ({ page
         ": heartbeat\n\n",
         sseFrame("12", "delta", {
           answerVersionId: QA_IDS.answer,
-          partId: "99999999-9999-4999-8999-999999999999",
-          kind: "GENERAL",
-          markdownAppend: "不应应用",
-          citationIds: [],
+          channel: "CONTENT",
+          textAppend: "不应应用",
         }),
       ].join("");
     }
@@ -390,10 +363,8 @@ test("SSE 游标缺口时重建快照并按 Last-Event-ID 重连", async ({ page
       sseFrame("12", "snapshot", recoveredSnapshot),
       sseFrame("13", "delta", {
         answerVersionId: QA_IDS.answer,
-        partId: "99999999-9999-4999-8999-999999999996",
-        kind: "GENERAL",
-        markdownAppend: "继续。",
-        citationIds: [],
+        channel: "CONTENT",
+        textAppend: "继续。",
       }),
       sseFrame("14", "completed", {
         answerVersionId: QA_IDS.answer,
@@ -453,7 +424,7 @@ test("附件上传繁忙、失败与过期状态", async ({ page }) => {
           },
         ],
       }),
-      assistantMessage({ parts: [], queryTokenUsage: unknownUsage() }),
+      assistantMessage({ queryTokenUsage: unknownUsage() }),
     ],
     sourceSummaries: [],
   });
@@ -533,14 +504,8 @@ test("长历史与移动端历史抽屉保持滚动位置", async ({ page }) => 
       parentMessageId: questionId,
       role: "ASSISTANT",
       status: "COMPLETED",
-      parts: [
-        {
-          partId: `99999999-9999-4999-8999-4${String(index).padStart(11, "0")}`,
-          kind: "GENERAL",
-          markdown: `第 ${index + 1} 个回答，包含一段用于撑开页面高度的说明文本。`,
-          citationIds: [],
-        },
-      ],
+      thinking: null,
+      content: `第 ${index + 1} 个回答，包含一段用于撑开页面高度的说明文本。`,
       queryTokenUsage: knownUsage(10, 5, 0),
       createdAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),
@@ -680,7 +645,8 @@ test("已建立流收到关闭事件且身份失效时清空私有会话", async
   account.state.signedInEmail = null;
   release();
   await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toHaveCount(0);
-  await expect(page.getByText("正在确认登录状态…")).toBeVisible();
+  await expect(page).toHaveURL(/\/login\?redirect=/u);
+  await expect(page.getByRole("heading", { name: "登录" })).toBeVisible();
   await page.waitForTimeout(200);
   await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toHaveCount(0);
 });
@@ -705,7 +671,7 @@ test("关闭事件后丢弃关闭前发出的旧会话响应", async ({ page }) 
   await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
   const releaseGet = qa.holdGetSession();
   await page.getByRole("button", { name: "查看引用 1" }).click();
-  await page.getByRole("button", { name: "重试" }).click();
+  await page.getByRole("button", { name: "重试检查" }).click();
   await expect
     .poll(
       () =>
@@ -765,14 +731,8 @@ test("千条长历史仅挂载视口消息并滚动到最新", async ({ page }) 
       parentMessageId: questionId,
       role: "ASSISTANT",
       status: "COMPLETED",
-      parts: [
-        {
-          partId: `99999999-9999-4999-8999-${suffix}`,
-          kind: "GENERAL",
-          markdown: `第 ${index + 1} 个回答。`,
-          citationIds: [],
-        },
-      ],
+      thinking: null,
+      content: `第 ${index + 1} 个回答。`,
       queryTokenUsage: knownUsage(10, 5, 0),
       createdAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),

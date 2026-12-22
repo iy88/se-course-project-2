@@ -19,6 +19,7 @@ import io.github.iy88.project2.core.security.session.SessionAccess;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
@@ -96,6 +97,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class GenerationEventChainIT {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
+    private static final QaGenerationOptions.Frozen DEFAULT_FROZEN = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
 
     @Test
     void productionSchedulerDeliversCommittedQaTasksToTwoWorkersAndSecondApiResumesAnswer()
@@ -152,15 +155,31 @@ class GenerationEventChainIT {
                 VALUES (true, 'OPEN', ?, 'qa-role-chain-it')
                 """, epoch);
         jdbc.update("""
+                INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot)
+                VALUES (?, ?, 'DIRECT', '{"type":"DIRECT","titleSnapshots":{}}')
+                """, sessionId, actorId);
+        jdbc.update("""
+                INSERT INTO public.qa_question_version (id, session_id, question_id, version_no, prompt_markdown)
+                VALUES (?, ?, ?, 1, 'question')
+                """, questionId, sessionId, questionId);
+        jdbc.update("""
+                INSERT INTO public.qa_answer_version (id, session_id, question_version_id, version_no, state, ended_at)
+                VALUES (?, ?, ?, 1, 'COMPLETED', ?)
+                """, answerId, sessionId, questionId, Timestamp.from(now));
+        jdbc.update("""
                 INSERT INTO public.qa_generation
                     (id, session_id, question_version_id, answer_version_id, actor_id,
                      access_level, request_id, payload_hash, state, stage, stage_revision,
-                     generation_deadline, accepted_at, ended_at, dispatch_no, execution_epoch)
+                     generation_deadline, accepted_at, ended_at, dispatch_no, execution_epoch,
+                     requested_query_rewrite_enabled, effective_query_rewrite_enabled,
+                     effective_thinking_level, options_version, options_fingerprint)
                 VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'qa-role-chain', 'COMPLETED',
-                     'TERMINAL', 0, ?, ?, ?, 1, 0)
+                     'TERMINAL', 0, ?, ?, ?, 1, 0,
+                     false, false, 'PROVIDER_DEFAULT', ?, ?)
                 """, generationId, sessionId, questionId, answerId, actorId,
                 UUID.randomUUID(), Timestamp.from(now.plusSeconds(120)),
-                Timestamp.from(now), Timestamp.from(now));
+                Timestamp.from(now), Timestamp.from(now),
+                DEFAULT_FROZEN.version(), DEFAULT_FROZEN.fingerprint());
         return new ChainFixture(epoch, sessionId, actorId, answerId);
     }
 
@@ -332,6 +351,9 @@ class GenerationEventChainIT {
         registerClass(context, "io.github.iy88.project2.runtime.RuntimeRoleConfiguration");
         registerClass(context, "io.github.iy88.project2.runtime.SchedulerRoleConfiguration");
         registerClass(context, "io.github.iy88.project2.runtime.outbox.SchedulerOutboxConfiguration");
+        context.registerBean(QaGenerationRepository.class, () -> mock(QaGenerationRepository.class));
+        context.registerBean(QaGenerationContextRepository.class, () -> mock(QaGenerationContextRepository.class));
+        context.registerBean(QaGenerationModelStageRepository.class, () -> mock(QaGenerationModelStageRepository.class));
         context.register(io.github.iy88.project2.generation.QaGenerationConfiguration.class);
         context.refresh();
         assertThat(context.getBean(QaGenerationTopology.class).shardCount()).isEqualTo(topology.shardCount());
@@ -375,6 +397,10 @@ class GenerationEventChainIT {
         context.registerBean(QaPorts.QaMutationPort.class, () -> mutation);
         context.registerBean(StatefulRedisConnection.class, () -> redisConnection);
         context.registerBean(ModelStageHandler.class, () -> handler);
+        context.registerBean(io.github.iy88.project2.qa.generation.GenerationWorker.class,
+                () -> mock(io.github.iy88.project2.qa.generation.GenerationWorker.class));
+        context.registerBean(io.github.iy88.project2.qa.generation.GenerationTimeoutScanner.class,
+                () -> mock(io.github.iy88.project2.qa.generation.GenerationTimeoutScanner.class));
         registerClass(context, "io.github.iy88.project2.runtime.RuntimeRoleConfiguration");
         context.register(GenerationMessagingConfiguration.class, StreamConfiguration.class);
         context.refresh();
@@ -411,9 +437,10 @@ class GenerationEventChainIT {
         context.refresh();
         when(reads.authorizeSubscription(eq(actorId), eq(sessionId), any()))
                 .thenReturn(new QaPorts.AccessStamp(actorId, 0, 1));
-        when(reads.readOwnedSnapshot(eq(actorId), eq(sessionId), any()))
-                .thenAnswer(ignored -> snapshot(context.getBean(StreamReader.class),
-                        context.getBean(StreamPayloadCodec.class), sessionId, answerId));
+        when(reads.readConsistentSnapshot(eq(actorId), eq(sessionId), any()))
+                .thenAnswer(ignored -> new QaPorts.ConsistentSnapshot(snapshot(context.getBean(StreamReader.class),
+                        context.getBean(StreamPayloadCodec.class), sessionId, answerId),
+                        new QaPorts.AccessStamp(actorId, 0, 1)));
         context.getBean(RedisStreamWakeSubscriber.class).ensureStarted();
         assertThat(context.getBean(QaStreamController.class)).isNotNull();
         return new ApiInstance(context, client, connection, context.getBean(SseSubscriptionService.class),
@@ -426,8 +453,8 @@ class GenerationEventChainIT {
         var outbox = new GenerationOutbox(new JpaRuntimeStateStore(entities),
                 new JpaOutboxStore(entities, new PostgresOutboxNotification(entities), transactions),
                 topology);
-        var taskOne = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 1);
-        var taskTwo = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 1);
+        var taskOne = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 1, DEFAULT_FROZEN);
+        var taskTwo = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 1, DEFAULT_FROZEN);
         new TransactionTemplate(transactions).executeWithoutResult(status -> {
             outbox.dispatchModelInTx(QaGenerationTopology.MODEL_QUERY_EMBEDDING, taskOne,
                     Instant.now().minusSeconds(1));
@@ -479,11 +506,12 @@ class GenerationEventChainIT {
         long through = 0;
         for (StreamEvent event : result.events()) {
             through = event.seq();
-            String text = codec.readTree(event.data()).path("markdownAppend").asText();
-            messages.add(new QaViews.UserMessageView(answerId, null, text, List.of(), null));
+            String text = codec.readTree(event.data()).path("textAppend").asText();
+            messages.add(new QaViews.UserMessageView(answerId, null, "USER", text, List.of(), null));
         }
         return new QaViews.SessionSnapshot(sessionId, null, "1", Long.toString(through), answerId,
-                null, null, null, messages, List.of(), QaViews.ContextUsage.unavailable(), List.of());
+                null, null, null, messages, List.of(), QaViews.ContextUsage.unavailable(), List.of(),
+                null, null, null);
     }
 
     private static long countGenerations(JdbcTemplate jdbc) {
@@ -592,8 +620,7 @@ class GenerationEventChainIT {
             String text = workerId + ":" + task.taskId();
             new TransactionTemplate(transactions).executeWithoutResult(status ->
                     events.appendInTx(sessionId, answerId, StreamEvents.DELTA,
-                            new StreamEvents.Delta(answerId, UUID.randomUUID(), "GENERAL", text,
-                                    List.of())));
+                            new StreamEvents.Delta(answerId, StreamEvents.CHANNEL_CONTENT, text)));
             delivered.add(text);
             handled.countDown();
         }

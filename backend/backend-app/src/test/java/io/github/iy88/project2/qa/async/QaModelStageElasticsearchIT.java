@@ -13,8 +13,10 @@ import co.elastic.clients.transport.rest5_client.low_level.Request;
 import co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelResults;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
 import io.github.iy88.project2.qa.generation.GenerationState;
@@ -58,6 +60,8 @@ public class QaModelStageElasticsearchIT {
     private static final String SCOPE = "scope-qa-es-it";
     private static final long PUBLICATION_EPOCH = 2L;
     private static final long SOURCE_REVISION = 3L;
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
 
     @Test
     void realElasticsearchRecallRunsOnceAndGenerationRestoresPersistedCandidates()
@@ -232,7 +236,8 @@ public class QaModelStageElasticsearchIT {
     }
 
     private static GenerationPayloads.ModelTask modelTask(QaGenerationModelStageEntity row) {
-        return new GenerationPayloads.ModelTask(row.taskId(), row.itemId(), row.dispatchNo());
+        return new GenerationPayloads.ModelTask(row.taskId(), row.itemId(), row.dispatchNo(),
+                DEFAULT_OPTIONS.frozen());
     }
 
     private static GenerationPayloads.ModelCompleted completedReceipt(QaGenerationEntity generation,
@@ -276,9 +281,9 @@ public class QaModelStageElasticsearchIT {
         }
 
         @Override
-        public List<Evidence> search(Query query) {
+        public ChannelResults searchByChannel(Query query) {
             searches.incrementAndGet();
-            return delegate.search(query);
+            return delegate.searchByChannel(query);
         }
 
         @Override

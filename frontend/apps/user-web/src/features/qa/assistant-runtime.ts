@@ -32,11 +32,20 @@ export function toThreadMessageLike(message: QaMessage): ThreadMessageLike {
   return {
     id: message.messageId,
     role: "assistant",
-    content: message.parts.map((part) =>
-      part.kind === "REASONING_SUMMARY"
-        ? { type: "reasoning" as const, id: part.partId, text: part.markdown }
-        : { type: "text" as const, id: part.partId, text: part.markdown },
-    ),
+    content: [
+      ...(message.thinking !== null && message.thinking !== ""
+        ? [
+            {
+              type: "reasoning" as const,
+              id: `${message.messageId}-thinking`,
+              text: message.thinking,
+            },
+          ]
+        : []),
+      ...(message.content !== "" || message.thinking === null || message.thinking === ""
+        ? [{ type: "text" as const, id: `${message.messageId}-content`, text: message.content }]
+        : []),
+    ],
     status: assistantMessageStatus(message.status),
     createdAt,
     metadata: { custom },
@@ -46,8 +55,7 @@ export function toThreadMessageLike(message: QaMessage): ThreadMessageLike {
 function appendMessageText(message: AppendMessage): string {
   return message.content
     .flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : []))
-    .join("\n")
-    .trim();
+    .join("\n");
 }
 
 export type QaAssistantRuntimeInput = {

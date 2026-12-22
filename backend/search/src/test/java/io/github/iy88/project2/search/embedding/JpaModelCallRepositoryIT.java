@@ -59,10 +59,11 @@ class JpaModelCallRepositoryIT {
             repository.prepare(first);
             repository.prepare(second);
             repository.notSent(first.callId(), 2L, "EXPIRED");
+            repository.confirmSent(second.callId(), time);
             repository.finish(second.callId(), Outcome.FAILED, time, 9L, 3, 7L, null, 7L, "request", "DIMENSION");
             repository.notSent(second.callId(), 1L, "LATE");
             session.clear();
-            var filter = new ModelUsagePort.Filter(time, time.plusSeconds(1), null, null, null);
+            var filter = new ModelUsagePort.Filter(time, time.plusSeconds(1), null, null, null, null);
             var usage = new ModelUsageService(repository);
             var summary = usage.summarize(filter);
             assertThat(summary.totals().sentCount()).isOne();
@@ -85,8 +86,7 @@ class JpaModelCallRepositoryIT {
             assertThat(atOffsetBound.hasNext()).isFalse();
             assertThatThrownBy(() -> usage.read(filter, 502, 20))
                     .isInstanceOf(IllegalArgumentException.class);
-            var failed = new ModelUsagePort.Filter(time, time.plusSeconds(1), "model",
-                    Purpose.MATERIAL_INDEX, Outcome.FAILED);
+            var failed = new ModelUsagePort.Filter(time, time.plusSeconds(1), null, "model", Purpose.MATERIAL_INDEX, Outcome.FAILED);
             assertThat(repository.count(failed)).isOne();
             assertThat(repository.find(failed, 0, 10)).singleElement().satisfies(row -> {
                 assertThat(row.errorCode()).isEqualTo("DIMENSION");
@@ -99,6 +99,7 @@ class JpaModelCallRepositoryIT {
             repository.prepare(unsent);
             repository.prepare(sent);
             repository.notSent(unsent.callId(), 1L, "EXPIRED");
+            repository.confirmSent(sent.callId(), sent.startedAt());
             repository.finish(sent.callId(), Outcome.FAILED, time, 9L, 3, 7L, null, 7L, "request", "FAILED");
             session.clear();
             assertThat(repository.lastSentCall(requestKey)).get().extracting(ModelCall::callId)
@@ -118,10 +119,7 @@ class JpaModelCallRepositoryIT {
             sent(repository, "provider-a", "model-a", ModelUsagePort.Operation.GENERATION,
                     Purpose.SEARCH_QUERY, "2026-12-02T17:00:00Z", Outcome.FAILED, null, null, null,
                     a.callId());
-            var prepared = new ModelCall(UUID.randomUUID(), "provider-a", "model-a",
-                    ModelUsagePort.Operation.EMBEDDING, Purpose.SEARCH_QUERY,
-                    Instant.parse("2026-12-04T16:30:00Z"), Outcome.PREPARED, null, null, null, 99L, null, 99L,
-                    null, null, a.callId(), null);
+            var prepared = new ModelCall(UUID.randomUUID(), "provider-a", "model-a", ModelUsagePort.Operation.EMBEDDING, Purpose.SEARCH_QUERY, Instant.parse("2026-12-04T16:30:00Z"), Outcome.PREPARED, null, null, null, 99L, null, 99L, null, null, a.callId(), null, null, null, null, null);
             repository.prepare(prepared);
             sent(repository, "provider-b", "model-b", ModelUsagePort.Operation.GENERATION,
                     Purpose.SEARCH_QUERY, "2026-12-02T12:00:00Z", Outcome.SUCCEEDED, 5L, 6L, 11L, null);
@@ -134,17 +132,17 @@ class JpaModelCallRepositoryIT {
                     Purpose.SEARCH_QUERY, "2026-12-04T17:00:00Z", Outcome.SUCCEEDED, 1L, 1L, 2L, null);
             session.clear();
 
-            var filter = new ModelUsagePort.Filter(FROM, TO, null, Purpose.SEARCH_QUERY, null);
+            var filter = new ModelUsagePort.Filter(FROM, TO, null, null, Purpose.SEARCH_QUERY, null);
             var usage = new ModelUsageService(repository);
-            var total = new ModelUsagePort.UsageTotals(1, 4, 3, 1, 0, 1, 32, 6, 38, 1);
+            var total = new ModelUsagePort.UsageTotals(1, 4, 3, 1, 0, 1, 32, 6, 38, 1, 0L, 0L);
             var summary = usage.summarize(filter);
 
             assertThat(summary.totals()).isEqualTo(total);
             assertThat(summary.byModel()).containsExactly(
                     new ModelUsagePort.ModelTotals("provider-a", "model-a",
-                            new ModelUsagePort.UsageTotals(1, 3, 2, 1, 0, 1, 27, 0, 27, 1)),
+                            new ModelUsagePort.UsageTotals(1, 3, 2, 1, 0, 1, 27, 0, 27, 1, 0L, 0L)),
                     new ModelUsagePort.ModelTotals("provider-b", "model-b",
-                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5, 6, 11, 0)));
+                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5, 6, 11, 0, 0L, 0L)));
             assertThat(summary.byModel().stream().map(ModelUsagePort.ModelTotals::totals)
                     .mapToLong(ModelUsagePort.UsageTotals::tokensIn).sum())
                     .isEqualTo(summary.totals().tokensIn());
@@ -156,42 +154,41 @@ class JpaModelCallRepositoryIT {
             assertThat(daily.summary().totals()).isEqualTo(total);
             assertThat(daily.daily()).containsExactly(
                     new ModelUsagePort.DailyBucket(FROM, Instant.parse("2026-12-01T16:00:00Z"),
-                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27, 0, 27, 0)),
+                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27, 0, 27, 0, 0L, 0L)),
                     new ModelUsagePort.DailyBucket(Instant.parse("2026-12-01T16:00:00Z"),
                             Instant.parse("2026-12-02T16:00:00Z"),
-                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5, 6, 11, 0)),
+                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5, 6, 11, 0, 0L, 0L)),
                     new ModelUsagePort.DailyBucket(Instant.parse("2026-12-02T16:00:00Z"),
                             Instant.parse("2026-12-03T16:00:00Z"),
-                            new ModelUsagePort.UsageTotals(0, 2, 1, 1, 0, 1, 0, 0, 0, 1)),
+                            new ModelUsagePort.UsageTotals(0, 2, 1, 1, 0, 1, 0, 0, 0, 1, 0L, 0L)),
                     new ModelUsagePort.DailyBucket(Instant.parse("2026-12-04T16:00:00Z"), TO,
-                            new ModelUsagePort.UsageTotals(1, 0, 0, 0, 0, 0, 0, 0, 0, 0)));
+                            new ModelUsagePort.UsageTotals(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L)));
             assertThat(daily.daily().stream().map(ModelUsagePort.DailyBucket::totals)
                     .mapToLong(ModelUsagePort.UsageTotals::tokensIn).sum()).isEqualTo(total.tokensIn());
             assertThat(daily.daily().stream().map(ModelUsagePort.DailyBucket::totals)
                     .mapToLong(ModelUsagePort.UsageTotals::tokensOut).sum()).isEqualTo(total.tokensOut());
 
-            var filtered = new ModelUsagePort.Filter(FROM, TO, "model-b", Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
+            var filtered = new ModelUsagePort.Filter(FROM, TO, null, "model-b", Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
             assertThat(usage.summarize(filtered).totals())
-                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5, 6, 11, 0));
+                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5, 6, 11, 0, 0L, 0L));
             assertThat(usage.read(filtered, 1, 20).items()).hasSize(1);
             assertThat(usage.read(filtered, 1, 20).items().getFirst().model()).isEqualTo("model-b");
 
-            var preparedOnly = new ModelUsagePort.Filter(FROM, TO, null, Purpose.SEARCH_QUERY, Outcome.PREPARED);
+            var preparedOnly = new ModelUsagePort.Filter(FROM, TO, null, null, Purpose.SEARCH_QUERY, Outcome.PREPARED);
             assertThat(usage.summarize(preparedOnly).totals())
-                    .isEqualTo(new ModelUsagePort.UsageTotals(1, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+                    .isEqualTo(new ModelUsagePort.UsageTotals(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L));
 
-            var allUnknown = new ModelUsagePort.Filter(FROM, TO, null, Purpose.SEARCH_QUERY, Outcome.FAILED);
+            var allUnknown = new ModelUsagePort.Filter(FROM, TO, null, null, Purpose.SEARCH_QUERY, Outcome.FAILED);
             var unknownSummary = usage.summarizeWithDaily(allUnknown);
             assertThat(unknownSummary.summary().totals())
-                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 1, 0, 1, 0, 1, 0, 0, 0, 1));
+                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0L, 0L));
             assertThat(unknownSummary.daily()).containsExactly(new ModelUsagePort.DailyBucket(
                     Instant.parse("2026-12-02T16:00:00Z"), Instant.parse("2026-12-03T16:00:00Z"),
-                    new ModelUsagePort.UsageTotals(0, 1, 0, 1, 0, 1, 0, 0, 0, 1)));
+                    new ModelUsagePort.UsageTotals(0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0L, 0L)));
 
-            var empty = new ModelUsagePort.Filter(Instant.parse("2027-01-01T00:00:00Z"),
-                    Instant.parse("2027-01-02T00:00:00Z"), null, null, null);
+            var empty = new ModelUsagePort.Filter(Instant.parse("2027-01-01T00:00:00Z"), Instant.parse("2027-01-02T00:00:00Z"), null, null, null, null);
             assertThat(usage.summarize(empty).totals())
-                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L));
             assertThat(usage.summarize(empty).byModel()).isEmpty();
             assertThat(usage.summarizeWithDaily(empty).daily()).isEmpty();
         });
@@ -214,32 +211,30 @@ class JpaModelCallRepositoryIT {
             var windowEnd = Instant.parse("2026-12-02T00:00:00Z");
             var service = new ModelUsageService(repository);
 
-            var modelOnly = new ModelUsagePort.Filter(FROM, windowEnd, null, "shared-model",
-                    Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
+            var modelOnly = new ModelUsagePort.Filter(FROM, windowEnd, null, "shared-model", Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
             var modelOnlySummary = service.summarize(modelOnly);
             assertThat(modelOnlySummary.totals().sentCount()).isEqualTo(3);
             assertThat(modelOnlySummary.totals().tokensIn()).isEqualTo(60L);
             assertThat(modelOnlySummary.byModel()).containsExactly(
                     new ModelUsagePort.ModelTotals("provider-a", "shared-model",
-                            new ModelUsagePort.UsageTotals(0, 2, 2, 0, 0, 0, 40L, 0L, 40L, 0)),
+                            new ModelUsagePort.UsageTotals(0, 2, 2, 0, 0, 0, 40L, 0L, 40L, 0, 0L, 0L)),
                     new ModelUsagePort.ModelTotals("provider-b", "shared-model",
-                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0)));
+                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0, 0L, 0L)));
             assertThat(service.read(modelOnly, 1, 20).total()).isEqualTo(3);
             assertThat(service.read(modelOnly, 1, 20).items())
                     .extracting(ModelUsagePort.Attempt::provider)
                     .containsExactly("provider-a", "provider-b", "provider-a");
 
-            var pair = new ModelUsagePort.Filter(FROM, windowEnd, "provider-b", "shared-model",
-                    Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
+            var pair = new ModelUsagePort.Filter(FROM, windowEnd, "provider-b", "shared-model", Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
             var pairSummary = service.summarize(pair);
             assertThat(pairSummary.totals()).isEqualTo(
-                    new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0));
+                    new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0, 0L, 0L));
             assertThat(pairSummary.byModel()).containsExactly(new ModelUsagePort.ModelTotals("provider-b",
-                    "shared-model", new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0)));
+                    "shared-model", new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0, 0L, 0L)));
             var pairDaily = service.summarizeWithDaily(pair);
             assertThat(pairDaily.daily()).containsExactly(new ModelUsagePort.DailyBucket(
                     Instant.parse("2026-12-01T16:00:00Z"), windowEnd,
-                    new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0)));
+                    new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0, 0L, 0L)));
             assertThat(service.read(pair, 1, 20).items()).singleElement().satisfies(row -> {
                 assertThat(row.provider()).isEqualTo("provider-b");
                 assertThat(row.model()).isEqualTo("shared-model");
@@ -247,8 +242,7 @@ class JpaModelCallRepositoryIT {
             assertThat(service.read(modelOnly, 2, 2).items()).hasSize(1);
             assertThat(service.read(modelOnly, 2, 2).hasNext()).isFalse();
 
-            var providerOnly = new ModelUsagePort.Filter(FROM, windowEnd, "provider-b", null,
-                    Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
+            var providerOnly = new ModelUsagePort.Filter(FROM, windowEnd, "provider-b", null, Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
             assertThat(service.summarize(providerOnly).totals().tokensIn()).isEqualTo(25L);
             assertThat(service.read(providerOnly, 1, 20).items())
                     .extracting(ModelUsagePort.Attempt::model)
@@ -263,18 +257,14 @@ class JpaModelCallRepositoryIT {
             var repository = new JpaModelCallRepository(session);
             var time = Instant.parse("2026-12-15T00:00:00Z");
             var budget = new NoOpBudget();
-            var sentCall = new ModelCall(UUID.randomUUID(), "provider", "model",
-                    ModelUsagePort.Operation.GENERATION, Purpose.QA_GENERATION, time,
-                    Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null);
+            var sentCall = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.GENERATION, Purpose.QA_GENERATION, time, Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null, null, null, null);
             repository.prepareAuthorized(sentCall, authorizationRequest(sentCall.callId(), Purpose.QA_GENERATION,
                     time), budget);
             repository.confirmSent(sentCall.callId(), time.plusMillis(5));
             repository.finish(sentCall.callId(), Outcome.SUCCEEDED, time.plusMillis(10), 10L, null,
                     100L, 20L, 120L, 40L, "provider-request", null, new BigDecimal("0.000120"));
 
-            var unsent = new ModelCall(UUID.randomUUID(), "provider", "model",
-                    ModelUsagePort.Operation.EMBEDDING, Purpose.SEARCH_QUERY, time.plusSeconds(1),
-                    Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null);
+            var unsent = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.EMBEDDING, Purpose.SEARCH_QUERY, time.plusSeconds(1), Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null, null, null, null);
             repository.prepareAuthorized(unsent, authorizationRequest(unsent.callId(), Purpose.SEARCH_QUERY,
                     time.plusSeconds(1)), budget);
             repository.notSent(unsent.callId(), time.plusSeconds(1).plusMillis(2), 2L,
@@ -287,7 +277,7 @@ class JpaModelCallRepositoryIT {
             assertThat(summary.totals().sentCount()).isOne();
             assertThat(summary.totals().cacheHitInputTokens()).isEqualTo(40L);
             assertThat(summary.totals().authorizedUnsentCount()).isOne();
-            var qa = new ModelUsagePort.Filter(time, time.plusSeconds(2), null, Purpose.QA_GENERATION, null);
+            var qa = new ModelUsagePort.Filter(time, time.plusSeconds(2), null, null, Purpose.QA_GENERATION, null);
             var attempt = usage.read(qa, 1, 20).items().getFirst();
             assertThat(attempt.cacheHitInputTokens()).isEqualTo(40L);
             assertThat(attempt.sent()).isTrue();
@@ -297,19 +287,65 @@ class JpaModelCallRepositoryIT {
     }
 
     @Test
+    void recoveredAuthorizedUnsentIsSeparateFromSentUnknownAndUsage() {
+        withSession(session -> {
+            var repository = new JpaModelCallRepository(session);
+            var budget = new NoOpBudget();
+            var time = Instant.parse("2026-12-16T16:30:00Z");
+            var unsent = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.EMBEDDING, Purpose.SEARCH_QUERY, time, Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null, null, null, null);
+            repository.prepareAuthorized(unsent, authorizationRequest(unsent.callId(), Purpose.SEARCH_QUERY, time),
+                    budget);
+            update(session, "UPDATE public.model_attempt "
+                    + "SET send_before = clock_timestamp() - INTERVAL '61 seconds' WHERE call_id = ?",
+                    unsent.callId());
+            session.clear();
+            repository.recoverExpiredReservations(budget);
+            session.clear();
+
+            var sentUnknown = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.GENERATION, Purpose.QA_GENERATION, time.plusSeconds(1), Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null, null, null, null);
+            repository.prepare(sentUnknown);
+            repository.confirmSent(sentUnknown.callId(), time.plusSeconds(2));
+            repository.finish(sentUnknown.callId(), Outcome.UNKNOWN, time.plusSeconds(3), 5L, null,
+                    null, null, null, "provider-request", "PROVIDER_TIMEOUT");
+            session.clear();
+
+            var filter = new ModelUsagePort.Filter(time.minusSeconds(1), time.plusSeconds(10), null, null, null, null);
+            var usage = new ModelUsageService(repository);
+            var expected = new ModelUsagePort.UsageTotals(0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1);
+            var summary = usage.summarize(filter);
+            assertThat(summary.totals()).isEqualTo(expected);
+            assertThat(summary.byModel()).containsExactly(
+                    new ModelUsagePort.ModelTotals("provider", "model", expected));
+            var daily = usage.summarizeWithDaily(filter);
+            assertThat(daily.summary().totals()).isEqualTo(expected);
+            assertThat(daily.daily()).containsExactly(new ModelUsagePort.DailyBucket(filter.from(), filter.to(),
+                    expected));
+
+            var rows = usage.read(filter, 1, 20).items();
+            assertThat(rows).hasSize(2);
+            assertThat(rows).filteredOn(row -> row.callId().equals(unsent.callId())).singleElement()
+                    .satisfies(row -> {
+                        assertThat(row.sent()).isFalse();
+                        assertThat(row.outcome()).isEqualTo(Outcome.UNKNOWN);
+                    });
+            assertThat(rows).filteredOn(row -> row.callId().equals(sentUnknown.callId())).singleElement()
+                    .satisfies(row -> {
+                        assertThat(row.sent()).isTrue();
+                        assertThat(row.outcome()).isEqualTo(Outcome.UNKNOWN);
+                    });
+        });
+    }
+
+    @Test
     void recoveryOnlyTouchesExpiredI02EmbeddingAttempts() {
         withSession(session -> {
             var repository = new JpaModelCallRepository(session);
             var budget = new NoOpBudget();
             var time = Instant.parse("2026-12-15T01:00:00Z");
-            var i02 = new ModelCall(UUID.randomUUID(), "provider", "model",
-                    ModelUsagePort.Operation.EMBEDDING, Purpose.SEARCH_QUERY, time, Outcome.PREPARED,
-                    null, 1, null, null, null, null, null, null, null, null, null);
+            var i02 = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.EMBEDDING, Purpose.SEARCH_QUERY, time, Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null, null, null, null);
             repository.prepareAuthorized(i02, authorizationRequest(i02.callId(), Purpose.SEARCH_QUERY, time),
                     budget);
-            var qa = new ModelCall(UUID.randomUUID(), "provider", "model",
-                    ModelUsagePort.Operation.EMBEDDING, Purpose.QA_QUERY, time, Outcome.PREPARED,
-                    null, 1, null, null, null, null, null, null, null, null, null);
+            var qa = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.EMBEDDING, Purpose.QA_QUERY, time, Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null, null, null, null);
             repository.prepareAuthorized(qa, authorizationRequest(qa.callId(), Purpose.QA_QUERY, time), budget);
             update(session, "UPDATE public.model_attempt "
                     + "SET send_before = clock_timestamp() - INTERVAL '61 seconds' WHERE call_id IN (?, ?)",
@@ -337,9 +373,9 @@ class JpaModelCallRepositoryIT {
     private static ModelCall sent(JpaModelCallRepository repository, String provider, String model,
             ModelUsagePort.Operation operation, Purpose purpose, String startedAt, Outcome outcome, Long tokensIn,
             Long tokensOut, Long totalTokens, UUID retryOf) {
-        var call = new ModelCall(UUID.randomUUID(), provider, model, operation, purpose, Instant.parse(startedAt),
-                Outcome.PREPARED, null, null, null, null, null, null, null, null, retryOf, null);
+        var call = new ModelCall(UUID.randomUUID(), provider, model, operation, purpose, Instant.parse(startedAt), Outcome.PREPARED, null, null, null, null, null, null, null, null, retryOf, null, null, null, null, null);
         repository.prepare(call);
+        repository.confirmSent(call.callId(), call.startedAt());
         repository.finish(call.callId(), outcome, call.startedAt(), 1L, null, tokensIn, tokensOut, totalTokens,
                 "request", null);
         return call;
@@ -350,9 +386,7 @@ class JpaModelCallRepositoryIT {
     }
 
     private static ModelCall call(Instant time, String requestKey) {
-        return new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.EMBEDDING,
-                Purpose.MATERIAL_INDEX, time, Outcome.PREPARED, null, 2, null, null, null, null, null, null, null,
-                requestKey);
+        return new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.EMBEDDING, Purpose.MATERIAL_INDEX, time, Outcome.PREPARED, null, 2, null, null, null, null, null, null, null, requestKey, null, null, null, null);
     }
 
     private static ModelBudgetPort.AuthorizationRequest authorizationRequest(UUID callId, Purpose purpose,

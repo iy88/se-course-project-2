@@ -128,7 +128,7 @@ class MaterialAccessTest {
     void aReferenceOpenValidatesTheStalePageContentIdAndRecordsTheReferenceContext() {
         when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(reference());
 
-        access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW);
+        access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW);
 
         ArgumentCaptor<CoursePorts.SectionContext> context =
                 ArgumentCaptor.forClass(CoursePorts.SectionContext.class);
@@ -206,7 +206,7 @@ class MaterialAccessTest {
 
         assertThrows(IllegalArgumentException.class,
                 () -> access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE,
-                        null, NOW));
+                        null, null, NOW));
         verify(facts, never()).persist(any());
     }
 
@@ -335,7 +335,7 @@ class MaterialAccessTest {
         when(uploads.objectKey(upgradedObject)).thenReturn("v2-key");
         when(uploads.signObject("v2-key", NOW)).thenReturn("https://bucket.example/v2");
 
-        String url = access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW);
+        String url = access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW);
 
         assertEquals("https://bucket.example/v2", url);
         ArgumentCaptor<MaterialOpenFactEntity> fact = ArgumentCaptor.forClass(MaterialOpenFactEntity.class);
@@ -349,32 +349,32 @@ class MaterialAccessTest {
         when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(
                 new CoursePorts.SectionReference(reference().binding(), FILE, CoursePorts.DisplayMode.PDF));
         assertEquals("MATERIAL_FILE_NOT_FOUND", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT,
-                COURSE, CONTENT, SECTION, REFERENCE, null, NOW)));
+                COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW)));
         when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(reference());
 
         when(materials.find(MATERIAL, false)).thenReturn(Optional.empty());
         assertEquals("MATERIAL_NOT_FOUND", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT, COURSE,
-                CONTENT, SECTION, REFERENCE, null, NOW)));
+                CONTENT, SECTION, REFERENCE, null, null, NOW)));
         when(materials.find(MATERIAL, false)).thenReturn(Optional.of(material()));
 
         when(files.active(VERSION, false)).thenReturn(Optional.empty());
         assertEquals("MATERIAL_NOT_PUBLIC", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT,
-                COURSE, CONTENT, SECTION, REFERENCE, null, NOW)));
+                COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW)));
         MaterialFileEntity issued = new MaterialFileEntity(FILE, VERSION, UUID.randomUUID(), "a.pdf",
                 "application/pdf", 12, NOW);
         when(files.active(VERSION, false)).thenReturn(Optional.of(issued));
         assertEquals("MATERIAL_NOT_PUBLIC", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT,
-                COURSE, CONTENT, SECTION, REFERENCE, null, NOW)));
+                COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW)));
         when(files.active(VERSION, false)).thenReturn(Optional.of(file()));
 
         when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(new CoursePorts.SectionReference(
                 reference().binding(), MATERIAL, CoursePorts.DisplayMode.IMAGE));
         assertEquals("MATERIAL_NOT_OPENABLE", failureCode(() -> access.openReference(ACTOR, AccessLevel.STUDENT,
-                COURSE, CONTENT, SECTION, REFERENCE, null, NOW)));
+                COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW)));
         when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(new CoursePorts.SectionReference(
                 reference().binding(), MATERIAL, CoursePorts.DisplayMode.DOWNLOAD));
         assertEquals(SIGNED, access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE,
-                null, NOW));
+                null, null, NOW));
     }
 
     @Test
@@ -389,7 +389,7 @@ class MaterialAccessTest {
         });
 
         MaterialFailure failure = assertThrows(MaterialFailure.class, () -> access.openReference(ACTOR,
-                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW));
+                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW));
 
         assertEquals("MATERIAL_OFF_SHELF", failure.code());
         verify(facts, never()).persist(any());
@@ -414,7 +414,7 @@ class MaterialAccessTest {
         });
 
         MaterialFailure failure = assertThrows(MaterialFailure.class, () -> access.openReference(ACTOR,
-                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW));
+                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW));
 
         assertEquals("MATERIAL_VERSION_SUPERSEDED", failure.code());
         verify(facts, never()).persist(any());
@@ -446,6 +446,110 @@ class MaterialAccessTest {
 
         assertEquals("VISIT_TARGET_CONFLICT", failureCode(() -> access.open(ACTOR, AccessLevel.STUDENT,
                 MATERIAL, null, null, "DIRECT_LINK", null, null, visitId, NOW)));
+    }
+
+    @Test
+    void citationOpenUsesTheMatchedSectionWhenACourseHasSeveralBindings() {
+        UUID secondSection = UUID.fromString("00000000-0000-4000-8000-0000000000b2");
+        UUID secondContent = UUID.fromString("00000000-0000-4000-8000-0000000000b1");
+        when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(),
+                List.of(new CoursePorts.Binding(UUID.randomUUID(),
+                        new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL),
+                        new CoursePorts.Binding(UUID.randomUUID(),
+                                new CoursePorts.SectionContext(COURSE, secondContent, secondSection), MATERIAL)),
+                List.of(), List.of()));
+        when(uploads.signObject("object-key", NOW)).thenAnswer(invocation -> {
+            assertEquals(0, transactions.active);
+            return SIGNED;
+        });
+        org.mockito.Mockito.doAnswer(invocation -> {
+            assertEquals(1, transactions.active);
+            return null;
+        }).when(facts).persist(any());
+        UUID visit = UUID.randomUUID();
+
+        String url = access.openCitation(ACTOR, AccessLevel.STUDENT, MATERIAL, VERSION, FILE, COURSE,
+                secondSection, visit, NOW);
+
+        assertEquals(SIGNED, url);
+        ArgumentCaptor<MaterialOpenFactEntity> captor = ArgumentCaptor.forClass(MaterialOpenFactEntity.class);
+        verify(facts).persist(captor.capture());
+        MaterialOpenFactEntity fact = captor.getValue();
+        assertEquals("REFERENCE", fact.source());
+        assertEquals(COURSE, fact.courseId());
+        assertEquals(secondContent, fact.contentId());
+        assertEquals(secondSection, fact.sectionId());
+        assertEquals(VERSION, fact.materialVersionId());
+        assertEquals(FILE, fact.fileId());
+        verify(projectionOutbox).record(fact.eventId(), NOW);
+        assertEquals(2, transactions.started);
+        assertEquals(0, transactions.active);
+    }
+
+    @Test
+    void citationOpenReplaysSameVisitAndRejectsDifferentTargetWithoutSecondFact() {
+        UUID visit = UUID.randomUUID();
+        String digest = io.github.iy88.project2.material.extraction.MaterialExtractions.sha256(
+                MATERIAL + ":" + VERSION + ":" + FILE + ":REFERENCE:" + COURSE + ":" + CONTENT + ":" + SECTION);
+        when(facts.byActorAndVisit(ACTOR, visit, true)).thenReturn(Optional.of(new MaterialOpenFactEntity(
+                UUID.randomUUID(), visit, ACTOR, "STUDENT", true, NOW, MATERIAL, VERSION, FILE, "REFERENCE",
+                COURSE, CONTENT, SECTION, 1, digest)));
+        assertEquals(SIGNED, access.openCitation(ACTOR, AccessLevel.STUDENT, MATERIAL, VERSION, FILE, COURSE,
+                SECTION, visit, NOW));
+        verify(facts, never()).persist(any());
+        verify(projectionOutbox, never()).record(any(), any());
+
+        when(facts.byActorAndVisit(ACTOR, visit, true)).thenReturn(Optional.of(new MaterialOpenFactEntity(
+                UUID.randomUUID(), visit, ACTOR, "STUDENT", true, NOW, MATERIAL, VERSION, FILE, "REFERENCE",
+                COURSE, CONTENT, SECTION, 1, "different-target-digest")));
+        assertEquals("VISIT_TARGET_CONFLICT", failureCode(() -> access.openCitation(ACTOR, AccessLevel.STUDENT,
+                MATERIAL, VERSION, FILE, COURSE, SECTION, visit, NOW)));
+        verify(facts, never()).persist(any());
+        verify(projectionOutbox, never()).record(any(), any());
+        assertEquals(0, transactions.active);
+    }
+
+    @Test
+    void citationOpenFailureOrExactIdentityMismatchRecordsNothing() {
+        when(uploads.signObject("object-key", NOW))
+                .thenThrow(MaterialFailure.unavailable("signing unavailable"));
+        assertThrows(MaterialFailure.class, () -> access.openCitation(ACTOR, AccessLevel.STUDENT, MATERIAL,
+                VERSION, FILE, COURSE, SECTION, UUID.randomUUID(), NOW));
+        verify(facts, never()).persist(any());
+        verify(projectionOutbox, never()).record(any(), any());
+        assertEquals(0, transactions.active);
+        assertEquals(1, transactions.started);
+
+        assertEquals("MATERIAL_NOT_FOUND", failureCode(() -> access.openCitation(ACTOR, AccessLevel.STUDENT,
+                MATERIAL, null, FILE, COURSE, SECTION, UUID.randomUUID(), NOW)));
+        assertEquals("MATERIAL_NOT_FOUND", failureCode(() -> access.openCitation(ACTOR, AccessLevel.STUDENT,
+                MATERIAL, VERSION, null, COURSE, SECTION, UUID.randomUUID(), NOW)));
+        assertEquals("MATERIAL_NOT_FOUND", failureCode(() -> access.openCitation(ACTOR, AccessLevel.STUDENT,
+                MATERIAL, VERSION, UUID.randomUUID(), COURSE, SECTION, UUID.randomUUID(), NOW)));
+        verify(facts, never()).persist(any());
+    }
+
+    @Test
+    void citationOpenPinsTheHistoricalVersionAndRejectsSupersededWithoutSigning() {
+        UUID v2Id = UUID.randomUUID();
+        MaterialVersionEntity v2 = version(v2Id, MaterialVersionStatus.AVAILABLE);
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.of(v2));
+        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(v2));
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.AVAILABLE)));
+        when(versions.find(VERSION, true)).thenReturn(Optional.of(version(MaterialVersionStatus.AVAILABLE)));
+
+        assertEquals(SIGNED, access.openCitation(ACTOR, AccessLevel.STUDENT, MATERIAL, VERSION, FILE, COURSE,
+                SECTION, UUID.randomUUID(), NOW));
+        ArgumentCaptor<MaterialOpenFactEntity> fact = ArgumentCaptor.forClass(MaterialOpenFactEntity.class);
+        verify(facts).persist(fact.capture());
+        assertEquals(VERSION, fact.getValue().materialVersionId());
+        assertEquals(FILE, fact.getValue().fileId());
+
+        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.SUPERSEDED)));
+        when(versions.find(VERSION, true)).thenReturn(Optional.of(version(MaterialVersionStatus.SUPERSEDED)));
+        assertEquals("MATERIAL_VERSION_SUPERSEDED", failureCode(() -> access.openCitation(ACTOR,
+                AccessLevel.STUDENT, MATERIAL, VERSION, FILE, COURSE, SECTION, UUID.randomUUID(), NOW)));
+        verify(facts, org.mockito.Mockito.times(1)).persist(any());
     }
 
     private static String failureCode(org.junit.jupiter.api.function.Executable executable) {

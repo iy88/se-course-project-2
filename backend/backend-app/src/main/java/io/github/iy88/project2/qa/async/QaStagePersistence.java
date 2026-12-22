@@ -19,6 +19,7 @@ import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -36,14 +37,6 @@ final class QaStagePersistence {
     private final Clock clock;
     private final int maxAttempts;
     private final Duration retryDelay;
-
-    QaStagePersistence(TransactionRunner transactions, QaGenerationRepository generations,
-            QaGenerationContextRepository contexts, QaGenerationModelStageRepository stageStore,
-            QaPorts.QaMutationPort mutations, GenerationStreamPort stream, GenerationOutbox outbox,
-            Clock clock) {
-        this(transactions, generations, contexts, stageStore, mutations, stream, outbox, clock,
-                3, Duration.ofSeconds(1));
-    }
 
     QaStagePersistence(TransactionRunner transactions, QaGenerationRepository generations,
             QaGenerationContextRepository contexts, QaGenerationModelStageRepository stageStore,
@@ -180,14 +173,45 @@ final class QaStagePersistence {
                 || generation.dispatchNo() >= maxAttempts) {
             return false;
         }
-        Instant availableAt = now.plus(retryDelay);
+        Instant availableAt = retryAvailableAt(generation, outcome, now);
         if (!availableAt.isBefore(generation.generationDeadline())
                 || !generation.planRetry(generation.dispatchNo(), generation.executionEpoch(), availableAt)) {
             return false;
         }
         outbox.dispatchGenerationInTx(generation.id(), generation.stageRevision(),
-                generation.dispatchNo(), availableAt);
+                generation.dispatchNo(), availableAt, generation.generationOptions().frozen());
         return true;
+    }
+
+    private Instant retryAvailableAt(QaGenerationEntity generation, QaStageOutcome outcome,
+            Instant now) {
+        Instant requested = outcome.retryAt();
+        if (requested != null && requested.isAfter(now)) {
+            return requested;
+        }
+        return now.plus(retryBackoff(retryDelay, generation.dispatchNo(), generation.id()));
+    }
+
+    /** Local exponential backoff with deterministic jitter, bounded by the generation deadline. */
+    static Duration retryBackoff(Duration base, int attempt, java.util.UUID generationId) {
+        if (base == null || base.isNegative() || base.isZero()) {
+            throw new IllegalArgumentException("retryDelay must be positive");
+        }
+        int exponent = Math.min(Math.max(0, attempt - 1), 30);
+        long baseMillis;
+        long delayMillis;
+        try {
+            baseMillis = base.toMillis();
+            delayMillis = Math.multiplyExact(baseMillis, 1L << exponent);
+        } catch (ArithmeticException overflow) {
+            delayMillis = Long.MAX_VALUE / 4;
+        }
+        if (attempt > 1) {
+            int jitterPercent = Math.floorMod(java.util.Objects.hash(generationId, attempt), 26);
+            long jitter = delayMillis / 100 * jitterPercent;
+            delayMillis = delayMillis > Long.MAX_VALUE - jitter ? Long.MAX_VALUE / 4 : delayMillis + jitter;
+        }
+        return Duration.ofMillis(delayMillis).truncatedTo(ChronoUnit.MILLIS);
     }
 
     void applyCompletion(GenerationPayloads.ModelCompleted completed) {
@@ -272,6 +296,7 @@ final class QaStagePersistence {
         if (stage.markCompletionApplied(now)) {
             GenerationTerminalFinalizer.completeInTx(generation, state, code, now, stream, mutations);
             stageStore.saveAndFlush(stage);
+            stageStore.clearResultPayloads(generation.id(), now);
         }
     }
 

@@ -189,7 +189,7 @@ class ModelCallBudgetIT {
     private ModelCall call(UUID callId) {
         return new ModelCall(callId, "dashscope", "embedding-model", ModelUsagePort.Operation.EMBEDDING,
                 ModelUsagePort.Purpose.SEARCH_QUERY, clock.instant(), ModelUsagePort.Outcome.PREPARED, null, 1,
-                null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -225,7 +225,8 @@ class ModelCallBudgetIT {
         assertThat(calls.totals(filter).sentCount()).isZero();
         assertThat(calls.daily(filter)).singleElement().satisfies(bucket -> {
             assertThat(bucket.totals().sentCount()).isZero();
-            assertThat(bucket.totals().unknownOutcomeCount()).isOne();
+            assertThat(bucket.totals().unknownOutcomeCount()).isZero();
+            assertThat(bucket.totals().authorizedUnsentCount()).isOne();
         });
         UUID next = UUID.randomUUID();
         assertThat(calls.prepareAuthorized(call(next), request(next, 1000), budget).reservationId()).isNotNull();

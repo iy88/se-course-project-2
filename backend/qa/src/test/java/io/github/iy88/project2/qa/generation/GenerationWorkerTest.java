@@ -26,6 +26,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class GenerationWorkerTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaGenerationContextRepository contexts = mock(QaGenerationContextRepository.class);
     private final QaGenerationModelStageRepository modelStages =
@@ -44,7 +46,8 @@ class GenerationWorkerTest {
         sessionId = UUID.randomUUID();
         answerId = UUID.randomUUID();
         entity = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, UUID.randomUUID(), answerId,
-                UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(60), NOW);
+                UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(60), NOW,
+                DEFAULT_OPTIONS);
         when(mutations.lockForGeneration(sessionId, entity.id(), answerId))
                 .thenReturn(new QaPorts.LockedQa(1, 0, null));
         when(generations.findById(entity.id())).thenReturn(Optional.of(entity));
@@ -57,7 +60,7 @@ class GenerationWorkerTest {
         GenerationWorker worker = worker();
 
         GenerationWorker.ProcessingOutcome outcome = worker.processTask(
-                new GenerationPayloads.GenerationTask(entity.id(), 0, 1));
+                new GenerationPayloads.GenerationTask(entity.id(), 0, 1, DEFAULT_OPTIONS.frozen()));
 
         assertThat(outcome).isEqualTo(GenerationWorker.ProcessingOutcome.PROCESSED);
         assertThat(entity.state()).isEqualTo(GenerationState.RUNNING);
@@ -73,16 +76,15 @@ class GenerationWorkerTest {
         assertThat(stage.stageRevision()).isEqualTo(1);
         assertThat(stage.taskId()).isEqualTo(entity.activeModelTaskId());
         verify(outbox).dispatchModelInTx(eq(QaGenerationTopology.MODEL_QUERY_EMBEDDING),
-                eq(new GenerationPayloads.ModelTask(stage.taskId(), stage.itemId(), 1,
-                        QaGenerationOptions.defaultResolved().frozen())), eq(NOW));
+                eq(new GenerationPayloads.ModelTask(stage.taskId(), stage.itemId(), 1, DEFAULT_OPTIONS.frozen())), eq(NOW));
     }
 
     @Test
     void duplicateInitialDeliveryIsStaleAndDispatchesNoSecondOutbound() {
         GenerationWorker worker = worker();
-        worker.processTask(new GenerationPayloads.GenerationTask(entity.id(), 0, 1));
+        worker.processTask(new GenerationPayloads.GenerationTask(entity.id(), 0, 1, DEFAULT_OPTIONS.frozen()));
 
-        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(entity.id(), 0, 1)))
+        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(entity.id(), 0, 1, DEFAULT_OPTIONS.frozen())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.STALE);
         verify(outbox).dispatchModelInTx(any(), any(), any());
     }
@@ -101,7 +103,7 @@ class GenerationWorkerTest {
                 .thenReturn(new QaPorts.LockedQa(1, 0, null));
         GenerationWorker worker = worker();
 
-        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(entity.id(), 0, 1)))
+        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(entity.id(), 0, 1, options.frozen())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.PROCESSED);
 
         ArgumentCaptor<QaGenerationModelStageEntity> saved =
@@ -110,20 +112,20 @@ class GenerationWorkerTest {
         QaGenerationModelStageEntity stage = saved.getValue();
         assertThat(stage.stage()).isEqualTo(GenerationStage.PLAN);
         verify(outbox).dispatchModelInTx(eq(QaGenerationTopology.MODEL_GENERATE),
-                eq(new GenerationPayloads.ModelTask(stage.taskId(), stage.itemId(), 1,
-                        options.frozen())), eq(NOW));
+                eq(new GenerationPayloads.ModelTask(stage.taskId(), stage.itemId(), 1, options.frozen())), eq(NOW));
     }
 
     @Test
     void expiredDeadlineFailsClosedWithoutStageDispatch() {
         Instant deadline = NOW.minusSeconds(1);
         entity = QaGenerationEntity.queued(entity.id(), sessionId, entity.questionVersionId(), answerId,
-                entity.actorId(), entity.accessLevel(), entity.requestId(), "hash", deadline, NOW.minusSeconds(30));
+                entity.actorId(), entity.accessLevel(), entity.requestId(), "hash", deadline, NOW.minusSeconds(30),
+                DEFAULT_OPTIONS);
         when(generations.findById(entity.id())).thenReturn(Optional.of(entity));
         when(generations.findLocked(entity.id(), sessionId)).thenReturn(Optional.of(entity));
         GenerationWorker worker = worker();
 
-        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(entity.id(), 0, 1)))
+        assertThat(worker.processTask(new GenerationPayloads.GenerationTask(entity.id(), 0, 1, DEFAULT_OPTIONS.frozen())))
                 .isEqualTo(GenerationWorker.ProcessingOutcome.TIMED_OUT);
         assertThat(entity.state()).isEqualTo(GenerationState.FAILED);
         verify(modelStages, never()).saveAndFlush(any());
@@ -134,7 +136,8 @@ class GenerationWorkerTest {
     void timeoutWithoutReceiptFailsOnceAndDuplicateDeadlineIsNoOp() {
         Instant deadline = NOW.minusSeconds(1);
         entity = QaGenerationEntity.queued(entity.id(), sessionId, entity.questionVersionId(), answerId,
-                entity.actorId(), entity.accessLevel(), entity.requestId(), "hash", deadline, NOW.minusSeconds(30));
+                entity.actorId(), entity.accessLevel(), entity.requestId(), "hash", deadline, NOW.minusSeconds(30),
+                DEFAULT_OPTIONS);
         when(generations.findById(entity.id())).thenReturn(Optional.of(entity));
         when(generations.findLocked(entity.id(), sessionId)).thenReturn(Optional.of(entity));
         when(stream.committedTerminalInTx(entity.id(), answerId)).thenReturn(Optional.empty());
@@ -150,7 +153,6 @@ class GenerationWorkerTest {
     }
 
     private GenerationWorker worker() {
-        return new GenerationWorker(transactions, generations, contexts, modelStages, outbox, mutations,
-                stream, clock, Duration.ofSeconds(10), Duration.ofSeconds(5), 3);
+        return new GenerationWorker(transactions, generations, contexts, modelStages, outbox, mutations, stream, clock, Duration.ofSeconds(10), Duration.ofSeconds(5), 3);
     }
 }

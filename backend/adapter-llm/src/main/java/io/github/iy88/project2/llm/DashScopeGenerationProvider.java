@@ -36,8 +36,9 @@ import java.util.function.Consumer;
 
 /**
  * Direct DashScope transport for streaming multimodal generation and text rerank. The adapter
- * sends inline image bytes as data URIs, maps provider usage without inventing missing fields,
- * and classifies failures without retrying requests that may have reached the provider.
+ * sends inline image bytes as data URIs, maps content and thinking as independent raw channels
+ * from whitelisted response fields, maps provider usage without inventing missing fields, and
+ * classifies failures without retrying requests that may have reached the provider.
  */
 public final class DashScopeGenerationProvider implements GenerationProvider {
     // DashScope Qwen3.8 uses 32x32 visual patches and two image boundary tokens.
@@ -101,7 +102,8 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
         GenerationOptions requestedOptions = request.options();
         GenerationOptions appliedOptions = appliedOptions(request.model(), requestedOptions);
         var param = generationParam(request, appliedOptions);
-        var stream = new StreamResult(onDelta);
+        boolean exposeThinking = !Boolean.FALSE.equals(appliedOptions.enableThinking());
+        var stream = new StreamResult(onDelta, exposeThinking);
         try {
             Flowable<MultiModalConversationResult> events = conversation.streamCall(param);
             if (events == null) {
@@ -141,7 +143,7 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
         CallMetadata metadata = new CallMetadata(PROVIDER_NAME, request.model(), requestedOptions,
                 appliedOptions, elapsedMillis(startedNanos));
         return new GenerationResult(stream.requestId(), stream.finishReason(), stream.usage(),
-                stream.text(), "", metadata);
+                stream.text(), stream.thinking(), metadata);
     }
 
     @Override
@@ -349,10 +351,11 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
         Usage statusUsage = usageFromStatus(operation, status.getUsage());
         Usage usage = statusUsage.hasReportedUsage() ? statusUsage
                 : fallbackUsage == null ? Usage.EMPTY : fallbackUsage;
-        if (status.getStatusCode() <= 0) {
+        Integer statusCode = status.getStatusCode();
+        if (statusCode == null || statusCode <= 0) {
             return unknownFailure(operation, requestId, usage, cause);
         }
-        return failureFor(operation, requestId, status.getStatusCode(), status.getCode(), usage, cause);
+        return failureFor(operation, requestId, statusCode, status.getCode(), usage, cause);
     }
 
     private static CallFailure failureFor(String operation, String requestId, Integer statusCode,
@@ -472,7 +475,9 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
 
     private static final class StreamResult {
         private final Consumer<GenerationDelta> onDelta;
-        private final StringBuilder text = new StringBuilder();
+        private final boolean exposeThinking;
+        private final ChannelAccumulator content = new ChannelAccumulator();
+        private final ChannelAccumulator thinking = new ChannelAccumulator();
         private String requestId;
         private String finishReason;
         private Long inputTokens;
@@ -482,8 +487,9 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
         private Long imageTokens;
         private Long reasoningTokens;
 
-        private StreamResult(Consumer<GenerationDelta> onDelta) {
+        private StreamResult(Consumer<GenerationDelta> onDelta, boolean exposeThinking) {
             this.onDelta = onDelta;
+            this.exposeThinking = exposeThinking;
         }
 
         private void accept(MultiModalConversationResult result) {
@@ -501,43 +507,52 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
             }
             MultiModalConversationOutput output = result.getOutput();
             if (output != null) {
+                String outputFinish = finishReason(output.getFinishReason());
+                boolean outputTerminal = outputFinish != null;
                 if (output.getChoices() != null) {
-                    output.getChoices().forEach(this::acceptChoice);
+                    output.getChoices().forEach(choice -> acceptChoice(choice, outputTerminal));
                 }
-                String outputFinish = output.getFinishReason();
-                if (finishReason == null && outputFinish != null && !outputFinish.isBlank()
-                        && !"null".equals(outputFinish)) {
+                if (finishReason == null && outputFinish != null) {
                     finishReason = outputFinish;
                 }
             }
         }
 
-        private void acceptChoice(MultiModalConversationOutput.Choice choice) {
+        private void acceptChoice(MultiModalConversationOutput.Choice choice,
+                boolean outputTerminal) {
             if (choice == null) {
                 return;
             }
+            String choiceFinish = finishReason(choice.getFinishReason());
+            if (choiceFinish != null) {
+                finishReason = choiceFinish;
+            }
+            boolean finalFrame = outputTerminal || choiceFinish != null;
             MultiModalMessage message = choice.getMessage();
             if (message != null) {
-                if (message.getContent() != null) {
-                    for (Map<String, Object> part : message.getContent()) {
+                if (exposeThinking && message.getReasoningContent() != null) {
+                    emit(DeltaKind.THINKING,
+                            thinking.accept(message.getReasoningContent(), finalFrame));
+                }
+                List<Map<String, Object>> parts = message.getContent();
+                if (parts != null) {
+                    for (Map<String, Object> part : parts) {
                         if (part == null) {
                             continue;
                         }
                         Object value = part.get("text");
                         if (value instanceof String chunk && !chunk.isEmpty()) {
-                            text.append(chunk);
-                            emit(DeltaKind.TEXT, chunk);
+                            emit(DeltaKind.CONTENT, content.accept(chunk, finalFrame));
                         }
                     }
                 }
             }
-            String reason = choice.getFinishReason();
-            if (reason != null && !reason.isBlank() && !"null".equals(reason)) {
-                finishReason = reason;
-            }
         }
 
         private void emit(DeltaKind kind, String chunk) {
+            if (chunk == null || chunk.isEmpty()) {
+                return;
+            }
             try {
                 onDelta.accept(new GenerationDelta(kind, chunk));
             } catch (RuntimeException failure) {
@@ -549,6 +564,8 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
             if (usage == null) {
                 return;
             }
+            // Frames carry cumulative request snapshots, sometimes partial or repeated.
+            // Keep reported fields only; never sum frames or infer usage from text length.
             Long input = tokens(usage.getInputTokens());
             if (input != null) {
                 inputTokens = input;
@@ -600,7 +617,59 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
         }
 
         private String text() {
-            return text.toString();
+            return content.value();
+        }
+
+        private String thinking() {
+            return thinking.value();
+        }
+
+        private static String finishReason(String reason) {
+            return reason == null || reason.isBlank() || "null".equals(reason) ? null : reason;
+        }
+    }
+
+    /**
+     * Concatenates incremental deltas but reconciles cumulative receipts from providers or SDK
+     * compatibility merging so a full snapshot is never appended twice.
+     */
+    private static final class ChannelAccumulator {
+        private final StringBuilder value = new StringBuilder();
+        private boolean cumulative;
+
+        private String accept(String chunk, boolean finalFrame) {
+            if (chunk == null || chunk.isEmpty()) {
+                return "";
+            }
+            String current = value.toString();
+            if (cumulative) {
+                if (chunk.startsWith(current)) {
+                    String suffix = chunk.substring(current.length());
+                    value.append(suffix);
+                    return suffix;
+                }
+                if (current.startsWith(chunk)) {
+                    return "";
+                }
+                value.append(chunk);
+                return chunk;
+            }
+            if (!current.isEmpty() && chunk.equals(current) && finalFrame) {
+                cumulative = true;
+                return "";
+            }
+            if (!current.isEmpty() && chunk.startsWith(current)) {
+                cumulative = true;
+                String suffix = chunk.substring(current.length());
+                value.append(suffix);
+                return suffix;
+            }
+            value.append(chunk);
+            return chunk;
+        }
+
+        private String value() {
+            return value.toString();
         }
     }
 

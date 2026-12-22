@@ -17,7 +17,7 @@ public record RagMessage(String role, List<Part> parts) {
         }
     }
 
-    public record ImagePart(UUID imageId, UUID attachmentId, UUID materialId,
+    public record ImagePart(UUID imageId, UUID objectId, UUID attachmentId, UUID materialId,
             UUID materialVersionId, UUID materialFileId, String mediaType, String locator,
             byte[] content) implements Part {
         public ImagePart {

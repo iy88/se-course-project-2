@@ -1,10 +1,7 @@
 import type { QaGenerationOptionsRequest } from "@project2/api-client";
-import { qaApi } from "./api";
-import type {
-  QaAttachmentView,
-  QaGenerationAccepted,
-  QaSessionSnapshot,
-} from "./types";
+import { api } from "../../api";
+import type { QaAttachmentView, QaGenerationAccepted, QaSessionSnapshot } from "./types";
+import { markQaPerformance } from "./telemetry";
 
 type QaGenerationRequestBody =
   | {
@@ -47,8 +44,9 @@ export function validateDraft(
   editing: EditingDraft | null,
   attachments: QaAttachmentView[],
 ): string | null {
-  if (editing) return text === "" ? "请输入问题内容。" : null;
-  if (text === "" && !attachments.some((item) => item.availability === "AVAILABLE")) {
+  const blank = text.trim() === "";
+  if (editing) return blank ? "请输入问题内容。" : null;
+  if (blank && !attachments.some((item) => item.availability === "AVAILABLE")) {
     return "请输入问题或添加有效附件。";
   }
   return null;
@@ -100,13 +98,14 @@ export async function acceptAndApply(
   conversation: ConversationHandle,
 ): Promise<QaGenerationAccepted> {
   const requestEpoch = conversation.epoch();
-  const accepted = await qaApi.acceptGeneration(sessionId, request);
+  const accepted = await api.qa.acceptGeneration(sessionId, request);
+  markQaPerformance("generation-accepted");
   if (accepted.snapshot) {
     if (!conversation.applySnapshot(accepted.snapshot, requestEpoch)) conversation.reload();
     return accepted;
   }
   try {
-    const snapshot = await qaApi.getSession(sessionId);
+    const snapshot = await api.qa.getSession(sessionId);
     if (!conversation.applySnapshot(snapshot, requestEpoch)) conversation.reload();
   } catch {
     if (conversation.epoch() === requestEpoch) conversation.reload();
@@ -122,10 +121,7 @@ export function copyAnswerText(
 ) {
   const message = snapshot?.messages.find((item) => item.messageId === messageId);
   if (!message || message.role !== "ASSISTANT") return;
-  const text = message.parts
-    .filter((part) => part.kind !== "REASONING_SUMMARY")
-    .map((part) => part.markdown)
-    .join("\n\n");
+  const text = message.content;
   if (typeof navigator === "undefined" || !navigator.clipboard) {
     onError("当前环境不支持复制。");
     return;

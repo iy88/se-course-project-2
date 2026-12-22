@@ -239,7 +239,8 @@ public final class EmbeddingService {
         }
         var call = new ModelCall(callId, settings.provider(), settings.model(),
                 ModelUsagePort.Operation.EMBEDDING, purpose, startedAt, ModelUsagePort.Outcome.PREPARED, null,
-                texts.size(), null, null, null, null, null, null, retryOfCallId, requestKey, answerVersionId);
+                texts.size(), null, null, null, null, null, null, retryOfCallId, requestKey, answerVersionId,
+                null, null, null);
         var authorizationRequest = new ModelBudgetPort.AuthorizationRequest(callId, actor, settings.provider(),
                 settings.model(), ModelUsagePort.Operation.EMBEDDING, purpose, null, inputUnits, null, null,
                 allocated.permitId().toString(), allocated.expiresAt(), allocated.sendBefore());

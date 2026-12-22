@@ -23,7 +23,7 @@ public class FeedbackErrorAdvice {
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class})
     ResponseEntity<ApiErrorAdvice.ErrorBody> database(WebRequest request) {
-        return error(new FeedbackFailure(503, "FEEDBACK_UNAVAILABLE", "暂时无法处理反馈请求，请稍后重试。"), request);
+        return error(FeedbackFailure.unavailable(), request);
     }
 
     private static ResponseEntity<ApiErrorAdvice.ErrorBody> error(FeedbackFailure failure, WebRequest request) {

@@ -82,14 +82,6 @@ export function ChevronRightIcon() {
   );
 }
 
-export function ChevronDownIcon() {
-  return (
-    <Icon size={14}>
-      <path d="M6 9l6 6 6-6" />
-    </Icon>
-  );
-}
-
 export function ArrowDownIcon() {
   return (
     <Icon size={14}>

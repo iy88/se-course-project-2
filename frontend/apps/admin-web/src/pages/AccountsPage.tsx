@@ -1,11 +1,11 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { Link } from "@tanstack/react-router";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Pagination } from "../components/Pagination";
 import { RefreshButton } from "../components/RefreshButton";
-import { SortButtons, type SortState } from "../components/SortButtons";
+import { SortButtons } from "../components/SortButtons";
 import { EmptyState, LoadingScreen } from "../components/StatusPanel";
 import { AccountAvatar } from "../components/Avatar";
-import { useAccounts, type AccountPage } from "../hooks/use-accounts";
+import type { AccountPage } from "../hooks/use-accounts";
 import {
   accountStatusLabels,
   fieldLabels,
@@ -16,9 +16,17 @@ import {
 import { apiErrorMessage } from "../messages";
 import { pageSizes, type AccountSearch } from "../search";
 
-import { quotaLabels, quotaStates, type Change } from "../features/quota/api";
+import { quotaLabels, quotaStates, type Change, type QuotaSelection } from "../features/quota/api";
 import { QuotaDialog } from "../features/quota/QuotaDialog";
 import { SummaryCells } from "../features/quota/Usage";
+import {
+  selectedChange,
+  summaryBaseline,
+  useAccountDirectory,
+  type AccountRow,
+  type LocalSort,
+  type SortField,
+} from "./account-directory";
 const roleOptions = ["STUDENT", "TEACHER", "ADMIN"] as const;
 const qualificationOptions = ["NONE", "PENDING", "APPROVED", "REJECTED"] as const;
 const accountStatusOptions = ["ENABLED", "DISABLED"] as const;
@@ -32,7 +40,6 @@ type FilterValues = Pick<
   | "quotaState"
   | "hasActiveQuotaWindow"
 >;
-
 function textField(value: FormDataEntryValue | null): string | undefined {
   const text = typeof value === "string" ? value.trim() : "";
   return text === "" ? undefined : text;
@@ -133,25 +140,6 @@ function AccountFilterForm({
   );
 }
 
-type SortField = "displayName" | "createdAt" | "lastActivityAt" | "sevenDayUsed" | "fiveHourUsed";
-type LocalSort = SortState<SortField>;
-
-function parseSort(value?: string): LocalSort | undefined {
-  const [field, direction] = value?.split(",") ?? [];
-  return (field === "displayName" ||
-    field === "createdAt" ||
-    field === "lastActivityAt" ||
-    field === "sevenDayUsed" ||
-    field === "fiveHourUsed") &&
-    (direction === "asc" || direction === "desc")
-    ? { field, direction }
-    : undefined;
-}
-
-function sortToken(sort: LocalSort | undefined): AccountSearch["sort"] {
-  return sort ? (`${sort.field},${sort.direction}` as AccountSearch["sort"]) : undefined;
-}
-
 function ariaSort(sort: LocalSort | undefined, field: SortField) {
   if (sort?.field !== field) return undefined;
   return sort.direction === "asc" ? "ascending" : "descending";
@@ -207,8 +195,8 @@ function AccountTableHead({
 }
 
 type Selection = {
-  selected: string[];
-  toggle: (id: string) => void;
+  selected: ReadonlySet<string>;
+  toggle: (account: AccountRow) => void;
   open: (change: Change) => void;
 };
 function AccountTableBody({
@@ -219,56 +207,62 @@ function AccountTableBody({
 }: Selection & { items: AccountPage["items"] }) {
   return (
     <tbody>
-      {items.map((account) => (
-        <tr key={account.accountId}>
-          <td data-field="选择">
-            <input
-              type="checkbox"
-              aria-label={`选择 ${account.email}`}
-              disabled={
-                account.role === "ADMIN" ||
-                (!selected.includes(account.accountId) && selected.length >= 100)
-              }
-              checked={selected.includes(account.accountId)}
-              onChange={() => toggle(account.accountId)}
-            />
-          </td>
-          <td data-field="账号">
-            <span className="identity-cell">
-              <AccountAvatar account={account} />
-              <span>{account.displayName}</span>
-            </span>
-            <small>{account.email}</small>
-          </td>
-          <td data-field="角色与资格">
-            {roleLabels[account.role]}
-            <small>{qualificationLabels[account.teacherQualificationStatus]}</small>
-          </td>
-          <td data-field="账号状态">{accountStatusLabels[account.accountStatus]}</td>
-          <SummaryCells summary={account.quotaSummary} />
-          <td data-field="创建时间">{formatDateTime(account.createdAt)}</td>
-          <td data-field="操作">
-            <div className="budget-actions">
-              <Link
-                to="/accounts/$accountId"
-                params={{ accountId: account.accountId }}
-                className="link-button"
-              >
-                详情
-              </Link>
-              {account.role !== "ADMIN" ? (
-                <button
+      {items.map((account) => {
+        const checked = selected.has(account.accountId);
+        const baseline = summaryBaseline(account);
+        const resetChange = selectedChange(account);
+        return (
+          <tr key={account.accountId}>
+            <td data-field="选择">
+              <input
+                type="checkbox"
+                aria-label={`选择 ${account.email}`}
+                disabled={
+                  !checked && (account.role === "ADMIN" || !baseline || selected.size >= 100)
+                }
+                checked={checked}
+                onChange={() => toggle(account)}
+              />
+            </td>
+            <td data-field="账号">
+              <span className="identity-cell">
+                <AccountAvatar account={account} />
+                <span>{account.displayName}</span>
+              </span>
+              <small>{account.email}</small>
+            </td>
+            <td data-field="角色与资格">
+              {roleLabels[account.role]}
+              <small>{qualificationLabels[account.teacherQualificationStatus]}</small>
+            </td>
+            <td data-field="账号状态">{accountStatusLabels[account.accountStatus]}</td>
+            <SummaryCells summary={account.quotaSummary} />
+            <td data-field="创建时间">{formatDateTime(account.createdAt)}</td>
+            <td data-field="操作">
+              <div className="budget-actions">
+                <Link
+                  to="/accounts/$accountId"
+                  params={{ accountId: account.accountId }}
                   className="link-button"
-                  type="button"
-                  onClick={() => open({ scope: "SELECTED", accountIds: [account.accountId] })}
                 >
-                  重置额度
-                </button>
-              ) : null}
-            </div>
-          </td>
-        </tr>
-      ))}
+                  详情
+                </Link>
+                {account.role !== "ADMIN" ? (
+                  <button
+                    className="link-button"
+                    type="button"
+                    disabled={!resetChange}
+                    title={resetChange ? undefined : "额度基线不可用"}
+                    onClick={() => resetChange && open(resetChange)}
+                  >
+                    重置额度
+                  </button>
+                ) : null}
+              </div>
+            </td>
+          </tr>
+        );
+      })}
     </tbody>
   );
 }
@@ -316,64 +310,91 @@ function AccountRows({
 }
 
 export function AccountsPage({ search }: { search: AccountSearch }) {
-  return <AccountDirectory key={JSON.stringify(search)} search={search} />;
-}
-function AccountDirectory({ search }: { search: AccountSearch }) {
-  const navigate = useNavigate();
-  const sort = parseSort(search.sort);
-  const accounts = useAccounts(search);
-  const [selection, setSelection] = useState<string[]>([]);
-  const [change, setChange] = useState<Change>();
-  const [receipt, setReceipt] = useState("");
-  const selected = selection.filter((id) =>
-    accounts.data?.items.some((a) => a.accountId === id && a.role !== "ADMIN"),
-  );
-  const toggle = (id: string) =>
-    setSelection(
-      selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id],
-    );
-  const go = (next: Partial<AccountSearch>) =>
-    void navigate({ to: "/accounts", search: { ...search, ...next } });
-  const refresh = () => {
-    setSelection([]);
-    void accounts.refetch();
-  };
-  const changeSort = (next?: LocalSort) => go({ sort: sortToken(next), page: 1 });
+  const [selection, setSelection] = useState<QuotaSelection | null>(null);
+  const viewKey = JSON.stringify({
+    size: search.size,
+    sort: search.sort,
+    query: search.query,
+    role: search.role,
+    teacherQualificationStatus: search.teacherQualificationStatus,
+    accountStatus: search.accountStatus,
+    quotaState: search.quotaState,
+    hasActiveQuotaWindow: search.hasActiveQuotaWindow,
+  });
+  const previousView = useRef(viewKey);
+  useEffect(() => {
+    if (previousView.current !== viewKey) {
+      previousView.current = viewKey;
+      setSelection(null);
+    }
+  }, [viewKey]);
   return (
-    <section className="panel budget-panel">
-      <DirectoryHeader setChange={setChange} />{" "}
-      {receipt ? (
+    <AccountDirectory
+      key={JSON.stringify(search)}
+      search={search}
+      selection={selection}
+      setSelection={setSelection}
+    />
+  );
+}
+function DirectoryNotices({ directory }: { directory: ReturnType<typeof useAccountDirectory> }) {
+  return (
+    <>
+      {directory.receipt ? (
         <p role="status" className="notice">
-          {receipt}
+          {directory.receipt}
         </p>
       ) : null}
-      {change ? (
+      {directory.baselineNotice ? (
+        <p role="alert" className="notice notice-error">
+          {directory.baselineNotice}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function AccountDirectory({
+  search,
+  selection,
+  setSelection,
+}: {
+  search: AccountSearch;
+  selection: QuotaSelection | null;
+  setSelection: (next: QuotaSelection | null) => void;
+}) {
+  const directory = useAccountDirectory(search, selection, setSelection);
+  return (
+    <section className="panel budget-panel">
+      <DirectoryHeader setChange={directory.setChange} /> <DirectoryNotices directory={directory} />
+      {directory.change ? (
         <QuotaDialog
           targets={
-            change.scope === "SELECTED"
-              ? change.accountIds.map(
-                  (id) => accounts.data?.items.find((item) => item.accountId === id)?.email ?? id,
+            directory.change.scope === "SELECTED"
+              ? directory.change.selectedAccounts.map(({ accountId }) =>
+                  directory.labelFor(accountId),
                 )
               : []
           }
           onStale={() => {
-            setChange(undefined);
-            refresh();
+            directory.setChange(undefined);
+            directory.refresh();
           }}
-          change={change}
-          onClose={() => setChange(undefined)}
+          change={directory.change}
+          onClose={() => directory.setChange(undefined)}
           onSuccess={(message) => {
-            setReceipt(message);
-            setSelection([]);
-            setChange(undefined);
+            directory.setReceipt(message);
+            directory.setBaselineNotice("");
+            setSelection(null);
+            directory.setChange(undefined);
           }}
         />
       ) : null}
       <AccountFilterForm
         search={search}
-        onApply={(values) => go({ ...values, page: 1 })}
+        onApply={(values) => directory.go({ ...values, page: 1 })}
         onReset={() =>
-          go({
+          directory.go({
             page: 1,
             query: undefined,
             role: undefined,
@@ -383,35 +404,43 @@ function AccountDirectory({ search }: { search: AccountSearch }) {
             hasActiveQuotaWindow: undefined,
           })
         }
-        onRefresh={refresh}
+        onRefresh={directory.refresh}
       />
       <SelectionToolbar
-        selected={selected}
-        disabled={accounts.isFetching || accounts.isError}
-        setChange={setChange}
+        selection={selection}
+        disabled={directory.accounts.isFetching || directory.accounts.isError}
+        setChange={directory.setChange}
       />{" "}
-      {accounts.isPending ? <LoadingScreen label="正在加载账号…" /> : null}
-      {accounts.isError ? (
+      {directory.accounts.isPending ? <LoadingScreen label="正在加载账号…" /> : null}
+      {directory.accounts.isError ? (
         <div className="notice notice-error" role="alert">
-          {apiErrorMessage(accounts.error, "账号列表加载失败，请重试。")}
-          <button type="button" className="link-button" onClick={() => void accounts.refetch()}>
+          {apiErrorMessage(directory.accounts.error, "账号列表加载失败，请重试。")}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => void directory.accounts.refetch()}
+          >
             重试
           </button>
         </div>
       ) : null}
-      {!accounts.isError && accounts.data && accounts.data.items.length === 0 ? (
+      {!directory.accounts.isError &&
+      directory.accounts.data &&
+      directory.accounts.data.items.length === 0 ? (
         <EmptyState>没有符合条件的账号。</EmptyState>
       ) : null}
-      {!accounts.isError && accounts.data && accounts.data.items.length > 0 ? (
+      {!directory.accounts.isError &&
+      directory.accounts.data &&
+      directory.accounts.data.items.length > 0 ? (
         <AccountRows
-          selected={selected}
-          toggle={toggle}
-          open={setChange}
-          page={accounts.data}
-          sort={sort}
-          onSort={changeSort}
-          onPage={(page) => go({ page })}
-          onSize={(size) => go({ page: 1, size })}
+          selected={directory.selected}
+          toggle={directory.toggle}
+          open={directory.setChange}
+          page={directory.accounts.data}
+          sort={directory.sort}
+          onSort={directory.changeSort}
+          onPage={(page) => directory.go({ page })}
+          onSize={(size) => directory.go({ page: 1, size })}
         />
       ) : null}
     </section>
@@ -461,22 +490,39 @@ function DirectoryHeader({ setChange }: { setChange: (change: Change) => void })
 }
 
 function SelectionToolbar({
-  selected,
+  selection,
   disabled,
   setChange,
 }: {
-  selected: string[];
+  selection: QuotaSelection | null;
   disabled: boolean;
   setChange: (change: Change) => void;
 }) {
+  const accounts = selection?.accounts ?? [];
   return (
     <div className="budget-toolbar">
-      <span className="panel-hint">已选 {selected.length} 人 · 仅限本页</span>
+      <span className="panel-hint">
+        已选 {accounts.length} 人 · 最多 100 人
+        {selection
+          ? ` · 策略版本 ${selection.expectedPolicyRevision} · 全局重置代次 ${selection.expectedGlobalResetEpoch}`
+          : ""}
+      </span>
       <button
         className="button"
         type="button"
-        disabled={!selected.length || disabled}
-        onClick={() => setChange({ scope: "SELECTED", accountIds: selected })}
+        disabled={!accounts.length || disabled}
+        onClick={() =>
+          selection &&
+          setChange({
+            scope: "SELECTED",
+            selectedAccounts: accounts.map(({ accountId, expectedAccountResetEpoch }) => ({
+              accountId,
+              expectedAccountResetEpoch,
+            })),
+            expectedPolicyRevision: selection.expectedPolicyRevision,
+            expectedGlobalResetEpoch: selection.expectedGlobalResetEpoch,
+          })
+        }
       >
         重置所选额度
       </button>

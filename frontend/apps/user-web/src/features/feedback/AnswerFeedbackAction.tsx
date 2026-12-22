@@ -1,13 +1,8 @@
+import type { AnswerFeedbackActionProps } from "@project2/api-client";
 import { useState } from "react";
 import { FeedbackForm } from "../../components/reading/FeedbackForm";
 import type { QaTarget } from "../../reading/types";
-type Props = {
-  targetType: QaTarget["targetType"];
-  targetId: string;
-  disabled?: boolean;
-  onCancel?: () => void;
-  onSubmitted?: (feedbackId: string) => void;
-};
+type Props = AnswerFeedbackActionProps;
 export function AnswerFeedbackAction(props: Props) {
   return (
     <TargetAction key={`${props.targetType}:${props.targetId}:${props.disabled}`} {...props} />

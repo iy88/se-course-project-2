@@ -1,6 +1,6 @@
 package io.github.iy88.project2.qa.rag;
 
-/** Retrieval scoring controls; the uncalibrated defaults preserve the legacy rerank behavior. */
+/** Retrieval scoring controls; defaults leave rerank uncalibrated and history vectors disabled. */
 public record RetrievalOptions(Double rerankMinScore, boolean historyVectorEnhancementEnabled,
         double historyVectorWeight) {
     public RetrievalOptions {
@@ -14,7 +14,7 @@ public record RetrievalOptions(Double rerankMinScore, boolean historyVectorEnhan
         }
     }
 
-    public static RetrievalOptions legacy() {
+    public static RetrievalOptions defaults() {
         return new RetrievalOptions(null, false, 0.0);
     }
 
