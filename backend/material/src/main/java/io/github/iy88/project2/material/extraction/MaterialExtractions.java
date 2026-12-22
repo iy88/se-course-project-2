@@ -6,6 +6,7 @@ import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 import io.github.iy88.project2.material.kernel.MaterialViews;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
+import io.github.iy88.project2.material.upload.MaterialObjectEntity;
 import io.github.iy88.project2.material.upload.MaterialObjectRepository;
 import io.github.iy88.project2.material.upload.MaterialObjectStorage;
 import io.github.iy88.project2.material.version.MaterialFileEntity;
@@ -18,8 +19,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,25 +41,32 @@ public class MaterialExtractions {
 
     private final MaterialExtractionRepository extractions;
     private final MaterialExtractionBlockRepository blocks;
+    private final MaterialExtractionImageRepository images;
+    private final MaterialExtractionBlockImageRepository blockImages;
     private final MaterialFileRepository files;
     private final MaterialVersionRepository versions;
     private final MaterialObjectRepository objects;
     private final MaterialObjectStorage storage;
     private final MaterialTextExtractor extractor;
+    private final MaterialImageExtractor imageExtractor;
     private final MaterialTasks tasks;
     private final MaterialExtractionLimits limits;
 
     public MaterialExtractions(MaterialExtractionRepository extractions, MaterialExtractionBlockRepository blocks,
+            MaterialExtractionImageRepository images, MaterialExtractionBlockImageRepository blockImages,
             MaterialFileRepository files, MaterialVersionRepository versions, MaterialObjectRepository objects,
-            MaterialObjectStorage storage, MaterialTextExtractor extractor, MaterialTasks tasks,
-            MaterialExtractionLimits limits) {
+            MaterialObjectStorage storage, MaterialTextExtractor extractor, MaterialImageExtractor imageExtractor,
+            MaterialTasks tasks, MaterialExtractionLimits limits) {
         this.extractions = extractions;
         this.blocks = blocks;
+        this.images = images;
+        this.blockImages = blockImages;
         this.files = files;
         this.versions = versions;
         this.objects = objects;
         this.storage = storage;
         this.extractor = extractor;
+        this.imageExtractor = imageExtractor;
         this.tasks = tasks;
         this.limits = limits;
     }
@@ -128,8 +140,22 @@ public class MaterialExtractions {
     /** Deletes blocks of every earlier attempt after an editable file is replaced. */
     @Transactional
     public void discardForReplacement(UUID versionId) {
+        Instant now = Instant.now();
         for (MaterialExtractionEntity extraction : extractions.byVersion(versionId)) {
+            for (MaterialExtractionImageEntity image : images.byExtraction(extraction.id())) {
+                if (image.sourceObjectId().equals(image.derivedObjectId())) {
+                    continue;
+                }
+                objects.find(image.derivedObjectId(), true).ifPresent(object -> {
+                    if ("CONFIRMED".equals(object.objectStatus())) {
+                        object.cleanupPending();
+                        tasks.cleanup(object.id(), object.objectKey(), now);
+                    }
+                });
+            }
             blocks.deleteByExtraction(extraction.id());
+            images.deleteByExtraction(extraction.id());
+            blockImages.deleteByExtraction(extraction.id());
         }
     }
 
@@ -194,17 +220,40 @@ public class MaterialExtractions {
                         "The original object size does not match the confirmed size.");
             }
             MaterialTextExtractor.Result result = extractor.extract(file.fileName(), file.mediaType(), content);
+            MaterialImageExtractor.Result imageResult = imageExtractor == null
+                    ? new MaterialImageExtractor.Result(List.of())
+                    : imageExtractor.extract(file.fileName(), file.mediaType(), content);
+            if (imageResult == null) {
+                imageResult = new MaterialImageExtractor.Result(List.of());
+            }
+            List<MaterialTextExtractor.Unit> units = new ArrayList<>(result.units());
+            Set<String> locators = new HashSet<>();
+            for (MaterialTextExtractor.Unit unit : units) {
+                locators.add(unit.unitType() + "|" + unit.unitRef());
+            }
+            for (MaterialImageExtractor.ExtractedImage image : imageResult.images()) {
+                if (image != null && locators.add(image.unitType() + "|" + image.unitRef())) {
+                    units.add(new MaterialTextExtractor.Unit(image.unitType(), image.unitRef(),
+                            file.fileName() + " " + image.unitRef()));
+                }
+            }
             blocks.deleteByExtraction(extraction.id());
+            images.deleteByExtraction(extraction.id());
+            blockImages.deleteByExtraction(extraction.id());
             int ordinal = 1;
             long chars = 0;
-            for (MaterialTextExtractor.Unit unit : result.units()) {
-                blocks.persist(new MaterialExtractionBlockEntity(extraction.id(), ordinal, unit.unitType(),
-                        unit.unitRef(), file.id(), file.objectId(), unit.text()));
+            Map<String, MaterialExtractionBlockEntity> byLocator = new HashMap<>();
+            for (MaterialTextExtractor.Unit unit : units) {
+                MaterialExtractionBlockEntity block = new MaterialExtractionBlockEntity(extraction.id(), ordinal,
+                        unit.unitType(), unit.unitRef(), file.id(), file.objectId(), unit.text());
+                blocks.persist(block);
+                byLocator.putIfAbsent(unit.unitType() + "|" + unit.unitRef(), block);
                 chars += unit.text().length();
                 ordinal++;
             }
-            extraction.ready(result.units().size(), (int) Math.min(Integer.MAX_VALUE, chars),
-                    contentHash(result.units()), now);
+            blocks.flush();
+            persistImages(extraction, file, imageResult, byLocator, now);
+            extraction.ready(units.size(), (int) Math.min(Integer.MAX_VALUE, chars), contentHash(units), now);
             file.extraction(MaterialExtractionState.READY);
         } catch (PermanentExtractionException permanent) {
             extraction.failed(permanent.getMessage(), now);
@@ -213,6 +262,52 @@ public class MaterialExtractions {
             LOG.warn("Material extraction failed ({})", unexpected.getClass().getSimpleName());
             failOrRetry(extraction, version, file, "Extraction failed.", now);
         }
+    }
+
+    private void persistImages(MaterialExtractionEntity extraction, MaterialFileEntity file,
+            MaterialImageExtractor.Result imageResult, Map<String, MaterialExtractionBlockEntity> byLocator,
+            Instant now) {
+        if (file.mediaType() != null && file.mediaType().startsWith("image/")) {
+            MaterialExtractionBlockEntity block = byLocator.get("FILE_NAME|file=" + file.fileName());
+            MaterialObjectEntity original = objects.find(file.objectId(), false).orElse(null);
+            if (block != null && original != null && original.checksum() != null) {
+                MaterialExtractionImageEntity image = new MaterialExtractionImageEntity(UUID.randomUUID(),
+                        extraction.id(), extraction.attempt(), file.id(), file.objectId(), file.objectId(),
+                        "FILE_NAME", block.unitRef(), 1, "ORIGINAL", file.mediaType(), original.checksum());
+                images.persist(image);
+                linkBlockImage(extraction, block, image, file, "LOCATION", 1);
+            }
+        }
+        for (MaterialImageExtractor.ExtractedImage derived : imageResult.images()) {
+            if (derived == null) {
+                continue;
+            }
+            UUID objectId = UUID.randomUUID();
+            String objectKey = storage.allocateKey(objectId);
+            MaterialObjectEntity object = new MaterialObjectEntity(objectId, objectKey, derived.mediaType(), now);
+            object.confirm(derived.content().length, derived.checksum(), "SHA-256", derived.mediaType());
+            objects.persist(object);
+            try {
+                storage.put(objectKey, derived.mediaType(), derived.content());
+            } catch (IOException unavailable) {
+                throw new IllegalStateException("Derived material image storage failed.", unavailable);
+            }
+            MaterialExtractionImageEntity image = new MaterialExtractionImageEntity(UUID.randomUUID(),
+                    extraction.id(), extraction.attempt(), file.id(), file.objectId(), objectId,
+                    derived.unitType(), derived.unitRef(), derived.imageOrdinal(), "DERIVED",
+                    derived.mediaType(), derived.checksum());
+            images.persist(image);
+            MaterialExtractionBlockEntity block = byLocator.get(derived.unitType() + "|" + derived.unitRef());
+            if (block != null) {
+                linkBlockImage(extraction, block, image, file, "LOCATION", derived.imageOrdinal());
+            }
+        }
+    }
+
+    private void linkBlockImage(MaterialExtractionEntity extraction, MaterialExtractionBlockEntity block,
+            MaterialExtractionImageEntity image, MaterialFileEntity file, String relationType, int ordinal) {
+        blockImages.persist(new MaterialExtractionBlockImageEntity(UUID.randomUUID(), extraction.id(), block.id(),
+                image.id(), file.id(), extraction.attempt(), relationType, ordinal));
     }
 
     private void failOrRetry(MaterialExtractionEntity extraction, MaterialVersionEntity version,

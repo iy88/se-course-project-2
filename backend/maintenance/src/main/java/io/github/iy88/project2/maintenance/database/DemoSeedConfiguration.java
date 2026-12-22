@@ -202,6 +202,11 @@ final class DemoSeedConfiguration {
             throw unused();
         }
 
+        @Override
+        public void put(String objectKey, String mediaType, byte[] content) throws IOException {
+            throw unused();
+        }
+
         private static IllegalStateException unused() {
             return new IllegalStateException("The demo seed prepares confirmed files without upload calls");
         }

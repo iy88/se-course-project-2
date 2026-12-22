@@ -6,6 +6,7 @@ import { FeedbackForm } from "../components/reading/FeedbackForm";
 import { TocColumn } from "../components/reading/CourseToc";
 import { ReadingHeader } from "../components/reading/ReadingHeader";
 import { ReadingLink } from "../components/reading/ReadingLink";
+import { QaEntryLink } from "../features/qa/QaEntryLink";
 import { VisitNotice } from "../components/reading/VisitNotice";
 import { RetryPanel } from "../components/StatusPanel";
 import { useCourseDetail, useCourseOutline } from "../hooks/use-course-reading";
@@ -82,6 +83,7 @@ export function CoursePage({ courseId }: { courseId: string }) {
                     反馈课程信息
                   </button>
                 ) : null}
+                {outline.data ? <QaEntryLink courseId={courseId} /> : null}
               </>
             ) : undefined
           }

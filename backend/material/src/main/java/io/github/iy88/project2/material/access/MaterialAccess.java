@@ -105,6 +105,25 @@ public class MaterialAccess {
         return openReference(actorId, level, courseId, contentId, sectionId, referenceId, null, visitId, now);
     }
 
+    /**
+     * Exact historical citation open. The source is always REFERENCE; verified course/section context
+     * is copied from the bound section when available, otherwise only the MATERIAL fact is recorded.
+     */
+    public String openCitation(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
+            UUID materialId, UUID versionId, UUID fileId, UUID courseId, UUID sectionId, UUID visitId,
+            Instant now) {
+        Selection first = transactions.execute(status ->
+                readCitation(materialId, versionId, fileId, courseId, sectionId, false));
+        String signed = uploads.signObject(first.objectKey(), now);
+        UUID resolvedVisit = visitId == null ? UUID.randomUUID() : visitId;
+        transactions.executeWithoutResult(status -> {
+            Selection current = readCitation(materialId, versionId, fileId, courseId, sectionId, true);
+            requireUnchanged(first, current);
+            recordFact(actorId, level, current, resolvedVisit, now);
+        });
+        return signed;
+    }
+
     /** Draft preview never records a visit fact and never falls back to the published version. */
     @Transactional(readOnly = true)
     public String previewDraftReference(UUID actorId, boolean admin, UUID courseId, UUID contentId,
@@ -139,6 +158,36 @@ public class MaterialAccess {
                 context.contentId(), context.sectionId());
         return new Selection(materialId, version.id(), file, context.source(), context.courseId(),
                 context.contentId(), context.sectionId(), null, digest, uploads.objectKey(file.objectId()));
+    }
+
+    private Selection readCitation(UUID materialId, UUID versionId, UUID fileId, UUID courseId, UUID sectionId,
+            boolean lock) {
+        MaterialEntity material = materials.find(materialId, lock)
+                .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
+        MaterialVersionEntity version = resolveVersion(material, versionId, lock);
+        CoursePorts.ActiveProjection projection = requirePubliclyBound(materialId);
+        MaterialFileEntity file = requireOpenableFile(version, fileId, lock);
+        UUID verifiedCourse = null;
+        UUID verifiedSection = null;
+        UUID contentId = null;
+        if (courseId != null) {
+            for (CoursePorts.Binding binding : projection.sectionBindings()) {
+                if (!binding.materialId().equals(materialId)
+                        || !binding.section().courseId().equals(courseId)) {
+                    continue;
+                }
+                verifiedCourse = courseId;
+                contentId = binding.section().contentId();
+                if (sectionId != null && sectionId.equals(binding.section().sectionId())) {
+                    verifiedSection = sectionId;
+                }
+                break;
+            }
+        }
+        String digest = digest(materialId, version.id(), file.id(), "REFERENCE", verifiedCourse, contentId,
+                verifiedSection);
+        return new Selection(materialId, version.id(), file, "REFERENCE", verifiedCourse, contentId,
+                verifiedSection, null, digest, uploads.objectKey(file.objectId()));
     }
 
     private Selection readReference(UUID actorId, UUID courseId, UUID contentId, UUID sectionId, UUID referenceId,

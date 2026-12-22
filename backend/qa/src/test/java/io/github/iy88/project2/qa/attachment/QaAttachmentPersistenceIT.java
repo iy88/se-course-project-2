@@ -1,0 +1,392 @@
+package io.github.iy88.project2.qa.attachment;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import io.github.iy88.project2.contracts.course.ContentTextExtractor;
+import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaViews;
+import io.github.iy88.project2.qa.rag.QaMediaPort;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Properties;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.postgresql.ds.PGSimpleDataSource;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.persistence.autoconfigure.EntityScan;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Exercises the 02 attachment lifecycle, on-demand extraction and cleanup against a disposable
+ * PostgreSQL database using the formal Flyway migrations. Storage stays an in-memory double.
+ */
+@EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
+class QaAttachmentPersistenceIT {
+    private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-000000000081");
+    private static final UUID SESSION = UUID.fromString("00000000-0000-4000-8000-000000000082");
+    private static final UUID OTHER_SESSION = UUID.fromString("00000000-0000-4000-8000-000000000083");
+    private static final Instant NOW = Instant.parse("2026-12-21T05:00:00Z");
+
+    private JdbcTemplate adminJdbc;
+    private JdbcTemplate jdbc;
+    private String database;
+    private AnnotationConfigApplicationContext context;
+    private QaAttachmentService service;
+    private QaAttachmentExtractionService extraction;
+    private QaAttachmentCleanup cleanup;
+    private InMemoryStorage storage;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        AdminSettings admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
+        database = "sk_i03_02_attachment_" + UUID.randomUUID().toString().replace("-", "");
+        adminJdbc = new JdbcTemplate(admin.source(admin.database()));
+        adminJdbc.execute("CREATE DATABASE " + database);
+        PGSimpleDataSource source = admin.source(database);
+        Flyway.configure().dataSource(source).defaultSchema("public").load().migrate();
+        jdbc = new JdbcTemplate(source);
+        storage = new InMemoryStorage();
+        QaPorts.QaReadPort readPort = mock(QaPorts.QaReadPort.class);
+        QaViews.SessionSnapshot snapshot = new QaViews.SessionSnapshot(SESSION, null, "1", "1", null, null,
+                null, null, List.of(), List.of(), QaViews.ContextUsage.unavailable(), List.of(), null);
+        when(readPort.readOwnedSnapshot(ACTOR, SESSION, null)).thenReturn(snapshot);
+        QaAttachmentTasks tasks = mock(QaAttachmentTasks.class);
+        ContentTextExtractor textExtractor = mock(ContentTextExtractor.class);
+        context = new AnnotationConfigApplicationContext();
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("qa-attachment-it",
+                Map.of(
+                        "spring.flyway.enabled", "false",
+                        "spring.jpa.hibernate.ddl-auto", "none",
+                        "spring.jpa.open-in-view", "false",
+                        "spring.jpa.database-platform", "org.hibernate.dialect.PostgreSQLDialect",
+                        "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access", "false")));
+        context.registerBean(PGSimpleDataSource.class, () -> source);
+        context.registerBean(QaPorts.QaReadPort.class, () -> readPort);
+        context.registerBean(QaAttachmentStorage.class, () -> storage);
+        context.registerBean(QaAttachmentTasks.class, () -> tasks);
+        context.registerBean(ContentTextExtractor.class, () -> textExtractor);
+        context.registerBean(Clock.class, () -> Clock.fixed(NOW, ZoneOffset.UTC));
+        context.register(JpaConfiguration.class, QaAttachmentRepository.class, QaAttachmentObjectRepository.class,
+                QaAttachmentUploadRepository.class, QaAttachmentExtractionRepository.class,
+                QaAttachmentTextSegmentRepository.class, QaAttachmentImageRepository.class,
+                QaAttachmentService.class, QaAttachmentExtractionService.class, QaAttachmentCleanup.class,
+                QaAttachmentPorts.class);
+        context.refresh();
+        service = context.getBean(QaAttachmentService.class);
+        extraction = context.getBean(QaAttachmentExtractionService.class);
+        cleanup = context.getBean(QaAttachmentCleanup.class);
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (context != null) {
+            context.close();
+        }
+        if (adminJdbc != null && database != null) {
+            adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
+        }
+    }
+
+    @Test
+    void confirmsOpensRejectsOtherSessionsAndExpiresAgainstRealPostgres() {
+        byte[] content = "attachment text".getBytes(StandardCharsets.UTF_8);
+        QaAttachmentService.UploadTicket ticket = begin("notes.txt", "text/plain", content);
+        storage.put("text/plain", content);
+        QaViews.AttachmentView view = service.confirmUpload(ACTOR, SESSION, ticket.uploadId());
+
+        assertThat(view.availability()).isEqualTo("AVAILABLE");
+        assertThat(service.confirmUpload(ACTOR, SESSION, ticket.uploadId()).attachmentId())
+                .isEqualTo(view.attachmentId());
+        assertThat(service.openAttachment(ACTOR, SESSION, view.attachmentId()))
+                .contains("signed.example.test");
+        assertThat(count("qa_attachment")).isEqualTo(1);
+        assertThat(count("qa_attachment_object")).isEqualTo(1);
+        assertThat(count("qa_attachment_upload")).isEqualTo(1);
+
+        assertThatThrownBy(() -> service.openAttachment(ACTOR, OTHER_SESSION, view.attachmentId()))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(404));
+        jdbc.update("UPDATE qa_attachment SET stored_at = ?, expires_at = ? WHERE id = ?",
+                java.sql.Timestamp.from(NOW.minusSeconds(100)), java.sql.Timestamp.from(NOW.minusSeconds(1)),
+                view.attachmentId());
+        assertThatThrownBy(() -> service.openAttachment(ACTOR, SESSION, view.attachmentId()))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class, failure -> {
+                    assertThat(failure.statusCode()).isEqualTo(410);
+                    assertThat(failure.code()).isEqualTo("ATTACHMENT_EXPIRED");
+                });
+    }
+
+    @Test
+    void concurrentBeginRequestsReuseOneUploadRow() throws Exception {
+        UUID requestId = UUID.randomUUID();
+        QaAttachmentService.BeginUpload request = request(requestId, "race.txt", "text/plain",
+                "race body".getBytes(StandardCharsets.UTF_8));
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<QaAttachmentService.UploadTicket> first = pool.submit(() -> {
+                start.await();
+                return service.beginUpload(ACTOR, SESSION, request);
+            });
+            Future<QaAttachmentService.UploadTicket> second = pool.submit(() -> {
+                start.await();
+                return service.beginUpload(ACTOR, SESSION, request);
+            });
+            start.countDown();
+            QaAttachmentService.UploadTicket one = first.get(10, TimeUnit.SECONDS);
+            QaAttachmentService.UploadTicket two = second.get(10, TimeUnit.SECONDS);
+            assertThat(one.uploadId()).isEqualTo(two.uploadId());
+            assertThat(count("qa_attachment_upload")).isEqualTo(1);
+            assertThat(count("qa_attachment_object")).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void extractsOnceReusesReadyResultAndCleanupCascades() {
+        byte[] content = "hello extraction".getBytes(StandardCharsets.UTF_8);
+        QaAttachmentService.UploadTicket ticket = begin("notes.txt", "text/plain", content);
+        storage.put("text/plain", content);
+        QaViews.AttachmentView view = service.confirmUpload(ACTOR, SESSION, ticket.uploadId());
+        QaPorts.AttachmentRef ref = new QaPorts.AttachmentRef(view.attachmentId(), view.filename(),
+                view.mediaType(), view.sizeBytes(), view.expiresAt(), true);
+        QaMediaPort.MediaBudget budget = new QaMediaPort.MediaBudget(4, 1024, 4096);
+
+        QaMediaPort.PreparedMedia first = extraction.prepareMedia(ACTOR, SESSION, List.of(ref), budget);
+        assertThat(first.textSegments()).singleElement().satisfies(segment -> {
+            assertThat(segment.attachmentId()).isEqualTo(view.attachmentId());
+            assertThat(segment.filename()).isEqualTo("notes.txt");
+            assertThat(segment.text()).isEqualTo("hello extraction");
+        });
+        assertThat(first.missing()).isEmpty();
+        assertThat(count("qa_attachment_extraction")).isEqualTo(1);
+        assertThat(count("qa_attachment_text_segment")).isEqualTo(1);
+
+        QaMediaPort.PreparedMedia second = extraction.prepareMedia(ACTOR, SESSION, List.of(ref), budget);
+        assertThat(second.textSegments()).singleElement()
+                .satisfies(segment -> assertThat(segment.text()).isEqualTo("hello extraction"));
+        assertThat(count("qa_attachment_extraction")).isEqualTo(1);
+        assertThat(count("qa_attachment_text_segment")).isEqualTo(1);
+
+        cleanup.processAttachmentCleanup(view.attachmentId(), NOW.plusSeconds(86_401));
+        assertThat(count("qa_attachment_extraction")).isZero();
+        assertThat(count("qa_attachment_text_segment")).isZero();
+        assertThat(count("qa_attachment_image")).isZero();
+        assertThat(count("qa_attachment")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT object_missing_at IS NOT NULL FROM qa_attachment WHERE id = ?",
+                Boolean.class, view.attachmentId())).isTrue();
+        assertThat(jdbc.queryForObject("SELECT object_state FROM qa_attachment_object WHERE id = ?",
+                String.class, objectId(view.attachmentId()))).isEqualTo("DELETED");
+        assertThat(storage.size()).isZero();
+    }
+
+    @Test
+    void revokesSessionAttachmentsAndCleanupDeletesDerivedObject() {
+        byte[] content = "session revoke extraction".getBytes(StandardCharsets.UTF_8);
+        QaAttachmentService.UploadTicket ticket = begin("revoke.txt", "text/plain", content);
+        storage.put("text/plain", content);
+        QaViews.AttachmentView view = service.confirmUpload(ACTOR, SESSION, ticket.uploadId());
+        QaPorts.AttachmentRef ref = new QaPorts.AttachmentRef(view.attachmentId(), view.filename(),
+                view.mediaType(), view.sizeBytes(), view.expiresAt(), true);
+        extraction.prepareMedia(ACTOR, SESSION, List.of(ref), new QaMediaPort.MediaBudget(4, 1024, 4096));
+        UUID extractionId = jdbc.queryForObject(
+                "SELECT id FROM qa_attachment_extraction WHERE attachment_id = ?", UUID.class,
+                view.attachmentId());
+        byte[] derived = new byte[] {1, 2, 3, 4};
+        UUID derivedObjectId = UUID.randomUUID();
+        String derivedKey = "qa/attachment/derived/" + derivedObjectId;
+        storage.putKey(derivedKey, "image/png", derived);
+        String derivedChecksum = sha256(derived);
+        jdbc.update("""
+                INSERT INTO qa_attachment_object
+                    (id, immutable_key, media_type, size_bytes, checksum, object_state, created_at)
+                VALUES (?, ?, 'image/png', ?, ?, 'CONFIRMED', ?)
+                """, derivedObjectId, derivedKey, derived.length, derivedChecksum,
+                java.sql.Timestamp.from(NOW));
+        UUID imageId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO qa_attachment_image
+                    (id, extraction_id, ordinal, unit_type, unit_ref, image_ordinal, kind,
+                     media_type, checksum, object_id)
+                VALUES (?, ?, 0, 'IMAGE', 'fixture=1', 0, 'DERIVED', 'image/png', ?, ?)
+                """, imageId, extractionId, derivedChecksum, derivedObjectId);
+
+        QaAttachmentPorts ports = context.getBean(QaAttachmentPorts.class);
+        TransactionTemplate transactions = new TransactionTemplate(
+                context.getBean(PlatformTransactionManager.class));
+        transactions.executeWithoutResult(status -> ports.revokeForSessionInTx(SESSION, NOW.plusSeconds(1)));
+        assertThat(jdbc.queryForObject(
+                "SELECT expires_at <= ? FROM qa_attachment WHERE id = ?", Boolean.class,
+                java.sql.Timestamp.from(NOW.plusSeconds(1)), view.attachmentId())).isTrue();
+
+        cleanup.processAttachmentCleanup(view.attachmentId(), NOW.plusSeconds(2));
+        assertThat(count("qa_attachment_extraction")).isZero();
+        assertThat(count("qa_attachment_text_segment")).isZero();
+        assertThat(count("qa_attachment_image")).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT object_state FROM qa_attachment_object WHERE id = ?", String.class,
+                objectId(view.attachmentId()))).isEqualTo("DELETED");
+        assertThat(jdbc.queryForObject(
+                "SELECT object_state FROM qa_attachment_object WHERE id = ?", String.class,
+                derivedObjectId)).isEqualTo("DELETED");
+        assertThat(storage.size()).isZero();
+    }
+
+    private QaAttachmentService.UploadTicket begin(String filename, String mediaType, byte[] content) {
+        return service.beginUpload(ACTOR, SESSION, request(UUID.randomUUID(), filename, mediaType, content));
+    }
+
+    private static QaAttachmentService.BeginUpload request(UUID requestId, String filename, String mediaType,
+            byte[] content) {
+        return new QaAttachmentService.BeginUpload(requestId, filename, new QaAttachmentService.FileSpec(
+                mediaType, content.length, "SHA-256", sha256(content)));
+    }
+
+    private int count(String table) {
+        Integer value = jdbc.queryForObject("SELECT count(*) FROM " + table, Integer.class);
+        return value == null ? 0 : value;
+    }
+
+    private UUID objectId(UUID attachmentId) {
+        return jdbc.queryForObject("SELECT object_id FROM qa_attachment WHERE id = ?", UUID.class, attachmentId);
+    }
+
+    private static String sha256(byte[] value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value));
+        } catch (Exception missing) {
+            throw new IllegalStateException("SHA-256 is unavailable.", missing);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableAutoConfiguration
+    @EntityScan(basePackages = "io.github.iy88.project2.qa.attachment")
+    static class JpaConfiguration {
+    }
+
+    private static final class InMemoryStorage implements QaAttachmentStorage {
+        private final Map<String, Stored> objects = new java.util.concurrent.ConcurrentHashMap<>();
+        private String lastKey;
+
+        void put(String mediaType, byte[] content) {
+            if (lastKey == null) {
+                throw new IllegalStateException("No upload was signed.");
+            }
+            objects.put(lastKey, new Stored(mediaType, content.clone()));
+        }
+
+        void putKey(String objectKey, String mediaType, byte[] content) {
+            objects.put(objectKey, new Stored(mediaType, content.clone()));
+        }
+
+        int size() {
+            return objects.size();
+        }
+
+        @Override
+        public String allocateKey(UUID objectId) {
+            return "qa/attachment/original/" + objectId;
+        }
+
+        @Override
+        public SignedUpload signPut(String objectKey, String mediaType, long sizeBytes, Instant expiresAt) {
+            lastKey = objectKey;
+            return new SignedUpload("https://oss.example.test/upload/" + objectKey,
+                    Map.of("Content-Type", mediaType));
+        }
+
+        @Override
+        public String signGet(String objectKey, Instant expiresAt) {
+            return "https://signed.example.test/" + objectKey;
+        }
+
+        @Override
+        public Optional<ObjectStat> stat(String objectKey) {
+            Stored stored = objects.get(objectKey);
+            if (stored == null) {
+                return Optional.empty();
+            }
+            byte[] header = java.util.Arrays.copyOf(stored.content(), Math.min(64, stored.content().length));
+            return Optional.of(new ObjectStat(stored.content().length, stored.mediaType(),
+                    sha256(stored.content()), header));
+        }
+
+        @Override
+        public Optional<byte[]> read(String objectKey, long sizeBytes) {
+            Stored stored = objects.get(objectKey);
+            return stored == null ? Optional.empty() : Optional.of(stored.content().clone());
+        }
+
+        @Override
+        public void delete(String objectKey) {
+            objects.remove(objectKey);
+        }
+
+        private record Stored(String mediaType, byte[] content) { }
+    }
+
+    private record AdminSettings(String url, String username, String password) {
+        static AdminSettings load(Path file) throws IOException {
+            Properties properties = new Properties();
+            try (var reader = Files.newBufferedReader(file)) {
+                properties.load(reader);
+            }
+            if (!"dev".equals(properties.getProperty("APP_ENV"))) {
+                throw new IllegalArgumentException("The PostgreSQL integration file must set APP_ENV=dev");
+            }
+            return new AdminSettings(required(properties, "DATABASE_URL"),
+                    required(properties, "DATABASE_USERNAME"),
+                    required(properties, "DATABASE_PASSWORD"));
+        }
+
+        String database() {
+            return url.substring(url.lastIndexOf('/') + 1);
+        }
+
+        PGSimpleDataSource source(String targetDatabase) {
+            int slash = url.lastIndexOf('/');
+            PGSimpleDataSource source = new PGSimpleDataSource();
+            source.setUrl(url.substring(0, slash + 1) + targetDatabase);
+            source.setUser(username);
+            source.setPassword(password);
+            return source;
+        }
+
+        private static String required(Properties properties, String key) {
+            String value = properties.getProperty(key);
+            if (value == null || value.isBlank()) {
+                throw new IllegalArgumentException(key + " is required");
+            }
+            return value;
+        }
+    }
+}

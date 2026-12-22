@@ -10,6 +10,7 @@ import { CourseCoverBanner } from "./CourseCoverBanner";
 import { FeedbackForm } from "./FeedbackForm";
 import { MaterialReference } from "./MaterialReference";
 import { ReadingLink } from "./ReadingLink";
+import { QaEntryLink } from "../../features/qa/QaEntryLink";
 import { SectionArticle } from "./SectionArticle";
 import { VisitNotice } from "./VisitNotice";
 import { LoadingScreen, RetryPanel } from "../StatusPanel";
@@ -207,6 +208,11 @@ export function SectionReadingPane({
   return (
     <div className="reading-main">
       <CourseCoverBanner key={courseId} courseId={courseId} />
+      {state.status === "ready" ? (
+        <div className="qa-entry-row">
+          <QaEntryLink courseId={courseId} sectionId={sectionId} />
+        </div>
+      ) : null}
       <SectionStatusView courseId={courseId} state={state} onRetry={onRetry} />
       <ActiveSectionArticle
         courseId={courseId}
