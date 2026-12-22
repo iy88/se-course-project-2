@@ -8,22 +8,22 @@ export const userFeedbackStageLabels: Record<string, string> = {
   replied: "已回复",
 };
 
-const userFeedbackTargetLabels: Record<FeedbackTargetType, string> = {
-  answer: "回答",
-  citation: "引用",
+const userFeedbackTargetLabels: Record<FeedbackTargetType | "answer" | "citation", string> = {
   course: "课程",
   chapter: "章",
   section: "节",
   material: "资料",
+  answer: "回答",
+  citation: "引用",
 };
 
 const feedbackTypeLabels: Record<string, string> = {
-  answer_error: "回答错误",
-  citation_issue: "引用问题",
   course_metadata: "课程信息",
   chapter_metadata: "章信息",
   section_content: "节内容",
   material_content: "资料内容",
+  answer_error: "回答错误",
+  citation_issue: "引用问题",
 };
 
 const handlerRoleLabels: Record<string, string> = {

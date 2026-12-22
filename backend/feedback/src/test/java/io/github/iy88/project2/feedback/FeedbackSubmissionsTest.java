@@ -47,10 +47,25 @@ class FeedbackSubmissionsTest {
     void setUp() {
         var targets = new FeedbackTargets(evidence, actors);
         submissions = new FeedbackSubmissions(new FeedbackSubmissionStore(feedbacks),
-                new FeedbackSubmissionWriter(feedbacks, targets, registration, administrators), targets);
+                new FeedbackSubmissionWriter(feedbacks, targets, registration, administrators, Optional.empty()),
+                targets);
         when(actors.find(any())).thenReturn(Optional.empty());
         when(actors.find(MAINTAINER)).thenReturn(Optional.of(
                 new FeedbackActors.Actor(MAINTAINER, "李老师", "teacher")));
+    }
+
+    @Test
+    void qaRequiresAnOwnerAndNeverFallsBackToCourseEvidence() {
+        var request = new FeedbackCommands.SubmitFeedback("answer", CONTENT, "answer_error", DESCRIPTION,
+                null, null, List.of());
+        assertThatThrownBy(() -> submissions.submit(ACTOR, AccessLevel.STUDENT, IDEMPOTENCY_KEY, request))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure -> assertThat(failure.status()).isEqualTo(503));
+        var forged = new FeedbackCommands.SubmitFeedback("citation", CONTENT, "citation_issue", DESCRIPTION,
+                null, null, List.of(new FeedbackCommands.RelatedMaterial(COURSE, CONTENT)));
+        assertThatThrownBy(() -> submissions.submit(ACTOR, AccessLevel.STUDENT, IDEMPOTENCY_KEY, forged))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure -> assertThat(failure.status()).isEqualTo(422));
+        verifyNoInteractions(evidence, registration);
+        verify(feedbacks, never()).add(any());
     }
 
     @Test
@@ -115,7 +130,7 @@ class FeedbackSubmissionsTest {
         String payloadHash = new FeedbackTargets(evidence, actors).payloadHash(
                 FeedbackType.SECTION_CONTENT, SECTION, DESCRIPTION, COURSE, CONTENT, List.of(), null);
         var stored = FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(ACTOR, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT, DESCRIPTION,
+                new SubmissionDetails(ACTOR, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT, DESCRIPTION,
                         Instant.now()),
                 new FeedbackViews.FeedbackAssignee(MAINTAINER, "李老师", "teacher"), null, FeedbackDigests.sha256("v1"),
                 IDEMPOTENCY_KEY, payloadHash);
@@ -134,7 +149,7 @@ class FeedbackSubmissionsTest {
     @Test
     void rejectsAReusedIdempotencyKeyForDifferentContent() {
         var stored = FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(ACTOR, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT, "另一段描述",
+                new SubmissionDetails(ACTOR, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT, "另一段描述",
                         Instant.now()),
                 null, "NO_ELIGIBLE_MAINTAINER", FeedbackDigests.sha256("v1"), IDEMPOTENCY_KEY,
                 FeedbackDigests.sha256("another-payload"));
@@ -235,7 +250,7 @@ class FeedbackSubmissionsTest {
 
     private static FeedbackEntity storedSubmission(String idempotencyKey, String payloadHash, String fingerprint) {
         return FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(ACTOR, TARGET, "第一节 示例", null, FeedbackType.SECTION_CONTENT, DESCRIPTION,
+                new SubmissionDetails(ACTOR, TARGET, "第一节 示例", null, FeedbackType.SECTION_CONTENT, DESCRIPTION,
                         Instant.now()),
                 new FeedbackViews.FeedbackAssignee(MAINTAINER, "李老师", "teacher"), null, fingerprint,
                 idempotencyKey, payloadHash);

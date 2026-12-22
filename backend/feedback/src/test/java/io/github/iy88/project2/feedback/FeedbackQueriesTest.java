@@ -29,19 +29,28 @@ class FeedbackQueriesTest {
 
     private final FeedbackRepository feedbacks = mock(FeedbackRepository.class);
     private final FeedbackPorts.MaterialRevisions revisions = mock(FeedbackPorts.MaterialRevisions.class);
-    private final FeedbackQueries queries = new FeedbackQueries(feedbacks, revisions);
+    private final QaEvidenceScope scope = new QaEvidenceScope(feedbacks, () -> java.util.Set.of(MAINTAINER));
+    private final FeedbackQueries queries = new FeedbackQueries(feedbacks, revisions, Optional.empty(), scope);
     private FeedbackEntity feedback;
 
     @BeforeEach
     void setUp() {
         feedback = FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
+                new SubmissionDetails(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
                         "本节示例与课程表述不一致", Instant.now()),
                 new FeedbackViews.FeedbackAssignee(MAINTAINER, "李老师", "teacher"), null,
                 FeedbackDigests.sha256("v1"), "submit-key-1", FeedbackDigests.sha256("payload"));
         when(feedbacks.find(feedback.id())).thenReturn(Optional.of(feedback));
         when(feedbacks.relatedMaterials(feedback.id())).thenReturn(List.of());
         when(feedbacks.events(feedback.id())).thenReturn(List.of());
+    }
+
+    @Test
+    void qaEvidenceRequiresAnExistingQaBindingEvenForAnAssignedAdministrator() {
+        assertThat(scope.canReadEvidence(feedback.id(), MAINTAINER)).isFalse();
+        assertThat(scope.canReadEvidence(UUID.randomUUID(), MAINTAINER)).isFalse();
+        assertThat(scope.canReadEvidence(null, MAINTAINER)).isFalse();
+        assertThat(scope.canReadEvidence(feedback.id(), null)).isFalse();
     }
 
     @Test
@@ -94,7 +103,7 @@ class FeedbackQueriesTest {
         UUID material = UUID.randomUUID();
         UUID version = UUID.randomUUID();
         FeedbackEntity materialFeedback = FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(SUBMITTER,
+                new SubmissionDetails(SUBMITTER,
                         new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL, version, null, null),
                         "资料", null, FeedbackType.MATERIAL_CONTENT, "资料内容有误", Instant.now()),
                 new FeedbackViews.FeedbackAssignee(MAINTAINER, "李老师", "teacher"), null,

@@ -69,9 +69,11 @@ test.describe("反馈列表与详情", () => {
     await expect(page.getByText("暂无处理记录。")).toBeVisible();
   });
 
-  test("分派处理人后刷新列表与详情", async ({ page }) => {
+  test("接手后须先受理才能记录结论，列表与详情同步更新", async ({ page }) => {
     await openFeedback(page);
     await openDetail(page, "示例课程 A");
+    const conclude = page.getByRole("button", { name: "提交结论" });
+    await expect(conclude).toHaveCount(0);
 
     await page.getByLabel("分派操作").selectOption("take_over");
     await page.getByRole("button", { name: "提交分派" }).click();
@@ -81,7 +83,11 @@ test.describe("反馈列表与详情", () => {
     await page.getByRole("button", { name: "提交分派" }).click();
     await expect(page.getByText("已更新处理人。")).toBeVisible();
     await expect(facts(page)).toContainText("示例管理员（管理员）");
+    await expect(facts(page)).toContainText("待处理");
+    await expect(conclude).toHaveCount(0);
+    await page.getByRole("button", { name: "受理反馈" }).click();
     await expect(facts(page)).toContainText("处理中");
+    await expect(conclude).toBeVisible();
     await page.getByRole("link", { name: "返回反馈列表" }).click();
     await expect(rowWithCell(page, "示例课程 A")).toContainText("处理中");
   });
@@ -89,6 +95,10 @@ test.describe("反馈列表与详情", () => {
   test("记录结论后进入已回复并刷新列表", async ({ page }) => {
     await openFeedback(page);
     await openDetail(page, "示例资料：讲义.pdf");
+    await expect(page.getByRole("button", { name: "提交结论" })).toHaveCount(0);
+    await page.getByLabel("分派操作").selectOption("take_over");
+    await page.getByLabel("分派原因").fill("核对讲义页码");
+    await page.getByRole("button", { name: "提交分派" }).click();
     await page.getByLabel("结论结果").fill("已核对并修正引用");
     await page.getByLabel("结论依据").fill("依据正文与资料第 3 页");
     await page.getByLabel("需要修订").check();
@@ -98,6 +108,7 @@ test.describe("反馈列表与详情", () => {
       "已核对并修正引用",
     );
     await expect(facts(page)).toContainText("已回复");
+    await expect(page.getByRole("button", { name: "提交结论" })).toHaveCount(0);
     await expect(page.getByText("该反馈已回复，提交人提出异议后可再次处理。")).toBeVisible();
     await page.getByRole("link", { name: "返回反馈列表" }).click();
     await expect(page.getByText(/共 22 条/)).toBeVisible();
@@ -130,4 +141,63 @@ test("普通待办同时展示兜底原因和待转派标记", async ({ page }) 
   await expect(page.getByLabel("阶段")).toBeVisible();
   await expect(rowWithCell(page, item.targetLabel)).toContainText("暂无合格维护人");
   await expect(rowWithCell(page, "示例课程 A · 第 2 章 · 第 1 节")).toContainText("待转派");
+});
+test("仅当前处理人可见只读问答证据，改派后隐藏", async ({ page }) => {
+  const { server } = await openFeedback(page);
+  const feedbackId = server.feedbackIds.assigned;
+  let handler = { id: server.accountIds.admin, role: "ADMIN", name: "示例管理员" };
+  await page.route(`**/feedbacks/${feedbackId}`, (route) =>
+    route.fulfill({
+      json: {
+        ...server.state.feedback.find((row) => row.feedbackId === feedbackId),
+        stage: "in_progress",
+        type: "citation_issue",
+        targetType: "citation",
+        description: "第 2 页不是原文出处",
+        assignee: handler,
+        evidenceSummary: { count: 3 },
+        evidence: [
+          {
+            targetType: "question",
+            label: "问题",
+            versionId: "q1",
+            targetId: "q1",
+            text: "弹性碰撞的条件是什么？",
+          },
+          {
+            targetType: "answer",
+            label: "回答",
+            versionId: "a1",
+            targetId: "a1",
+            parts: [{ partId: "1", markdown: "动量和动能均守恒。", citationIds: ["c1"] }],
+          },
+          {
+            targetType: "citation",
+            targetId: "c1",
+            versionId: "m1",
+            label: "力学讲义",
+            locators: [{ unitRef: "第 2 页", start: 0, end: 18 }],
+          },
+        ],
+      },
+    }),
+  );
+  await openDetail(page, "示例课程 A");
+  await expect(page.getByText("动量和动能均守恒。", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "提交结论" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "问答证据" })).toBeVisible();
+  if (process.env.QUOTA_SCREEN_DIR)
+    await page.screenshot({ path: `${process.env.QUOTA_SCREEN_DIR}/evidence.png`, fullPage: true });
+  handler = { id: "cccccccc-cccc-4ccc-8ccc-000000000099", role: "ADMIN", name: "另一位管理员" };
+  await page.reload();
+  await expect(facts(page)).toContainText("3 条");
+  await expect(facts(page)).toContainText("另一位管理员");
+  await expect(page.getByText("问答证据")).toHaveCount(0);
+  await expect(page.getByText(/弹性碰撞/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "提交结论" })).toHaveCount(0);
+  if (process.env.QUOTA_SCREEN_DIR)
+    await page.screenshot({
+      path: `${process.env.QUOTA_SCREEN_DIR}/reassigned.png`,
+      fullPage: true,
+    });
 });

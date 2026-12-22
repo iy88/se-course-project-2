@@ -148,6 +148,7 @@ class FeedbackPersistenceIT {
                 var jdbc = new JdbcTemplate(source);
                 assertAsiaShanghaiBoundaries(statistics, jdbc, administrator);
                 assertConcurrentSubmissionIsIdempotent(submissions, jdbc, student, course, content);
+                context.getBean(QaFeedbackScenario.class).exercise(context, student, administrator);
             }
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
@@ -231,13 +232,16 @@ class FeedbackPersistenceIT {
         context.registerBean(FeedbackPorts.TargetEvidence.class, () -> evidence);
         context.registerBean(FeedbackPorts.MaterialRevisions.class,
                 () -> (feedbackId, materialIds) -> List.of());
+        context.registerBean(QaFeedbackScenario.class, () -> new QaFeedbackScenario(new JdbcTemplate(source),
+                context.getBean(QaEvidenceScope.class)));
         context.registerBean(FeedbackActors.class, () -> actors);
         context.registerBean(NotificationRegistration.class, () -> registration);
         context.registerBean(ActiveAdministratorReader.class, () -> administrators);
         context.registerBean(FeedbackEligibility.class, () -> eligibility);
         context.register(JpaIntegrationConfiguration.class, FeedbackRepository.class, FeedbackTargets.class,
                 FeedbackSubmissions.class, FeedbackSubmissionStore.class, FeedbackSubmissionWriter.class,
-                FeedbackHandling.class, FeedbackQueries.class, JpaFeedbackMetrics.class, FeedbackStatistics.class);
+                FeedbackHandling.class, FeedbackQueries.class, FeedbackMaterialScope.class, QaEvidenceScope.class,
+                JpaFeedbackMetrics.class, FeedbackStatistics.class);
         context.refresh();
         return context;
     }

@@ -147,3 +147,60 @@
   flex-wrap: wrap;
   justify-content: space-between;
 }
+
+.quota-compact,
+.quota-compact-window {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.quota-compact-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+}
+
+.quota-compact h2,
+.quota-compact .link-button {
+  font-size: 0.88rem;
+}
+
+.quota-compact-window {
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.quota-compact-window .quota-compact-row:first-child {
+  color: var(--ink);
+  font-size: 0.84rem;
+}
+
+.quota-compact-window[data-quota="EXHAUSTED"] {
+  --brand: var(--danger);
+  color: var(--danger);
+}
+
+@media (max-height: 680px) {
+  .quota-compact {
+    grid-template-columns: repeat(auto-fit, minmax(min(8.25rem, 100%), 1fr));
+    gap: 0.5rem;
+  }
+
+  .quota-compact > .quota-compact-row {
+    grid-column: 1 / -1;
+  }
+
+  .quota-compact-window {
+    align-content: start;
+    gap: 0.2rem;
+  }
+
+  .quota-compact-window time {
+    display: block;
+  }
+}

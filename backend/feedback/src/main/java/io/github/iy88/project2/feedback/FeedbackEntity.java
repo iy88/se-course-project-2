@@ -3,6 +3,7 @@ package io.github.iy88.project2.feedback;
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -25,9 +26,11 @@ class FeedbackEntity {
     @Column(name = "submitter_id")
     private UUID submitterId;
 
-    @Enumerated(EnumType.STRING)
     @Column(name = "target_type")
-    private FeedbackPorts.TargetType targetType;
+    private String targetType;
+
+    @jakarta.persistence.Embedded
+    QaSnapshot qa;
 
     @Column(name = "target_id")
     private UUID targetId;
@@ -124,15 +127,15 @@ class FeedbackEntity {
     protected FeedbackEntity() {
     }
 
-    static FeedbackEntity create(UUID feedbackId, Draft draft, FeedbackViews.FeedbackAssignee assignee,
+    static FeedbackEntity create(UUID feedbackId, SubmissionDetails draft, FeedbackViews.FeedbackAssignee assignee,
             String transferReason, String evidenceFingerprint, String idempotencyKey, String payloadHash) {
         FeedbackEntity feedback = new FeedbackEntity();
         feedback.feedbackId = feedbackId;
         feedback.submitterId = draft.submitterId();
-        feedback.targetType = draft.target().type();
-        feedback.targetId = draft.target().targetId();
-        feedback.targetCourseId = draft.target().courseId();
-        feedback.targetContentId = draft.target().contentId();
+        feedback.targetType = draft.type().targetWireValue().toUpperCase(Locale.ROOT);
+        feedback.targetId = draft.targetId();
+        feedback.targetCourseId = draft.courseId();
+        feedback.targetContentId = draft.contentId();
         feedback.targetLabel = draft.label();
         feedback.targetFileId = draft.fileId();
         feedback.feedbackType = draft.type();
@@ -168,7 +171,7 @@ class FeedbackEntity {
     }
 
     FeedbackPorts.TargetType targetType() {
-        return targetType;
+        return feedbackType.targetType();
     }
 
     UUID targetId() {
@@ -322,6 +325,4 @@ class FeedbackEntity {
         return id == null ? null : new FeedbackViews.FeedbackAssignee(id, name, role);
     }
 
-    record Draft(UUID submitterId, FeedbackPorts.Target target, String label, UUID fileId, FeedbackType type,
-            String description, Instant submittedAt) { }
 }

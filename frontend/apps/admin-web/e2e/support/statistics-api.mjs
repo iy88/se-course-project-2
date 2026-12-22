@@ -133,11 +133,13 @@ export function learning(state, request) {
   const days = PERIOD_DAYS[period];
   return ok(200, {
     ...LEARNING[period],
+    newQuestionCount: (days * (days - 1)) / 2,
     from: dayStart(days),
     to: dayStart(0),
     asOf: now(),
     daily: dailyBuckets(period, (index) => ({
       activeStudents: 20 + index,
+      newQuestionCount: index,
       courseVisits: 60 + index * 3,
       sectionVisits: 120 + index * 5,
       materialVisits: 40 + index * 2,

@@ -5,14 +5,18 @@ import io.github.iy88.project2.account.quota.AccountQuotaViews.QuotaWindowState;
 import io.github.iy88.project2.account.quota.AccountQuotaViews.SelfView;
 import io.github.iy88.project2.account.quota.AccountQuotaViews.Window;
 
+import io.github.iy88.project2.contracts.course.ModelBudgetPort.BudgetMode;
+
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
@@ -73,6 +77,45 @@ public class OwnAccountQuota {
         }
         Snapshot snapshot = snapshots.getFirst();
         return project(snapshot, snapshot.observedAt());
+    }
+
+    public enum PrecheckOutcome {
+        ALLOW, EXHAUSTED, UNAVAILABLE
+    }
+
+    public record Precheck(PrecheckOutcome outcome, Long retryAfterSeconds) {}
+
+    public Precheck precheck(UUID actorId, BudgetMode mode) {
+        var unavailable = new Precheck(PrecheckOutcome.UNAVAILABLE, null);
+        var allow = new Precheck(PrecheckOutcome.ALLOW, null);
+        if (actorId == null) {
+            return mode == BudgetMode.SYSTEM_EXEMPT ? allow : unavailable;
+        }
+        try {
+            var snapshots = jdbc.query(SNAPSHOT_SELECT, OwnAccountQuota::map, actorId);
+            if (snapshots.isEmpty()) {
+                return unavailable;
+            }
+            Snapshot snapshot = snapshots.getFirst();
+            if (mode == BudgetMode.ADMIN_EXEMPT && "ADMIN".equals(snapshot.account().role())
+                    && "ENABLED".equals(snapshot.account().accountStatus())) {
+                return allow;
+            }
+            if (mode != BudgetMode.STUDENT_OR_TEACHER) {
+                return unavailable;
+            }
+            SelfView view = project(snapshot, snapshot.observedAt());
+            Instant end = List.of(view.sevenDay(), view.fiveHour()).stream()
+                    .filter(window -> window.quotaWindowState() == QuotaWindowState.EXHAUSTED)
+                    .map(Window::windowEndsAt).max(Instant::compareTo).orElse(null);
+            if (end == null) {
+                return allow;
+            }
+            long millis = Duration.between(snapshot.observedAt(), end).toMillis();
+            return new Precheck(PrecheckOutcome.EXHAUSTED, Math.max(1L, (millis + 999L) / 1000L));
+        } catch (DataAccessException | AccountLifecycleFailure unavailableAccount) {
+            return unavailable;
+        }
     }
 
     static SelfView project(Snapshot snapshot, Instant observedAt) {

@@ -197,12 +197,10 @@ export function assignment(state, request, params) {
     entry.assignee = { id: body.assigneeId, name: "示例处理人", role: "TEACHER" };
     entry.pendingTransferRequest = null;
     entry.transferReason = reason;
-    entry.stage = "in_progress";
   } else {
     entry.assignee = { id: admin.accountId, name: admin.displayName, role: admin.role };
     entry.pendingTransferRequest = null;
     entry.transferReason = null;
-    entry.stage = "in_progress";
   }
   entry.revision += 1;
   entry.updatedAt = now();
@@ -220,6 +218,12 @@ export function conclusions(state, request, params) {
   if (isFailure(admin)) return admin;
   const entry = byId(state.feedback, params[0]);
   if (!entry) return failure(404, "FEEDBACK_NOT_FOUND", "反馈不存在或不可查看。");
+  if (entry.assignee?.id !== admin.accountId) {
+    return failure(403, "FORBIDDEN", "当前账号不是该反馈的处理人。");
+  }
+  if (entry.stage !== "in_progress") {
+    return failure(409, "FEEDBACK_STAGE_CONFLICT", "反馈不在处理中阶段。");
+  }
   const body = request.body ?? {};
   if (body.expectedRevision !== entry.revision) return staleRevision(entry);
   const result = String(body.result ?? "").trim();

@@ -139,6 +139,7 @@ class LearningPersistenceIT {
                 assertThat(object.daily()).isNotEmpty();
 
                 assertAsiaShanghaiBoundaries(statistics, jdbc, course, content, section);
+                assertQuestions(context.getBean(QuestionActivityProjector.class), statistics, jdbc);
 
                 assertRecentCourses(recentCourses, student, pendingTeacher, administrator, section);
                 var latest = onlyCourse(recentBrowsing.read(student, 20, null, Instant.now()));
@@ -202,6 +203,50 @@ class LearningPersistenceIT {
         assertThat(page.items()).hasSize(1);
         assertThat(page.items().getFirst().items()).hasSize(1);
         return page.items().getFirst().items().getFirst();
+    }
+
+    private static void assertQuestions(QuestionActivityProjector projector, LearningStatistics statistics,
+            JdbcTemplate jdbc) throws Exception {
+        var midnight = Instant.parse("2025-02-01T16:00:00Z");
+        UUID student = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        UUID question = UUID.randomUUID();
+        var ask = new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), student,
+                "STUDENT", true, session, question, UUID.randomUUID(), null, null, null, midnight);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var start = new CountDownLatch(1);
+            List<Future<Boolean>> results = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return projector.consume(ask);
+                }));
+            }
+            start.countDown();
+            assertThat(List.of(results.getFirst().get(), results.getLast().get())).containsExactlyInAnyOrder(true, false);
+        }
+        assertThat(projector.consume(new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), student,
+                "STUDENT", true, session, question, UUID.randomUUID(), null, null, null, midnight.plusSeconds(1)))).isFalse();
+        for (AccessLevel role : AccessLevel.values()) {
+            assertThat(projector.consume(new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), student,
+                    role.name(), role != AccessLevel.STUDENT, session, UUID.randomUUID(), UUID.randomUUID(),
+                    null, null, null, midnight))).isFalse();
+        }
+        jdbc.update("""
+                INSERT INTO public.material_open_projection
+                    (event_id, account_id, counts_as_student, occurred_at, material_id, source)
+                VALUES (?, ?, true, ?, ?, 'DIRECT_LINK')
+                """, UUID.randomUUID(), UUID.randomUUID(), midnight.minusSeconds(1).atOffset(ZoneOffset.UTC),
+                UUID.randomUUID());
+        var summary = statistics.overview(midnight.minusSeconds(2), midnight.plusSeconds(2));
+        assertThat(summary.activeStudents()).isEqualTo(2);
+        assertThat(summary.newQuestionCount()).isOne();
+        assertThat(summary.courseVisits()).isZero();
+        assertThat(summary.sectionVisits()).isZero();
+        assertThat(summary.materialVisits()).isOne();
+        assertThat(summary.daily()).extracting(LearningViews.DailyLearning::newQuestionCount).containsExactly(0L, 1L);
+        assertThat(statistics.overview(midnight.minusSeconds(1), midnight).newQuestionCount()).isZero();
+        assertThat(statistics.overview(midnight.plusSeconds(2), midnight.plusSeconds(3)).daily()).isEmpty();
     }
 
     private static void assertAsiaShanghaiBoundaries(LearningStatistics statistics, JdbcTemplate jdbc,
@@ -284,7 +329,7 @@ class LearningPersistenceIT {
         context.registerBean(LearningPorts.CourseRecordTitles.class, () -> titles);
         context.registerBean(LearningPorts.MaterialRecordTitles.class, () -> materialTitles);
         context.register(JpaIntegrationConfiguration.class, LearningRepository.class, LearningVisitStore.class, LearningVisits.class,
-                CourseStudentCounts.class, LearningStatistics.class, MaterialOpenProjector.class,
+                CourseStudentCounts.class, LearningStatistics.class, MaterialOpenProjector.class, QuestionActivityProjector.class,
                 RecentCourses.class, RecentBrowsing.class);
         context.refresh();
         return context;

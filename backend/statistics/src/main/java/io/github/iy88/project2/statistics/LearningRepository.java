@@ -84,24 +84,6 @@ class LearningRepository {
                 .getSingleResult();
     }
 
-    long courseVisitsInPeriod(Instant from, Instant to) {
-        return em.createQuery("SELECT COUNT(v) FROM LearningVisitEntity v WHERE v.countsAsStudent = true"
-                + " AND v.occurredAt >= :from AND v.occurredAt < :to", Long.class)
-                .setParameter("from", from).setParameter("to", to).getSingleResult();
-    }
-
-    long sectionVisitsInPeriod(Instant from, Instant to) {
-        return em.createQuery("SELECT COUNT(v) FROM LearningVisitEntity v WHERE v.countsAsStudent = true"
-                + " AND v.sectionId IS NOT NULL AND v.occurredAt >= :from AND v.occurredAt < :to", Long.class)
-                .setParameter("from", from).setParameter("to", to).getSingleResult();
-    }
-
-    long activeStudents(Instant from, Instant to) {
-        return em.createQuery("SELECT COUNT(DISTINCT v.accountId) FROM LearningVisitEntity v"
-                + " WHERE v.countsAsStudent = true AND v.occurredAt >= :from AND v.occurredAt < :to", Long.class)
-                .setParameter("from", from).setParameter("to", to).getSingleResult();
-    }
-
     void insertMaterialOpen(MaterialOpenEntity fact) {
         em.persist(fact);
     }
@@ -131,12 +113,6 @@ class LearningRepository {
                 .setLockMode(LockModeType.PESSIMISTIC_WRITE).getSingleResult();
     }
 
-    long materialVisitsInPeriod(Instant from, Instant to) {
-        return em.createQuery("SELECT COUNT(m) FROM MaterialOpenEntity m WHERE m.countsAsStudent = true"
-                + " AND m.occurredAt >= :from AND m.occurredAt < :to", Long.class)
-                .setParameter("from", from).setParameter("to", to).getSingleResult();
-    }
-
     long materialStudentCount(UUID materialId) {
         return em.createQuery("SELECT COUNT(DISTINCT m.accountId) FROM MaterialOpenEntity m"
                 + " WHERE m.materialId = :materialId AND m.countsAsStudent = true", Long.class)
@@ -158,25 +134,24 @@ class LearningRepository {
         return result;
     }
 
-    // Asia/Shanghai calendar days need date_trunc AT TIME ZONE, which JPQL cannot express.
-    List<Object[]> dailyLearning(Instant from, Instant to) {
+    // One snapshot for both grains: distinct students cannot be summed across sources or days.
+    List<Object[]> learningTotals(Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day,
-                       COUNT(DISTINCT account_id) AS students,
-                       COUNT(*) AS course_visits,
-                       COUNT(*) FILTER (WHERE section_id IS NOT NULL) AS section_visits
-                FROM public.learning_visit
-                WHERE counts_as_student AND occurred_at >= :from AND occurred_at < :to
-                GROUP BY 1 ORDER BY 1
-                """).setParameter("from", from).setParameter("to", to).getResultList();
-    }
-
-    List<Object[]> dailyMaterialVisits(Instant from, Instant to) {
-        return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day, COUNT(*) AS visits
-                FROM public.material_open_projection
-                WHERE counts_as_student AND occurred_at >= :from AND occurred_at < :to
-                GROUP BY 1 ORDER BY 1
+                WITH activity AS (
+                    SELECT account_id, occurred_at, 'course' AS kind, section_id IS NOT NULL AS section_visit
+                    FROM public.learning_visit WHERE counts_as_student
+                    UNION ALL
+                    SELECT account_id, occurred_at, 'material', false
+                    FROM public.material_open_projection WHERE counts_as_student
+                    UNION ALL
+                    SELECT account_id, occurred_at, 'question', false FROM public.student_question_projection
+                )
+                SELECT CAST(occurred_at AT TIME ZONE 'Asia/Shanghai' AS date) AS day,
+                       COUNT(DISTINCT account_id), COUNT(*) FILTER (WHERE kind = 'course'),
+                       COUNT(*) FILTER (WHERE section_visit), COUNT(*) FILTER (WHERE kind = 'material'),
+                       COUNT(*) FILTER (WHERE kind = 'question')
+                FROM activity WHERE occurred_at >= :from AND occurred_at < :to
+                GROUP BY GROUPING SETS ((day), ()) ORDER BY day NULLS FIRST
                 """).setParameter("from", from).setParameter("to", to).getResultList();
     }
 

@@ -49,7 +49,16 @@ function ActiveStudentsCard({ period, requestRevision }: CardProps) {
       query={cardQuery(learning, "活跃学生加载失败，请重试。")}
     >
       {learning.data === undefined ? null : (
-        <StatisticsCardValue>{groupedCountText(learning.data.activeStudents)}</StatisticsCardValue>
+        <>
+          <StatisticsCardValue>
+            {groupedCountText(learning.data.activeStudents)}
+          </StatisticsCardValue>
+          {learning.data.newQuestionCount !== undefined ? (
+            <StatisticsCardDetail>
+              新增提问 {groupedCountText(learning.data.newQuestionCount)} 次
+            </StatisticsCardDetail>
+          ) : null}
+        </>
       )}
     </StatisticsCard>
   );

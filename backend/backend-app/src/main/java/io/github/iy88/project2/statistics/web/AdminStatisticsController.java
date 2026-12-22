@@ -39,10 +39,10 @@ public class AdminStatisticsController {
     LearningOverviewView overview(@RequestParam(required = false) String period) {
         LearningViews.LearningOverview view = overview.read(period);
         return new LearningOverviewView(view.activeStudents(), view.courseVisits(), view.sectionVisits(),
-                view.materialVisits(), view.from(), view.to(), view.asOf(), view.daily().stream()
+                view.materialVisits(), view.newQuestionCount(), view.from(), view.to(), view.asOf(), view.daily().stream()
                         .map(bucket -> new DailyLearningView(bucket.bucketFrom(), bucket.bucketTo(),
                                 bucket.activeStudents(), bucket.courseVisits(), bucket.sectionVisits(),
-                                bucket.materialVisits()))
+                                bucket.materialVisits(), bucket.newQuestionCount()))
                         .toList());
     }
 
@@ -73,11 +73,11 @@ public class AdminStatisticsController {
     }
 
     record LearningOverviewView(long activeStudents, long courseVisits, long sectionVisits, long materialVisits,
-            Instant from, Instant to, Instant asOf, List<DailyLearningView> daily) {
+            long newQuestionCount, Instant from, Instant to, Instant asOf, List<DailyLearningView> daily) {
     }
 
     record DailyLearningView(Instant bucketFrom, Instant bucketTo, long activeStudents, long courseVisits,
-            long sectionVisits, long materialVisits) {
+            long sectionVisits, long materialVisits, long newQuestionCount) {
     }
 
     record FeedbackStatisticsView(long total, long pending, long inProgress, long replied, Long avgReplySeconds,

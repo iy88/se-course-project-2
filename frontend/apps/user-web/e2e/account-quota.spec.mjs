@@ -138,10 +138,18 @@ test("shows loading, unstarted windows without reset timestamps, and unknown ins
   await expect(sevenDay.locator(".quota-available")).not.toContainText("0 credits");
   await expect(sevenDay).toContainText("10 credits");
   await expect(fiveHour.getByText("尚未开始", { exact: true })).toBeVisible();
+  for (const card of [fiveHour, sevenDay]) {
+    await expect(card).toContainText("首次获得模型调用授权时开始计时");
+    await expect(card).toContainText("下次获得授权时重新计时");
+  }
   await expect(fiveHour.locator(".quota-available strong")).toHaveText("5 credits");
   await expect(sevenDay.locator("time")).toHaveCount(0);
   await expect(fiveHour.locator("time")).toHaveCount(0);
   await expect(page.getByText("重置时间")).toHaveCount(0);
+  if (process.env.QUOTA_SCREEN_DIR)
+    await page.locator(".quota-window-grid").screenshot({
+      path: `${process.env.QUOTA_SCREEN_DIR}/unstarted.png`,
+    });
 });
 
 test("shows a retryable error instead of zero when quota loading fails", async ({ page }) => {

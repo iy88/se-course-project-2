@@ -21,7 +21,18 @@ test.describe("账号列表与启停", () => {
         .evaluateAll((cells) =>
           cells.map((cell) => (cell.textContent ?? "").replace(/[▲▼\s]/gu, "")),
         ),
-    ).toEqual(["昵称", "邮箱", "角色", "教师资格状态", "账号状态", "创建时间", "操作"]);
+    ).toEqual([
+      "选择",
+      "昵称",
+      "角色",
+      "账号状态",
+      "额度状态",
+      "5小时",
+      "7天",
+      "最近使用",
+      "创建时间",
+      "操作",
+    ]);
     await expect(page.locator("tbody .avatar")).toHaveCount(20);
     await expect(page.locator(".app-identity .avatar")).toBeVisible();
   });

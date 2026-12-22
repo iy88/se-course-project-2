@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { StatisticsPeriod } from "../api";
+import type { LearningDailyBucket, StatisticsPeriod } from "../api";
 import { DailyTrendChart } from "../components/DailyTrendChart";
 import { StatisticsFailureState } from "../components/StatisticsFailureState";
 import { StatisticsLayout } from "../components/StatisticsLayout";
@@ -29,6 +29,7 @@ export function StatisticsLearningPage() {
       : completeDailyBuckets(data.daily, data.from, data.to, (window) => ({
           ...window,
           activeStudents: 0,
+          newQuestionCount: 0,
           courseVisits: 0,
           sectionVisits: 0,
           materialVisits: 0,
@@ -38,7 +39,7 @@ export function StatisticsLearningPage() {
     <StatisticsLayout
       current="/statistics/learning"
       title="学习统计"
-      description="课程、节、资料的周期访问与每日趋势。"
+      description="查看学生提问、访问与每日趋势。"
       toolbar={
         <StatisticsPeriodPicker
           period={period}
@@ -96,9 +97,43 @@ export function StatisticsLearningPage() {
               emptyMessage="该周期没有每日活跃学生数据。"
             />
           </section>
+          <QuestionActivity total={data.newQuestionCount} daily={daily} />
           <StatisticsWindowNote from={data.from} to={data.to} asOf={data.asOf} />
         </>
       )}
     </StatisticsLayout>
+  );
+}
+
+function QuestionActivity({
+  total,
+  daily,
+}: {
+  total: number | undefined;
+  daily: readonly (LearningDailyBucket & { newQuestionCount?: number })[];
+}) {
+  return (
+    <section className="panel statistics-panel" aria-labelledby="learning-questions-heading">
+      <h3 id="learning-questions-heading">学生新增提问</h3>
+      <p className="statistics-figure">
+        {total === undefined ? "暂不可用" : groupedCountText(total)}
+      </p>
+      <p className="panel-hint">每个问题只统计首次提问，编辑问题和重新生成回答不重复计数。</p>
+      {total !== undefined && daily.every((bucket) => bucket.newQuestionCount !== undefined) ? (
+        <DailyTrendChart
+          caption="每日新增提问次数（北京时间）"
+          buckets={daily}
+          series={[
+            {
+              key: "newQuestionCount",
+              label: "新增提问",
+              tone: "section",
+              values: daily.map((bucket) => bucket.newQuestionCount ?? 0),
+            },
+          ]}
+          emptyMessage="该周期没有新增提问。"
+        />
+      ) : null}
+    </section>
   );
 }

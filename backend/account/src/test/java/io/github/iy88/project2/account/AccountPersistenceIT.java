@@ -152,6 +152,7 @@ class AccountPersistenceIT {
                 assertStorageFailure(identity, transactions, owner, appRole, enabledId);
                 assertSharedRollback(identity, transactions, app, enabledId);
                 assertRowLockUntilCommit(identity, transactions, appSource, enabledId);
+                QuotaAdministrationChecks.verify(context, enabledId, teacherId, disabledId, adminId);
                 assertLifecycle(context, app, owner, appRole, enabledId, adminId);
             }
         } finally {
@@ -179,6 +180,11 @@ class AccountPersistenceIT {
         context.registerBean(AccountVerificationSettings.class,
                 () -> new AccountVerificationSettings(Duration.ofDays(1), Duration.ofMinutes(10), Duration.ofDays(1)));
         context.registerBean(AccountAvatarStorage.class, () -> mock(AccountAvatarStorage.class));
+        context.registerBean(io.github.iy88.project2.account.quota.AccountQuotaService.class,
+                () -> new io.github.iy88.project2.account.quota.AccountQuotaService(context.getBean(JdbcTemplate.class),
+                        context.getBean(PlatformTransactionManager.class)));
+        context.register(io.github.iy88.project2.account.quota.QuotaAdministration.class,
+                io.github.iy88.project2.account.quota.AdminQuotaDetail.class);
         context.refresh();
         return context;
     }
@@ -780,7 +786,7 @@ class AccountPersistenceIT {
         }
     }
 
-    private record AdminSettings(String url, String username, String password) {
+    record AdminSettings(String url, String username, String password) {
 
         static AdminSettings load(Path file) throws IOException {
             var properties = new Properties();

@@ -110,7 +110,7 @@ class FeedbackIdentityChangeTest {
     private static FeedbackEntity feedback() {
         FeedbackViews.FeedbackAssignee assignee = new FeedbackViews.FeedbackAssignee(MAINTAINER, "处理人", "teacher");
         return FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
+                new SubmissionDetails(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
                         "内容不一致", NOW.minusSeconds(60)),
                 assignee, null, FeedbackDigests.sha256("v1"), "submit-key", FeedbackDigests.sha256("payload"));
     }

@@ -111,6 +111,8 @@ export function feedbackErrorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) {
     return "反馈未能提交，请检查网络后重试。";
   }
+  if (error.code === "FB-4412") return "会话已删除，无法再提交这条反馈。";
+  if (error.code === "FB-4413") return "反馈内容已变化，请刷新后重试。";
   switch (error.status) {
     case 400:
     case 422:

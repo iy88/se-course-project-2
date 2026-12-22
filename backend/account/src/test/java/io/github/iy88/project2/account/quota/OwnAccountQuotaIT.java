@@ -1,7 +1,8 @@
 package io.github.iy88.project2.account.quota;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import io.github.iy88.project2.account.QuotaDatabase;
 
 import io.github.iy88.project2.account.quota.AccountQuotaViews.QuotaWindowState;
 import io.github.iy88.project2.account.quota.AccountQuotaViews.SelfView;
@@ -9,6 +10,7 @@ import io.github.iy88.project2.account.quota.AccountQuotaViews.Window;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -35,6 +37,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 @ResourceLock("postgres-account-llm-quota")
 class OwnAccountQuotaIT {
+    private static final QuotaDatabase DATABASE = new QuotaDatabase();
     private static PGSimpleDataSource source;
     private static JdbcTemplate jdbc;
     private final List<UUID> accounts = new ArrayList<>();
@@ -43,22 +46,15 @@ class OwnAccountQuotaIT {
     private OwnAccountQuota quota;
 
     @BeforeAll
-    static void startDatabase() {
-        String url = System.getenv("I02_PG_TEST_URL");
-        String username = System.getenv("I02_PG_TEST_USERNAME");
-        assumeTrue(url != null && url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/.+") && username != null,
-                "Set I02_PG_TEST_URL and I02_PG_TEST_USERNAME to an isolated loopback PostgreSQL database");
-        source = new PGSimpleDataSource();
-        source.setURL(url);
-        source.setUser(username);
-        source.setPassword(System.getenv().getOrDefault("I02_PG_TEST_PASSWORD", ""));
+    static void startDatabase() throws IOException {
+        source = DATABASE.open();
         Flyway.configure().dataSource(source).load().migrate();
         jdbc = new JdbcTemplate(source);
     }
 
     @AfterAll
     static void stop() {
-        // Connections are opened per call by the simple data source.
+        DATABASE.close();
     }
 
     @BeforeEach

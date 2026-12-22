@@ -1,3 +1,4 @@
+import { ReadOnlyEvidence } from "./ReadOnlyEvidence";
 import { toast } from "@project2/ui/notifications";
 import { useState } from "react";
 import type { FeedbackDetail, FeedbackInboxItem } from "../api";
@@ -73,7 +74,9 @@ function FeedbackHandlingSection({
       </section>
     );
   }
-  const canAccept = stage === "pending" && assignee !== null && currentAccountId === assignee.id;
+  const isHandler = currentAccountId !== undefined && currentAccountId === assignee?.id;
+  const canAccept = isHandler && stage === "pending";
+  const canConclude = isHandler && stage === "in_progress";
   return (
     <>
       {canAccept ? <AcceptanceSection feedbackId={feedbackId} revision={revision} /> : null}
@@ -81,14 +84,16 @@ function FeedbackHandlingSection({
         <h3>分派</h3>
         <FeedbackAssignmentForm feedbackId={feedbackId} revision={revision} />
       </section>
-      <section className="feedback-section">
-        <h3>结论</h3>
-        {stage === "replied" ? (
-          <p className="panel-hint">该反馈已回复，提交人提出异议后可再次处理。</p>
-        ) : (
-          <FeedbackConclusionForm feedbackId={feedbackId} revision={revision} />
-        )}
-      </section>
+      {canConclude || stage === "replied" ? (
+        <section className="feedback-section">
+          <h3>结论</h3>
+          {canConclude ? (
+            <FeedbackConclusionForm feedbackId={feedbackId} revision={revision} />
+          ) : (
+            <p className="panel-hint">该反馈已回复，提交人提出异议后可再次处理。</p>
+          )}
+        </section>
+      ) : null}
     </>
   );
 }
@@ -123,6 +128,9 @@ export function FeedbackDetailPanel({
         targetLabel={targetLabel}
         pendingTransferRequest={pendingTransferRequest}
       />
+      {!detail.isFetching && value.feedbackId === feedbackId ? (
+        <ReadOnlyEvidence detail={value} accountId={identity?.accountId} />
+      ) : null}
       <FeedbackHistorySection detail={value} />
       <MaterialRevisions detail={value} />
       <FeedbackHandlingSection

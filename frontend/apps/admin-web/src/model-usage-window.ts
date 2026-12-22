@@ -1,9 +1,13 @@
-import type { ModelCallOutcome, ModelCallPurpose, ModelUsageFilters } from "./api";
+import type { ModelCallOutcome, ModelCallPurpose, ModelUsageFilters } from "./model-usage-api";
 
 export const purposeOptions: readonly ModelCallPurpose[] = [
   "SEARCH_QUERY",
   "COURSE_INDEX",
   "MATERIAL_INDEX",
+  "QA_PLAN",
+  "QA_QUERY",
+  "QA_RERANK",
+  "QA_GENERATION",
 ];
 
 export const outcomeOptions: readonly ModelCallOutcome[] = [

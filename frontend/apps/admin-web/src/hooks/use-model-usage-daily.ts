@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, type ModelDailyUsage, type ModelUsageFilters } from "../api";
+import { modelUsage, type ModelDailyUsage, type ModelUsageFilters } from "../model-usage-api";
 import { protectedQueryKey } from "../identity";
 import { submittedModelUsageFilters } from "./use-model-usage";
 
@@ -21,7 +21,7 @@ export function useModelUsageDaily(
   return useQuery({
     queryKey: modelUsageDailyQueryKey(filters, requestRevision),
     queryFn: () =>
-      api.adminModelUsage.summary({ ...submittedModelUsageFilters(filters), includeDaily: true }),
+      modelUsage.summary({ ...submittedModelUsageFilters(filters), includeDaily: true }),
     enabled,
     retry: false,
   });

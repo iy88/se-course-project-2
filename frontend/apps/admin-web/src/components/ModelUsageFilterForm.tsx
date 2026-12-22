@@ -1,6 +1,7 @@
+import { modelCallPurposeLabels } from "../model-usage-api";
 import type { FormEvent } from "react";
-import type { ModelUsageFilters } from "../api";
-import { modelCallOutcomeLabels, modelCallPurposeLabels } from "../labels";
+import type { ModelUsageFilters } from "../model-usage-api";
+import { modelCallOutcomeLabels } from "../labels";
 import {
   outcomeOptions,
   purposeOptions,

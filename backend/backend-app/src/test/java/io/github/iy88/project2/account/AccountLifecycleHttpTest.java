@@ -1,14 +1,21 @@
 package io.github.iy88.project2.account;
 
+import io.github.iy88.project2.account.quota.AdminQuotaController;
+import io.github.iy88.project2.account.quota.AdminQuotaDetail;
+import io.github.iy88.project2.account.quota.AdminQuotaViews;
+import io.github.iy88.project2.account.quota.QuotaAdministration;
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.AdminAccount;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.AdminApplication;
+import io.github.iy88.project2.account.kernel.AccountLifecycleViews.AdminWindow;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.Applicant;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.ApplicationSource;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.ApplicationStatus;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.Decision;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.MyApplication;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.Profile;
+import io.github.iy88.project2.account.kernel.AccountLifecycleViews.QuotaState;
+import io.github.iy88.project2.account.kernel.AccountLifecycleViews.QuotaSummary;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.ResultPage;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.Summary;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.TeacherInvitation;
@@ -51,6 +58,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -92,6 +100,8 @@ class AccountLifecycleHttpTest {
     private final AccountAdministration accounts = mock(AccountAdministration.class);
     private final TeacherApplications applications = mock(TeacherApplications.class);
     private final OwnAccountProfile profiles = mock(OwnAccountProfile.class);
+    private final AdminQuotaDetail quotas = mock(AdminQuotaDetail.class);
+    private final QuotaAdministration policies = mock(QuotaAdministration.class);
     private MockMvc mvc;
 
     @BeforeEach
@@ -99,6 +109,7 @@ class AccountLifecycleHttpTest {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         mvc = MockMvcBuilders.standaloneSetup(new AccountEnrollmentController(enrollment),
+                new AdminQuotaController(quotas, policies),
                 new AdminAccountLifecycleController(accounts, enrollment, avatars, new PaginationLimits(100)),
                 new TeacherApplicationController(applications, new PaginationLimits(100)),
                 new OwnAccountProfileController(profiles, avatars)).addFilters(new RequestCorrelation())
@@ -111,6 +122,60 @@ class AccountLifecycleHttpTest {
         when(sessions.matchesEntryCsrf("entry", "csrf")).thenReturn(true);
         when(sessions.matchesSessionCsrf("student", "csrf")).thenReturn(true);
         when(sessions.matchesSessionCsrf("admin", "csrf")).thenReturn(true);
+    }
+
+    @Test
+    void adminQuotaRequiresCurrentAdministratorAndCsrfForWrites() throws Exception {
+        var path = API + "/admin/llm-quota-policy";
+        var detail = ADMIN_ACCOUNTS + "/" + STUDENT + "/llm-quota";
+        var update = """
+                {"sevenDayCostLimit":1,"fiveHourCostLimit":0.002,"pricingVersion":"p1",
+                 "expectedRevision":1,"reason":"change"}
+                """;
+        var policy = new AdminQuotaViews.Policy(2, BigDecimal.ONE, new BigDecimal("0.002"), "CREDIT", "p1", 2,
+                NOW.toString(), new AdminQuotaViews.Editor(ADMIN, "Admin"), "ADMIN");
+        when(policies.policy()).thenReturn(policy);
+        when(policies.change(ADMIN, "change", new AdminQuotaViews.PolicyChange(BigDecimal.ONE,
+                new BigDecimal("0.002"), "p1", 1L, "change")))
+                .thenReturn(new AdminQuotaViews.ChangeResult(policy, 2, NOW.toString()));
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(detail).cookie(session("student"))).andExpect(status().isForbidden());
+        mvc.perform(get(path).cookie(session("admin"))).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.updatedBy.accountId").value(ADMIN.toString()));
+        mvc.perform(put(path).cookie(session("admin")).contentType("application/json").content(update))
+                .andExpect(status().isForbidden());
+        mvc.perform(write(put(path), "admin", update).header("Idempotency-Key", "change"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.policy.revision").value(2))
+                .andExpect(jsonPath("$.globalResetEpoch").value(2));
+        var reset = """
+                {"scope":"ALL","expectedPolicyRevision":2,"confirmation":"RESET_ALL_USERS","reason":"again"}
+                """;
+        mvc.perform(write(post(API + "/admin/llm-quota-resets"), "admin", reset).header("Idempotency-Key", "reset"))
+                .andExpect(status().isOk());
+        verify(policies).reset(ADMIN, "reset", new AdminQuotaViews.Reset("ALL", null, 2L, "again", "RESET_ALL_USERS"));
+        mvc.perform(get(ADMIN_ACCOUNTS).cookie(session("admin")).param("quotaState", "UNKNOWN"))
+                .andExpect(status().isUnprocessableContent());
+    }
+
+    @Test
+    void newAndResetAccountsExposeNumericZeroCountsWithoutInventingTokenMeasurements() throws Exception {
+        var window = new AdminWindow(BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN,
+                null, null, "UNSTARTED");
+        var usage = new AdminQuotaViews.RawUsage(null, null, null, null, null, null, null, 0, 0);
+        var reset = new AdminQuotaViews.RecentReset(RECORD, "SELECTED", ADMIN, "reset", NOW);
+        for (int epoch : List.of(1, 2)) {
+            when(quotas.get(STUDENT)).thenReturn(new AdminQuotaViews.Detail(STUDENT, "STUDENT_OR_TEACHER", 1, 1,
+                    epoch, epoch - 1, window, window, usage, List.of(), List.of(), BigDecimal.ZERO, null,
+                    epoch == 1 ? List.of() : List.of(reset)));
+            mvc.perform(get(ADMIN_ACCOUNTS + "/" + STUDENT + "/llm-quota").cookie(session("admin")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.accountResetEpoch").value(epoch))
+                    .andExpect(jsonPath("$.rawUsage.attempts").value(0))
+                    .andExpect(jsonPath("$.rawUsage.unknownUsageAttempts").value(0))
+                    .andExpect(jsonPath("$.rawUsage.inputTokens").value(org.hamcrest.Matchers.nullValue()))
+                    .andExpect(jsonPath("$.rawUsage.totalTokens").value(org.hamcrest.Matchers.nullValue()));
+        }
     }
 
     @Test
@@ -185,6 +250,23 @@ class AccountLifecycleHttpTest {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", "45"))
                 .andExpect(jsonPath("$.code").value("EMAIL_VERIFICATION_RATE_LIMITED"));
+    }
+
+    @Test
+    void accountListAndDetailReturnConsumptionTimeWhileSortingByActivity() throws Exception {
+        var window = new AdminWindow(BigDecimal.TEN, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.valueOf(9),
+                NOW, NOW.plusSeconds(18_000), "ACTIVE");
+        var summary = new QuotaSummary("STUDENT_OR_TEACHER", QuotaState.ACTIVE, window, window, NOW);
+        var view = new AdminAccount(STUDENT, EMAIL, "Student", Role.STUDENT, TeacherQualificationStatus.NONE,
+                AccountStatus.ENABLED, "STUDENT", false, 1, NOW, NOW, summary);
+        when(accounts.search(any(), any(), any(), any(), any())).thenReturn(new ResultPage<>(List.of(view), 1, 20, 1));
+        when(accounts.get(STUDENT)).thenReturn(view);
+        mvc.perform(get(ADMIN_ACCOUNTS).cookie(session("admin")).param("sort", "lastActivityAt,desc"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].quotaSummary.lastConsumedAt").value(NOW.toString()))
+                .andExpect(jsonPath("$.items[0].quotaSummary.lastActivityAt").doesNotExist());
+        mvc.perform(get(ADMIN_ACCOUNTS + "/" + STUDENT).cookie(session("admin")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.quotaSummary.lastConsumedAt").value(NOW.toString()));
     }
 
     @Test

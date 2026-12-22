@@ -1,4 +1,4 @@
-import type { ModelUsageSummary } from "../api";
+import type { ModelUsageSummary } from "../model-usage-api";
 import { formatDateTime, statisticsTokenText } from "../labels";
 import {
   ModelComparisonChart,
@@ -32,6 +32,7 @@ function resultRows(summary: ModelUsageSummary): ModelComparisonRow[] {
   return summary.byModel.map((row) => {
     const notes: string[] = [];
     if (row.prepared > 0) notes.push(`未出站 ${row.prepared}`);
+    if (row.authorizedUnsentCount > 0) notes.push(`已授权未确认 ${row.authorizedUnsentCount}`);
     if (row.retried > 0) notes.push(`重试 ${row.retried}`);
     return {
       key: `${row.provider}:${row.model}`,
@@ -62,13 +63,7 @@ function tokenRows(summary: ModelUsageSummary): ModelComparisonRow[] {
   }));
 }
 
-/**
- * The summary covers the whole filtered window and is read from its own request, so it never
- * changes with the details page. Token totals count missing usage as 0 and keep unknownUsage separate.
- */
-export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary }) {
-  const results = resultRows(summary);
-  const tokens = tokenRows(summary);
+function UsageMetrics({ summary }: { summary: ModelUsageSummary }) {
   return (
     <>
       <h3>汇总</h3>
@@ -79,11 +74,28 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
         {metric("结果不明", String(summary.unknown))}
         {metric("重试", String(summary.retried))}
         {metric("未出站", String(summary.prepared))}
+        {summary.authorizedUnsentCount > 0 &&
+          metric("已授权未确认", String(summary.authorizedUnsentCount))}
         {metric("输入 Token", statisticsTokenText(summary.tokensIn))}
         {metric("输出 Token", statisticsTokenText(summary.tokensOut))}
         {metric("总 Token", statisticsTokenText(summary.totalTokens))}
+        {metric("缓存命中 Token（输入）", statisticsTokenText(summary.cacheHitInputTokens))}
         {metric("用量未知条数", String(summary.unknownUsage))}
       </dl>
+    </>
+  );
+}
+
+/**
+ * The summary covers the whole filtered window and is read from its own request, so it never
+ * changes with the details page. Token totals count missing usage as 0 and keep unknownUsage separate.
+ */
+export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary }) {
+  const results = resultRows(summary);
+  const tokens = tokenRows(summary);
+  return (
+    <>
+      <UsageMetrics summary={summary} />
       {summary.byModel.length === 0 ? (
         <>
           <h3>按模型比较</h3>
@@ -131,6 +143,7 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
                   <th scope="col">输入 Token</th>
                   <th scope="col">输出 Token</th>
                   <th scope="col">总 Token</th>
+                  <th scope="col">缓存命中 Token（输入）</th>
                   <th scope="col">用量未知</th>
                 </tr>
               </thead>
@@ -147,6 +160,7 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
                     <td>{statisticsTokenText(row.tokensIn)}</td>
                     <td>{statisticsTokenText(row.tokensOut)}</td>
                     <td>{statisticsTokenText(row.totalTokens)}</td>
+                    <td>{statisticsTokenText(row.cacheHitInputTokens)}</td>
                     <td>{row.unknownUsage}</td>
                   </tr>
                 ))}

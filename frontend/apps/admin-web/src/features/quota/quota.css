@@ -1,0 +1,182 @@
+.budget-dialog {
+  width: min(94vw, 35rem);
+  max-height: 92dvh;
+  overflow: auto;
+  color: var(--ink);
+}
+.budget-fields:not([hidden]),
+.budget-detail {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+.budget-fields textarea,
+.budget-fields input {
+  width: 100%;
+  min-width: 0;
+}
+.budget-summary,
+.budget-review,
+.budget-warning,
+.budget-detail details {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.budget-summary {
+  background: var(--brand-50);
+  font-variant-numeric: tabular-nums;
+}
+.budget-summary p,
+.budget-detail p,
+.budget-detail h4 {
+  margin: 0.35rem 0;
+  font-size: 0.9rem;
+}
+.budget-warning {
+  color: var(--danger);
+  margin: 0;
+}
+.budget-pair,
+.budget-facts {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+.budget-facts {
+  margin: 0.75rem 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+.budget-facts dd {
+  margin: 0.25rem 0;
+  font-weight: 600;
+}
+.budget-facts dt,
+.budget-list small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.budget-toolbar,
+.budget-actions,
+.budget-summary > div,
+.budget-panel .panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.budget-toolbar {
+  margin: 1rem 0;
+}
+.budget-actions {
+  justify-content: flex-start;
+}
+.budget-badge {
+  display: inline-block;
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.4rem;
+  background: var(--brand-50);
+  white-space: nowrap;
+}
+.budget-list td {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.budget-detail {
+  margin-block: 1.5rem;
+  overflow-wrap: anywhere;
+}
+.budget-detail summary {
+  cursor: pointer;
+}
+@media (max-width: 760px) {
+  .budget-list .table,
+  .budget-list tbody,
+  .budget-list tr {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .budget-list tr {
+    padding: 0.65rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .budget-list thead tr {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .budget-list .table th {
+    padding: 0.35rem;
+  }
+  .budget-list th:not(:has(button)) {
+    display: none;
+  }
+  .budget-list .table td {
+    display: grid;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    white-space: normal;
+    border: none;
+    padding: 0.4rem;
+  }
+  .budget-list td::before {
+    content: attr(data-field);
+    grid-row: 1 / span 3;
+    color: var(--muted);
+  }
+  .budget-list .identity-cell {
+    white-space: normal;
+  }
+  .budget-dialog .confirm-dialog-actions {
+    flex-wrap: wrap;
+  }
+}
+.budget-dialog.confirm-dialog {
+  width: min(94vw, 36rem);
+}
+.budget-dialog .budget-warning {
+  color: #922f16;
+  background: #fff7ed;
+  border-color: #f8d6b8;
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+.budget-dialog .budget-summary p {
+  line-height: 1.35;
+}
+.budget-dialog .budget-fields:not([hidden]) {
+  gap: 0.55rem;
+}
+.budget-dialog .field textarea {
+  min-height: 4rem;
+}
+.budget-dialog .confirm-dialog-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  padding: 0.4rem 0;
+}
+.budget-list .table :is(th, td) {
+  padding-inline: 0.35rem;
+}
+.budget-list .budget-actions {
+  flex-direction: column;
+  gap: 0.35rem;
+  align-items: flex-start;
+}
+.budget-list .table td small {
+  white-space: normal;
+  max-width: 11rem;
+}
+.budget-list td[data-field="账号"] .identity-cell {
+  max-width: 11rem;
+  white-space: normal;
+}
+.budget-list td[data-field="选择"] input {
+  justify-self: start;
+}

@@ -52,6 +52,6 @@ class StatisticsOverviewTest {
 
     private static LearningViews.LearningOverview emptyOverview() {
         Instant now = Instant.now();
-        return new LearningViews.LearningOverview(0, 0, 0, 0, now, now, now, List.of());
+        return new LearningViews.LearningOverview(0, 0, 0, 0, 0, now, now, now, List.of());
     }
 }

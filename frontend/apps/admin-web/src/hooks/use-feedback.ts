@@ -36,6 +36,9 @@ export function useFeedbackDetail(feedbackId: string) {
   return useQuery({
     queryKey: feedbackDetailQueryKey(feedbackId),
     queryFn: () => api.adminFeedback.detail(feedbackId),
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 }

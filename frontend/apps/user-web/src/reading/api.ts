@@ -1,3 +1,4 @@
+import type { QaTarget } from "./types";
 import type { components } from "@project2/api-client";
 import { api } from "../api";
 
@@ -7,7 +8,9 @@ export type CourseSectionBody = components["schemas"]["CourseSectionBody"];
 export type SectionPrefetchTooLarge = components["schemas"]["SectionPrefetchTooLarge"];
 export type SectionMaterialReference = components["schemas"]["SectionMaterialReference"];
 export type LearningVisitRequest = components["schemas"]["LearningVisitRequest"];
-export type FeedbackSubmitRequest = components["schemas"]["SubmitFeedbackRequest"];
+export type FeedbackSubmitRequest =
+  | components["schemas"]["SubmitFeedbackRequest"]
+  | (QaTarget & { description: string });
 export type FeedbackSubmitResult = components["schemas"]["FeedbackSubmitResult"];
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;

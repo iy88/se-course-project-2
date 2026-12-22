@@ -1,5 +1,6 @@
 package io.github.iy88.project2.account.quota;
 
+import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
@@ -24,6 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -57,7 +59,9 @@ public class AccountQuotaService implements ModelBudgetPort {
                    budget_mode, provider, model_id, operation, stage, estimated_cost, reserved_cost,
                    settled_cost, released_cost, reservation_status, authorized_at, send_before,
                    provider_request_id, usage_state, settled_at, released_at,
-                   input_credit_rate, output_credit_rate, cache_hit_credit_rate
+                   input_credit_rate, output_credit_rate, cache_hit_credit_rate, progress_seq,
+                   progress_input, progress_output, progress_total, progress_image,
+                   progress_queries, progress_documents, progress_cache_hit
             FROM public.account_llm_budget_reservation
             """;
 
@@ -180,6 +184,10 @@ public class AccountQuotaService implements ModelBudgetPort {
     }
 
     public long resetAll(UUID actorId, String reason) {
+        return resetAll(actorId, reason, UUID.randomUUID());
+    }
+
+    long resetAll(UUID actorId, String reason, UUID resetId) {
         if (reason == null || reason.isBlank()) {
             throw new IllegalArgumentException("A reset reason is required");
         }
@@ -209,43 +217,48 @@ public class AccountQuotaService implements ModelBudgetPort {
                     (reset_id, reset_scope, account_id, old_global_reset_epoch, new_global_reset_epoch,
                      old_account_reset_epoch, new_account_reset_epoch, actor_id, reason, occurred_at)
                     VALUES (?, 'ALL', NULL, ?, ?, NULL, NULL, ?, ?, ?)
-                    """, UUID.randomUUID(), current.globalResetEpoch(), nextGlobal, actorId, reason,
+                    """, resetId, current.globalResetEpoch(), nextGlobal, actorId, reason,
                     Timestamp.from(now));
             return nextGlobal;
         }));
     }
 
     public int resetAccounts(List<UUID> accountIds, UUID actorId, String reason) {
+        return resetAccounts(accountIds, actorId, reason, UUID.randomUUID());
+    }
+
+    int resetAccounts(List<UUID> accountIds, UUID actorId, String reason, UUID batchId) {
         if (accountIds == null || accountIds.isEmpty() || accountIds.size() > 100 || reason == null
                 || reason.isBlank()) {
             throw new IllegalArgumentException("A selected reset requires 1-100 accounts and a reason");
         }
-        List<UUID> sorted = accountIds.stream().distinct().sorted().toList();
+        List<UUID> sorted = accountIds.stream().distinct().sorted(java.util.Comparator.comparing(UUID::toString)).toList();
         return required(transactions.execute(status -> {
             QuotaPolicy policy = lockPolicy("SHARE")
                     .orElseThrow(() -> new IllegalStateException("LLM quota policy is not initialized"));
             Instant now = time.get();
             for (UUID accountId : sorted) {
-                Integer exists = jdbc.queryForObject("SELECT count(*) FROM public.account WHERE id = ?",
+                Integer exists = jdbc.queryForObject("SELECT count(*) FROM public.account WHERE id = ? AND role <> 'ADMIN'",
                         Integer.class, accountId);
                 if (exists == null || exists == 0) {
-                    throw new IllegalStateException("ACCOUNT_SELECTION_STALE");
+                    throw new AccountLifecycleFailure(409, "ACCOUNT_SELECTION_STALE", "Refresh the account list.");
                 }
                 StateRow state = lockState(accountId, policy.configRevision(), policy.globalResetEpoch());
                 long nextAccountEpoch = state.accountResetEpoch() + 1;
                 jdbc.update("""
                         UPDATE public.account_llm_quota_state
-                        SET account_reset_epoch = ?, seven_day_window_id = NULL,
+                        SET policy_revision = ?, global_reset_epoch = ?, account_reset_epoch = ?,
+                            seven_day_window_id = NULL, last_used_at = NULL,
                             five_hour_window_id = NULL, row_version = row_version + 1
                         WHERE account_id = ?
-                        """, nextAccountEpoch, accountId);
+                        """, policy.configRevision(), policy.globalResetEpoch(), nextAccountEpoch, accountId);
                 jdbc.update("""
                         INSERT INTO public.account_llm_quota_reset_event
                         (reset_id, reset_scope, account_id, old_global_reset_epoch, new_global_reset_epoch,
-                         old_account_reset_epoch, new_account_reset_epoch, actor_id, reason, occurred_at)
-                        VALUES (?, 'SELECTED', ?, ?, ?, ?, ?, ?, ?, ?)
+                         old_account_reset_epoch, new_account_reset_epoch, actor_id, reason, occurred_at, batch_id)
+                        VALUES (?, 'SELECTED', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """, UUID.randomUUID(), accountId, policy.globalResetEpoch(), policy.globalResetEpoch(),
-                        state.accountResetEpoch(), nextAccountEpoch, actorId, reason, Timestamp.from(now));
+                        state.accountResetEpoch(), nextAccountEpoch, actorId, reason, Timestamp.from(now), batchId);
             }
             return sorted.size();
         }));
@@ -256,10 +269,13 @@ public class AccountQuotaService implements ModelBudgetPort {
     @Override
     public Decision authorize(AuthorizationRequest request) {
         Objects.requireNonNull(request);
-        return required(transactions.execute(status -> authorizeInTransaction(request)));
+        return required(transactions.execute(status -> authorizeInTx(request)));
     }
 
-    private Decision authorizeInTransaction(AuthorizationRequest request) {
+    public Decision authorizeInTx(AuthorizationRequest request) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Budget authorization requires a transaction");
+        }
         Optional<QuotaPolicy> policyRow = lockPolicy("SHARE");
         Actor actor = request.actor();
         if (actor.type() == ActorType.SYSTEM || actor.type() == ActorType.ANONYMOUS) {
@@ -278,12 +294,12 @@ public class AccountQuotaService implements ModelBudgetPort {
         }
         QuotaPolicy policy = policyRow.orElseThrow(
                 () -> new IllegalStateException("LLM quota policy is not initialized"));
+        StateRow state = currentAuthorizationState(actor.accountId(), policy);
         Instant now = time.get();
         Instant sendBefore = effectiveSendBefore(request);
         if (sendBefore != null && !now.isBefore(sendBefore)) {
             throw new IllegalStateException("Embedding send window expired before budget authorization");
         }
-        StateRow state = currentAuthorizationState(actor.accountId(), policy);
         if (findReservation(request.attemptId()) != null) {
             return new AlreadyAuthorized(request.attemptId());
         }
@@ -397,6 +413,33 @@ public class AccountQuotaService implements ModelBudgetPort {
     }
 
     @Override
+    public void updateInFlightUsage(UUID attemptId, long progressSeq, Usage usage) {
+        transactions.executeWithoutResult(status -> {
+            ReservationRow initial = findReservation(attemptId);
+            if (initial == null || progressSeq < 0) {
+                return;
+            }
+            QuotaPolicy policy = lockPolicy("SHARE").orElseThrow();
+            StateRow state = lockState(initial.accountId(), initial.policyRevision(), initial.globalResetEpoch());
+            ReservationRow locked = lockReservation(attemptId);
+            if (locked == null || !"RESERVED".equals(locked.reservationStatus())
+                    || !currentGeneration(policy, state, locked) || !locked.progress().advances(progressSeq, usage)) {
+                return;
+            }
+            BigDecimal cost = locked.tokenCreditRates().cost(usage);
+            if (cost == null || cost.signum() < 0) {
+                return;
+            }
+            if (QuotaProgress.replace(jdbc, attemptId, progressSeq, cost, usage)) {
+                jdbc.update("""
+                        UPDATE public.account_llm_quota_window SET reserved_cost = reserved_cost + ?
+                        WHERE window_id IN (?, ?)
+                        """, cost.subtract(locked.reservedCost()), locked.sevenDayWindowId(), locked.fiveHourWindowId());
+            }
+        });
+    }
+
+    @Override
     public UsageRecord settle(Settlement settlement) {
         Objects.requireNonNull(settlement);
         return transactions.execute(status -> settleInTransaction(settlement));
@@ -416,19 +459,22 @@ public class AccountQuotaService implements ModelBudgetPort {
         if (!"RESERVED".equals(reservation.reservationStatus())) {
             return usageRecord(reservation);
         }
+        return settleLocked(reservation, settlement, currentGeneration(policy, state, reservation));
+    }
+
+    private UsageRecord settleLocked(ReservationRow reservation, Settlement settlement, boolean currentGeneration) {
+        Map<UUID, WindowRow> windows = windowsForUpdate(reservation);
         Instant now = time.get();
-        BigDecimal actualCost;
-        if (settlement.state() == SettlementState.UNKNOWN) {
-            actualCost = null;
-        } else {
+        BigDecimal actualCost = settlement.state() == SettlementState.UNKNOWN ? null
+                : reservation.tokenCreditRates().cost(settlement.usage());
+        if (actualCost == null && reservation.progress().reported()) {
+            settlement = new Settlement(reservation.attemptId(), null, reservation.progress().usage(),
+                    SettlementState.PARTIAL, settlement.providerRequestId(), settlement.outcome());
             actualCost = reservation.tokenCreditRates().cost(settlement.usage());
         }
         if (actualCost == null || actualCost.signum() < 0) {
-            return releaseLocked(reservation, windowsForUpdate(reservation), now,
-                    new ReleaseBasis(ReleaseKind.NO_SEND_OR_NO_CHARGE, "MISSING_USAGE",
-                            "MISSING_USAGE_UNKNOWN"), null, currentGeneration(policy, state, reservation));
+            return releaseLocked(reservation, windows, now, true, settlement.providerRequestId(), currentGeneration);
         }
-        Map<UUID, WindowRow> windows = windowsForUpdate(reservation);
         WindowRow weekly = requiredWindow(windows, reservation.sevenDayWindowId());
         WindowRow fiveHour = requiredWindow(windows, reservation.fiveHourWindowId());
         BigDecimal releaseAmount = reservation.reservedCost();
@@ -449,7 +495,7 @@ public class AccountQuotaService implements ModelBudgetPort {
                 settlement.state() != SettlementState.ACTUAL);
         recordUsage(fiveHour.windowId(), reservation, settlement.usage(), fiveCharge,
                 settlement.state() != SettlementState.ACTUAL);
-        if (currentGeneration(policy, state, reservation)) {
+        if (currentGeneration) {
             touchState(reservation.accountId(), now);
         }
         ReservationRow settled = lockReservation(settlement.attemptId());
@@ -461,10 +507,11 @@ public class AccountQuotaService implements ModelBudgetPort {
         if (attemptId == null || basis == null) {
             throw new IllegalArgumentException("A budget release requires an attempt and basis");
         }
-        transactions.executeWithoutResult(status -> releaseInTransaction(attemptId, basis));
+        boolean joined = TransactionSynchronizationManager.isActualTransactionActive();
+        transactions.executeWithoutResult(status -> releaseInTransaction(attemptId, basis, joined));
     }
 
-    private void releaseInTransaction(UUID attemptId, ReleaseBasis basis) {
+    private void releaseInTransaction(UUID attemptId, ReleaseBasis basis, boolean joined) {
         ReservationRow snapshot = findReservation(attemptId);
         if (snapshot == null) {
             return;
@@ -475,12 +522,18 @@ public class AccountQuotaService implements ModelBudgetPort {
         if (reservation == null || !"RESERVED".equals(reservation.reservationStatus())) {
             return;
         }
-        releaseLocked(reservation, windowsForUpdate(reservation), time.get(), basis, null,
-                currentGeneration(policy, state, reservation));
+        boolean unknown = QuotaProgress.unknownTerminal(basis, joined, reservation.operation());
+        boolean current = currentGeneration(policy, state, reservation);
+        if (reservation.progress().reported()) {
+            settleLocked(reservation, new Settlement(attemptId, null, reservation.progress().usage(),
+                    SettlementState.PARTIAL), current);
+            return;
+        }
+        releaseLocked(reservation, windowsForUpdate(reservation), time.get(), unknown, null, current);
     }
 
     private UsageRecord releaseLocked(ReservationRow reservation, Map<UUID, WindowRow> windows, Instant now,
-            ReleaseBasis basis, String providerRequestId, boolean currentGeneration) {
+            boolean unknown, String providerRequestId, boolean currentGeneration) {
         WindowRow weekly = requiredWindow(windows, reservation.sevenDayWindowId());
         WindowRow fiveHour = requiredWindow(windows, reservation.fiveHourWindowId());
         BigDecimal releaseAmount = reservation.reservedCost();
@@ -492,7 +545,6 @@ public class AccountQuotaService implements ModelBudgetPort {
                 UPDATE public.account_llm_quota_window
                 SET reserved_cost = GREATEST(reserved_cost - ?, ?) WHERE window_id = ?
                 """, releaseAmount, ZERO, fiveHour.windowId());
-        boolean unknown = isUnknownRelease(basis);
         jdbc.update("""
                 UPDATE public.account_llm_budget_reservation
                 SET reserved_cost = ?, settled_cost = ?, released_cost = ?, reservation_status = 'RELEASED',
@@ -517,18 +569,9 @@ public class AccountQuotaService implements ModelBudgetPort {
                 && state.accountResetEpoch() == reservation.accountResetEpoch();
     }
 
-    private static boolean isUnknownRelease(ReleaseBasis basis) {
-        if (basis.kind() == ReleaseKind.RECOVERY_FAILURE) {
-            return true;
-        }
-        String reason = basis.reason().toUpperCase(java.util.Locale.ROOT);
-        return reason.contains("UNKNOWN") || reason.contains("TIMEOUT") || reason.contains("MISSING")
-                || reason.contains("INTERRUPTED");
-    }
-
     // ---- locking and mapping ----------------------------------------------------------------
 
-    private Optional<QuotaPolicy> lockPolicy(String mode) {
+    Optional<QuotaPolicy> lockPolicy(String mode) {
         String suffix = "UPDATE".equals(mode) ? " FOR UPDATE" : " FOR SHARE";
         return jdbc.query(POLICY_SELECT + suffix + " OF p", AccountQuotaService::mapPolicy).stream().findFirst();
     }
@@ -635,10 +678,10 @@ public class AccountQuotaService implements ModelBudgetPort {
 
     private void recordUsage(UUID windowId, ReservationRow reservation, Usage usage, BigDecimal chargedCost,
             boolean unknown) {
-        long tokensIn = value(usage.tokensIn());
-        long tokensOut = value(usage.tokensOut());
-        long total = value(usage.totalTokens());
-        long embedding = "EMBEDDING".equals(reservation.operation()) ? (total > 0 ? total : tokensIn) : 0;
+        Long embedding = null;
+        if ("EMBEDDING".equals(reservation.operation())) {
+            embedding = usage.totalTokens() == null ? usage.tokensIn() : usage.totalTokens();
+        }
         jdbc.update("""
                 INSERT INTO public.account_llm_quota_usage AS usage
                 (window_id, stage, model_id, pricing_version, attempts, cost_points, tokens_in, tokens_out,
@@ -649,21 +692,26 @@ public class AccountQuotaService implements ModelBudgetPort {
                 ON CONFLICT (window_id, stage, model_id, pricing_version) DO UPDATE SET
                     attempts = usage.attempts + 1,
                     cost_points = usage.cost_points + EXCLUDED.cost_points,
-                    tokens_in = usage.tokens_in + EXCLUDED.tokens_in,
-                    tokens_out = usage.tokens_out + EXCLUDED.tokens_out,
-                    total_tokens = usage.total_tokens + EXCLUDED.total_tokens,
+                    tokens_in = CASE WHEN EXCLUDED.tokens_in IS NULL THEN usage.tokens_in
+                        ELSE coalesce(usage.tokens_in, 0) + EXCLUDED.tokens_in END,
+                    tokens_out = CASE WHEN EXCLUDED.tokens_out IS NULL THEN usage.tokens_out
+                        ELSE coalesce(usage.tokens_out, 0) + EXCLUDED.tokens_out END,
+                    total_tokens = CASE WHEN EXCLUDED.total_tokens IS NULL THEN usage.total_tokens
+                        ELSE coalesce(usage.total_tokens, 0) + EXCLUDED.total_tokens END,
+                    embedding_tokens = CASE WHEN EXCLUDED.embedding_tokens IS NULL THEN usage.embedding_tokens
+                        ELSE coalesce(usage.embedding_tokens, 0) + EXCLUDED.embedding_tokens END,
+                    image_input_tokens = CASE WHEN EXCLUDED.image_input_tokens IS NULL THEN usage.image_input_tokens
+                        ELSE coalesce(usage.image_input_tokens, 0) + EXCLUDED.image_input_tokens END,
+                    rerank_query_units = CASE WHEN EXCLUDED.rerank_query_units IS NULL THEN usage.rerank_query_units
+                        ELSE coalesce(usage.rerank_query_units, 0) + EXCLUDED.rerank_query_units END,
+                    rerank_document_units = CASE WHEN EXCLUDED.rerank_document_units IS NULL THEN usage.rerank_document_units
+                        ELSE coalesce(usage.rerank_document_units, 0) + EXCLUDED.rerank_document_units END,
                     cached_input_tokens = usage.cached_input_tokens + EXCLUDED.cached_input_tokens,
-                    embedding_tokens = usage.embedding_tokens + EXCLUDED.embedding_tokens,
-                    image_input_tokens = usage.image_input_tokens
-                        + EXCLUDED.image_input_tokens,
-                    rerank_query_units = usage.rerank_query_units
-                        + EXCLUDED.rerank_query_units,
-                    rerank_document_units = usage.rerank_document_units
-                        + EXCLUDED.rerank_document_units,
                     unknown_count = usage.unknown_count + EXCLUDED.unknown_count
                 """, windowId, reservation.stage(), reservation.modelId(), reservation.pricingVersion(),
-                chargedCost, tokensIn, tokensOut, total, value(usage.cacheHitTokens()), embedding, value(usage.imageInputTokens()),
-                value(usage.rerankQueryUnits()), value(usage.rerankDocumentUnits()), unknown ? 1L : 0L);
+                chargedCost, usage.tokensIn(), usage.tokensOut(), usage.totalTokens(), value(usage.cacheHitTokens()),
+                embedding, usage.imageInputTokens(), usage.rerankQueryUnits(), usage.rerankDocumentUnits(),
+                unknown ? 1L : 0L);
     }
 
     private static long value(Long value) {
@@ -787,7 +835,8 @@ public class AccountQuotaService implements ModelBudgetPort {
                 rs.getString("reservation_status"), instant(rs, "authorized_at"), instant(rs, "send_before"),
                 rs.getString("provider_request_id"), rs.getString("usage_state"), instant(rs, "settled_at"),
                 instant(rs, "released_at"), new ModelCosting.Rates(rs.getBigDecimal("input_credit_rate"),
-                        rs.getBigDecimal("output_credit_rate"), rs.getBigDecimal("cache_hit_credit_rate")));
+                        rs.getBigDecimal("output_credit_rate"), rs.getBigDecimal("cache_hit_credit_rate")),
+                QuotaProgress.read(rs));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {
@@ -817,5 +866,5 @@ public class AccountQuotaService implements ModelBudgetPort {
             String stage, BigDecimal estimatedCost, BigDecimal reservedCost, BigDecimal settledCost,
             BigDecimal releasedCost, String reservationStatus, Instant authorizedAt, Instant sendBefore,
             String providerRequestId, String usageState, Instant settledAt, Instant releasedAt,
-            ModelCosting.Rates tokenCreditRates) { }
+            ModelCosting.Rates tokenCreditRates, QuotaProgress progress) { }
 }

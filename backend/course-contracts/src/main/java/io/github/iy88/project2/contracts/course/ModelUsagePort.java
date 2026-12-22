@@ -43,7 +43,8 @@ public interface ModelUsagePort {
                 UUID retryOfCallId) {
             this(callId, provider, model, operation, purpose, startedAt, outcome, latencyMs, inputCount,
                     dimensions, tokensIn, tokensOut, totalTokens, providerRequestId, errorCode, retryOfCallId,
-                    null, outcome == Outcome.PREPARED ? null : startedAt, null);
+                    null, outcome == Outcome.PREPARED || "EMBEDDING_RECOVERY_UNKNOWN".equals(errorCode)
+                            ? null : startedAt, null);
         }
 
         /** A request is sent only after outbound authorization has been confirmed and dispatched once. */

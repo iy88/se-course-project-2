@@ -91,4 +91,35 @@ class WorkerMessagingReadinessTest {
             assertThat(context.getBean(WorkerMessagingReadiness.class).ready()).isFalse();
         });
     }
+
+    @Test
+    void requiresAdditionalQueuesReportedBySubscriptionSources() {
+        var required = allReadyQueues();
+        var shardQueues = new HashMap<String, Boolean>();
+        shardQueues.put("project2.event.qa.question-accepted.statistics.0", true);
+        shardQueues.put("project2.event.qa.question-accepted.statistics.1", true);
+        var readiness = new WorkerMessagingReadiness(List.of(() -> required, () -> shardQueues));
+        assertThat(readiness.ready()).isTrue();
+
+        shardQueues.put("project2.event.qa.question-accepted.statistics.1", false);
+        assertThat(readiness.ready()).isFalse();
+
+        shardQueues.put("project2.event.qa.question-accepted.statistics.1", true);
+        required.remove("project2.task.qa.index.write");
+        assertThat(readiness.ready()).isFalse();
+    }
+
+    @Test
+    void rejectsConflictingAdditionalQueueSnapshotsAndEmptySnapshots() {
+        var required = allReadyQueues();
+        var extra = "project2.event.qa.question-accepted.statistics.0";
+        var readyShard = Map.of(extra, true);
+        var unreadyShard = Map.of(extra, false);
+        assertThat(new WorkerMessagingReadiness(List.of(() -> required, () -> readyShard, () -> unreadyShard))
+                .ready()).isFalse();
+        assertThat(new WorkerMessagingReadiness(List.of(() -> required, () -> unreadyShard, () -> readyShard))
+                .ready()).isFalse();
+
+        assertThat(new WorkerMessagingReadiness(List.of(() -> Map.<String, Boolean>of())).ready()).isFalse();
+    }
 }
