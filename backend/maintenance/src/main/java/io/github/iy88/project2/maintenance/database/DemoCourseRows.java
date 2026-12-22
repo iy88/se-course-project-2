@@ -107,7 +107,8 @@ final class DemoCourseRows {
     static List<UUID> insertDirectories(DemoContext ctx, String courseKey, UUID courseId,
             String category, String[] tags, boolean active, Instant time) {
         UUID categoryId = ctx.id("category:" + courseKey);
-        insertDirectoryRow(ctx, "course_category", categoryId, category, courseId, active, time);
+        // The demo catalog shares these categories across courses; only the tags can be draft proposals.
+        insertDirectoryRow(ctx, "course_category", categoryId, category, null, true, time);
         List<UUID> tagIds = new ArrayList<>();
         for (String tag : tags) {
             UUID tagId = ctx.id("tag:" + courseKey + ":" + tag);
@@ -117,7 +118,7 @@ final class DemoCourseRows {
         return List.copyOf(tagIds);
     }
 
-    static void insertDirectoryRow(DemoContext ctx, String table, UUID id, String name, UUID courseId,
+    private static void insertDirectoryRow(DemoContext ctx, String table, UUID id, String name, UUID courseId,
             boolean active, Instant time) {
         String sql = "INSERT INTO public." + table + " ("
                 + "id, name, normalized_name, status, directory_revision, proposed_for_course_id,"

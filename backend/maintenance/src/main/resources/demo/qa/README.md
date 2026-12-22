@@ -16,14 +16,15 @@
 
 数据库使用逻辑键经 `UUID.nameUUIDFromBytes("project2.demo:" + key)` 得到稳定 ID；运维可在隔离环境用只读 SQL 核对：
 
-- **本人会话（3 个，均归属 `student@example.test`）**
+- **本人会话（共 5 个，其中以下 3 个归属 `student@example.test`）**
   - `qa-session:course`：SECTION 入口（课程 0 第二章第一节），历史含一次成功回答（带思考原文、两处资料引用）和一次失败回答（`QA_GENERATION_FAILED`，保留已提交前缀）。
   - `qa-session:branch`：资料入口，同一逻辑问题有编辑版本（`version_no=2`）与重新生成版本（answer `version_no=2`）分支。
   - `qa-session:archived`：DIRECT 入口，绑定过期与缺失对象两条失效附件，`archived_at`/`archive_reason=ATTACHMENT_UNAVAILABLE`，只读可查。
+- **课程入口**：另有学生 `field5@example.test` 和教师 `field0@example.test` 各一个本人 COURSE 会话，均含成功回答。前者带讲义引用，可追溯到反馈异议。
 - **问答原文**：每个回答恰有一条 `qa_llm_message`，`message_id = answer_version_id`、`source=ASSISTANT_OUTPUT`，已完成/失败均已封存；不调用模型、`model_attempt` 保持 0 行，不产生费用。
-- **生成与活动**：`qa_generation` 为终态记录并冻结默认选项；`qa_generation_context` 保存当时上下文顺序；4 个逻辑提问写 `qa_question_activity` 与 `student_question_projection`（EDIT/REGENERATE 不新增提问计数）。
-- **引用与反馈**：成功回答的 `qa_citation`/`qa_answer_basis` 指向已批准并进入索引流程的课程资料；3 条引用/回答反馈带 `qa_feedback_evidence`（回答反馈已回复，引用反馈含待处理和处理中各一条），证据指纹与正式域算法一致。
-- **额度展示**：为 `student@example.test` 写入 `account_llm_quota_state` 与 5 小时/7 天两个当前有效窗口（若策略已存在则按其 revision/epoch/限额；否则对齐应用首次引导的 revision=1/epoch=1 与默认限额）。维护配置显式提供 `APP_LLM_QUOTA_*` 时，seed 按与正式引导相同的校验与默认规则初始化 `llm_quota_policy` 及 `llm_quota_policy_change`；未提供时留给应用启动引导。只写展示窗口，不写模型调用、预留或计费回执。
+- **生成与活动**：`qa_generation` 为终态记录并冻结默认选项；`qa_generation_context` 保存当时上下文顺序；7 个问题版本、8 个回答版本对应 6 个逻辑提问。全部写 `qa_question_activity`，仅 5 个学生提问进入 `student_question_projection`（EDIT/REGENERATE 不新增提问计数）。
+- **引用与反馈**：成功回答的 `qa_citation`/`qa_answer_basis` 指向已批准并进入索引流程的课程资料；共 7 条引用。原学生的 3 条引用/回答反馈带 `qa_feedback_evidence`（回答反馈已回复，引用反馈含待处理和处理中各一条），证据指纹与正式域算法一致。第 4 条为 `field5` 的回答反馈，保留证据、处理结论、异议和管理员通知。
+- **额度展示**：为 `student`、`field5`、`field0` 分别写入 `account_llm_quota_state` 与 5 小时/7 天两个当前有效窗口（若策略已存在则按其 revision/epoch/限额；否则对齐应用首次引导的 revision=1/epoch=1 与默认限额）。维护配置显式提供 `APP_LLM_QUOTA_*` 时，seed 按与正式引导相同的校验与默认规则初始化 `llm_quota_policy` 及 `llm_quota_policy_change`；未提供时留给应用启动引导。按 5 小时／7 天顺序，三个账号的已用比例分别为 5%／10%、100%／40%、35%／20%。在窗口到期或管理员重置前，`field5` 可查看历史，新生成受五小时限额约束。只写展示窗口，不写模型调用、预留或计费回执。
 - **OSS 对象**：3 个上传对象键位于 `<OSS_PREFIX>/qa/attachment/original/<objectId>`（有效 PDF、有效 PNG、已过期 PDF）；上传前用 HEAD 核对长度与内容类型，已存在相同对象时不重复 PUT。
 
 ## 重跑策略与隔离要求

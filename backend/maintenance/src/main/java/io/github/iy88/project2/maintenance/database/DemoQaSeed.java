@@ -6,11 +6,8 @@ import com.aliyun.sdk.service.oss2.models.HeadObjectRequest;
 import com.aliyun.sdk.service.oss2.models.PutObjectRequest;
 import com.aliyun.sdk.service.oss2.transport.BinaryData;
 import java.io.IOException;
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -195,7 +192,49 @@ final class DemoQaSeed {
         seedBranchConversation(ctx, ownerId, courseId, guide);
         seedArchivedConversation(ctx, ownerId, prepared);
         seedFeedback(ctx, ownerId);
-        seedQuota(ctx, ownerId);
+        seedAdditionalConversations(ctx, courseId, guide);
+        DemoQuotaSeed.seed(ctx);
+    }
+
+    private static void seedAdditionalConversations(DemoContext ctx, UUID courseId, DemoContext.MaterialRef guide) {
+        Conversation student = seedCourseEntry(ctx, "field5", courseId,
+                "三个点位怎样安排观测，才能比较各小组记录的温度？",
+                "让三个小组在统一时刻分头观测广场、林下与水岸，探头离地高度都设为 1.5 米。"
+                        + "在记录单注明点位、时间和遮阴条件，再比较同一时刻的读数。\n\n[cite:1]",
+                List.of(new CitationSpec(guide, "p=1", 0, 120, COURSE_TITLE)));
+        seedDisputedAnswerFeedback(ctx, student, guide);
+        seedCourseEntry(ctx, "field0", courseId,
+                "如果一个小组缺了一次配对读数，怎样安排课堂汇报？",
+                "请小组把该行标为缺测，保留其余记录。展示能配对的时段数量并逐行计算温差，"
+                        + "然后说明缺测时段能否由其他小组的同期观测补充。核对观测条件后再考虑合并记录。",
+                List.of());
+    }
+
+    private static Conversation seedCourseEntry(DemoContext ctx, String accountKey, UUID courseId, String prompt,
+            String response, List<CitationSpec> citations) {
+        var actor = ctx.account(accountKey);
+        String key = accountKey + ":course";
+        UUID session = ctx.id("qa-session:" + key);
+        UUID questionLogical = ctx.id("qa-question:" + key + ":q1");
+        UUID question = ctx.id("qa-question-version:" + key + ":q1:1");
+        UUID answer = ctx.id("qa-answer:" + key + ":q1:1:1");
+        String answerKey = key + ":a1";
+        Instant asked = ctx.next();
+        Instant answered = ctx.next();
+        insertSession(ctx, session, actor.id(), "COURSE",
+                DemoQaAssets.originJson("COURSE", courseId, null, null, COURSE_TITLE, null, null),
+                courseId, null, null, asked);
+        insertQuestion(ctx, question, session, questionLogical, 1, null, prompt, asked);
+        insertAnswer(ctx, answer, session, question, 1, "COMPLETED", null, asked, answered);
+        insertMessage(ctx, answer, "COMPLETED", response, null, asked, answered);
+        List<UUID> citationIds = insertCitations(ctx, answerKey, answer, citations).stream()
+                .map(CitationRow::citationId).toList();
+        insertGeneration(ctx, session, answerKey, question, answer, actor.id(), actor.roleUpper(), "COMPLETED",
+                asked, answered, List.of(ContextRef.user(question)));
+        insertActivity(ctx, session, questionLogical, question, actor.id(), courseId, null, null, asked,
+                actor.roleUpper());
+        updateSession(ctx, session, answer, 1, answered, null, null);
+        return new Conversation(session, question, answer, citationIds);
     }
 
     private static void insertSession(DemoContext ctx, UUID id, UUID ownerId, String originType,
@@ -310,9 +349,9 @@ final class DemoQaSeed {
         insertCitations(ctx, "course:a1", answer1, List.of(
                 new CitationSpec(ctx.materials.get("guide.pdf"), "p=1", 0, 120, COURSE_TITLE),
                 new CitationSpec(ctx.materials.get("curve.png"), "file=curve.png", null, null, COURSE_TITLE)));
-        insertGeneration(ctx, sessionId, "course:a1", question1, answer1, ownerId, "COMPLETED",
+        insertGeneration(ctx, sessionId, "course:a1", question1, answer1, ownerId, "STUDENT", "COMPLETED",
                 q1Time, q1End, List.of(ContextRef.user(question1)));
-        insertActivity(ctx, sessionId, question1Logical, question1, ownerId, courseId, sectionId, null, q1Time);
+        insertActivity(ctx, sessionId, question1Logical, question1, ownerId, courseId, sectionId, null, q1Time, "STUDENT");
 
         UUID question2Logical = ctx.id("qa-question:course:q2");
         UUID question2 = ctx.id("qa-question-version:course:q2:1");
@@ -324,10 +363,10 @@ final class DemoQaSeed {
         insertAnswer(ctx, answer2, sessionId, question2, 1, "FAILED", FAILED_GENERATION_CODE, q2Time, q2End);
         insertMessage(ctx, answer2, "FAILED", "已定位到部分观测记录，但模型调用在生成完整说明前失败。",
                 null, q2Time, q2End);
-        insertGeneration(ctx, sessionId, "course:a2", question2, answer2, ownerId, "FAILED",
+        insertGeneration(ctx, sessionId, "course:a2", question2, answer2, ownerId, "STUDENT", "FAILED",
                 q2Time, q2End, List.of(ContextRef.user(question1), ContextRef.assistant(answer1),
                         ContextRef.user(question2)));
-        insertActivity(ctx, sessionId, question2Logical, question2, ownerId, courseId, sectionId, null, q2Time);
+        insertActivity(ctx, sessionId, question2Logical, question2, ownerId, courseId, sectionId, null, q2Time, "STUDENT");
         updateSession(ctx, sessionId, answer2, 2, q2End, null, null);
     }
 
@@ -348,10 +387,10 @@ final class DemoQaSeed {
                 "先确认观测高度相同，再比较同一时刻的配对读数。", q1Time, q1End);
         insertCitations(ctx, "branch:a1v1", answerV1, List.of(
                 new CitationSpec(guide, "p=1", 0, 120, COURSE_TITLE)));
-        insertGeneration(ctx, sessionId, "branch:a1v1", questionV1, answerV1, ownerId, "COMPLETED",
+        insertGeneration(ctx, sessionId, "branch:a1v1", questionV1, answerV1, ownerId, "STUDENT", "COMPLETED",
                 q1Time, q1End, List.of(ContextRef.user(questionV1)));
         insertActivity(ctx, sessionId, questionLogical, questionV1, ownerId, courseId, null,
-                guide.versionId(), q1Time);
+                guide.versionId(), q1Time, "STUDENT");
 
         Instant regenTime = ctx.next();
         Instant regenEnd = ctx.next();
@@ -364,7 +403,7 @@ final class DemoQaSeed {
         insertCitations(ctx, "branch:a1v1-regen", answerV2, List.of(
                 new CitationSpec(ctx.materials.get("curve.png"), "file=curve.png", null, null,
                         COURSE_TITLE)));
-        insertGeneration(ctx, sessionId, "branch:a1v1-regen", questionV1, answerV2, ownerId,
+        insertGeneration(ctx, sessionId, "branch:a1v1-regen", questionV1, answerV2, ownerId, "STUDENT",
                 "COMPLETED", regenTime, regenEnd, List.of(ContextRef.user(questionV1)));
 
         UUID questionV2 = ctx.id("qa-question-version:branch:q1:2");
@@ -382,7 +421,7 @@ final class DemoQaSeed {
         insertCitations(ctx, "branch:a1v2", answerEdit, List.of(
                 new CitationSpec(guide, "p=1", 0, 120, COURSE_TITLE),
                 new CitationSpec(ctx.materials.get("observations.xlsx"), "sheet=0", 0, 120, COURSE_TITLE)));
-        insertGeneration(ctx, sessionId, "branch:a1v2", questionV2, answerEdit, ownerId, "COMPLETED",
+        insertGeneration(ctx, sessionId, "branch:a1v2", questionV2, answerEdit, ownerId, "STUDENT", "COMPLETED",
                 editTime, editEnd, List.of(ContextRef.user(questionV2)));
         updateSession(ctx, sessionId, answerEdit, 3, editEnd, null, null);
     }
@@ -405,9 +444,9 @@ final class DemoQaSeed {
         insertMessage(ctx, answer, "COMPLETED",
                 "其中一份资料已过期，另一份原件已不可用，因此本会话已归档，只能按只读历史查看。",
                 null, qTime, qEnd);
-        insertGeneration(ctx, sessionId, "archived:a1", question, answer, ownerId, "COMPLETED",
+        insertGeneration(ctx, sessionId, "archived:a1", question, answer, ownerId, "STUDENT", "COMPLETED",
                 qTime, qEnd, List.of(ContextRef.user(question)));
-        insertActivity(ctx, sessionId, questionLogical, question, ownerId, null, null, null, qTime);
+        insertActivity(ctx, sessionId, questionLogical, question, ownerId, null, null, null, qTime, "STUDENT");
         Instant archivedAt = ctx.next();
         updateSession(ctx, sessionId, answer, 2, archivedAt, archivedAt, ARCHIVE_REASON);
     }
@@ -489,6 +528,44 @@ final class DemoQaSeed {
                 List.of(adminId), null);
     }
 
+    private static void seedDisputedAnswerFeedback(DemoContext ctx, Conversation conversation,
+            DemoContext.MaterialRef guide) {
+        var student = ctx.account("field5");
+        var admin = ctx.account("admin");
+        UUID feedbackId = ctx.id("qa-feedback:field5:disputed-answer");
+        Instant submitted = ctx.next();
+        Instant assigned = ctx.next();
+        Instant accepted = ctx.next();
+        Instant concluded = ctx.next();
+        Instant disputed = ctx.next();
+        String description = "请解释为什么三个小组要在同一时刻测量。";
+        String assignment = "核对答复与讲义的观测方法。";
+        String result = "统一时刻可以减少气温随时间变化对点位比较的影响。";
+        String basis = "课程讲义要求在同一时刻比较两个观测点。";
+        String dispute = "如果三组只能共用一支温度计，希望补充错时测量的限制和记录方法。";
+        insertFeedback(ctx, new FeedbackRow(feedbackId, student.id(), "ANSWER", conversation.answerId(),
+                "问答回答", "ANSWER_ERROR", description, "IN_PROGRESS", 5, null, null, null,
+                "DISPUTE_ESCALATED", admin.id(), admin.name(), "admin", result, basis, false, concluded, accepted,
+                conversation.questionId(), conversation.answerId(), conversation.citationIds(),
+                List.of(guide.materialId()), submitted, disputed, "demo-seed:feedback:field5:disputed-answer"));
+        insertFeedbackEvidence(ctx, feedbackId, conversation.sessionId(), conversation.questionId(),
+                conversation.answerId(), conversation.citationIds(), submitted);
+        insertFeedbackEvent(ctx, "field5:submitted", feedbackId, "SUBMITTED", student.id(), student.name(),
+                "student", null, "PENDING", null, 1, submitted);
+        insertFeedbackEvent(ctx, "field5:assigned", feedbackId, "ASSIGNED", admin.id(), admin.name(), "admin",
+                "PENDING", "PENDING", assignment, 2, assigned);
+        insertFeedbackEvent(ctx, "field5:accepted", feedbackId, "ACCEPTED", admin.id(), admin.name(), "admin",
+                "PENDING", "IN_PROGRESS", null, 3, accepted);
+        insertFeedbackEvent(ctx, "field5:concluded", feedbackId, "CONCLUDED", admin.id(), admin.name(), "admin",
+                "IN_PROGRESS", "REPLIED", null, 4, concluded);
+        insertFeedbackEvent(ctx, "field5:disputed", feedbackId, "DISPUTED", student.id(), student.name(), "student",
+                "REPLIED", "IN_PROGRESS", dispute, 5, disputed);
+        ctx.notify("FEEDBACK", feedbackId, "assignment:2", "FEEDBACK_ASSIGNED", assigned, List.of(admin.id()), null);
+        ctx.notify("FEEDBACK", feedbackId, "conclusion:4", "FEEDBACK_REPLIED", concluded, List.of(student.id()), null);
+        ctx.notify("FEEDBACK", feedbackId, "dispute:5", "FEEDBACK_DISPUTED", disputed,
+                ctx.activeAdministratorIds(), null);
+    }
+
     private static void insertFeedback(DemoContext ctx, FeedbackRow row) {
         String evidenceFingerprint = qaEvidenceFingerprint(row.targetType().toLowerCase(java.util.Locale.ROOT),
                 row.targetId(), row.questionVersionId(), row.answerVersionId(), row.citationIds(),
@@ -552,133 +629,6 @@ final class DemoQaSeed {
         return DemoContext.sha256Hex(raw);
     }
 
-    private static void seedQuota(DemoContext ctx, UUID accountId) {
-        ensureQuotaPolicy(ctx);
-        Integer existingState = ctx.jdbc.queryForObject(
-                "SELECT count(*) FROM public.account_llm_quota_state WHERE account_id = ?",
-                Integer.class, accountId);
-        if (existingState != null && existingState > 0) {
-            return;
-        }
-        List<QuotaPolicyRow> policies = ctx.jdbc.query("""
-                SELECT config_revision, global_reset_epoch, seven_day_cost_limit, five_hour_cost_limit
-                FROM public.llm_quota_policy WHERE singleton
-                """, (rs, rowNum) -> new QuotaPolicyRow(rs.getLong(1), rs.getLong(2),
-                rs.getBigDecimal(3), rs.getBigDecimal(4)));
-        long revision;
-        long globalEpoch;
-        BigDecimal weeklyLimit;
-        BigDecimal fiveHourLimit;
-        BigDecimal weeklySettled;
-        BigDecimal fiveHourSettled;
-        if (!policies.isEmpty()) {
-            QuotaPolicyRow policy = policies.getFirst();
-            revision = policy.configRevision();
-            globalEpoch = policy.globalResetEpoch();
-            weeklyLimit = policy.sevenDayCostLimit();
-            fiveHourLimit = policy.fiveHourCostLimit();
-            weeklySettled = usedFraction(weeklyLimit, "0.10");
-            fiveHourSettled = usedFraction(fiveHourLimit, "0.05");
-        } else {
-            revision = 1;
-            globalEpoch = 1;
-            weeklyLimit = new BigDecimal("150.000000000000");
-            fiveHourLimit = new BigDecimal("30.000000000000");
-            weeklySettled = new BigDecimal("0.000001000000");
-            fiveHourSettled = new BigDecimal("0.000001000000");
-        }
-        Instant base = ctx.now.truncatedTo(ChronoUnit.SECONDS).minus(Duration.ofMinutes(1));
-        Instant weekStart = base;
-        Instant weekEnd = weekStart.plus(Duration.ofHours(168));
-        Instant shortStart = base;
-        Instant shortEnd = shortStart.plus(Duration.ofHours(5));
-        UUID weekWindow = ctx.id("qa-quota-window:student:seven-day");
-        UUID shortWindow = ctx.id("qa-quota-window:student:five-hour");
-        insertQuotaWindow(ctx, weekWindow, accountId, revision, globalEpoch, "SEVEN_DAY", weekStart,
-                weekEnd, weeklyLimit, weeklySettled);
-        insertQuotaWindow(ctx, shortWindow, accountId, revision, globalEpoch, "FIVE_HOUR", shortStart,
-                shortEnd, fiveHourLimit, fiveHourSettled);
-        ctx.insert("""
-                INSERT INTO public.account_llm_quota_state (
-                    account_id, policy_revision, global_reset_epoch, account_reset_epoch,
-                    seven_day_window_id, five_hour_window_id, last_used_at, row_version
-                ) VALUES (?, ?, ?, 1, ?, ?, ?, 1)
-                """, accountId, revision, globalEpoch, weekWindow, shortWindow, DemoContext.ts(ctx.now));
-    }
-
-    private static void ensureQuotaPolicy(DemoContext ctx) {
-        var values = ctx.external.values();
-        List<String> keys = List.of("APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT",
-                "APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT", "APP_LLM_QUOTA_PRICING_VERSION");
-        if (keys.stream().noneMatch(key -> values.getProperty(key) != null)) {
-            return;
-        }
-        Integer existing = ctx.jdbc.queryForObject("SELECT count(*) FROM public.llm_quota_policy",
-                Integer.class);
-        if (existing != null && existing > 0) {
-            return;
-        }
-        String pricingVersion = values.getProperty("APP_LLM_QUOTA_PRICING_VERSION");
-        if (pricingVersion == null || pricingVersion.isBlank()) {
-            throw new IllegalArgumentException("APP_LLM_QUOTA_PRICING_VERSION must be configured");
-        }
-        pricingVersion = pricingVersion.trim();
-        BigDecimal sevenDay = quotaLimit(values.getProperty("APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT"),
-                "APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT", "150");
-        BigDecimal fiveHour = quotaLimit(values.getProperty("APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT"),
-                "APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT", "30");
-        int inserted = ctx.insert("""
-                INSERT INTO public.llm_quota_policy (
-                    singleton, seven_day_cost_limit, five_hour_cost_limit, cost_unit, pricing_version,
-                    config_revision, global_reset_epoch, updated_by, updated_at
-                ) VALUES (true, ?, ?, 'CREDIT', ?, 1, 1, NULL, ?)
-                ON CONFLICT (singleton) DO NOTHING
-                """, sevenDay, fiveHour, pricingVersion, DemoContext.ts(ctx.now));
-        if (inserted == 1) {
-            ctx.insert("""
-                    INSERT INTO public.llm_quota_policy_change (
-                        change_id, change_source, previous_config_revision, new_config_revision,
-                        previous_global_reset_epoch, new_global_reset_epoch,
-                        previous_seven_day_cost_limit, new_seven_day_cost_limit,
-                        previous_five_hour_cost_limit, new_five_hour_cost_limit,
-                        previous_pricing_version, new_pricing_version, reason, actor_id, occurred_at
-                    ) VALUES (?, 'BOOTSTRAP_ENV', 0, 1, 0, 1, NULL, ?, NULL, ?, NULL, ?,
-                        'Initial policy from environment', NULL, ?)
-                    """, ctx.id("qa-quota-policy-change:demo"), sevenDay, fiveHour, pricingVersion,
-                    DemoContext.ts(ctx.now));
-        }
-    }
-
-    private static BigDecimal quotaLimit(String raw, String key, String fallback) {
-        String value = raw == null || raw.isBlank() ? fallback : raw.trim();
-        BigDecimal parsed;
-        try {
-            parsed = new BigDecimal(value).setScale(6, RoundingMode.UNNECESSARY);
-        } catch (NumberFormatException | ArithmeticException failure) {
-            throw new IllegalArgumentException(key + " must be a positive credit value", failure);
-        }
-        if (parsed.signum() <= 0) {
-            throw new IllegalArgumentException(key + " must be a positive credit value");
-        }
-        return parsed;
-    }
-
-    private static BigDecimal usedFraction(BigDecimal limit, String fraction) {
-        BigDecimal used = limit.multiply(new BigDecimal(fraction)).setScale(12, RoundingMode.DOWN);
-        return used.signum() > 0 ? used : new BigDecimal("0.000000000001");
-    }
-
-    private static void insertQuotaWindow(DemoContext ctx, UUID windowId, UUID accountId, long revision,
-            long globalEpoch, String type, Instant start, Instant end, BigDecimal limit, BigDecimal settled) {
-        ctx.insert("""
-                INSERT INTO public.account_llm_quota_window (
-                    window_id, account_id, policy_revision, global_reset_epoch, account_reset_epoch,
-                    window_type, window_start, window_end, cost_limit, reserved_cost, settled_cost, created_at
-                ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 0, ?, ?)
-                """, windowId, accountId, revision, globalEpoch, type, DemoContext.ts(start),
-                DemoContext.ts(end), limit, settled, DemoContext.ts(start));
-    }
-
     private static void insertQuestion(DemoContext ctx, UUID questionVersionId, UUID sessionId,
             UUID questionLogicalId, int versionNo, UUID parentAnswerId, String prompt, Instant createdAt) {
         ctx.insert("""
@@ -739,7 +689,7 @@ final class DemoQaSeed {
     }
 
     private static void insertGeneration(DemoContext ctx, UUID sessionId, String generationKey,
-            UUID questionVersionId, UUID answerId, UUID actorId, String state, Instant acceptedAt,
+            UUID questionVersionId, UUID answerId, UUID actorId, String accessLevel, String state, Instant acceptedAt,
             Instant endedAt, List<ContextRef> context) {
         UUID generationId = ctx.id("qa-generation:" + generationKey);
         UUID requestId = ctx.id("qa-request:" + generationKey);
@@ -753,10 +703,10 @@ final class DemoQaSeed {
                     execution_deadline, requested_query_rewrite_enabled, requested_thinking_level,
                     effective_query_rewrite_enabled, effective_thinking_level, options_version,
                     options_fingerprint
-                ) VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, ?, ?, 'TERMINAL', 1, NULL, NULL, NULL, 0,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'TERMINAL', 1, NULL, NULL, NULL, 0,
                     ?, ?, ?, 1, 0, NULL, false, NULL, false, 'PROVIDER_DEFAULT',
                     'qa-generation-options-v1', ?)
-                """, generationId, sessionId, questionVersionId, answerId, actorId, requestId, payloadHash,
+                """, generationId, sessionId, questionVersionId, answerId, actorId, accessLevel, requestId, payloadHash,
                 state, DemoContext.ts(acceptedAt.plus(Duration.ofMinutes(5))),
                 DemoContext.ts(acceptedAt), DemoContext.ts(endedAt), DEFAULT_OPTIONS_FINGERPRINT);
         int ordinal = 0;
@@ -772,20 +722,23 @@ final class DemoQaSeed {
 
     private static void insertActivity(DemoContext ctx, UUID sessionId, UUID questionLogicalId,
             UUID questionVersionId, UUID actorId, UUID courseId, UUID sectionId, UUID materialVersionId,
-            Instant occurredAt) {
+            Instant occurredAt, String role) {
         UUID eventId = ctx.id("qa-activity:" + sessionId + ":" + questionLogicalId);
+        boolean countsAsStudent = "STUDENT".equals(role);
         ctx.insert("""
                 INSERT INTO public.qa_question_activity (
                     event_id, actor_id, actor_role_snapshot, counts_as_student, session_id,
                     question_id, question_version_id, course_id, section_id, material_version_id, occurred_at
-                ) VALUES (?, ?, 'STUDENT', true, ?, ?, ?, ?, ?, ?, ?)
-                """, eventId, actorId, sessionId, questionLogicalId, questionVersionId, courseId,
-                sectionId, materialVersionId, DemoContext.ts(occurredAt));
-        ctx.insert("""
-                INSERT INTO public.student_question_projection (
-                    event_id, session_id, question_id, account_id, occurred_at
-                ) VALUES (?, ?, ?, ?, ?)
-                """, eventId, sessionId, questionLogicalId, actorId, DemoContext.ts(occurredAt));
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, eventId, actorId, role, countsAsStudent, sessionId, questionLogicalId, questionVersionId,
+                courseId, sectionId, materialVersionId, DemoContext.ts(occurredAt));
+        if (countsAsStudent) {
+            ctx.insert("""
+                    INSERT INTO public.student_question_projection (
+                        event_id, session_id, question_id, account_id, occurred_at
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """, eventId, sessionId, questionLogicalId, actorId, DemoContext.ts(occurredAt));
+        }
     }
 
     private static AttachmentSpec attachment(Prepared prepared, String key) {
@@ -813,6 +766,8 @@ final class DemoQaSeed {
 
     record CitationRow(UUID citationId, DemoContext.MaterialRef material) { }
 
+    private record Conversation(UUID sessionId, UUID questionId, UUID answerId, List<UUID> citationIds) { }
+
     record ContextRef(String role, UUID versionId) {
         static ContextRef user(UUID versionId) {
             return new ContextRef("USER", versionId);
@@ -822,9 +777,6 @@ final class DemoQaSeed {
             return new ContextRef("ASSISTANT", versionId);
         }
     }
-
-    record QuotaPolicyRow(long configRevision, long globalResetEpoch, BigDecimal sevenDayCostLimit,
-            BigDecimal fiveHourCostLimit) { }
 
     record FeedbackRow(UUID feedbackId, UUID submitterId, String targetType, UUID targetId,
             String targetLabel, String feedbackType, String description, String stage, long revision,
