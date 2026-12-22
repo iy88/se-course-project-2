@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.rabbitmq.client.AMQP;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.ConnectionFactory;
+import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.core.async.consumer.ConsumerReceiptKey;
 import io.github.iy88.project2.core.async.consumer.ConsumerReceiptStore;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
@@ -280,6 +281,7 @@ class QuestionActivityMessagingIT {
                 "APP_ROLE", "worker")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(Clock.class, Clock::systemUTC);
+        context.registerBean(LearningPorts.MaterialRecordTitles.class, () -> (viewer, materials) -> Map.of());
         context.register(ConfigurationForTest.class, JpaRuntimeStateStore.class, JpaConsumerReceiptStore.class,
                 SpringTransactionRunner.class, QuestionActivityProjector.class, LearningStatistics.class,
                 QaActivityReader.class, QuestionActivityBridgeConfiguration.class);

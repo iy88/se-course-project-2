@@ -282,6 +282,7 @@ class MaterialOpenProjectionIT {
                 "APP_ROLE", "worker")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(LearningPorts.MaterialOpenFacts.class, () -> facts);
+        context.registerBean(LearningPorts.MaterialRecordTitles.class, () -> (viewer, materials) -> Map.of());
         context.register(WorkerJpaIntegrationConfiguration.class, MaterialOpenProjectionConfiguration.class,
                 LearningRepository.class, LearningStatistics.class, MaterialOpenProjector.class,
                 MaterialOpenProjectionWorker.class, MaterialOpenProjectionListener.class);
