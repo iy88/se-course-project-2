@@ -17,10 +17,23 @@ class WorkflowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         workflow = QUALITY.parent / ".github/workflows/ci.yml"
-        cls.jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+        cls.workflow = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        cls.jobs = cls.workflow["jobs"]
         cls.gate = cls.jobs["quality-gate"]
         cls.coverage = cls.jobs["backend-coverage"]
         cls.shards = load_shards()
+
+    def test_labels_replan_the_same_pr_and_manual_dispatch_runs_everything(self):
+        triggers = self.workflow["on"]
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertTrue({"opened", "reopened", "synchronize", "labeled", "unlabeled"}
+                        <= set(triggers["pull_request"]["types"]))
+        plan = self.jobs["changes"]["steps"][-1]
+        self.assertEqual(plan["env"]["FULL_CI"], "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}")
+        base, head = "b" * 40, "a" * 40
+        with patch("ci_scope.run_git", side_effect=[head.encode(), base.encode(), b"README.md\0"] * 2):
+            for forced, expected in ((False, set()), (True, AREAS), (False, set())):
+                self.assertEqual(select("pull_request", base, head, force=forced)[0], expected)
 
     def test_all_required_jobs_are_direct_dependencies(self):
         tests = {f"backend-{name}" for name in self.shards}

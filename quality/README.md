@@ -1,0 +1,90 @@
+# CI 与质量门禁操作说明
+
+[Project2 CI](../.github/workflows/ci.yml) 对 PR 和主分支推送按路径安排检查，手动运行执行全量检查。同一 PR 的新提交会取消旧运行，其他 PR 和独立运行各自保留。合并前核对最新提交的 `Quality Gate`。
+
+## 选取检查
+
+`Detect changed areas` 在 PR 上比较本次合并提交与基线，覆盖整个 PR。主分支推送比较推送前后的提交。路径按 NUL 分隔，跨目录改名同时检查旧路径和新路径。变更范围取并集，基线缺失、空差异、未知路径、工作流或质量脚本变更均按全量处理。
+
+**强制全量验证**
+
+- 在 PR 的 Labels 中勾选 `full-ci`，立即对当前 PR 合并候选执行全量检查。后续提交保持全量，移除标签后重新按路径计算。添加或移除任何 PR 标签都会触发重新判定，只有 `full-ci` 强制全量。查看最新运行中 `Detect changed areas` 的 Summary 确认原因。重跑旧 Job 沿用原事件，不能用来刷新标签。
+- 要独立检查分支 HEAD，在 Actions → Project2 CI → Run workflow 选择分支，或执行 `gh workflow run ci.yml -R iy88/se-course-project-2 --ref integration/i03-05`。手动运行全量检查，验收 PR 合并结果仍以该 PR 的最新事件为准。
+
+| 改动范围 | 计划执行的检查 |
+| --- | --- |
+| 普通后端代码、测试、构建 | 后端全部检查和源码度量 |
+| 用户端或管理端单独改动 | 前端检查、对应端的 E2E 和源码度量 |
+| 前端共享包、锁文件、开发工具、Node 版本 | 前端检查、双端 E2E 和源码度量 |
+| OpenAPI、后端契约样例 | 全部检查 |
+| 数据库迁移 | 后端全部检查、前端契约所在的前端检查和源码度量 |
+| 前端契约测试读取的设计文档 | 前端检查和源码度量 |
+| 部署脚本 | 含发布校验的源码度量 |
+| 普通说明文档 | 只保留范围判定和最终门禁 |
+
+完整规则见 [ci_paths.py](ci_paths.py)。后端构建、测试分片和覆盖率共用同一开关。无后端影响时 Summary 标明未测量，不复用历史报告。涉及后端时必须对当前提交全量聚合，不能按模块或改动行降低分母。
+
+## 执行顺序
+
+原来的 `backend-test` 在一个 runner 上依次准备四种服务、运行全量 Maven 测试并检查覆盖率。现在范围判定完成后，选中的静态构建、7 个后端测试分片、前端检查、两个 SPA 的 E2E 和源码度量同时启动。覆盖率聚合等待 7 个分片成功。最终门禁用 `always()` 检查范围判定和全部 13 项结果。范围判定必须成功，输出必须完整有效。只有计划外的 Job 应为 `skipped`，计划内的 Job 必须成功。结果缺失、失败、取消或意外跳过都会阻断。
+
+| 检查 | 范围 |
+| --- | --- |
+| Backend build and lint | 全 Reactor 打包及 Checkstyle、Spotless、PMD，包含测试源码 |
+| Backend unit | Surefire，无外部服务 |
+| Backend it-postgres-1 / 2 / 3 | 独立 PostgreSQL 实例，分散迁移、数据库初始化和持久化测试 |
+| Backend it-redis | PostgreSQL、Redis，含会话、限流和跨实例读写 |
+| Backend it-search | PostgreSQL、启用认证的 Elasticsearch，含索引与重置 |
+| Backend it-messaging | PostgreSQL、Redis、RabbitMQ，含统计投递、Outbox 和 Worker |
+| Backend coverage aggregation | 分片对账、必跑 IT、统一 JaCoCo 报告和阈值、各分片覆盖贡献 |
+| Frontend checks | 开发脚本回归、lint、格式、契约、测试、类型和构建 |
+| Frontend E2E | user-web 与 admin-web 各自运行 Playwright，各自阻塞门禁 |
+| Java and TypeScript source metrics | 质量脚本回归、源码度量、部署工具检查 |
+
+## 增改测试
+
+1. 在[分片清单](backend_shards.tsv)中为每个 Maven 测试类登记一行。模块与全限定类名共同标识测试类，嵌套测试跟随外层类。新增测试没有历史数据时，后三个字段均填 `-`。依赖按真实访问的服务填写，替身不计。修改依赖后同步修改工作流和测试清单。
+2. 先按服务组合选择分片，再比较近期 Summary 中的类耗时。首版依据 [#390 attempt 2](https://github.com/iy88/se-course-project-2/actions/runs/51073487302/attempts/2)，将纯 PostgreSQL 测试分配到已有 PostgreSQL 的分片，每个 IT 分片历史类耗时合计约 243–245 秒。并发类耗时有重叠，实际耗时以 Job 起止时刻为准。旧版最慢的 `QaAttachmentPersistenceIT` 用时 103.5 秒，每个用例都新建数据库、运行 Flyway 和装配上下文，已与 `IndexExecutionStoreIT`、`QaGuardsIT` 分开。
+3. 在仓库根目录用 Python 3.13 安装 `quality/requirements.txt`，运行下列检查。清单与源码的重复、缺失、过期记录，以及分片服务、工作流依赖和门禁状态异常都会导致检查失败。
+
+```sh
+python3 -m unittest discover -s quality -p 'test_*.py'
+python3 quality/backend_shards.py --modules it-search
+python3 quality/backend_shards.py it-search
+```
+
+历史基准为 Surefire 294 类、1,739 例，Failsafe 70 类、287 例。原有 `SearchRabbitWakeIT` 因缺少隔离环境，在初始化时退出且记录 0 例。本次为它准备专用数据库和 RabbitMQ vhost，增加 4 例实际执行。12 个需要另行配置的套件共跳过 21 例，仍须生成 XML。允许跳过的模块、类及精确数量见 [KNOWN_SKIPS](shard_reports.py)，含真实邮件、OSS、模型和专用 RabbitMQ 环境探针。历史耗时表不会自动授权新的跳过。任何新增例外都须单独评审。全套本地运行见[仓库说明](../README.md)。
+
+## Maven 和覆盖率
+
+- 打包检查使用 `./mvnw -B -ntp -T 2 -DskipTests clean package checkstyle:check spotless:check pmd:check`。每个测试分片在独立干净的 checkout 上使用相同的 Maven Wrapper、POM 和 Temurin 27。只缓存依赖，不缓存测试结果。
+- [分片入口](backend_maven.sh)通过 `-pl <模块> -am` 构建所需依赖。单元测试走 `test -Dtest=<全限定类名列表>`。集成测试走 `-Pintegration test-compile failsafe:integration-test failsafe:verify -Dit.test=<全限定类名列表>`。集成环境变量和 JVM 属性见工作流。上游模块允许匹配零个选定测试，清单中每个类都必须有非空执行报告。测试分片省去全量打包和重复静态检查。Reactor 并发为 2，IT 类并发为 2，类内方法串行。
+- 每片保留 7 天诊断产物，包括移除运行属性与输出正文的测试 XML、Maven 日志、各模块执行数据、摘要和文件清单。只使用 CI 隔离夹具，禁止混入真实凭据和配置文件。聚合在新 checkout 中逐片核对提交 SHA、文件清单、SHA-256、执行数据头、用例身份和结果。缺文件、陈旧文件、重复报告或异常跳过都会阻断恢复。
+- [必跑套件检查](check_required_it.py)读取还原的 Failsafe XML。`StatisticsMaterialOpenRabbitIT`、`QuestionActivityMessagingIT`、`ElasticsearchIndexIT` 和 `ElasticsearchResetIT` 均须有实际执行且失败、错误、跳过全为零。
+- `bash quality/backend_maven.sh aggregate` 在同一提交编译生产类，JaCoCo 一次读取所有模块的 `target/jacoco-<分片>.exec`，合并同一类的探针数据。`maintenance` 的测试贡献计入生产模块，维护代码不进分母。[覆盖率门禁](check_coverage.py)核对完整 20 个生产模块及汇总计数，按原始命中数要求行 ≥ 85%、分支 ≥ 65%。逐片覆盖率用同一分母独立展示，不能相加或取平均。
+
+## 复验一轮聚合
+
+在该次运行对应的干净检出目录执行。PR 的 `GITHUB_SHA` 取 Actions 实际检出的合并提交，不能把 PR 分支头或其他运行的 SHA 写入清单。以下命令要求先设定 `RUN_ID`，并准备与工作流一致的 JDK。
+
+```sh
+reports=$(mktemp -d)
+gh run download "$RUN_ID" --pattern 'it-*' --pattern unit --dir "$reports"
+export GITHUB_SHA="$(git rev-parse HEAD)"
+python3 quality/shard_reports.py restore "$reports" &&
+  python3 quality/check_required_it.py &&
+  bash quality/backend_maven.sh aggregate &&
+  python3 quality/check_coverage.py
+```
+
+## 失败诊断和重跑
+
+| 现象 | 排查入口 |
+| --- | --- |
+| 初始化服务或夹具失败 | 先看对应 Job 的 Initialize containers、健康检查及 Prepare isolated integration fixtures。未进入测试时可能没有分片产物。 |
+| 测试失败、数量异常或意外跳过 | 先看分片 Summary 的错误与最慢 10 类，再对照 XML、Maven 日志及清单中的服务条件。 |
+| 运行时间突增 | 对照服务初始化和 Maven 分段时长，检查数据库锁等待、反复迁移、连接和内存限制，单独复现慢类后再调度。 |
+| 聚合失败 | 按报错的分片、模块和文件检查下载结果、SHA 和校验值，再检查四个必跑报告、模块集合与原始覆盖计数。 |
+| 超时、取消或基础设施异常 | 区分 Job 超时、同一 PR 被新提交取代以及 runner、网络或缓存故障。查看 Actions 注解和失败步骤，整次取消的运行不能作为通过证据。 |
+
+只在已确认的临时故障下重跑失败 Job，保留首次运行的链接、原因及 attempt 编号。失败产物以 `failed-<分片>-<attempt>` 命名，聚合只读取同一运行的成功分片。成功产物已过期时须重新完整运行。代码问题通过新提交修正。性能对比只统计完整的首次运行，记录各 Job 耗时、从创建到结束的墙钟时间及样本数，故障演练和重跑另列。

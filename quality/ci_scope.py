@@ -30,8 +30,10 @@ def run_git(*args):
 
 
 def select(event, base, head, force=False):
-    if force or event not in ("pull_request", "push"):
-        return AREAS, "full run requested"
+    if force:
+        return AREAS, "full-ci label · all checks required"
+    if event not in ("pull_request", "push"):
+        return AREAS, "manual or unfiltered event · all checks required"
     if not re.fullmatch("[0-9a-f]{40}", base) or base == "0" * 40:
         return AREAS, "missing base"
     try:

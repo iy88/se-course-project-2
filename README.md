@@ -299,7 +299,7 @@ python3 -m unittest discover -s quality -p 'test_*.py'
 python3 quality/check_metrics.py
 ```
 
-[GitHub Actions](.github/workflows/ci.yml) 并行执行打包、测试、覆盖率与源码检查。汇总检查名为 `Quality Gate`，任一依赖检查失败、取消或跳过均会使它失败。覆盖率原始计数和阈值写入日志及 Job Summary。
+[GitHub Actions](.github/workflows/ci.yml) 按改动路径选取前后端检查。汇总检查 `Quality Gate` 核对完整计划，检查失败、取消或意外跳过均会使它失败。涉及后端时必须聚合所有测试分片的覆盖率。覆盖率原始计数和阈值写入日志及 Job Summary。测试分片、聚合、诊断和重跑规则见 [CI 与质量门禁操作说明](quality/README.md)。
 
 ## 仓库导航
 
