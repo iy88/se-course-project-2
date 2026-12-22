@@ -515,7 +515,9 @@ test("the published lifecycle contract covers I01 with only the read-only self q
   );
 
   const allOperations = Object.values(doc.paths).flatMap((item) => Object.values(item));
-  const operations = allOperations.filter((operation) => operation["x-iteration"] !== "I02");
+  const operations = allOperations.filter(
+    (operation) => !["I02", "I03"].includes(operation["x-iteration"]),
+  );
   assert.equal(operations.length, 34);
   assert.equal(
     new Set(allOperations.map((operation) => operation.operationId)).size,
@@ -553,7 +555,11 @@ test("the published lifecycle contract covers I01 with only the read-only self q
     );
   }
   assert.deepEqual(
-    Object.keys(doc.paths).filter((path) => path.includes("llm-quota")),
+    Object.keys(doc.paths).filter(
+      (path) =>
+        path.includes("llm-quota") &&
+        !Object.values(doc.paths[path]).some((operation) => operation["x-iteration"] === "I03"),
+    ),
     ["/account/llm-quota"],
   );
   assert.deepEqual(Object.keys(doc.paths["/account/llm-quota"]), ["get"]);

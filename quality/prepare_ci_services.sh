@@ -18,8 +18,8 @@ rabbitctl add_vhost sk03-ci
 rabbitctl add_user ci-publisher ci-publisher
 rabbitctl add_user ci-consumer ci-consumer
 rabbitctl set_permissions -p sk03-ci ci-admin '.*' '.*' '.*'
-rabbitctl set_permissions -p sk03-ci ci-publisher '^$' '^project2\.event$' '^$'
-rabbitctl set_permissions -p sk03-ci ci-consumer '^$' '^$' '^project2\.event\.sk03\..+$'
+rabbitctl set_permissions -p sk03-ci ci-publisher '^$' '^project2\.(task|event)$' '^$'
+rabbitctl set_permissions -p sk03-ci ci-consumer '^$' '^$' '^project2\.(task|event|dead)\..+$'
 curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-max-time 30 \
     --user ci-admin:ci-admin --header 'Content-Type: application/json' \
     --request PUT --data '{"type":"direct","durable":true,"auto_delete":false}' \

@@ -1,0 +1,115 @@
+package io.github.iy88.project2.qa.generation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.stream.StreamException;
+import io.github.iy88.project2.qa.stream.StreamTerminalCredential;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+class QaGenerationStreamCallbackTest {
+    private final GenerationCompletionReceipt.Reader receipts = mock(GenerationCompletionReceipt.Reader.class);
+    private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+
+    @Test
+    void lockBatchCredentialAndTerminalShareGenerationWatermark() {
+        QaGenerationRepository repository = mock(QaGenerationRepository.class);
+        UUID session = UUID.randomUUID();
+        UUID answer = UUID.randomUUID();
+        QaGenerationEntity entity = QaGenerationEntity.queued(UUID.randomUUID(), session,
+                UUID.randomUUID(), answer, UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(),
+                "hash", NOW.plusSeconds(60), NOW);
+        assertThat(entity.startExecution(0, 1, NOW, NOW.plusSeconds(30))).isTrue();
+        UUID attempt = entity.streamAttemptId();
+        when(repository.findLockedById(entity.id())).thenReturn(Optional.of(entity));
+        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository, receipts);
+
+        var lock = callback.lockStreamStateInTx(session, entity.id(), answer);
+        assertThat(lock.state()).isEqualTo("RUNNING");
+        assertThat(lock.streamAttemptId()).isEqualTo(attempt);
+        assertThat(lock.streamProducerExecutionEpoch()).isEqualTo(1);
+
+        callback.updateCommittedBatchInTx(entity.id(), attempt, 1, 1);
+        assertThat(entity.committedBatchNo()).isEqualTo(1);
+        UUID taskId = UUID.randomUUID();
+        GenerationCompletionReceipt receipt = new GenerationCompletionReceipt(entity.id(), taskId,
+                attempt, 1, 1);
+        assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
+                taskId, attempt, 1, 1))).isFalse();
+        when(receipts.findCompletionReceiptByTaskId(taskId)).thenReturn(Optional.of(receipt));
+        assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
+                taskId, attempt, 1, 1))).isTrue();
+        when(receipts.findLatestCompletionReceipt(entity.id())).thenReturn(Optional.of(receipt));
+        assertThatThrownBy(() -> callback.updateCommittedBatchInTx(entity.id(), attempt, 1, 2))
+                .isInstanceOf(StreamException.class);
+        callback.markTerminalInTx(entity.id(), answer, "COMPLETED", null, NOW.plusSeconds(2));
+        assertThat(entity.state()).isEqualTo(GenerationState.COMPLETED);
+        assertThat(entity.endedAt()).isEqualTo(NOW.plusSeconds(2));
+    }
+
+    @Test
+    void staleAttemptOrGapIsRejected() {
+        QaGenerationRepository repository = mock(QaGenerationRepository.class);
+        QaGenerationEntity entity = QaGenerationEntity.queued(UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT,
+                UUID.randomUUID(), "hash", NOW.plusSeconds(60), NOW);
+        entity.startExecution(0, 1, NOW, NOW.plusSeconds(30));
+        when(repository.findLockedById(entity.id())).thenReturn(Optional.of(entity));
+        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository, receipts);
+
+        assertThatThrownBy(() -> callback.updateCommittedBatchInTx(entity.id(), UUID.randomUUID(), 1, 1))
+                .isInstanceOf(StreamException.class);
+        assertThatThrownBy(() -> callback.updateCommittedBatchInTx(entity.id(),
+                entity.streamAttemptId(), 1, 2))
+                .isInstanceOf(StreamException.class);
+    }
+
+    @Test
+    void completionCredentialRequiresMatchingImmutableReceipt() {
+        QaGenerationRepository repository = mock(QaGenerationRepository.class);
+        UUID session = UUID.randomUUID();
+        UUID answer = UUID.randomUUID();
+        QaGenerationEntity entity = QaGenerationEntity.queued(UUID.randomUUID(), session,
+                UUID.randomUUID(), answer, UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(),
+                "hash", NOW.plusSeconds(60), NOW);
+        entity.startExecution(0, 1, NOW, NOW.plusSeconds(30));
+        UUID attempt = entity.streamAttemptId();
+        when(repository.findLockedById(entity.id())).thenReturn(Optional.of(entity));
+        when(receipts.findLatestCompletionReceipt(entity.id())).thenReturn(Optional.empty());
+        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository, receipts);
+        UUID taskId = UUID.randomUUID();
+
+        assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
+                taskId, attempt, 1, 0))).isFalse();
+
+        assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
+                taskId, attempt, 1, 1))).isFalse();
+        when(receipts.findCompletionReceiptByTaskId(taskId)).thenReturn(Optional.of(
+                new GenerationCompletionReceipt(entity.id(), taskId, attempt, 1, 1)));
+        assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
+                taskId, attempt, 1, 0))).isFalse();
+        assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
+                taskId, attempt, 1, 1))).isFalse();
+        when(receipts.findCompletionReceiptByTaskId(taskId)).thenReturn(Optional.of(
+                new GenerationCompletionReceipt(entity.id(), taskId, attempt, 1, 0)));
+        assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(entity.id(), answer,
+                taskId, attempt, 1, 0))).isTrue();
+    }
+
+    @Test
+    void finalCredentialRejectsMissingGeneration() {
+        QaGenerationRepository repository = mock(QaGenerationRepository.class);
+        UUID generationId = UUID.randomUUID();
+        when(repository.findLockedById(generationId)).thenReturn(Optional.empty());
+        QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository, receipts);
+
+        assertThat(callback.verifyFinalCredentialInTx(new StreamTerminalCredential(generationId,
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, 0))).isFalse();
+    }
+}

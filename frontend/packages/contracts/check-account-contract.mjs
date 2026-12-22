@@ -102,9 +102,10 @@ assert.deepEqual(contract.components.schemas.MyLlmQuotaView.properties.quotaMode
   "STUDENT_OR_TEACHER",
 ]);
 assert.deepEqual(contract.components.schemas.MyLlmQuotaView.properties.costUnit.enum, ["CREDIT"]);
-assert.equal(
-  Object.keys(contract.paths).some(
-    (path) => path.includes("llm-quota") && path !== "/account/llm-quota",
-  ),
-  false,
-);
+const llmQuotaPaths = Object.keys(contract.paths).filter((path) => path.includes("llm-quota"));
+assert.ok(llmQuotaPaths.includes("/account/llm-quota"));
+for (const path of llmQuotaPaths.filter((path) => path !== "/account/llm-quota")) {
+  for (const operation of Object.values(contract.paths[path])) {
+    assert.equal(operation["x-iteration"], "I03", path);
+  }
+}

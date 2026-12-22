@@ -12,10 +12,24 @@
     "project2.task.runtime.recover",
     "project2.task.statistics.material-open",
     "project2.event.identity.changed.course.0",
-    "project2.event.identity.changed.feedback.0"
+    "project2.event.identity.changed.feedback.0",
+    "project2.task.qa.generation.0",
+    "project2.task.qa.deadline.0",
+    "project2.task.model.query-embedding.0",
+    "project2.task.model.rerank.0",
+    "project2.task.model.generate.0",
+    "project2.task.model.completed.qa.0",
+    "project2.event.qa.question-accepted.statistics.0"
   ],
   "drainQueues": [
     "project2.task.runtime.recover",
-    "project2.task.statistics.material-open"
+    "project2.task.statistics.material-open",
+    "project2.task.qa.generation.0",
+    "project2.task.qa.deadline.0",
+    "project2.task.model.query-embedding.0",
+    "project2.task.model.rerank.0",
+    "project2.task.model.generate.0",
+    "project2.task.model.completed.qa.0",
+    "project2.event.qa.question-accepted.statistics.0"
   ]
 }

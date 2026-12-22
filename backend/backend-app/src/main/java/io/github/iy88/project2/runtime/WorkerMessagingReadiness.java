@@ -1,10 +1,14 @@
 package io.github.iy88.project2.runtime;
 
+import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
@@ -27,9 +31,25 @@ final class WorkerMessagingReadiness implements RoleReadiness {
             "project2.task.statistics.material-open");
 
     private final List<QueueSubscriptionSource> sources;
+    private final Set<String> requiredQueues;
+
+    @Autowired
+    WorkerMessagingReadiness(List<QueueSubscriptionSource> sources,
+            ObjectProvider<QaGenerationTopology> topologies) {
+        this(sources, topologies.getIfAvailable());
+    }
 
     WorkerMessagingReadiness(List<QueueSubscriptionSource> sources) {
+        this(sources, (QaGenerationTopology) null);
+    }
+
+    private WorkerMessagingReadiness(List<QueueSubscriptionSource> sources, QaGenerationTopology topology) {
         this.sources = List.copyOf(sources);
+        Set<String> required = new LinkedHashSet<>(REQUIRED_QUEUES);
+        if (topology != null) {
+            topology.taskBindings().forEach(binding -> required.add(binding.queue()));
+        }
+        this.requiredQueues = Set.copyOf(required);
     }
 
     @Override
@@ -49,6 +69,6 @@ final class WorkerMessagingReadiness implements RoleReadiness {
                 observed.merge(entry.getKey(), Boolean.TRUE.equals(entry.getValue()), Boolean::logicalAnd);
             }
         }
-        return REQUIRED_QUEUES.stream().allMatch(queue -> Boolean.TRUE.equals(observed.get(queue)));
+        return requiredQueues.stream().allMatch(queue -> Boolean.TRUE.equals(observed.get(queue)));
     }
 }

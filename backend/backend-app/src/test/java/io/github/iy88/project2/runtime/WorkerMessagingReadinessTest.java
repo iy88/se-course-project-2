@@ -2,6 +2,7 @@ package io.github.iy88.project2.runtime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 import java.util.HashMap;
 import java.util.List;
@@ -66,5 +67,28 @@ class WorkerMessagingReadinessTest {
                     assertThat(context).hasNotFailed();
                     assertThat(context.getBean(WorkerMessagingReadiness.class).ready()).isFalse();
                 });
+    }
+
+    @Test
+    void requiresConfiguredQaTaskQueuesWhenTopologyIsPresent() {
+        var topology = new QaGenerationTopology(2);
+        var queues = allReadyQueues();
+        topology.taskBindings().forEach(binding -> queues.put(binding.queue(), true));
+        var runner = new ApplicationContextRunner()
+                .withUserConfiguration(WorkerMessagingReadiness.class)
+                .withPropertyValues("APP_ROLE=worker")
+                .withBean(QaGenerationTopology.class, () -> topology)
+                .withBean(QueueSubscriptionSource.class,
+                        () -> (QueueSubscriptionSource) () -> queues);
+
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(WorkerMessagingReadiness.class).ready()).isTrue();
+        });
+        queues.put(topology.taskQueue(QaGenerationTopology.MODEL_RERANK, 1), false);
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            assertThat(context.getBean(WorkerMessagingReadiness.class).ready()).isFalse();
+        });
     }
 }

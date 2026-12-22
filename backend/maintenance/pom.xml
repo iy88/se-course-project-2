@@ -24,6 +24,11 @@
         </dependency>
         <dependency>
             <groupId>io.github.iy88.project2</groupId>
+            <artifactId>qa</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.iy88.project2</groupId>
             <artifactId>course</artifactId>
             <version>${project.version}</version>
         </dependency>

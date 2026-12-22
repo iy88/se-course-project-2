@@ -7,11 +7,14 @@
     ".": "./src/generated.ts",
     "./course-navigation": "./src/course-navigation.ts",
     "./course-composition": "./src/course-composition.ts",
-    "./admin-feature-paths": "./src/admin-feature-paths.ts"
+    "./admin-feature-paths": "./src/admin-feature-paths.ts",
+    "./qa-navigation": "./src/qa-navigation.ts",
+    "./qa-composition": "./src/qa-composition.ts",
+    "./qa-options": "./src/qa-options.ts"
   },
   "scripts": {
     "generate": "openapi-typescript ../../../backend/backend-app/src/main/resources/static/openapi.json -o src/generated.ts",
-    "check:contracts": "pnpm run generate --check && node check-account-contract.mjs && node check-i02-contract.mjs"
+    "check:contracts": "pnpm run generate --check && node check-account-contract.mjs && node check-i02-contract.mjs && node check-i03-contract.mjs"
   },
   "devDependencies": {
     "openapi-typescript": "7.13.0"

@@ -178,6 +178,24 @@ class ModelUsageServiceTest {
         assertThat(service.read(pair, 1, 20).items().getFirst().provider()).isEqualTo("provider-b");
     }
 
+    @Test
+    void attemptReadsCarryCacheSendAndEndFacts() {
+        Instant sent = FROM.plusSeconds(1);
+        Instant ended = FROM.plusSeconds(2);
+        var call = new ModelCall(UUID.randomUUID(), "provider", "model",
+                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION, FROM,
+                ModelUsagePort.Outcome.SUCCEEDED, 1000L, 1, null, 100L, 20L, 120L, "request", null, null,
+                null, null, 40L, sent, ended);
+        var service = new ModelUsageService(new MemoryRepository(List.of(call)));
+
+        var attempt = service.read(filter(null), 1, 20).items().getFirst();
+
+        assertThat(attempt.cacheHitInputTokens()).isEqualTo(40L);
+        assertThat(attempt.sentAt()).isEqualTo(sent);
+        assertThat(attempt.endedAt()).isEqualTo(ended);
+        assertThat(attempt.sent()).isTrue();
+    }
+
     private static ModelUsagePort.Filter filter(String model) {
         return new ModelUsagePort.Filter(FROM, TO, null, model, null, null);
     }

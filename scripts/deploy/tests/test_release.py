@@ -914,6 +914,17 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(contract["mqProtocolVersion"], 1)
         self.assertIn("project2.task.runtime.recover", contract["requiredQueues"])
         self.assertIn("project2.task.statistics.material-open", contract["requiredQueues"])
+        qa_queues = {
+            "project2.task.qa.generation.0",
+            "project2.task.qa.deadline.0",
+            "project2.task.model.query-embedding.0",
+            "project2.task.model.rerank.0",
+            "project2.task.model.generate.0",
+            "project2.task.model.completed.qa.0",
+            "project2.event.qa.question-accepted.statistics.0",
+        }
+        self.assertTrue(qa_queues <= set(contract["requiredQueues"]))
+        self.assertTrue(qa_queues <= set(contract["drainQueues"]))
         self.assertTrue(set(contract["drainQueues"]) <= set(contract["requiredQueues"]))
         package = (DEPLOY / "package-release.sh").read_text()
         self.assertIn("release-contract.json", package)

@@ -1,0 +1,127 @@
+package io.github.iy88.project2.generation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import io.github.iy88.project2.core.security.access.AccessLevel;
+import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaViews;
+import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
+import io.github.iy88.project2.qa.generation.GenerationStage;
+import io.github.iy88.project2.qa.generation.GenerationStreamPort;
+import io.github.iy88.project2.qa.generation.QaGenerationEntity;
+import io.github.iy88.project2.qa.generation.QaGenerationRepository;
+import io.github.iy88.project2.qa.stream.StreamBatchCredentials;
+import io.github.iy88.project2.qa.stream.StreamEvents;
+import io.github.iy88.project2.qa.stream.StreamTerminalCredential;
+import io.github.iy88.project2.qa.stream.StreamWriter;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+class StreamWriterTerminalAdapterTest {
+    private final GenerationCompletionReceipt.Reader receipts = mock(GenerationCompletionReceipt.Reader.class);
+    private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
+    private final StreamWriter writer = mock(StreamWriter.class);
+    private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
+    private final QaPorts.QaMutationPort mutations = mock(QaPorts.QaMutationPort.class);
+    private final QaPorts.ContentReader content = mock(QaPorts.ContentReader.class);
+    private final QaPorts.UsageProjection usage = mock(QaPorts.UsageProjection.class);
+    private final UUID session = UUID.randomUUID();
+    private final UUID answer = UUID.randomUUID();
+    private final UUID task = UUID.randomUUID();
+    private QaGenerationEntity entity;
+    private StreamWriterTerminalAdapter adapter;
+
+    @BeforeEach
+    void setUp() {
+        entity = QaGenerationEntity.queued(UUID.randomUUID(), session, UUID.randomUUID(), answer,
+                UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(60), NOW);
+        entity.startExecution(0, 1, NOW, NOW.plusSeconds(30));
+        entity.advanceStage(GenerationStage.GENERATE, task, 0, null);
+        when(generations.findByAnswerVersionId(answer)).thenReturn(Optional.of(entity));
+        when(generations.findLocked(entity.id(), session)).thenReturn(Optional.of(entity));
+        when(generations.findById(entity.id())).thenReturn(Optional.of(entity));
+        when(mutations.lockForGeneration(session, entity.id(), answer))
+                .thenReturn(new QaPorts.LockedQa(7, 0, null));
+        when(content.citationsByAnswer(answer)).thenReturn(List.of());
+        when(usage.readAnswerUsage(answer)).thenReturn(QaViews.QueryTokenUsage.unknown());
+        adapter = new StreamWriterTerminalAdapter(writer, generations, mutations, content, usage, receipts);
+    }
+
+    @Test
+    void completionUsesImmutableReceiptAndWritesTerminalOnce() {
+        UUID attempt = entity.streamAttemptId();
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
+                new GenerationCompletionReceipt(entity.id(), task, attempt, 1, 0)));
+
+        adapter.appendTerminalInTx(session, answer, "COMPLETED", null, NOW);
+
+        ArgumentCaptor<StreamBatchCredentials> credentials = ArgumentCaptor.forClass(StreamBatchCredentials.class);
+        ArgumentCaptor<StreamEvents.Terminal> terminal = ArgumentCaptor.forClass(StreamEvents.Terminal.class);
+        ArgumentCaptor<StreamTerminalCredential> credential = ArgumentCaptor.forClass(StreamTerminalCredential.class);
+        verify(writer).terminal(credentials.capture(), terminal.capture(), credential.capture());
+        assertThat(credentials.getValue().attemptId()).isEqualTo(attempt);
+        assertThat(credentials.getValue().producerExecutionEpoch()).isEqualTo(1);
+        assertThat(credential.getValue().taskId()).isEqualTo(task);
+        assertThat(credential.getValue().finalBatchNo()).isZero();
+        assertThat(terminal.getValue().state()).isEqualTo("COMPLETED");
+        assertThat(terminal.getValue().historyRevision()).isEqualTo("7");
+    }
+
+    @Test
+    void completionRejectsMissingOrWatermarkMismatchedReceiptInsteadOfGuessing() {
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> adapter.appendTerminalInTx(session, answer, "COMPLETED", null, NOW))
+                .isInstanceOf(GenerationStreamPort.MissingCompletionCredentialException.class);
+
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
+                new GenerationCompletionReceipt(entity.id(), task, entity.streamAttemptId(), 1, 5)));
+        assertThatThrownBy(() -> adapter.appendTerminalInTx(session, answer, "COMPLETED", null, NOW))
+                .isInstanceOf(GenerationStreamPort.MissingCompletionCredentialException.class);
+        verify(writer, org.mockito.Mockito.never()).terminal(any(), any(), any());
+    }
+
+    @Test
+    void failureOnQueuedGenerationBindsAFailureAttemptBeforeWritingTerminal() {
+        QaGenerationEntity queued = QaGenerationEntity.queued(UUID.randomUUID(), session, UUID.randomUUID(),
+                UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash",
+                NOW.minusSeconds(1), NOW.minusSeconds(30));
+        when(generations.findByAnswerVersionId(queued.answerVersionId())).thenReturn(Optional.of(queued));
+        when(generations.findLocked(queued.id(), session)).thenReturn(Optional.of(queued));
+        when(mutations.lockForGeneration(session, queued.id(), queued.answerVersionId()))
+                .thenReturn(new QaPorts.LockedQa(1, 0, null));
+
+        adapter.appendTerminalInTx(session, queued.answerVersionId(), "FAILED", "QA_GENERATION_TIMEOUT", NOW);
+
+        assertThat(queued.streamAttemptId()).isNotNull();
+        assertThat(queued.streamProducerExecutionEpoch()).isEqualTo(1);
+        ArgumentCaptor<StreamEvents.Terminal> terminal = ArgumentCaptor.forClass(StreamEvents.Terminal.class);
+        verify(writer).terminal(any(), terminal.capture(), any());
+        assertThat(terminal.getValue().state()).isEqualTo("FAILED");
+        assertThat(terminal.getValue().code()).isEqualTo("QA_GENERATION_TIMEOUT");
+    }
+
+    @Test
+    void timeoutReceiptCheckAndCommittedTerminalRespectIdentity() {
+        UUID attempt = entity.streamAttemptId();
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
+                new GenerationCompletionReceipt(entity.id(), task, attempt, 1, 0)));
+        assertThat(adapter.canCompleteFromReceiptInTx(entity.id(), answer)).isTrue();
+        assertThat(adapter.canCompleteFromReceiptInTx(entity.id(), UUID.randomUUID())).isFalse();
+
+        Instant ended = NOW.minusSeconds(2);
+        when(generations.findTerminalStreamEvent(session, answer)).thenReturn(Optional.of(
+                new QaGenerationRepository.CommittedStreamTerminal("FAILED", "MODEL_FAILURE", ended)));
+        assertThat(adapter.committedTerminalInTx(entity.id(), answer)).contains(
+                new GenerationStreamPort.CommittedTerminal("FAILED", "MODEL_FAILURE", ended));
+    }
+}
