@@ -10,6 +10,7 @@ import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import org.hibernate.jpa.SpecHints;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -23,6 +24,15 @@ public class MaterialExtractionRepository {
     public Optional<MaterialExtractionEntity> find(UUID id, boolean lock) {
         return Optional.ofNullable(em.find(MaterialExtractionEntity.class, id,
                 lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
+    }
+
+    /** Tests whether the staging writer has released its attempt without blocking the cleanup claim. */
+    public boolean tryLockWriter(UUID id) {
+        return !em.createQuery("FROM MaterialExtractionEntity e WHERE e.id = :id", MaterialExtractionEntity.class)
+                .setParameter("id", id)
+                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .setHint(SpecHints.HINT_SPEC_LOCK_TIMEOUT, -2)
+                .getResultList().isEmpty();
     }
 
     public Optional<MaterialExtractionEntity> latest(UUID versionId) {

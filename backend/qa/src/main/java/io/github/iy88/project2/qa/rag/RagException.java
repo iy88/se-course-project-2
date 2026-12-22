@@ -10,6 +10,7 @@ public final class RagException extends RuntimeException {
     public static final String MEDIA_UNAVAILABLE = "RAG_MEDIA_UNAVAILABLE";
     public static final String RERANK_UNAVAILABLE = "RAG_RERANK_UNAVAILABLE";
     public static final String RERANK_INVALID = "RAG_RERANK_INVALID";
+    public static final String QUERY_EMBEDDING_UNAVAILABLE = "RAG_QUERY_EMBEDDING_UNAVAILABLE";
     public static final String QUERY_VECTOR_INVALID = "RAG_QUERY_VECTOR_INVALID";
     public static final String INVALID_PATH = "RAG_INVALID_PATH";
     public static final String INVALID_REQUEST = "RAG_INVALID_REQUEST";

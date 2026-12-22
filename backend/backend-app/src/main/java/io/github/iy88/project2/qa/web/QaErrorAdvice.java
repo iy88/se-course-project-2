@@ -4,6 +4,7 @@ import io.github.iy88.project2.http.ApiErrorAdvice;
 import io.github.iy88.project2.http.RequestCorrelation;
 import io.github.iy88.project2.qa.QaArchivedFailure;
 import io.github.iy88.project2.qa.QaFailure;
+import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
 
 import org.springframework.core.annotation.Order;
 import org.springframework.dao.DataAccessException;
@@ -37,6 +38,16 @@ public class QaErrorAdvice {
         }
         return response.body(new ApiErrorAdvice.ErrorBody(failure.code(), failure.getMessage(),
                 failure.details().isEmpty() ? null : failure.details(), traceId(request)));
+    }
+
+    @ExceptionHandler(QaAttachmentFailure.class)
+    ResponseEntity<ApiErrorAdvice.ErrorBody> attachment(QaAttachmentFailure failure, WebRequest request) {
+        HttpStatus status = HttpStatus.resolve(failure.statusCode());
+        if (status == null) {
+            status = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        return ResponseEntity.status(status).body(new ApiErrorAdvice.ErrorBody(failure.code(),
+                failure.getMessage(), null, traceId(request)));
     }
 
     @ExceptionHandler(io.github.iy88.project2.qa.QaGenerationOptions.UnsupportedOptionException.class)

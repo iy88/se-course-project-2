@@ -103,23 +103,32 @@ public interface QaPorts {
     }
 
     record DependencySet(UUID actorId, UUID sessionId, List<MessageRef> path,
-            Set<UUID> attachmentIds) {
+            Set<UUID> attachmentIds, Set<UUID> newAttachmentIds) {
+        public DependencySet(UUID actorId, UUID sessionId, List<MessageRef> path, Set<UUID> attachmentIds) {
+            this(actorId, sessionId, path, attachmentIds, Set.of());
+        }
+
         public DependencySet {
             path = List.copyOf(path);
             attachmentIds = Set.copyOf(attachmentIds);
+            newAttachmentIds = Set.copyOf(newAttachmentIds);
         }
     }
 
-    record ProbeStamp(String fingerprint) { }
+    record ProbeStamp(String fingerprint, boolean newAttachmentStorageMissing) {
+        public ProbeStamp(String fingerprint) {
+            this(fingerprint, false);
+        }
+    }
 
     interface DependencyAccess {
         /** Probes external source state outside any transaction; returns a stamp to revalidate. */
         ProbeStamp probe(DependencySet dependencies);
 
-        /** Locks sources in stable UUID order before the session row is locked. */
+        /** Locks formal material sources in stable UUID order before the session row is locked. */
         void lockSourcesInTx(DependencySet dependencies);
 
-        /** Revalidates the locked sources against the probe stamp after the session is locked. */
+        /** Locks temporary attachments and revalidates all dependencies after the session is locked. */
         DependencyResult validateLockedDependenciesInTx(DependencySet dependencies,
                 ProbeStamp stamp);
     }

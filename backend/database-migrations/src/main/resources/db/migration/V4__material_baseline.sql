@@ -66,14 +66,25 @@ CREATE TABLE public.material_object (
     checksum varchar(128),
     checksum_algorithm varchar(20),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    -- Staging commits on a separate connection while the extractor locks its attempt row.
+    staged_extraction_id uuid,
+    staging_epoch uuid,
+    stage_expires_at timestamptz,
     CONSTRAINT material_object_key_unique UNIQUE (object_key),
     CONSTRAINT material_object_status_known CHECK (object_status IN (
-        'ISSUED', 'CONFIRMED', 'CLEANUP_PENDING', 'DELETED')),
+        'ISSUED', 'STAGED', 'CONFIRMED', 'CLEANUP_PENDING', 'CLEANUP_CLAIMED', 'DELETED')),
+    CONSTRAINT material_object_stage_identity CHECK (
+        (staged_extraction_id IS NOT NULL AND staging_epoch IS NOT NULL AND stage_expires_at IS NOT NULL)
+        OR (staged_extraction_id IS NULL AND staging_epoch IS NULL AND stage_expires_at IS NULL
+            AND object_status <> 'STAGED')),
     CONSTRAINT material_object_size_non_negative CHECK (size_bytes IS NULL OR size_bytes >= 0)
 );
 
 CREATE INDEX material_object_cleanup_due
-    ON public.material_object (created_at, id) WHERE object_status = 'CLEANUP_PENDING';
+    ON public.material_object (created_at, id) WHERE object_status IN ('CLEANUP_PENDING', 'CLEANUP_CLAIMED');
+
+CREATE INDEX material_object_stage_due
+    ON public.material_object (stage_expires_at, id) WHERE object_status = 'STAGED';
 
 CREATE TABLE public.material_upload_ticket (
     id uuid PRIMARY KEY,

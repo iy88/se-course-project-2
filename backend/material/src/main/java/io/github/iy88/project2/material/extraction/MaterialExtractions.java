@@ -247,7 +247,7 @@ public class MaterialExtractions {
         extraction.start(now, "project2-material-text", "1");
         PreparedExtraction prepared;
         try {
-            prepared = prepareExtraction(file, now);
+            prepared = prepareExtraction(extraction.id(), file, now);
         } catch (PermanentExtractionException permanent) {
             extraction.failed(permanent.getMessage(), now);
             file.extraction(MaterialExtractionState.FAILED);
@@ -261,11 +261,16 @@ public class MaterialExtractions {
             failOrRetry(extraction, version, file, "The original object could not be read.", now);
             return;
         }
+        List<LockedDerivedImage> locked = lockStagedImages(extraction.id(), prepared.staged());
+        if (locked == null) {
+            failOrRetry(extraction, version, file, "The derived image staging expired.", now);
+            return;
+        }
         // Manifest rows commit only after all external object writes have succeeded.
-        persistExtraction(extraction, file, prepared, now);
+        persistExtraction(extraction, file, prepared.units(), locked, now);
     }
 
-    private PreparedExtraction prepareExtraction(MaterialFileEntity file, Instant now) {
+    private PreparedExtraction prepareExtraction(UUID extractionId, MaterialFileEntity file, Instant now) {
         byte[] content = read(file);
         if (content == null) {
             return null;
@@ -277,15 +282,14 @@ public class MaterialExtractions {
         MaterialTextExtractor.Result result = extractor.extract(file.fileName(), file.mediaType(), content);
         MaterialImageExtractor.Result imageResult = imageResult(file, content);
         List<MaterialTextExtractor.Unit> units = mergeUnits(file, result, imageResult);
-        List<StagedDerivedImage> staged = stageDerivedImages(file, imageResult, now);
+        List<StagedDerivedImage> staged = stageDerivedImages(extractionId, imageResult, now);
         return new PreparedExtraction(units, staged);
     }
 
     private void persistExtraction(MaterialExtractionEntity extraction, MaterialFileEntity file,
-            PreparedExtraction prepared, Instant now) {
-        List<MaterialTextExtractor.Unit> units = prepared.units();
+            List<MaterialTextExtractor.Unit> units, List<LockedDerivedImage> derived, Instant now) {
         Map<String, MaterialExtractionBlockEntity> byLocator = writeBlocks(extraction, file, units);
-        persistImages(extraction, file, prepared.staged(), byLocator);
+        persistImages(extraction, file, derived, byLocator);
         long chars = units.stream().mapToLong(unit -> unit.text().length()).sum();
         extraction.ready(units.size(), (int) Math.min(Integer.MAX_VALUE, chars), contentHash(units), now);
         file.extraction(MaterialExtractionState.READY);
@@ -333,7 +337,7 @@ public class MaterialExtractions {
     }
 
     private void persistImages(MaterialExtractionEntity extraction, MaterialFileEntity file,
-            List<StagedDerivedImage> staged, Map<String, MaterialExtractionBlockEntity> byLocator) {
+            List<LockedDerivedImage> derived, Map<String, MaterialExtractionBlockEntity> byLocator) {
         if (file.mediaType() != null && file.mediaType().startsWith("image/")) {
             MaterialExtractionBlockEntity block = byLocator.get("FILE_NAME|file=" + file.fileName());
             MaterialObjectEntity original = objects.find(file.objectId(), false).orElse(null);
@@ -345,13 +349,11 @@ public class MaterialExtractions {
                 linkBlockImage(extraction, block, image, file, "LOCATION", 1);
             }
         }
-        for (StagedDerivedImage item : staged) {
-            MaterialObjectEntity managed = objects.find(item.objectId(), true)
-                    .orElseThrow(() -> new IllegalStateException("Staged derived object row is missing."));
-            managed.confirm(item.image().content().length, item.image().checksum(), "SHA-256",
+        for (LockedDerivedImage item : derived) {
+            item.object().confirm(item.image().content().length, item.image().checksum(), "SHA-256",
                     item.image().mediaType());
             MaterialExtractionImageEntity image = new MaterialExtractionImageEntity(UUID.randomUUID(),
-                    extraction.id(), extraction.attempt(), file.id(), file.objectId(), item.objectId(),
+                    extraction.id(), extraction.attempt(), file.id(), file.objectId(), item.object().id(),
                     item.image().unitType(), item.image().unitRef(), item.image().imageOrdinal(), "DERIVED",
                     item.image().mediaType(), item.image().checksum());
             images.persist(image);
@@ -363,9 +365,23 @@ public class MaterialExtractions {
         }
     }
 
-    private List<StagedDerivedImage> stageDerivedImages(MaterialFileEntity file,
+    private List<LockedDerivedImage> lockStagedImages(UUID extractionId, List<StagedDerivedImage> staged) {
+        List<LockedDerivedImage> locked = new ArrayList<>(staged.size());
+        for (StagedDerivedImage item : staged) {
+            MaterialObjectEntity object = objects.find(item.objectId(), true).orElse(null);
+            if (object == null || !object.stagedFor(extractionId, item.epoch())) {
+                return null;
+            }
+            locked.add(new LockedDerivedImage(object, item.image()));
+        }
+        return locked;
+    }
+
+    private List<StagedDerivedImage> stageDerivedImages(UUID extractionId,
             MaterialImageExtractor.Result imageResult, Instant now) {
         List<StagedDerivedImage> staged = new ArrayList<>();
+        UUID epoch = UUID.randomUUID();
+        Instant expiresAt = now.plus(DERIVED_CLEANUP_GRACE);
         try {
             for (MaterialImageExtractor.ExtractedImage derived : imageResult.images()) {
                 if (derived == null || derived.content().length == 0) {
@@ -374,19 +390,23 @@ public class MaterialExtractions {
                 UUID objectId = UUID.randomUUID();
                 String objectKey = storage.allocateKey(objectId);
                 MaterialObjectEntity object = new MaterialObjectEntity(objectId, objectKey, derived.mediaType(), now);
-                object.cleanupPending();
+                object.stage(extractionId, epoch, expiresAt);
                 runNewTx(() -> {
                     objects.persist(object);
-                    // Pre-committed cleanup stays pending until publish confirms the object; a rollback
-                    // or crash leaves a durable row and cleanup task for later collection.
-                    tasks.cleanup(objectId, objectKey, now.plus(DERIVED_CLEANUP_GRACE));
+                    // The stage row and cleanup intent survive a publication rollback together.
+                    tasks.cleanup(objectId, objectKey, expiresAt);
                     return null;
                 });
-                staged.add(new StagedDerivedImage(objectId, objectKey, derived));
+                staged.add(new StagedDerivedImage(objectId, objectKey, epoch, derived));
             }
             runWithoutTx(() -> {
                 try {
                     for (StagedDerivedImage item : staged) {
+                        boolean active = runNewTx(() -> objects.find(item.objectId(), false)
+                                .filter(object -> object.stagedFor(extractionId, item.epoch())).isPresent());
+                        if (!active) {
+                            throw new IllegalStateException("Derived image staging expired before PUT.");
+                        }
                         storage.put(item.objectKey(), item.image().mediaType(), item.image().content());
                     }
                 } catch (IOException unavailable) {
@@ -430,8 +450,10 @@ public class MaterialExtractions {
         return notSupportedTx == null ? work.get() : notSupportedTx.execute(status -> work.get());
     }
 
-    private record StagedDerivedImage(UUID objectId, String objectKey,
+    private record StagedDerivedImage(UUID objectId, String objectKey, UUID epoch,
             MaterialImageExtractor.ExtractedImage image) { }
+
+    private record LockedDerivedImage(MaterialObjectEntity object, MaterialImageExtractor.ExtractedImage image) { }
 
     private record PreparedExtraction(List<MaterialTextExtractor.Unit> units,
             List<StagedDerivedImage> staged) { }

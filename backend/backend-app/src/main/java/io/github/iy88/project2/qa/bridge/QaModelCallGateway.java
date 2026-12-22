@@ -223,14 +223,13 @@ public final class QaModelCallGateway {
         return List.copyOf(scores);
     }
 
-    /**
-     * Variant used by staged workers so the immutable completion receipt is bound to the persisted
-     * stage task identity held by the generation aggregate.
-     */
+    /** Streams the already-claimed generation stage with its durable task and item identities. */
     public GenerationProvider.GenerationResult generate(GenerationWorkContext context,
             List<RagMessage> messages, long estimatedInputTokens, Instant deadline,
             Runnable beforeProvider, Consumer<GenerationProvider.GenerationDelta> onDelta,
-            ToLongFunction<GenerationProvider.GenerationResult> seal, UUID completionTaskId) {
+            ToLongFunction<GenerationProvider.GenerationResult> seal, UUID taskId, UUID itemId) {
+        Objects.requireNonNull(taskId, "taskId");
+        Objects.requireNonNull(itemId, "itemId");
         Objects.requireNonNull(messages, "messages");
         Objects.requireNonNull(beforeProvider, "beforeProvider");
         Objects.requireNonNull(onDelta, "onDelta");
@@ -249,12 +248,12 @@ public final class QaModelCallGateway {
                 ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION,
                 ModelCosting.GENERATION, estimatedTokens, deadline, "GENERATE",
                 "qa:" + context.generationId() + ":generate:" + context.executionEpoch(),
-                messages.size(), retryOfCallId);
+                messages.size(), retryOfCallId, taskId, itemId);
         GenerationProvider.GenerationRequest request = new GenerationProvider.GenerationRequest(
                 providerMessages(messages), settings.generationModel(), options);
         List<QaPorts.LlmMessage> traceInputs = trace.inputs(context, messages, "GENERATE");
         return new QaGenerationCall(provider, trace, context, call, request, traceInputs,
-                beforeProvider, onDelta, seal, completionTaskId).execute(calls);
+                beforeProvider, onDelta, seal).execute(calls);
     }
 
     private GenerationProvider.GenerationOptions frozenOptions(GenerationWorkContext context) {
@@ -290,7 +289,17 @@ public final class QaModelCallGateway {
             ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose,
             ModelCosting.Rates rates, long estimatedTokens, Instant deadline, String stage,
             String requestKey, int inputCount, UUID retryOfCallId) {
-        return new QaModelCalls.QaCall(null, null, UUID.randomUUID(), retryOfCallId,
+        return call(context, model, operation, purpose, rates, estimatedTokens, deadline, stage,
+                requestKey, inputCount, retryOfCallId, null, null);
+    }
+
+    private QaModelCalls.QaCall call(GenerationWorkContext context, String model,
+            ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose,
+            ModelCosting.Rates rates, long estimatedTokens, Instant deadline, String stage,
+            String requestKey, int inputCount, UUID retryOfCallId, UUID taskId, UUID itemId) {
+        UUID callId = taskId == null ? UUID.randomUUID() : UUID.nameUUIDFromBytes(
+                ("qa-stream:" + taskId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return new QaModelCalls.QaCall(taskId, itemId, callId, retryOfCallId,
                 context.executionEpoch(), context.answerVersionId(), context.requestId(), CALLER,
                 context.generationId().toString(), stage, provider.provider(), model, operation,
                 purpose, ModelBudgetPort.Actor.account(context.actorId()),
@@ -340,11 +349,13 @@ public final class QaModelCallGateway {
         }
         String code = result == null || result.errorCode() == null || result.errorCode().isBlank()
                 ? fallbackCode : result.errorCode();
-        boolean safeRetry = result != null
-                && result.state() == QaModelCalls.CallState.FAILED
+        boolean safeRetry = result != null && result.retryable()
                 && result.outcome() != ModelUsagePort.Outcome.UNKNOWN
-                && result.retryable();
-        GenerationWorkFailure failure = new GenerationWorkFailure(code, safeRetry);
+                && (result.state() == QaModelCalls.CallState.FAILED
+                        || (result.state() == QaModelCalls.CallState.PROVIDER_LIMITED
+                                && !result.sent() && !result.providerInvoked()));
+        GenerationWorkFailure failure = new GenerationWorkFailure(code, safeRetry,
+                safeRetry ? result.retryAt() : null);
         QaModelCallTrace.attachSuppressed(failure, traceFailure);
         throw failure;
     }

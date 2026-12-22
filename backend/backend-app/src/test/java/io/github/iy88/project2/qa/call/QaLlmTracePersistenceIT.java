@@ -265,7 +265,7 @@ class QaLlmTracePersistenceIT {
                 NOW.plusSeconds(30), () -> { }, writer::append, reply -> {
                     writer.seal();
                     return 1L;
-                }, null);
+                }, UUID.randomUUID(), UUID.randomUUID());
 
         assertThat(calls.lastRequest.retryOfCallId()).isEqualTo(previousCall);
         assertThat(jdbc.queryForObject(
@@ -318,7 +318,7 @@ class QaLlmTracePersistenceIT {
                 writer::append, reply -> {
                     writer.seal();
                     return 1L;
-                }, null);
+                }, UUID.randomUUID(), UUID.randomUUID());
     }
 
     private int countBinaryLike() {
@@ -537,6 +537,11 @@ class QaLlmTracePersistenceIT {
                     ? ModelUsagePort.Outcome.UNKNOWN : ModelUsagePort.Outcome.FAILED;
             return new CallResult(callId, state, usageOutcome, true, true, null, reply.usage(),
                     reply.providerRequestId(), reply.errorCode(), reply.retryable(), null, null);
+        }
+
+        @Override
+        public CallResult callStreamingTask(QaCall call, ProviderCallback callback) {
+            return call(call, callback);
         }
 
         @Override

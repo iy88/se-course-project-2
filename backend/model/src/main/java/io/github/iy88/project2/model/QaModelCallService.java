@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -46,6 +47,33 @@ public final class QaModelCallService implements QaModelCalls {
 
     @Override
     public CallResult call(QaCall call, ProviderCallback callback) {
+        return call(call, callback, false);
+    }
+
+    @Override
+    public CallResult callStreamingTask(QaCall call, ProviderCallback callback) {
+        Objects.requireNonNull(call);
+        Objects.requireNonNull(callback);
+        if (call.purpose() != ModelUsagePort.Purpose.QA_GENERATION
+                || call.operation() != ModelUsagePort.Operation.GENERATION
+                || call.taskId() == null || call.itemId() == null || call.answerVersionId() == null
+                || call.executionEpoch() < 1) {
+            throw new IllegalArgumentException("A streaming QA call requires its task, item and execution binding");
+        }
+        return call(call, invocation -> {
+            ProviderReply reply = callback.invoke(invocation);
+            if (reply != null && reply.success() && !reply.unknownOutcome()) {
+                ModelCompletionReceipt receipt = reply.receipt();
+                if (receipt == null || !call.taskId().equals(receipt.taskId())
+                        || !call.businessRef().equals(receipt.generationId().toString())) {
+                    throw new IllegalStateException("Streaming generation returned a mismatched completion receipt");
+                }
+            }
+            return reply;
+        }, true);
+    }
+
+    private CallResult call(QaCall call, ProviderCallback callback, boolean streamingTask) {
         Objects.requireNonNull(call);
         Objects.requireNonNull(callback);
         Instant startedAt = clock.instant();
@@ -57,7 +85,7 @@ public final class QaModelCallService implements QaModelCalls {
             return permitOutcome.failure();
         }
         AuthorizationOutcome authorizationOutcome = authorize(call, startedAt, permitOutcome.permit(),
-                permitOutcome.sendBefore());
+                permitOutcome.sendBefore(), streamingTask);
         if (authorizationOutcome.failure() != null) {
             return authorizationOutcome.failure();
         }
@@ -72,12 +100,12 @@ public final class QaModelCallService implements QaModelCalls {
                     call.provider(), call.model(), call.operation(), call.purpose(), call.estimatedTokens(),
                     call.deadline()));
         } catch (RuntimeException unavailable) {
-            return permitFailure(call.callId(), LIMITER_UNAVAILABLE, true, null);
+            return permitFailure(call.callId(), LIMITER_UNAVAILABLE, null);
         }
         if (admission instanceof ModelProviderLimiter.Denied denied) {
             boolean unavailable = denied.reason() == ModelProviderLimiter.DenialReason.UNAVAILABLE;
             String code = unavailable ? LIMITER_UNAVAILABLE : RATE_LIMITED;
-            return permitFailure(call.callId(), code, !unavailable, denied.retryAt());
+            return permitFailure(call.callId(), code, denied.retryAt());
         }
         var permit = (ModelProviderLimiter.Permit) admission;
         if (!call.callId().toString().equals(permit.permitRef())) {
@@ -93,14 +121,13 @@ public final class QaModelCallService implements QaModelCalls {
         return new PermitOutcome(permit, sendBefore, null);
     }
 
-    private static PermitOutcome permitFailure(UUID callId, String errorCode, boolean retryable,
-            Instant retryAt) {
+    private static PermitOutcome permitFailure(UUID callId, String errorCode, Instant retryAt) {
         return new PermitOutcome(null, null, notAuthorized(callId, CallState.PROVIDER_LIMITED,
-                ModelUsagePort.Outcome.PREPARED, errorCode, retryable, retryAt, null));
+                ModelUsagePort.Outcome.PREPARED, errorCode, true, retryAt, null));
     }
 
     private AuthorizationOutcome authorize(QaCall call, Instant startedAt, ModelProviderLimiter.Permit permit,
-            Instant sendBefore) {
+            Instant sendBefore, boolean streamingTask) {
         var authorizationRequest = new ModelBudgetPort.AuthorizationRequest(call.callId(), call.actor(),
                 call.provider(), call.model(), call.operation(), call.purpose(), call.pricingVersion(),
                 call.estimatedTokens(), call.rates().estimate(Math.max(1L, call.estimatedTokens())),
@@ -111,7 +138,10 @@ public final class QaModelCallService implements QaModelCalls {
                 call.requestKey(), permit.permitRef(), permit.expiresAt(), call.rates());
         ModelBudgetPort.Authorization authorization;
         try {
-            authorization = attempts.prepareAuthorized(prepared, authorizationRequest, budget);
+            authorization = streamingTask
+                    ? attempts.prepareStreamingTaskAuthorized(streamingTask(call, startedAt), prepared,
+                            authorizationRequest, budget)
+                    : attempts.prepareAuthorized(prepared, authorizationRequest, budget);
         } catch (ModelCallRejectedException rejected) {
             limiter.release(permit);
             return new AuthorizationOutcome(null, null, rejected(call.callId(), rejected));
@@ -138,6 +168,15 @@ public final class QaModelCallService implements QaModelCalls {
                     ModelUsagePort.Outcome.PREPARED, LIMITER_UNAVAILABLE, true, null, null));
         }
         return new AuthorizationOutcome(authorization, effectiveSendBefore, null);
+    }
+
+    private static ModelTask streamingTask(QaCall call, Instant startedAt) {
+        ModelTask.Item item = new ModelTask.Item(call.itemId(), call.taskId(), 0,
+                call.answerVersionId().toString(), ModelTask.ItemState.RUNNING, 0, null, null);
+        return new ModelTask(call.taskId(), call.caller(), call.taskId(), call.businessRef(),
+                call.operation(), call.stage(), call.provider(), call.model(), ModelTask.State.RUNNING,
+                call.deadline(), 1L, call.executionEpoch(), call.deadline(), null, startedAt, null,
+                call.requestKey(), List.of(item));
     }
 
     private boolean verifyPermit(ModelProviderLimiter.Permit permit, Instant checkAt) {

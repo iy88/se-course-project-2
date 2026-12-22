@@ -62,7 +62,7 @@ public final class QaAttachmentCleanupMessaging implements QueueSubscriptionSour
         if (target == null || !envelope.sourceId().equals(target.id())) {
             return DeliveryDisposition.STALE;
         }
-        return consumer.consumeOnce(envelope, "qa.attachment.cleanup", envelope.payloadRef(), clock.instant(),
+        return consumer.consumeCleanup(envelope, "qa.attachment.cleanup", envelope.payloadRef(), clock.instant(),
                 () -> {
                     switch (target.kind()) {
                         case "attachment" -> cleanup.processAttachmentCleanup(target.id(), clock.instant());
@@ -70,6 +70,7 @@ public final class QaAttachmentCleanupMessaging implements QueueSubscriptionSour
                         case "object" -> cleanup.processObjectCleanup(target.id(), clock.instant());
                         default -> throw new IllegalArgumentException("Unsupported cleanup target kind");
                     }
+                    return true;
                 });
     }
 

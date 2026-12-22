@@ -232,9 +232,19 @@ CREATE TABLE public.qa_attachment_object (
     media_type VARCHAR(255) NOT NULL,
     size_bytes BIGINT CHECK (size_bytes IS NULL OR size_bytes > 0),
     checksum VARCHAR(128),
-    object_state VARCHAR(20) NOT NULL CHECK (object_state IN ('ISSUED', 'CONFIRMED', 'CLEANUP_PENDING', 'DELETED')),
-    created_at TIMESTAMPTZ NOT NULL
+    object_state VARCHAR(20) NOT NULL CHECK (object_state IN
+        ('ISSUED', 'STAGED', 'CONFIRMED', 'CLEANUP_PENDING', 'CLEANUP_CLAIMED', 'DELETED')),
+    created_at TIMESTAMPTZ NOT NULL,
+    derived_execution_epoch UUID,
+    derived_put_pending BOOLEAN NOT NULL DEFAULT FALSE,
+    delete_retry_at TIMESTAMPTZ,
+    CHECK (object_state <> 'STAGED' OR derived_execution_epoch IS NOT NULL),
+    CHECK (NOT derived_put_pending OR derived_execution_epoch IS NOT NULL)
 );
+
+CREATE INDEX ix_qa_attachment_object_cleanup
+    ON public.qa_attachment_object (coalesce(delete_retry_at, created_at), id)
+    WHERE object_state IN ('STAGED', 'CLEANUP_PENDING', 'CLEANUP_CLAIMED') OR derived_put_pending;
 
 CREATE TABLE public.qa_attachment (
     id UUID PRIMARY KEY,

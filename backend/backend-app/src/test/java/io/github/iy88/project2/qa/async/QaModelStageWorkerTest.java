@@ -22,6 +22,7 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.bridge.EmbeddingServiceQueryEmbedding;
 import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.bridge.QaModelCallGateway;
 import io.github.iy88.project2.qa.bridge.QaQueryEmbedding;
@@ -40,12 +41,15 @@ import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.qa.rag.PlanSettings;
 import io.github.iy88.project2.qa.rag.QaMediaPort;
+import io.github.iy88.project2.qa.rag.RagException;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalOptions;
 import io.github.iy88.project2.qa.rag.Utf8UpperBoundTokenCounter;
 import io.github.iy88.project2.qa.stream.StreamBatchPolicy;
 import io.github.iy88.project2.qa.stream.StreamWriter;
+import io.github.iy88.project2.search.embedding.EmbeddingService;
+import io.github.iy88.project2.search.embedding.EmbeddingUnavailable;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -183,7 +187,7 @@ public class QaModelStageWorkerTest {
                     .map(candidate -> new RagPipeline.RerankScore(candidate.evidenceId(), 0.9))
                     .toList();
         });
-        when(gateway.generate(any(), any(), anyLong(), any(), any(), any(), any(), any()))
+        when(gateway.generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> {
                     Runnable beforeProvider = invocation.getArgument(4);
                     @SuppressWarnings("unchecked")
@@ -232,6 +236,25 @@ public class QaModelStageWorkerTest {
         assertThat(completed.getValue().taskId()).isEqualTo(taskId);
         assertThat(completed.getValue().businessRef()).isEqualTo(generation.id());
         assertThat(completed.getValue().state()).isEqualTo("SUCCEEDED");
+    }
+
+    @Test
+    void initialQueryWaitsUntilTheSharedEmbeddingLimiterAllowsAnotherAttempt() {
+        Instant retryAt = NOW.plusSeconds(75);
+        EmbeddingService embeddings = mock(EmbeddingService.class);
+        when(embeddings.queryForQa("Explain X", actorId, answerId)).thenThrow(
+                new EmbeddingUnavailable("EMBEDDING_ADMISSION_UNAVAILABLE", null, retryAt));
+        worker = new QaModelStageWorker(transactions, generations, contexts, stageStore, mutations, reads,
+                dependencies, search, ragPipeline, new EmbeddingServiceQueryEmbedding(embeddings), gateway,
+                streams, batchPolicy, stream, outbox, settings, CLOCK, 3, Duration.ofSeconds(1),
+                ignored -> List.of());
+
+        worker.processModel(QaGenerationTopology.MODEL_QUERY_EMBEDDING, modelTask(stage));
+
+        assertThat(stage.failureCode()).isEqualTo(RagException.QUERY_EMBEDDING_UNAVAILABLE);
+        verify(outbox).dispatchGenerationInTx(generation.id(), 1L, 2, retryAt,
+                generation.generationOptions().frozen());
+        verify(outbox, never()).completeModelInTx(any(), any());
     }
 
     @Test
@@ -291,7 +314,7 @@ public class QaModelStageWorkerTest {
         assertThat(generateStage.resultPayload()).isNull();
         verify(streams).sources(any(), any());
         verify(streams).delta(any(), any());
-        verify(gateway).generate(any(), any(), anyLong(), any(), any(), any(), any(), any());
+        verify(gateway).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
 
         worker.processCompleted(completedReceipt(generateStage));
         worker.processCompleted(completedReceipt(generateStage));
@@ -321,7 +344,7 @@ public class QaModelStageWorkerTest {
         worker.processModel(generateStage.route(), modelTask(generateStage));
         assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
         assertThat(generateStage.failureCode()).isEqualTo("QA_DEPENDENCY_INVALID");
-        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any());
+        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
         verify(streams, never()).sources(any(), any());
         verify(streams, never()).delta(any(), any());
         verify(stream, never()).appendTerminalInTx(any(), any(), any(), any(), any());
@@ -355,7 +378,7 @@ public class QaModelStageWorkerTest {
         verify(search).restore(List.of(CandidateRef.from(evidenceOne), CandidateRef.from(evidenceTwo)));
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<RagMessage>> sent = ArgumentCaptor.forClass(List.class);
-        verify(gateway).generate(any(), sent.capture(), anyLong(), any(), any(), any(), any(), any());
+        verify(gateway).generate(any(), sent.capture(), anyLong(), any(), any(), any(), any(), any(), any());
         RagMessage current = sent.getValue().getLast();
         assertThat(current.text()).isEqualTo("Explain X");
         RagMessage context = sent.getValue().get(sent.getValue().size() - 2);
@@ -373,7 +396,7 @@ public class QaModelStageWorkerTest {
 
         assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
         assertThat(generateStage.failureCode()).isEqualTo(QaModelStageWorker.FINGERPRINT_MISMATCH);
-        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any());
+        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
         verify(streams, never()).sources(any(), any());
     }
 
@@ -386,7 +409,7 @@ public class QaModelStageWorkerTest {
 
         assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
         assertThat(generateStage.failureCode()).isEqualTo(QaModelStageWorker.FINGERPRINT_MISMATCH);
-        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any());
+        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
         verify(streams, never()).sources(any(), any());
     }
 
@@ -400,7 +423,7 @@ public class QaModelStageWorkerTest {
 
         assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
         assertThat(generateStage.failureCode()).isEqualTo(QaModelStageWorker.FINGERPRINT_MISMATCH);
-        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any());
+        verify(gateway, never()).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
         verify(streams, never()).sources(any(), any());
     }
 

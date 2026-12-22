@@ -23,7 +23,12 @@ class QaRepository {
     }
 
     Optional<QaSessionEntity> findSessionForUpdate(UUID sessionId) {
-        return Optional.ofNullable(em.find(QaSessionEntity.class, sessionId, LockModeType.PESSIMISTIC_WRITE));
+        QaSessionEntity session = em.find(QaSessionEntity.class, sessionId);
+        if (session != null && em.getLockMode(session) != LockModeType.PESSIMISTIC_WRITE) {
+            // Locking a managed entity alone would retain the state read before a competing commit.
+            em.refresh(session, LockModeType.PESSIMISTIC_WRITE);
+        }
+        return Optional.ofNullable(session);
     }
 
     Optional<QaSessionEntity> findSessionShared(UUID sessionId) {

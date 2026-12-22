@@ -28,7 +28,6 @@ final class QaGenerationCall {
     private final Runnable beforeProvider;
     private final Consumer<GenerationProvider.GenerationDelta> onDelta;
     private final ToLongFunction<GenerationProvider.GenerationResult> sealer;
-    private final UUID completionTaskId;
     private final AtomicReference<GenerationProvider.GenerationResult> resultRef =
             new AtomicReference<>();
     private final AtomicReference<RuntimeException> abortRef = new AtomicReference<>();
@@ -42,7 +41,7 @@ final class QaGenerationCall {
             GenerationWorkContext context, QaModelCalls.QaCall call,
             GenerationProvider.GenerationRequest request, List<QaPorts.LlmMessage> traceInputs,
             Runnable beforeProvider, Consumer<GenerationProvider.GenerationDelta> onDelta,
-            ToLongFunction<GenerationProvider.GenerationResult> sealer, UUID completionTaskId) {
+            ToLongFunction<GenerationProvider.GenerationResult> sealer) {
         this.provider = provider;
         this.trace = trace;
         this.context = context;
@@ -52,11 +51,10 @@ final class QaGenerationCall {
         this.beforeProvider = beforeProvider;
         this.onDelta = onDelta;
         this.sealer = sealer;
-        this.completionTaskId = completionTaskId;
     }
 
     GenerationProvider.GenerationResult execute(QaModelCalls calls) {
-        QaModelCalls.CallResult result = calls.call(call, this::invoke);
+        QaModelCalls.CallResult result = calls.callStreamingTask(call, this::invoke);
         String outcomeFallback = sentRecorded.get() ? STREAM_FAILED : GENERATION_FAILED;
         trace.recordOutcomeIfPrepared(actualCallId, tracePrepared, sentRecorded, abortRef, result,
                 outcomeFallback);
@@ -164,9 +162,7 @@ final class QaGenerationCall {
             GenerationProvider.GenerationResult reply) {
         try {
             long finalBatchNo = sealer.applyAsLong(reply);
-            UUID taskId = completionTaskId != null ? completionTaskId
-                    : invocation.taskId() == null ? call.callId() : invocation.taskId();
-            return new ModelCompletionReceipt(context.generationId(), taskId,
+            return new ModelCompletionReceipt(context.generationId(), invocation.taskId(),
                     context.streamAttemptId(), context.streamProducerExecutionEpoch(),
                     finalBatchNo);
         } catch (RuntimeException failure) {

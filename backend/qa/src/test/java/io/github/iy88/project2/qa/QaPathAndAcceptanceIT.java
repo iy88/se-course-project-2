@@ -217,6 +217,24 @@ class QaPathAndAcceptanceIT {
     }
 
     @Test
+    void missingObjectForNewSelectionRejectsWithoutArchivingOrWritingGeneration() {
+        UUID sessionId = fixture.service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null)).sessionId();
+        UUID attachmentId = UUID.randomUUID();
+        fixture.attachments.add(sessionId, attachmentId, "draft.pdf", Instant.now().plusSeconds(3600), true);
+        fixture.dependencies.newAttachmentStorageMissing = true;
+
+        assertRejectedWithoutWrites(sessionId, 410, "ATTACHMENT_EXPIRED",
+                new GenerationCommand(UUID.randomUUID(), "ASK", "带附件提问", List.of(attachmentId),
+                        new GenerationBase(null, "0"), null));
+
+        assertThat(fixture.dependencies.probed.getFirst().newAttachmentIds()).containsExactly(attachmentId);
+        var session = fixture.service.getSession(OWNER, sessionId, null);
+        assertThat(session.archivedAt()).isNull();
+        assertThat(session.historyRevision()).isEqualTo("0");
+    }
+
+    @Test
     void preflightDispositionDecides202EquivalentOverLimit422AndUnavailable503WithoutPartialWrites() {
         QaSessionService service = fixture.service;
         UUID sessionId = service.createSession(OWNER, new CreateSessionCommand("DIRECT", null, null, null))
@@ -328,7 +346,7 @@ class QaPathAndAcceptanceIT {
     }
 
     @Test
-    void deleteSessionLocksAttachmentsBeforeSessionRow() throws Exception {
+    void deleteSessionLocksSessionBeforeRevokingAttachments() throws Exception {
         QaSessionService service = fixture.service;
         UUID sessionId = service.createSession(OWNER,
                 new CreateSessionCommand("DIRECT", null, null, null)).sessionId();
@@ -339,7 +357,9 @@ class QaPathAndAcceptanceIT {
             Future<QaSessionService.SessionDeletion> deletion = pool.submit(
                     () -> service.deleteSession(OWNER, sessionId));
             assertThat(fixture.attachments.revokeEntered.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(sessionRowLockableBySecondConnection(sessionId)).isTrue();
+            assertThatThrownBy(() -> lockSessionRowOnSecondConnection(sessionId))
+                    .isInstanceOfSatisfying(java.sql.SQLException.class,
+                            error -> assertThat(error.getSQLState()).isEqualTo("55P03"));
             fixture.attachments.revokeRelease.countDown();
             assertThat(deletion.get(10, TimeUnit.SECONDS).confirmation())
                     .isEqualTo("CONFIRMED");
@@ -479,16 +499,15 @@ class QaPathAndAcceptanceIT {
         assertThat(fixture.count("qa_question_version")).isEqualTo(1);
     }
 
-    private boolean sessionRowLockableBySecondConnection(UUID sessionId) throws Exception {
+    private void lockSessionRowOnSecondConnection(UUID sessionId) throws Exception {
         try (var connection = fixture.dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try (var statement = connection.prepareStatement(
                     "SELECT id FROM qa_session WHERE id = ? FOR UPDATE NOWAIT")) {
                 statement.setObject(1, sessionId);
                 try (var rows = statement.executeQuery()) {
-                    boolean found = rows.next();
+                    assertThat(rows.next()).isTrue();
                     connection.rollback();
-                    return found;
                 }
             }
         }

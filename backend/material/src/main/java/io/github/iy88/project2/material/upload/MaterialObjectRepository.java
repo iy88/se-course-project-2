@@ -1,10 +1,12 @@
 package io.github.iy88.project2.material.upload;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -17,20 +19,22 @@ public class MaterialObjectRepository {
 
     public Optional<MaterialObjectEntity> find(UUID id, boolean lock) {
         return Optional.ofNullable(em.find(MaterialObjectEntity.class, id,
-                lock ? jakarta.persistence.LockModeType.PESSIMISTIC_WRITE : jakarta.persistence.LockModeType.NONE));
+                lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
     }
 
     public void persist(MaterialObjectEntity entity) {
         em.persist(entity);
     }
 
-    /** Objects whose last reference was removed and whose stored bytes still need deletion. */
-    public List<MaterialObjectEntity> cleanupPending(int limit) {
+    /** Includes unfinished deletes and staging leases whose cleanup is due. */
+    public List<MaterialObjectEntity> cleanupPending(Instant now, int limit) {
         return em.createQuery("""
                 FROM MaterialObjectEntity o
-                WHERE o.objectStatus = 'CLEANUP_PENDING'
-                ORDER BY o.createdAt
+                WHERE o.objectStatus IN ('CLEANUP_PENDING', 'CLEANUP_CLAIMED')
+                    OR (o.objectStatus = 'STAGED' AND o.stageExpiresAt <= :now)
+                ORDER BY o.createdAt, o.id
                 """, MaterialObjectEntity.class)
+                .setParameter("now", now)
                 .setMaxResults(limit)
                 .getResultList();
     }

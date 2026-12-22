@@ -147,7 +147,7 @@ class MaterialExtractionsEpochTest {
         verify(images, never()).persist(any());
         verify(blockImages, never()).persist(any());
         assertThat(storedObjects.values()).hasSize(2).allSatisfy(object ->
-                assertThat(object.objectStatus()).isEqualTo("CLEANUP_PENDING"));
+                assertThat(object.objectStatus()).isEqualTo("STAGED"));
         verify(tasks, times(2)).cleanup(any(), anyString(), any(Instant.class));
         verify(storage, times(2)).delete(anyString());
     }

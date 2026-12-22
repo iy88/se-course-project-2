@@ -224,7 +224,7 @@ class QaModelCallGatewayTraceTest {
                 forwarded::add, reply -> {
                     sealed.set(true);
                     return 3L;
-                }, null);
+                }, calls.taskId, calls.itemId);
 
         assertThat(result.text()).isEqualTo("Hello world");
         assertThat(forwarded).extracting(GenerationProvider.GenerationDelta::kind)
@@ -297,7 +297,7 @@ class QaModelCallGatewayTraceTest {
 
         assertThatThrownBy(() -> gateway.generate(context("missing-object"),
                 List.of(RagMessage.user("question", List.of(missingObject))), 10L, DEADLINE,
-                () -> { }, ignored -> { }, ignored -> 1L, null))
+                () -> { }, ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("objectId");
         assertThat(provider.streamCalls).isZero();
@@ -327,7 +327,7 @@ class QaModelCallGatewayTraceTest {
         UUID firstInvocation = UUID.randomUUID();
         calls.invocationCallId = firstInvocation;
         gateway.generate(firstContextWithRefs, firstMessages, 10L, DEADLINE, () -> { },
-                ignored -> { }, ignored -> 1L, null);
+                ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId);
         var secondContext = context("second");
         UUID secondQuestion = secondContext.questionVersionId();
         var secondContextWithRefs = withContext(secondContext, List.of(
@@ -340,7 +340,7 @@ class QaModelCallGatewayTraceTest {
         UUID secondInvocation = UUID.randomUUID();
         calls.invocationCallId = secondInvocation;
         gateway.generate(secondContextWithRefs, secondMessages, 10L, DEADLINE, () -> { },
-                ignored -> { }, ignored -> 1L, null);
+                ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId);
 
         List<QaPorts.LlmMessage> first = trace.readMessages(firstInvocation);
         assertThat(first.get(1).messageId()).isEqualTo(qHistory);
@@ -377,7 +377,7 @@ class QaModelCallGatewayTraceTest {
         gateway.plan(context, List.of(RagMessage.system("sys"),
                 RagMessage.user("q", List.of())), 20L, 20, DEADLINE, () -> { });
         gateway.generate(context, List.of(RagMessage.user("q", List.of())), 10L, DEADLINE,
-                () -> { }, ignored -> { }, ignored -> 1L, null);
+                () -> { }, ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId);
 
         assertThat(calls.calls).hasSize(3);
         assertThat(calls.calls.get(0).retryOfCallId()).isEqualTo(previousRerank);
@@ -425,7 +425,7 @@ class QaModelCallGatewayTraceTest {
         calls.invocationCallId = UUID.randomUUID();
         assertThatThrownBy(() -> gateway.generate(context,
                 List.of(RagMessage.user("q", List.of())), 10L, DEADLINE, () -> { },
-                ignored -> { }, ignored -> 1L, null))
+                ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId))
                 .isInstanceOfSatisfying(GenerationWorkFailure.class, failure ->
                         assertThat(failure.failureCode()).isEqualTo(QaModelStageWorker.STREAM_WRITE_FAILED));
         var second = trace.readCall(calls.invocationCallId).orElseThrow();
@@ -523,7 +523,7 @@ class QaModelCallGatewayTraceTest {
 
         assertThatThrownBy(() -> gateway.generate(context,
                 List.of(RagMessage.user("q", List.of())), 10L, DEADLINE, () -> { },
-                ignored -> { }, ignored -> 1L, null))
+                ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId))
                 .isInstanceOfSatisfying(GenerationWorkFailure.class, failure -> {
                     assertThat(failure.failureCode()).isEqualTo("GENERATION_RESULT_UNKNOWN");
                     assertThat(failure.retryable()).isFalse();
@@ -558,7 +558,7 @@ class QaModelCallGatewayTraceTest {
                         throw new IllegalStateException("stream write failed");
                     }
                     forwarded.add(delta);
-                }, ignored -> 1L, null))
+                }, ignored -> 1L, calls.taskId, calls.itemId))
                 .isInstanceOfSatisfying(GenerationWorkFailure.class, failure -> {
                     assertThat(failure.failureCode()).isEqualTo(QaModelStageWorker.STREAM_WRITE_FAILED);
                     assertThat(failure.retryable()).isFalse();
@@ -584,7 +584,7 @@ class QaModelCallGatewayTraceTest {
         var context = context("empty");
 
         var result = gateway.generate(context, List.of(RagMessage.user("q", List.of())),
-                10L, DEADLINE, () -> { }, ignored -> { }, ignored -> 0L, null);
+                10L, DEADLINE, () -> { }, ignored -> { }, ignored -> 0L, calls.taskId, calls.itemId);
 
         assertThat(result.text()).isEmpty();
         var stored = trace.readCall(calls.invocationCallId).orElseThrow();
@@ -609,7 +609,7 @@ class QaModelCallGatewayTraceTest {
 
         assertThatThrownBy(() -> gateway.generate(context,
                 List.of(RagMessage.user("q", List.of())), 10L, DEADLINE, () -> { },
-                ignored -> { }, ignored -> 1L, null))
+                ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId))
                 .isInstanceOfSatisfying(GenerationWorkFailure.class, failure ->
                         assertThat(failure.failureCode()).isEqualTo("QA_CALL_TRACE_FAILED"));
         assertThat(provider.streamCalls).isEqualTo(1);
@@ -918,6 +918,11 @@ class QaModelCallGatewayTraceTest {
             return new CallResult(invocationCallId, state, outcome, true, true, null,
                     reply.usage(), reply.providerRequestId(), reply.errorCode(), reply.retryable(),
                     null, null);
+        }
+
+        @Override
+        public CallResult callStreamingTask(QaCall call, ProviderCallback callback) {
+            return call(call, callback);
         }
 
         @Override

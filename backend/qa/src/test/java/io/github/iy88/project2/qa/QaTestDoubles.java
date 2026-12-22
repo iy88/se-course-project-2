@@ -151,6 +151,7 @@ final class QaTestDoubles {
 
     static final class FakeDependencyAccess implements QaPorts.DependencyAccess {
         volatile QaPorts.DependencyResult result = QaPorts.DependencyResult.valid();
+        volatile boolean newAttachmentStorageMissing;
         volatile CountDownLatch probeEntered;
         volatile CountDownLatch probeRelease;
         volatile CountDownLatch lockEntered;
@@ -172,7 +173,7 @@ final class QaTestDoubles {
             probeInTransaction = TransactionSynchronizationManager.isActualTransactionActive();
             probed.add(dependencies);
             await(probeEntered, probeRelease);
-            return new QaPorts.ProbeStamp("stamp:" + dependencies.sessionId());
+            return new QaPorts.ProbeStamp("stamp:" + dependencies.sessionId(), newAttachmentStorageMissing);
         }
 
         @Override

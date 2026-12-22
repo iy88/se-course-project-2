@@ -176,8 +176,6 @@ class QaGenerationService {
         if (preflight.dependencySet() != null) {
             dependencies.lockSourcesInTx(preflight.dependencySet());
         }
-        List<QaPorts.AttachmentRef> confirmed = lockRequestedAttachments(actorId, sessionId,
-                preflight.lockedAttachmentIds());
         QaSessionEntity session = lockOwned(actorId, sessionId);
         Optional<QaPorts.GenerationHandle> existing = intake.findByRequest(sessionId,
                 command.requestId());
@@ -191,12 +189,17 @@ class QaGenerationService {
         if (busy(session)) {
             throw QaFailure.generationInProgress(processingAnswerId(session));
         }
+        List<QaPorts.AttachmentRef> confirmed = lockRequestedAttachments(actorId, sessionId,
+                preflight.lockedAttachmentIds());
         QaGenerationOptions.Resolved resolvedOptions = QaGenerationOptions.resolve(requestedOptions,
                 optionsPolicy);
         String payloadHash = QaGenerationOptions.semanticPayloadHash(
                 payloadHash(command, operation), resolvedOptions);
         PlannedOperation planned = currentPlan(actorId, session, command, operation, preflight,
                 stamp);
+        if (stamp.newAttachmentStorageMissing()) {
+            throw new QaFailure(410, "ATTACHMENT_EXPIRED", "文件已过期。");
+        }
         QaPorts.DependencyResult dependency = validateLockedDependencies(
                 planned.dependencySet(), stamp);
         if (dependency.state() == QaPorts.DependencyState.INVALID) {

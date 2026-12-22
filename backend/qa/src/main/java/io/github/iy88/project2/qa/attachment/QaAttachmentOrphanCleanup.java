@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.attachment;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -10,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Scheduler-side durable dispatch for staged derived objects that never reached publish. */
 @Service
 public class QaAttachmentOrphanCleanup {
+    private static final Duration RECOVERY_DELAY = Duration.ofMinutes(30);
     private final QaAttachmentObjectRepository objects;
     private final QaAttachmentTasks tasks;
 
@@ -23,8 +25,7 @@ public class QaAttachmentOrphanCleanup {
         if (limit < 1) {
             throw new IllegalArgumentException("Orphan cleanup batch size must be positive.");
         }
-        return objects.findStaleUnreferencedCleanupIds(now.minus(QaAttachmentCleanup.UPLOAD_CLEANUP_GRACE),
-                PageRequest.of(0, limit));
+        return objects.findStaleUnreferencedCleanupIds(now.minus(RECOVERY_DELAY), now, PageRequest.of(0, limit));
     }
 
     @Transactional

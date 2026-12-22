@@ -34,6 +34,11 @@ public record TaskModelCalls(ModelTaskService tasks, QaModelCalls outbound) impl
         return request.taskId() != null || request.itemId() != null;
     }
 
+    @Override
+    public CallResult callStreamingTask(QaCall request, ProviderCallback callback) {
+        return outbound.callStreamingTask(request, callback);
+    }
+
     private static QaCall boundCall(QaCall request, UUID key) {
         if (request.taskId() == null || request.itemId() == null) {
             throw new IllegalArgumentException("A bound call requires both taskId and itemId");

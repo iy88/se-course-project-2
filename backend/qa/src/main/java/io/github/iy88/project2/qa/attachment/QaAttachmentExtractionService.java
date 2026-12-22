@@ -48,6 +48,8 @@ public class QaAttachmentExtractionService {
     private final QaAttachmentTextSegmentRepository segments;
     private final QaAttachmentImageRepository images;
     private final QaAttachmentStorage storage;
+    private final QaAttachmentTasks tasks;
+    private final QaAttachmentCleanup cleanup;
     private final ContentTextExtractor extractor;
     private final ContentImageExtractor imageExtractor;
     private final TransactionTemplate transactions;
@@ -58,17 +60,19 @@ public class QaAttachmentExtractionService {
     public QaAttachmentExtractionService(QaAttachmentRepository attachments,
             QaAttachmentObjectRepository objects, QaAttachmentExtractionRepository extractions,
             QaAttachmentTextSegmentRepository segments, QaAttachmentImageRepository images,
-            QaAttachmentStorage storage, ContentTextExtractor extractor,
+            QaAttachmentStorage storage, QaAttachmentTasks tasks, QaAttachmentCleanup cleanup,
+            ContentTextExtractor extractor,
             ObjectProvider<ContentImageExtractor> imageExtractors,
             PlatformTransactionManager transactionManager, Clock clock) {
-        this(attachments, objects, extractions, segments, images, storage, extractor,
+        this(attachments, objects, extractions, segments, images, storage, tasks, cleanup, extractor,
                 imageExtractors.getIfAvailable(), transactionManager, clock);
     }
 
     QaAttachmentExtractionService(QaAttachmentRepository attachments,
             QaAttachmentObjectRepository objects, QaAttachmentExtractionRepository extractions,
             QaAttachmentTextSegmentRepository segments, QaAttachmentImageRepository images,
-            QaAttachmentStorage storage, ContentTextExtractor extractor,
+            QaAttachmentStorage storage, QaAttachmentTasks tasks, QaAttachmentCleanup cleanup,
+            ContentTextExtractor extractor,
             ContentImageExtractor imageExtractor, PlatformTransactionManager transactionManager,
             Clock clock) {
         this.attachments = attachments;
@@ -77,6 +81,8 @@ public class QaAttachmentExtractionService {
         this.segments = segments;
         this.images = images;
         this.storage = storage;
+        this.tasks = tasks;
+        this.cleanup = cleanup;
         this.extractor = extractor;
         this.imageExtractor = imageExtractor;
         this.transactions = new TransactionTemplate(transactionManager);
@@ -227,7 +233,7 @@ public class QaAttachmentExtractionService {
         }
         byte[] bytes = readOriginalBytes(attachment, object, claim);
         ExtractionOutput result = runExtractor(attachment, bytes, claim);
-        List<StagedDerived> staged = stageDerivedObjects(claim, attachment, result.images());
+        List<StagedDerived> staged = stageDerivedObjects(claim, result.images());
         publishStaged(claim, sessionId, result, staged);
         return loadReady(claim.extractionId());
     }
@@ -325,8 +331,7 @@ public class QaAttachmentExtractionService {
         }
     }
 
-    private List<StagedDerived> stageDerivedObjects(Claim claim, QaAttachmentEntity attachment,
-            ContentImageExtractor.Result images) {
+    private List<StagedDerived> stageDerivedObjects(Claim claim, ContentImageExtractor.Result images) {
         List<StagedDerived> staged = new ArrayList<>();
         if (images == null || images.images().isEmpty()) {
             return staged;
@@ -349,22 +354,16 @@ public class QaAttachmentExtractionService {
                 }
                 QaAttachmentObjectEntity row = new QaAttachmentObjectEntity(objectId, key, image.mediaType(),
                         clock.instant());
-                row.cleanupPending();
+                row.stageDerived(claim.epoch());
                 transactions.executeWithoutResult(status -> {
                     objects.save(row);
-                    objects.flush();
+                    tasks.cleanupObject(objectId, row.createdAt().plus(QaAttachmentCleanup.DERIVED_CLEANUP_DELAY));
                 });
                 staged.add(new StagedDerived(objectId, key, image, digest));
             }
-            noTx.executeWithoutResult(status -> {
-                try {
-                    for (StagedDerived item : staged) {
-                        storage.put(item.objectKey(), item.image().mediaType(), item.image().content());
-                    }
-                } catch (IOException unavailable) {
-                    throw new IllegalStateException("Derived image storage failed.", unavailable);
-                }
-            });
+            for (StagedDerived item : staged) {
+                putStaged(claim, item);
+            }
             return staged;
         } catch (RuntimeException failure) {
             cleanupStaged(staged);
@@ -374,53 +373,45 @@ public class QaAttachmentExtractionService {
         }
     }
 
-    private void cleanupStaged(List<StagedDerived> staged) {
-        if (staged == null || staged.isEmpty()) {
-            return;
-        }
-        List<StagedDerived> sorted = staged.stream()
-                .sorted(Comparator.comparing(item -> item.objectId()))
-                .toList();
-        List<UUID> pendingIds = transactions.execute(status -> {
-            List<UUID> ids = new ArrayList<>();
-            for (StagedDerived item : sorted) {
-                QaAttachmentObjectEntity row = objects.findLocked(item.objectId()).orElse(null);
-                if (row != null && row.objectState() == QaAttachmentObjectState.CLEANUP_PENDING) {
-                    ids.add(row.id());
-                }
-            }
-            return ids;
-        });
-        if (pendingIds == null || pendingIds.isEmpty()) {
-            return;
-        }
-        Set<UUID> deleted = new HashSet<>();
-        noTx.executeWithoutResult(status -> {
-            for (StagedDerived item : sorted) {
-                if (!pendingIds.contains(item.objectId())) {
-                    continue;
-                }
-                try {
-                    storage.delete(item.objectKey());
-                    deleted.add(item.objectId());
-                } catch (IOException | RuntimeException failure) {
-                    LOG.debug("Derived QA object cleanup deferred to orphan sweep ({})",
-                            failure.getClass().getSimpleName());
-                }
-            }
-        });
+    private void putStaged(Claim claim, StagedDerived item) {
         transactions.executeWithoutResult(status -> {
-            for (StagedDerived item : sorted) {
-                if (!deleted.contains(item.objectId())) {
-                    continue;
-                }
-                QaAttachmentObjectEntity row = objects.findLocked(item.objectId()).orElse(null);
-                if (row != null && row.objectState() == QaAttachmentObjectState.CLEANUP_PENDING) {
-                    row.deleted();
-                    objects.save(row);
-                }
+            QaAttachmentObjectEntity row = objects.findLocked(item.objectId()).orElse(null);
+            if (row == null || !row.stagedFor(claim.epoch())) {
+                throw new IllegalStateException("Staged image is no longer eligible for writing.");
+            }
+            row.startDerivedPut();
+        });
+        noTx.executeWithoutResult(status -> {
+            try {
+                storage.put(item.objectKey(), item.image().mediaType(), item.image().content());
+            } catch (IOException unavailable) {
+                throw new IllegalStateException("Derived image storage failed.", unavailable);
             }
         });
+        boolean staged = Boolean.TRUE.equals(transactions.execute(status -> {
+            QaAttachmentObjectEntity row = objects.findLocked(item.objectId()).orElseThrow();
+            row.finishDerivedPut();
+            if (row.stagedFor(claim.epoch())) {
+                return true;
+            }
+            // A DELETE may have already run during PUT. Persist the follow-up before returning.
+            row.claimCleanup();
+            tasks.cleanupObject(row.id(), clock.instant());
+            return false;
+        }));
+        if (!staged) {
+            throw new IllegalStateException("Staged image was claimed for cleanup during writing.");
+        }
+    }
+
+    private void cleanupStaged(List<StagedDerived> staged) {
+        for (StagedDerived item : staged) {
+            try {
+                cleanup.discardStagedObject(item.objectId(), clock.instant());
+            } catch (RuntimeException failure) {
+                LOG.debug("Derived QA object cleanup deferred ({})", failure.getClass().getSimpleName());
+            }
+        }
     }
 
     private ExtractionOutput extract(QaAttachmentEntity attachment, byte[] bytes) {
@@ -544,8 +535,10 @@ public class QaAttachmentExtractionService {
         List<StagedDerived> orderedStaged = staged.stream()
                 .sorted(Comparator.comparing(item -> item.objectId()))
                 .toList();
-        List<QaAttachmentObjectEntity> derivedRows = lockStagedRows(orderedStaged);
+        List<QaAttachmentObjectEntity> derivedRows = lockStagedRows(claim, orderedStaged);
         if (derivedRows == null) {
+            extraction.failed("STALE_EXTRACTION", true, commitNow);
+            extractions.save(extraction);
             return PublishOutcome.STALE;
         }
         for (int i = 0; i < orderedStaged.size(); i++) {
@@ -578,11 +571,11 @@ public class QaAttachmentExtractionService {
         return null;
     }
 
-    private List<QaAttachmentObjectEntity> lockStagedRows(List<StagedDerived> orderedStaged) {
+    private List<QaAttachmentObjectEntity> lockStagedRows(Claim claim, List<StagedDerived> orderedStaged) {
         List<QaAttachmentObjectEntity> rows = new ArrayList<>();
         for (StagedDerived item : orderedStaged) {
             QaAttachmentObjectEntity row = objects.findLocked(item.objectId()).orElse(null);
-            if (row == null || row.objectState() != QaAttachmentObjectState.CLEANUP_PENDING) {
+            if (row == null || !row.stagedFor(claim.epoch()) || row.derivedPutPending()) {
                 return null;
             }
             rows.add(row);

@@ -170,35 +170,24 @@ public class QaSessionService {
 
     @Transactional
     public SessionDeletion deleteSession(UUID actorId, UUID sessionId) {
-        QaSessionEntity current = repo.findSession(sessionId)
-                .orElseThrow(QaFailure::notFound);
-        if (!current.ownedBy(actorId)) {
-            throw QaFailure.notFound();
-        }
-        UUID operationId = deletionOperationId(current.id);
-        if (current.deletedAt != null) {
-            return new SessionDeletion(operationId, "CONFIRMED");
-        }
-        if (busy(current)) {
-            throw QaFailure.generationInProgress(processingAnswerId(current));
-        }
-        if (attachments == null) {
-            throw QaFailure.unavailable();
-        }
-        Instant now = Instant.now();
-        // Shared lock order: attachment rows first, then the session row.
-        attachments.revokeForSessionInTx(sessionId, now);
         QaSessionEntity session = repo.findSessionForUpdate(sessionId)
                 .orElseThrow(QaFailure::notFound);
         if (!session.ownedBy(actorId)) {
             throw QaFailure.notFound();
         }
+        UUID operationId = deletionOperationId(session.id);
         if (session.deletedAt != null) {
             return new SessionDeletion(operationId, "CONFIRMED");
         }
         if (busy(session)) {
             throw QaFailure.generationInProgress(processingAnswerId(session));
         }
+        if (attachments == null) {
+            throw QaFailure.unavailable();
+        }
+        Instant now = Instant.now();
+        // The session lock prevents new tickets and confirmations during revocation.
+        attachments.revokeForSessionInTx(sessionId, now);
         session.markDeleted(now);
         session.advanceHistory(now);
         repo.flush();

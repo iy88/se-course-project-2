@@ -61,11 +61,10 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         try {
             Resolution resolution = inspect(dependencies, now, true);
             String fingerprint = fingerprint(resolution.digest());
-            if (resolution.storageMissing()) {
-                return new QaPorts.ProbeStamp("missing:" + fingerprint + ":"
-                        + fingerprint(resolution.bindingDigest()));
+            if (resolution.historicalStorageMissing()) {
+                fingerprint = "missing:" + fingerprint + ":" + fingerprint(resolution.bindingDigest());
             }
-            return new QaPorts.ProbeStamp(fingerprint);
+            return new QaPorts.ProbeStamp(fingerprint, resolution.newAttachmentStorageMissing());
         } catch (RuntimeException unavailable) {
             if (unavailable instanceof QaAttachmentFailure failure) {
                 throw failure;
@@ -82,9 +81,6 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         }
         Set<UUID> materialVersions = materialVersions(dependencies);
         materials.lockSources(new ArrayList<>(materialVersions));
-        if (!dependencies.attachmentIds().isEmpty()) {
-            attachments.lockOwned(dependencies.sessionId(), dependencies.attachmentIds());
-        }
     }
 
     @Override
@@ -144,13 +140,16 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         attachmentIds.sort(UUID::compareTo);
         Map<UUID, QaAttachmentEntity> rows = new HashMap<>();
         if (!attachmentIds.isEmpty()) {
-            for (QaAttachmentEntity row : attachments.findOwned(dependencies.sessionId(),
-                    new HashSet<>(attachmentIds))) {
+            List<QaAttachmentEntity> attachmentRows = probeStorage
+                    ? attachments.findOwned(dependencies.sessionId(), new HashSet<>(attachmentIds))
+                    : attachments.lockOwned(dependencies.sessionId(), new HashSet<>(attachmentIds));
+            for (QaAttachmentEntity row : attachmentRows) {
                 rows.put(row.id(), row);
             }
         }
         boolean invalid = materialScan.invalid();
-        boolean storageMissing = false;
+        boolean historicalStorageMissing = false;
+        boolean newAttachmentStorageMissing = false;
         for (UUID attachmentId : attachmentIds) {
             AttachmentProbe probe = probeAttachment(rows.get(attachmentId), now, probeStorage);
             digest.append("a:").append(attachmentId).append(':').append(probe.available()).append(':')
@@ -158,13 +157,18 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
             bindingDigest.append("a:").append(attachmentId).append(':').append(probe.binding()).append(';');
             if (!probe.available()) {
                 invalid = true;
-                storageMissing |= probe.storageMissing();
+                if (dependencies.newAttachmentIds().contains(attachmentId)) {
+                    newAttachmentStorageMissing |= probe.storageMissing();
+                } else {
+                    historicalStorageMissing |= probe.storageMissing();
+                }
                 if (reason == null) {
                     reason = "ATTACHMENT_UNAVAILABLE";
                 }
             }
         }
-        return new Resolution(invalid, storageMissing, reason, digest.toString(), bindingDigest.toString());
+        return new Resolution(invalid, historicalStorageMissing, newAttachmentStorageMissing, reason,
+                digest.toString(), bindingDigest.toString());
     }
 
     private MaterialScan scanMaterials(List<UUID> sortedMaterials, StringBuilder digest,
@@ -246,6 +250,7 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         }
     }
 
-    private record Resolution(boolean invalid, boolean storageMissing, String reason, String digest,
+    private record Resolution(boolean invalid, boolean historicalStorageMissing, boolean newAttachmentStorageMissing,
+            String reason, String digest,
             String bindingDigest) { }
 }

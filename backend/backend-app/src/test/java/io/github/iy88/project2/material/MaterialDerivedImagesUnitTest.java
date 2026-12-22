@@ -166,7 +166,7 @@ class MaterialDerivedImagesUnitTest {
         verify(images, never()).persist(any());
         assertThat(attempt.status()).isNotEqualTo(MaterialExtractionState.READY);
         assertThat(objectStore.values()).hasSize(2)
-                .allSatisfy(object -> assertThat(object.objectStatus()).isEqualTo("CLEANUP_PENDING"));
+                .allSatisfy(object -> assertThat(object.objectStatus()).isEqualTo("STAGED"));
         assertThat(order).anyMatch(entry -> entry.startsWith("delete:"));
         verify(tasks, times(2)).cleanup(any(), anyString(), any(Instant.class));
         verify(storage, atLeastOnce()).delete(anyString());

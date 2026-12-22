@@ -70,9 +70,8 @@ final class QaGenerationPlanner {
         List<QaPorts.MessageRef> dependencyRefs = allRefs(activePath);
         Set<UUID> dependencyAttachments = new LinkedHashSet<>(
                 boundAttachmentIds(session, activePath));
-        dependencyAttachments.addAll(attachmentIds);
-        QaPorts.DependencySet dependencySet = new QaPorts.DependencySet(actorId, session.id,
-                dependencyRefs, dependencyAttachments);
+        QaPorts.DependencySet dependencySet = dependenciesWithSelection(actorId, session.id,
+                dependencyRefs, dependencyAttachments, attachmentIds);
         return new AskPlan(sync, prompt, attachmentIds, historyRefs, dependencySet);
     }
 
@@ -112,13 +111,20 @@ final class QaGenerationPlanner {
         Set<UUID> dependencyAttachments = new LinkedHashSet<>(
                 boundAttachmentIds(session, ancestors));
         dependencyAttachments.addAll(inheritedIds);
-        dependencyAttachments.addAll(lockedAttachmentIds);
-        QaPorts.DependencySet dependencySet = new QaPorts.DependencySet(actorId, session.id,
-                dependencyRefs, dependencyAttachments);
+        QaPorts.DependencySet dependencySet = dependenciesWithSelection(actorId, session.id,
+                dependencyRefs, dependencyAttachments, lockedAttachmentIds);
         int versionNo = repo.maxQuestionVersionNo(session.id, target.questionId) + 1;
         return new EditPlan(target.questionId, versionNo, target.parentAnswerId, prompt,
                 inheritAttachments, inheritedIds, pendingAttachmentIds, lockedAttachmentIds,
                 historyRefs, dependencySet);
+    }
+
+    private static QaPorts.DependencySet dependenciesWithSelection(UUID actorId, UUID sessionId,
+            List<QaPorts.MessageRef> path, Set<UUID> attachments, List<UUID> selected) {
+        Set<UUID> newlySelected = new LinkedHashSet<>(selected);
+        newlySelected.removeAll(attachments);
+        attachments.addAll(newlySelected);
+        return new QaPorts.DependencySet(actorId, sessionId, path, attachments, newlySelected);
     }
 
     RegeneratePlan planRegenerate(QaSessionEntity session, UUID actorId,

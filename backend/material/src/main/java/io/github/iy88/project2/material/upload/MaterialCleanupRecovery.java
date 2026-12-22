@@ -29,17 +29,17 @@ public class MaterialCleanupRecovery {
     }
 
     @Transactional(readOnly = true)
-    public List<UUID> candidates(int limit) {
+    public List<UUID> candidates(Instant now, int limit) {
         if (limit < 1) {
             throw new IllegalArgumentException("Recovery batch size must be positive.");
         }
-        return objects.cleanupPending(limit).stream().map(MaterialObjectEntity::id).toList();
+        return objects.cleanupPending(now, limit).stream().map(MaterialObjectEntity::id).toList();
     }
 
     @Transactional
     public boolean recover(UUID objectId, Instant now) {
         MaterialObjectEntity object = objects.find(objectId, true).orElse(null);
-        if (object == null || !"CLEANUP_PENDING".equals(object.objectStatus())
+        if (object == null || !object.cleanupDue(now)
                 || object.objectKey() == null || object.objectKey().isBlank()) {
             return false;
         }

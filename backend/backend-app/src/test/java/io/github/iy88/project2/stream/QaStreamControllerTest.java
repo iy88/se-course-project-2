@@ -11,10 +11,17 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess;
+import io.github.iy88.project2.http.ApiErrorAdvice;
 import io.github.iy88.project2.http.ApiFailure;
+import io.github.iy88.project2.http.ApiSecurity;
+import io.github.iy88.project2.http.RequestCorrelation;
 import io.github.iy88.project2.qa.stream.InMemoryStreamWakeHub;
 import io.github.iy88.project2.qa.stream.SseSession;
 import io.github.iy88.project2.qa.stream.SseSettings;
@@ -34,6 +41,7 @@ import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 
 class QaStreamControllerTest {
@@ -63,6 +71,23 @@ class QaStreamControllerTest {
         beans.addBean("subscriptions", service);
         controller = new QaStreamController(beans.getBeanProvider(SseSubscriptionService.class),
                 settings, wakeSubscriber, access);
+    }
+
+    @Test
+    void anonymousEventStreamRequestReturnsTheJsonUnauthorizedEnvelope() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setControllerAdvice(new ApiErrorAdvice())
+                .addInterceptors(new ApiSecurity(access))
+                .addFilters(new RequestCorrelation())
+                .build();
+
+        mvc.perform(get("/api/v1/qa/sessions/{sessionId}/events", SESSION_ID)
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"))
+                .andExpect(jsonPath("$.traceId").isNotEmpty());
+        verifyNoInteractions(service, redis);
     }
 
     @Test

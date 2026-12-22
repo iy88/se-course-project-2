@@ -3,6 +3,7 @@ package io.github.iy88.project2.qa.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -28,6 +29,7 @@ import io.github.iy88.project2.qa.QaSessionService.GenerationBase;
 import io.github.iy88.project2.qa.QaSessionService.GenerationCommand;
 import io.github.iy88.project2.qa.QaSessionService.SessionDeletion;
 import io.github.iy88.project2.qa.QaViews;
+import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
 
 import jakarta.servlet.http.Cookie;
 import java.time.Instant;
@@ -230,6 +232,41 @@ class QaHttpTest {
                         .contentType(MediaType.APPLICATION_JSON).content(baseBody + "}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REQUEST_ID_REUSED"));
+    }
+
+    @Test
+    void mapsAttachmentFailuresOnGenerationRequestsBeforeTheGenericErrorHandler() throws Exception {
+        List<QaAttachmentFailure> failures = List.of(QaAttachmentFailure.notFound(),
+                QaAttachmentFailure.invalidRequest("Too many attachments were selected."),
+                QaAttachmentFailure.storageUnavailable());
+        for (QaAttachmentFailure failure : failures) {
+            doThrow(failure).when(service)
+                    .acceptGeneration(any(), eq(AccessLevel.STUDENT), eq(SESSION), any());
+            mvc.perform(post(WRITE_ORIGIN + "/api/v1/qa/sessions/" + SESSION + "/generations")
+                            .cookie(session("student")).header("Origin", ORIGIN).header("X-CSRF-Token", "csrf")
+                            .contentType(MediaType.APPLICATION_JSON).content("""
+                                    {"requestId":"%s","operation":"ASK","attachmentIds":["%s"],
+                                     "base":{"tailAnswerVersionId":null,"historyRevision":"0"}}
+                                    """.formatted(REQUEST, UUID.randomUUID())))
+                    .andExpect(status().is(failure.statusCode()))
+                    .andExpect(jsonPath("$.code").value(failure.code()))
+                    .andExpect(jsonPath("$.details").doesNotExist())
+                    .andExpect(jsonPath("$.traceId").isNotEmpty());
+        }
+    }
+
+    @Test
+    void mapsInvisibleCourseOriginToNotFound() throws Exception {
+        when(service.createSession(any(), any())).thenThrow(QaAttachmentFailure.notFound());
+        mvc.perform(post(WRITE_ORIGIN + "/api/v1/qa/sessions").cookie(session("student"))
+                        .header("Origin", ORIGIN).header("X-CSRF-Token", "csrf")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"origin":"COURSE","courseId":"%s"}
+                                """.formatted(UUID.randomUUID())))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("QA_NOT_FOUND"))
+                .andExpect(jsonPath("$.details").doesNotExist());
     }
 
     @Test

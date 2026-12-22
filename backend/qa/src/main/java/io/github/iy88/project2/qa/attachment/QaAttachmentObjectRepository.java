@@ -23,12 +23,19 @@ public interface QaAttachmentObjectRepository extends JpaRepository<QaAttachment
 
     @Query("""
             select o.id from QaAttachmentObjectEntity o
-            where o.objectState = io.github.iy88.project2.qa.attachment.QaAttachmentObjectState.CLEANUP_PENDING
-              and o.createdAt < :cutoff
+            where ((o.objectState in (
+                      io.github.iy88.project2.qa.attachment.QaAttachmentObjectState.STAGED,
+                      io.github.iy88.project2.qa.attachment.QaAttachmentObjectState.CLEANUP_PENDING)
+                    and o.createdAt <= :cutoff)
+                or o.objectState = io.github.iy88.project2.qa.attachment.QaAttachmentObjectState.CLEANUP_CLAIMED
+                or (o.objectState = io.github.iy88.project2.qa.attachment.QaAttachmentObjectState.DELETED
+                    and o.derivedPutPending = true))
+              and (o.deleteRetryAt is null or o.deleteRetryAt <= :now)
               and not exists (select a.id from QaAttachmentEntity a where a.objectId = o.id)
               and not exists (select u.id from QaAttachmentUploadEntity u where u.objectId = o.id)
               and not exists (select i.id from QaAttachmentImageEntity i where i.objectId = o.id)
-            order by o.createdAt, o.id
+            order by coalesce(o.deleteRetryAt, o.createdAt), o.id
             """)
-    List<UUID> findStaleUnreferencedCleanupIds(@Param("cutoff") Instant cutoff, Pageable pageable);
+    List<UUID> findStaleUnreferencedCleanupIds(@Param("cutoff") Instant cutoff, @Param("now") Instant now,
+            Pageable pageable);
 }

@@ -12,8 +12,13 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface QaAttachmentUploadRepository extends JpaRepository<QaAttachmentUploadEntity, UUID> {
-    Optional<QaAttachmentUploadEntity> findByIssuerIdAndSessionIdAndRequestId(UUID issuerId, UUID sessionId,
-            UUID requestId);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select u from QaAttachmentUploadEntity u
+            where u.issuerId = :issuerId and u.sessionId = :sessionId and u.requestId = :requestId
+            """)
+    Optional<QaAttachmentUploadEntity> findLockedByRequest(@Param("issuerId") UUID issuerId,
+            @Param("sessionId") UUID sessionId, @Param("requestId") UUID requestId);
 
     Optional<QaAttachmentUploadEntity> findByIdAndSessionId(UUID id, UUID sessionId);
 

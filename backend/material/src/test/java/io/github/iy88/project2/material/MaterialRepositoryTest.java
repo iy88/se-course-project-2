@@ -292,12 +292,11 @@ class MaterialRepositoryTest {
         assertEquals(object, objects.find(id, false).orElseThrow());
         objects.persist(object);
         stubQuery(List.of(object), null);
-        assertEquals(List.of(object), objects.cleanupPending(3));
-        MaterialCleanups cleanups = new MaterialCleanups(objects, storage);
-        assertEquals(List.of(object), cleanups.pending(3));
-        assertEquals(object, cleanups.find(id).orElseThrow());
-        cleanups.delete(object);
+        assertEquals(List.of(object), objects.cleanupPending(NOW, 3));
+        MaterialCleanups cleanups = new MaterialCleanups(objects, new MaterialExtractionRepository(em), storage);
         when(em.find(MaterialObjectEntity.class, id, LockModeType.PESSIMISTIC_WRITE)).thenReturn(object);
+        cleanups.delete(cleanups.claim(id, "key", NOW).orElseThrow());
+        verify(storage).delete("key");
         assertTrue(cleanups.markDeleted(id));
         assertEquals("DELETED", object.objectStatus());
         assertFalse(cleanups.markDeleted(UUID.randomUUID()));

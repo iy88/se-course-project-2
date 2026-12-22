@@ -141,6 +141,20 @@ test("captures QA branch, failure, archive and attachment states", async ({ page
   await capture(page, "66-qa-archived-citation");
 });
 
+test("captures an image attached before the first question", async ({ page }) => {
+  await attachQaScreenshotDoubles(page);
+  await page.goto("/qa");
+  const image = await page.getByRole("heading", { name: "有什么可以帮你？" }).screenshot();
+  await page.getByRole("textbox", { name: "输入问题" }).fill("图中的标题是什么？");
+  await page.locator("input[type=file]").setInputFiles({
+    name: "标题.png",
+    mimeType: "image/png",
+    buffer: image,
+  });
+  await expect(page.locator(".qa-selected-attachments")).toContainText("标题.png");
+  await capture(page, "70-qa-image-upload");
+});
+
 test("captures QA attachment error and expired states", async ({ page }) => {
   const qa = await attachQaScreenshotDoubles(page);
   await page.goto("/qa");

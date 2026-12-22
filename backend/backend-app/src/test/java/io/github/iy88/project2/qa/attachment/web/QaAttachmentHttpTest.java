@@ -20,6 +20,7 @@ import io.github.iy88.project2.http.RequestCorrelation;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
 import io.github.iy88.project2.qa.attachment.QaAttachmentService;
+import io.github.iy88.project2.qa.web.QaErrorAdvice;
 import jakarta.servlet.http.Cookie;
 import java.time.Instant;
 import java.util.Map;
@@ -53,7 +54,7 @@ class QaAttachmentHttpTest {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         mvc = MockMvcBuilders.standaloneSetup(new QaAttachmentController(service))
-                .setControllerAdvice(new QaAttachmentErrorAdvice(), new ApiErrorAdvice())
+                .setControllerAdvice(new QaAttachmentErrorAdvice(), new QaErrorAdvice(), new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
         when(sessions.resolve("student")).thenReturn(Optional.of(new SessionAccess.Identity(ACTOR,

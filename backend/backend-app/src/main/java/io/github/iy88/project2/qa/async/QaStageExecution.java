@@ -259,7 +259,7 @@ final class QaStageExecution {
                             thinkingDeltaSeen.get());
                     publisher.flush();
                     return publisher.committedBatchNo();
-                }, claim.taskId());
+                }, claim.taskId(), claim.itemId());
         String fingerprint = GenerationStageFingerprints.generate(claim.generationId(),
                 claim.stageRevision(), claim.executionEpoch(), publisher.committedBatchNo());
         return QaStageOutcome.succeeded(fingerprint, fingerprint, null);

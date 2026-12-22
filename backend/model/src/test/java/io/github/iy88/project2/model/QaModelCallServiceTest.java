@@ -51,6 +51,39 @@ class QaModelCallServiceTest {
     }
 
     @Test
+    void generationRegistersTheClaimedTaskBeforeDispatch() {
+        var store = new FakeStore(clock);
+        var service = new QaModelCallService(store, new FakeBudget(ModelCosting.GENERATION, false),
+                limiter(), "group", clock);
+        UUID generationId = UUID.randomUUID();
+        UUID taskId = UUID.randomUUID();
+        UUID itemId = UUID.randomUUID();
+        UUID answerId = UUID.randomUUID();
+        var call = new QaModelCalls.QaCall(taskId, itemId, UUID.randomUUID(), null, 3L, answerId,
+                UUID.randomUUID(), "qa", generationId.toString(), "GENERATE", "dashscope", "qwen",
+                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION,
+                ModelBudgetPort.Actor.account(UUID.randomUUID()), "pricing-v1", ModelCosting.GENERATION,
+                100L, NOW.plusSeconds(30), "qa:" + generationId + ":generate:3", 1, null);
+        var receipt = new ModelCompletionReceipt(generationId, taskId, UUID.randomUUID(), 3L, 1L);
+
+        var result = service.callStreamingTask(call, invocation -> {
+            assertThat(store.streamingTask.id()).isEqualTo(taskId);
+            assertThat(store.streamingTask.executionEpoch()).isEqualTo(3L);
+            assertThat(store.streamingTask.state()).isEqualTo(ModelTask.State.RUNNING);
+            assertThat(store.streamingTask.items()).singleElement().satisfies(item -> {
+                assertThat(item.id()).isEqualTo(itemId);
+                assertThat(item.inputRef()).isEqualTo(answerId.toString());
+            });
+            invocation.verifySendWindow();
+            return new QaModelCalls.ProviderReply(true, ModelBudgetPort.Usage.EMPTY, "test", null,
+                    false, false, receipt);
+        });
+
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.SUCCEEDED);
+        assertThat(store.confirmed).isOne();
+    }
+
+    @Test
     void budgetDenialReleasesProviderPermitAndNeverInvokesProvider() {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, true);
@@ -446,6 +479,7 @@ class QaModelCallServiceTest {
     private static final class FakeStore implements ModelAttemptStore {
         private final Clock clock;
         private boolean stale;
+        private ModelTask streamingTask;
         private boolean confirmResult = true;
         private boolean confirmThrows;
         private int preparedCount;
@@ -475,6 +509,13 @@ class QaModelCallServiceTest {
             preparedCount++;
             pricingVersion = authorized.authorization().pricingVersion();
             return authorized.authorization();
+        }
+
+        @Override
+        public ModelBudgetPort.Authorization prepareStreamingTaskAuthorized(ModelTask task, PreparedCall call,
+                ModelBudgetPort.AuthorizationRequest request, ModelBudgetPort budget) {
+            streamingTask = task;
+            return prepareAuthorized(call, request, budget);
         }
 
         @Override

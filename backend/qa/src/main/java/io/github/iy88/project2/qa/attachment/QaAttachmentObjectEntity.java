@@ -33,6 +33,15 @@ public class QaAttachmentObjectEntity {
     @Column(name = "created_at")
     private Instant createdAt;
 
+    @Column(name = "derived_execution_epoch")
+    private UUID derivedExecutionEpoch;
+
+    @Column(name = "derived_put_pending")
+    private boolean derivedPutPending;
+
+    @Column(name = "delete_retry_at")
+    private Instant deleteRetryAt;
+
     protected QaAttachmentObjectEntity() { }
 
     public QaAttachmentObjectEntity(UUID id, String immutableKey, String mediaType, Instant now) {
@@ -73,6 +82,40 @@ public class QaAttachmentObjectEntity {
 
     public boolean issued() {
         return objectState == QaAttachmentObjectState.ISSUED;
+    }
+
+    void stageDerived(UUID epoch) {
+        derivedExecutionEpoch = epoch;
+        objectState = QaAttachmentObjectState.STAGED;
+    }
+
+    boolean stagedFor(UUID epoch) {
+        return objectState == QaAttachmentObjectState.STAGED && epoch.equals(derivedExecutionEpoch);
+    }
+
+    boolean derivedPutPending() {
+        return derivedPutPending;
+    }
+
+    void startDerivedPut() {
+        derivedPutPending = true;
+    }
+
+    void finishDerivedPut() {
+        derivedPutPending = false;
+        deleteRetryAt = null;
+    }
+
+    Instant deleteRetryAt() {
+        return deleteRetryAt;
+    }
+
+    void claimCleanup() {
+        objectState = QaAttachmentObjectState.CLEANUP_CLAIMED;
+    }
+
+    void retryDeleteAt(Instant when) {
+        deleteRetryAt = when;
     }
 
     public void confirm(long bytes, String digest, String contentType) {

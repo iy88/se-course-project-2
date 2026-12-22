@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.math.BigDecimal;
@@ -207,6 +208,116 @@ class ModelAttemptPersistenceIT {
         assertThat(instant(attempt, "provider_permit_expires_at")).isEqualTo(BASE.plus(LEASE).plusSeconds(1));
         assertThat(attempt.get("budget_reservation_id")).isNotNull();
     }
+
+    @Test
+    void stagedStreamingCallRegistersTaskAndPersistsItsCompletionAgainstTheQaStream() {
+        var outbound = context.getBean(TaskModelCalls.class);
+        var attempts = context.getBean(ModelAttemptStore.class);
+        var provider = context.getBean(RecordingProvider.class);
+        var budget = context.getBean(RecordingBudget.class);
+        var stage = runningQaStage();
+        UUID callId = UUID.randomUUID();
+        long finalBatchNo = 7L;
+        var receipt = new ModelCompletionReceipt(stage.generationId(), stage.taskId(), stage.streamAttemptId(),
+                stage.executionEpoch(), finalBatchNo);
+        var request = new QaModelCalls.QaCall(stage.taskId(), stage.itemId(), callId, null, stage.executionEpoch(),
+                stage.answerId(), stage.requestId(), "qa-generation", stage.generationId().toString(), "GENERATE", "dashscope",
+                "qwen", ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION,
+                ModelBudgetPort.Actor.account(stage.actorId()), "pricing-v1", SNAPSHOT_RATES, 1000L,
+                BASE.plusSeconds(45), randomRef("qa-generate"), 1, null);
+        assertThat(count("SELECT count(*) FROM public.model_task WHERE id = ?", stage.taskId())).isZero();
+        provider.respond(invocation -> {
+            invocation.verifySendWindow();
+            assertThat(invocation.taskId()).isEqualTo(stage.taskId());
+            assertThat(invocation.itemId()).isEqualTo(stage.itemId());
+            assertThat(invocation.callId()).isEqualTo(callId);
+            assertThat(count("""
+                    SELECT count(*) FROM public.model_task t JOIN public.model_task_item i ON i.task_id = t.id
+                    WHERE t.id = ? AND i.id = ? AND t.state = 'RUNNING' AND i.state = 'RUNNING'
+                      AND t.execution_epoch = ?
+                    """, stage.taskId(), stage.itemId(), stage.executionEpoch())).isOne();
+            jdbc.update("UPDATE public.qa_generation SET committed_batch_no = ? WHERE id = ?",
+                    finalBatchNo, stage.generationId());
+            return new QaModelCalls.ProviderReply(true,
+                    new ModelBudgetPort.Usage(1000L, 500L, 1500L, null, null, null, 100L),
+                    "fixture-provider-response", null, false, false, receipt);
+        });
+
+        var result = outbound.callStreamingTask(request, provider);
+
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.SUCCEEDED);
+        assertThat(result.callId()).isEqualTo(callId);
+        assertThat(budget.settlements).singleElement()
+                .satisfies(settlement -> assertThat(settlement.attemptId()).isEqualTo(callId));
+        assertThat(attempts.findLatestCompletionReceipt(stage.generationId())).contains(receipt);
+        assertThat(count("""
+                SELECT count(*) FROM public.qa_generation_model_stage s
+                JOIN public.model_task t ON t.id = s.task_id
+                JOIN public.model_task_item i ON i.id = s.item_id AND i.task_id = t.id
+                JOIN public.model_attempt a ON a.task_id = t.id AND a.item_id = i.id
+                JOIN public.model_completion_receipt r ON r.task_id = t.id AND r.generation_id = s.generation_id
+                JOIN public.qa_generation g ON g.id = s.generation_id AND g.stream_attempt_id = r.attempt_id
+                WHERE s.task_id = ? AND t.execution_epoch = s.execution_epoch
+                  AND t.request_id = s.task_id AND t.business_ref = CAST(s.generation_id AS text)
+                  AND t.state = 'SUCCEEDED' AND i.state = 'SUCCEEDED' AND a.outcome = 'SUCCEEDED'
+                  AND i.attempt_count = 1 AND i.result_ref = t.result_ref AND t.result_ref = CAST(a.call_id AS text)
+                  AND a.call_id = ? AND a.execution_epoch = s.execution_epoch
+                  AND a.answer_version_id = g.answer_version_id
+                  AND g.stream_producer_execution_epoch = r.producer_execution_epoch
+                  AND g.committed_batch_no = r.final_batch_no
+                """, stage.taskId(), callId)).isOne();
+
+        var replay = outbound.callStreamingTask(request, provider);
+        assertThat(replay.state()).isEqualTo(QaModelCalls.CallState.ALREADY_PREPARED);
+        assertThat(provider.invocations).hasSize(1);
+        assertThat(budget.settlements).hasSize(1);
+        assertThat(count("SELECT count(*) FROM public.model_attempt WHERE task_id = ?", stage.taskId())).isOne();
+        assertThat(attempts.findCompletionReceipt(stage.taskId())).contains(receipt);
+    }
+
+    private static RunningQaStage runningQaStage() {
+        var stage = new RunningQaStage(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 2L);
+        UUID sessionId = UUID.randomUUID();
+        UUID questionId = UUID.randomUUID();
+        var options = QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
+                QaGenerationOptions.Policy.providerDefaultOnly());
+        jdbc.update("""
+                INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot)
+                VALUES (?, ?, 'DIRECT', '{"type":"DIRECT","titleSnapshots":{}}')
+                """, sessionId, stage.actorId());
+        jdbc.update("""
+                INSERT INTO public.qa_question_version (id, session_id, question_id, version_no, prompt_markdown)
+                VALUES (?, ?, ?, 1, 'Synthetic streaming question')
+                """, questionId, sessionId, questionId);
+        jdbc.update("""
+                INSERT INTO public.qa_answer_version (id, session_id, question_version_id, version_no, state)
+                VALUES (?, ?, ?, 1, 'RUNNING')
+                """, stage.answerId(), sessionId, questionId);
+        jdbc.update("UPDATE public.qa_session SET active_answer_id = ? WHERE id = ?", stage.answerId(), sessionId);
+        jdbc.update("""
+                INSERT INTO public.qa_generation (id, session_id, question_version_id, answer_version_id, actor_id,
+                    access_level, request_id, payload_hash, state, stage, stage_revision, active_model_task_id,
+                    stream_attempt_id, stream_producer_execution_epoch, execution_epoch, generation_deadline,
+                    accepted_at, execution_deadline, requested_query_rewrite_enabled, effective_query_rewrite_enabled,
+                    effective_thinking_level, options_version, options_fingerprint)
+                VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'qa-streaming-fixture', 'RUNNING', 'GENERATE', 4, ?, ?, ?, ?,
+                    ?, ?, ?, false, false, 'PROVIDER_DEFAULT', ?, ?)
+                """, stage.generationId(), sessionId, questionId, stage.answerId(), stage.actorId(), stage.requestId(),
+                stage.taskId(), stage.streamAttemptId(), stage.executionEpoch(), stage.executionEpoch(),
+                Timestamp.from(BASE.plusSeconds(120)), Timestamp.from(BASE), Timestamp.from(BASE.plusSeconds(45)),
+                options.version(), options.fingerprint());
+        jdbc.update("""
+                INSERT INTO public.qa_generation_model_stage (task_id, item_id, generation_id, stage_revision,
+                    stage, route, execution_epoch, task_state, created_at, updated_at)
+                VALUES (?, ?, ?, 4, 'GENERATE', 'model.generate', ?, 'RUNNING', ?, ?)
+                """, stage.taskId(), stage.itemId(), stage.generationId(), stage.executionEpoch(),
+                Timestamp.from(BASE), Timestamp.from(BASE));
+        return stage;
+    }
+
+    private record RunningQaStage(UUID generationId, UUID taskId, UUID itemId, UUID actorId, UUID answerId,
+            UUID requestId, UUID streamAttemptId, long executionEpoch) { }
 
     @Test
     void attemptStoreEnforcesOneTimeDispatchAndRollsBackConflictingReceipt() {

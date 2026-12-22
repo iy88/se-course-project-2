@@ -223,7 +223,8 @@ public final class EmbeddingService {
         long inputUnits = inputUnits(texts);
         var permit = admission.acquire(attemptId, inputUnits);
         if (permit instanceof EmbeddingAdmissionPort.Denied denied) {
-            throw new EmbeddingUnavailable("EMBEDDING_ADMISSION_" + denied.reason().name(), null);
+            throw new EmbeddingUnavailable("EMBEDDING_ADMISSION_" + denied.reason().name(),
+                    null, denied.retryNotBefore());
         }
         var allocated = (EmbeddingAdmissionPort.Allocated) permit;
         AtomicBoolean admissionReleased = new AtomicBoolean();

@@ -11,6 +11,6 @@ public interface QaAttachmentSessionGuard {
         MISSING
     }
 
-    /** Locks the owned session in the caller transaction after attachment-domain rows are locked. */
+    /** Locks the owned session in the caller transaction before locking attachment-domain rows. */
     SessionWriteState lockOwnedForAttachmentWriteInTx(UUID actorId, UUID sessionId);
 }

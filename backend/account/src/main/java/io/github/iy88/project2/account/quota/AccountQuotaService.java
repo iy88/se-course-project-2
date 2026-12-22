@@ -122,13 +122,15 @@ public class AccountQuotaService implements ModelBudgetPort {
             Instant now = time.get();
             long nextRevision = current.configRevision() + 1;
             long nextGlobal = current.globalResetEpoch() + 1;
-            jdbc.update("""
+            QuotaPolicy updated = required(jdbc.queryForObject("""
                     UPDATE public.llm_quota_policy
                     SET seven_day_cost_limit = ?, five_hour_cost_limit = ?, pricing_version = ?,
                         config_revision = ?, global_reset_epoch = ?, updated_by = ?, updated_at = ?
                     WHERE singleton
-                    """, settings.sevenDayCostLimit(), settings.fiveHourCostLimit(), settings.pricingVersion(),
-                    nextRevision, nextGlobal, actorId, Timestamp.from(now));
+                    RETURNING *
+                    """, AccountQuotaRows::mapPolicy, settings.sevenDayCostLimit(), settings.fiveHourCostLimit(),
+                    settings.pricingVersion(),
+                    nextRevision, nextGlobal, actorId, Timestamp.from(now)));
             jdbc.update("""
                     INSERT INTO public.llm_quota_policy_change
                     (change_id, change_source, previous_config_revision, new_config_revision,
@@ -147,9 +149,7 @@ public class AccountQuotaService implements ModelBudgetPort {
                     VALUES (?, 'POLICY', NULL, ?, ?, NULL, NULL, ?, ?, ?)
                     """, UUID.randomUUID(), current.globalResetEpoch(), nextGlobal, actorId, reason,
                     Timestamp.from(now));
-            return new QuotaPolicy(settings.sevenDayCostLimit(), settings.fiveHourCostLimit(),
-                    QuotaPolicySettings.CREDIT_UNIT, settings.pricingVersion(), nextRevision, nextGlobal,
-                    actorId, now);
+            return updated;
         }));
     }
 

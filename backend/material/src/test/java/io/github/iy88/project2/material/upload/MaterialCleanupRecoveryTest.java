@@ -92,9 +92,9 @@ class MaterialCleanupRecoveryTest {
 
     @Test
     void readsBoundedPendingObjectIds() {
-        when(objects.cleanupPending(3)).thenReturn(List.of(pending()));
+        when(objects.cleanupPending(NOW, 3)).thenReturn(List.of(pending()));
 
-        assertEquals(List.of(OBJECT), recovery.candidates(3));
+        assertEquals(List.of(OBJECT), recovery.candidates(NOW, 3));
     }
 
     private static MaterialObjectEntity pending() {

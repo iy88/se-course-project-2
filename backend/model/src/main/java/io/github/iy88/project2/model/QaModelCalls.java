@@ -97,6 +97,9 @@ public interface QaModelCalls {
 
     CallResult call(QaCall call, ProviderCallback callback);
 
+    /** Executes the already-claimed QA streaming stage using its task and item identities. */
+    CallResult callStreamingTask(QaCall call, ProviderCallback callback);
+
     /** Ends attempts whose authorized send window expired without a confirmed dispatch. */
     int recoverExpired();
 }

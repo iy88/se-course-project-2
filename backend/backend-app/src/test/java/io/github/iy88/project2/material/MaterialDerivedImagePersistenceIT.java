@@ -37,10 +37,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import org.flywaydb.core.Flyway;
@@ -64,6 +67,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class MaterialDerivedImagePersistenceIT {
     private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-0000000000c1");
     private static final Instant NOW = Instant.now();
+    private static final Instant CLEANUP_DUE = NOW.plus(Duration.ofHours(1));
     private static final byte[] PDF = "pdf-with-two-images".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
     private String database;
@@ -182,7 +186,7 @@ class MaterialDerivedImagePersistenceIT {
                 "SELECT derived_object_id FROM material_extraction_image WHERE kind = 'DERIVED'", UUID.class);
         MaterialCleanups cleanups = context.getBean(MaterialCleanups.class);
         for (UUID id : derivedIds) {
-            assertThat(cleanups.markDeleted(id)).isFalse();
+            assertThat(cleanups.claim(id, storage.allocateKey(id), CLEANUP_DUE)).isEmpty();
         }
         assertThat(storage.bytesStored()).isEqualTo(3);
     }
@@ -202,22 +206,14 @@ class MaterialDerivedImagePersistenceIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_image", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_block", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM material_object WHERE object_status = 'CLEANUP_PENDING'
+                SELECT count(*) FROM material_object WHERE object_status = 'STAGED'
                 """, Integer.class)).isEqualTo(2);
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM async_outbox WHERE routing_key = 'material.cleanup'
                 """, Integer.class)).isEqualTo(2);
         assertThat(storage.bytesStored()).isEqualTo(3);
 
-        List<UUID> pendingIds = jdbc.queryForList(
-                "SELECT id FROM material_object WHERE object_status = 'CLEANUP_PENDING'", UUID.class);
-        MaterialCleanups cleanups = context.getBean(MaterialCleanups.class);
-        for (UUID id : pendingIds) {
-            MaterialObjectRepository objects = context.getBean(MaterialObjectRepository.class);
-            var object = objects.find(id, false).orElseThrow();
-            cleanups.delete(object);
-            cleanups.markDeleted(id);
-        }
+        deleteUnpublishedImages();
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM material_object WHERE object_status = 'DELETED'
                 """, Integer.class)).isEqualTo(2);
@@ -287,7 +283,7 @@ class MaterialDerivedImagePersistenceIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_image", Integer.class))
                 .isZero();
         assertThat(jdbc.queryForObject("""
-                SELECT count(*) FROM material_object WHERE object_status = 'CLEANUP_PENDING'
+                SELECT count(*) FROM material_object WHERE object_status = 'STAGED'
                 """, Integer.class)).isEqualTo(2);
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM async_outbox WHERE routing_key = 'material.cleanup'
@@ -341,8 +337,134 @@ class MaterialDerivedImagePersistenceIT {
                 """, Integer.class)).isEqualTo(2);
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM async_outbox WHERE routing_key = 'material.cleanup'
-                """, Integer.class)).isGreaterThanOrEqualTo(2);
+                """, Integer.class)).isEqualTo(4);
         assertThat(storage.bytesStored()).isEqualTo(3);
+    }
+
+    @Test
+    void cleanupClaimFencesPublicationAndWaitsForAnAlreadyStartedPut() throws Exception {
+        MaterialCleanups cleanups = context.getBean(MaterialCleanups.class);
+        CountDownLatch putEntered = new CountDownLatch(1);
+        CountDownLatch finishPut = new CountDownLatch(1);
+        var writingKey = new AtomicReference<String>();
+        storage.beforePut = key -> {
+            writingKey.compareAndSet(null, key);
+            putEntered.countDown();
+            await(finishPut);
+        };
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var writer = workers.submit(() -> extractions.run(versionId, 0, NOW));
+            try {
+                await(putEntered);
+                String objectKey = writingKey.get();
+                UUID objectId = jdbc.queryForObject("SELECT id FROM material_object WHERE object_key = ?",
+                        UUID.class, objectKey);
+                assertThat(cleanups.claim(objectId, objectKey, NOW)).isEmpty();
+                var claimed = workers.submit(() -> cleanups.claim(objectId, objectKey, CLEANUP_DUE))
+                        .get(10, TimeUnit.SECONDS).orElseThrow();
+                assertThat(claimed.waitingForWriter()).isTrue();
+                assertThatThrownBy(() -> cleanups.delete(claimed)).isInstanceOf(IllegalStateException.class);
+                assertThat(storage.values).doesNotContainKey(objectKey);
+                assertThat(jdbc.queryForObject("SELECT object_status FROM material_object WHERE id = ?",
+                        String.class, objectId)).isEqualTo("CLEANUP_CLAIMED");
+            } finally {
+                finishPut.countDown();
+            }
+            writer.get(10, TimeUnit.SECONDS);
+        }
+
+        assertThat(jdbc.queryForObject("SELECT extraction_status FROM material_extraction WHERE attempt = 0",
+                String.class)).isEqualTo("FAILED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_image", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_block", Integer.class)).isZero();
+        assertThat(storage.values.get(writingKey.get()))
+                .containsExactly(image("first.png", "p=1", 1).content());
+
+        deleteUnpublishedImages();
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_object WHERE object_status = 'DELETED'",
+                Integer.class)).isEqualTo(2);
+        assertThat(storage.values).containsOnlyKeys(storage.originalKey);
+        assertThat(storage.values.get(storage.originalKey)).containsExactly(PDF);
+        assertThat(storage.deleteTxActive).containsExactly(false, false);
+    }
+
+    @Test
+    void cleanupWaitingOnPublicationRechecksTheCommittedObjectAndPreservesItsBytes() throws Exception {
+        MaterialCleanups cleanups = context.getBean(MaterialCleanups.class);
+        CountDownLatch beforeCommit = new CountDownLatch(1);
+        CountDownLatch commit = new CountDownLatch(1);
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var writer = workers.submit(() -> outerTx.executeWithoutResult(status -> {
+                extractions.run(versionId, 0, NOW);
+                beforeCommit.countDown();
+                await(commit);
+            }));
+            try {
+                await(beforeCommit);
+                UUID id = derivedObjectIds().getFirst();
+                var competingClaim = workers.submit(() -> cleanups.claim(id, storage.allocateKey(id), CLEANUP_DUE));
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(5)).until(() ->
+                        jdbc.queryForObject("""
+                                SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                                    WHERE datname = current_database() AND wait_event_type = 'Lock')
+                                """, Boolean.class));
+                commit.countDown();
+                assertThat(competingClaim.get(10, TimeUnit.SECONDS)).isEmpty();
+            } finally {
+                commit.countDown();
+            }
+            writer.get(10, TimeUnit.SECONDS);
+        }
+
+        assertThat(jdbc.queryForObject("SELECT extraction_status FROM material_extraction WHERE attempt = 0",
+                String.class)).isEqualTo("READY");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM material_extraction_image i JOIN material_object o ON o.id = i.derived_object_id
+                WHERE o.object_status = 'CONFIRMED'
+                """, Integer.class)).isEqualTo(2);
+        assertThat(storage.deleteTxActive).isEmpty();
+        List<UUID> ids = jdbc.queryForList("""
+                SELECT derived_object_id FROM material_extraction_image ORDER BY image_ordinal
+                """, UUID.class);
+        assertThat(storage.values.get(storage.allocateKey(ids.getFirst())))
+                .containsExactly(image("first.png", "p=1", 1).content());
+        assertThat(storage.values.get(storage.allocateKey(ids.getLast())))
+                .containsExactly(image("second.png", "p=1", 2).content());
+    }
+
+    private List<UUID> derivedObjectIds() {
+        return jdbc.queryForList("SELECT id FROM material_object WHERE staged_extraction_id IS NOT NULL ORDER BY id",
+                UUID.class);
+    }
+
+    private void deleteUnpublishedImages() throws IOException {
+        MaterialCleanups cleanups = context.getBean(MaterialCleanups.class);
+        for (UUID id : derivedObjectIds()) {
+            var claimed = cleanups.claim(id, storage.allocateKey(id), CLEANUP_DUE).orElseThrow();
+            // The service must suspend an existing transaction when it deletes bytes.
+            outerTx.executeWithoutResult(status -> delete(cleanups, claimed));
+            assertThat(cleanups.markDeleted(id)).isTrue();
+        }
+    }
+
+    private static void delete(MaterialCleanups cleanups, MaterialCleanups.Deletion deletion) {
+        try {
+            cleanups.delete(deletion);
+        } catch (IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out waiting for the race participant");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        }
     }
 
     private static MaterialImageExtractor.ExtractedImage image(String name, String locator, int ordinal) {
@@ -408,6 +530,7 @@ class MaterialDerivedImagePersistenceIT {
     private static final class FakeStorage implements MaterialObjectStorage {
         private final Map<String, byte[]> values = new ConcurrentHashMap<>();
         private final List<Boolean> putTxActive = new ArrayList<>();
+        private final List<Boolean> deleteTxActive = new ArrayList<>();
         String originalKey;
         byte[] originalBytes;
 
@@ -417,6 +540,7 @@ class MaterialDerivedImagePersistenceIT {
 
         int putCalls;
         int failPutOn = -1;
+        Consumer<String> beforePut = key -> { };
 
         int bytesStored() {
             return values.size();
@@ -454,6 +578,7 @@ class MaterialDerivedImagePersistenceIT {
 
         @Override
         public void put(String objectKey, String mediaType, byte[] content) {
+            beforePut.accept(objectKey);
             putCalls++;
             if (failPutOn == putCalls) {
                 throw new IllegalStateException("Put failed");
@@ -464,6 +589,7 @@ class MaterialDerivedImagePersistenceIT {
 
         @Override
         public void delete(String objectKey) {
+            deleteTxActive.add(TransactionSynchronizationManager.isActualTransactionActive());
             values.remove(objectKey);
         }
     }

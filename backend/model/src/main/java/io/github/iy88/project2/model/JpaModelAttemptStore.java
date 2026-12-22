@@ -20,15 +20,34 @@ import org.springframework.transaction.annotation.Transactional;
  */
 public class JpaModelAttemptStore implements ModelAttemptStore {
     private final EntityManager entities;
+    private final ModelTaskStore tasks;
 
     public JpaModelAttemptStore(EntityManager entities) {
         this.entities = Objects.requireNonNull(entities);
+        this.tasks = new JpaModelTaskStore(entities);
     }
 
     @Override
     @Transactional
     public ModelBudgetPort.Authorization prepareAuthorized(PreparedCall call,
             ModelBudgetPort.AuthorizationRequest request, ModelBudgetPort budget) {
+        return prepareAuthorized(call, request, budget, null);
+    }
+
+    @Override
+    @Transactional
+    public ModelBudgetPort.Authorization prepareStreamingTaskAuthorized(ModelTask task, PreparedCall call,
+            ModelBudgetPort.AuthorizationRequest request, ModelBudgetPort budget) {
+        Objects.requireNonNull(task);
+        if (!task.id().equals(call.taskId()) || task.executionEpoch() != call.executionEpoch()
+                || task.items().size() != 1 || !task.items().getFirst().id().equals(call.itemId())) {
+            throw new IllegalArgumentException("Model task and attempt binding do not match");
+        }
+        return prepareAuthorized(call, request, budget, task);
+    }
+
+    private ModelBudgetPort.Authorization prepareAuthorized(PreparedCall call,
+            ModelBudgetPort.AuthorizationRequest request, ModelBudgetPort budget, ModelTask streamingTask) {
         if (attemptExists(call.callId())) {
             throw new ModelCallRejectedException(ModelCallRejectedException.Code.DUPLICATE_CALL, null);
         }
@@ -38,6 +57,9 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
         }
         if (!(decision instanceof ModelBudgetPort.Authorized authorized)) {
             throw new ModelCallRejectedException(ModelCallRejectedException.Code.BUDGET_DENIED, decision);
+        }
+        if (streamingTask != null && !tasks.insert(streamingTask)) {
+            throw new ModelCallRejectedException(ModelCallRejectedException.Code.DUPLICATE_CALL, null);
         }
         verifyExecution(call);
         ModelBudgetPort.Authorization authorization = authorized.authorization();
@@ -346,7 +368,7 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                 .setParameter("callId", callId).executeUpdate();
         entities.createNativeQuery("""
                 UPDATE public.model_task_item i SET state = :terminal, attempt_count = attempt_count + 1,
-                    result_ref = CAST(a.call_id AS text)
+                    result_ref = CAST(a.call_id AS text), failure_code = a.error_code
                 FROM public.model_attempt a JOIN public.model_task t ON t.id = a.task_id
                 WHERE a.call_id = :callId AND a.item_id = i.id
                   AND t.execution_epoch = a.execution_epoch

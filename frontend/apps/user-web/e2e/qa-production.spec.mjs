@@ -39,6 +39,9 @@ test("production /qa routes mount real workspace, citation and quota components 
   await page.goto(`/qa/${QA_IDS.session}`);
 
   await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  await page.reload();
+  await expect(page).toHaveURL(new RegExp(`/qa/${QA_IDS.session}$`));
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
   await expect(page.getByRole("region", { name: "模型调用额度" })).toBeVisible();
 
   await page.getByRole("button", { name: "查看引用 1" }).click();
@@ -332,7 +335,10 @@ test("attachment retry reuses logical request and replays confirmation before an
 });
 
 test("attachment expires locally while open and hides its open action", async ({ page }) => {
-  const soon = new Date(Date.now() + 700).toISOString();
+  const start = new Date("2026-12-22T08:00:00Z");
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 1000));
+  const soon = new Date(start.getTime() + 2000).toISOString();
   const snapshot = completedSnapshot({
     sessionId: QA_IDS.yesterdaySession,
     origin: { type: "DIRECT" },
@@ -357,7 +363,8 @@ test("attachment expires locally while open and hides its open action", async ({
   await page.goto(`/qa/${QA_IDS.yesterdaySession}`);
   const card = page.locator(".qa-attachment-card");
   await expect(card.getByRole("link", { name: /打开附件 soon.pdf/ })).toBeVisible();
-  await expect(card).toContainText("文件已过期", { timeout: 2500 });
+  await page.clock.fastForward(1000);
+  await expect(card).toContainText("文件已过期");
   await expect(card.getByRole("link", { name: /打开附件 soon.pdf/ })).toHaveCount(0);
 });
 

@@ -700,6 +700,11 @@ class GenerationWorkerChainIT {
             }
 
             @Override
+            public CallResult callStreamingTask(QaCall call, ProviderCallback callback) {
+                return call(call, callback);
+            }
+
+            @Override
             public int recoverExpired() {
                 return delegate.recoverExpired();
             }

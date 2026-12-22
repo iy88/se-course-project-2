@@ -8,6 +8,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -51,6 +52,7 @@ class QaAttachmentServiceTest {
     private final QaAttachmentStorage storage = mock(QaAttachmentStorage.class);
     private final QaAttachmentTasks tasks = mock(QaAttachmentTasks.class);
     private final QaPorts.QaReadPort reads = mock(QaPorts.QaReadPort.class);
+    private final QaAttachmentSessionGuard guard = mock(QaAttachmentSessionGuard.class);
     private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     @SuppressWarnings("unchecked")
     private final ObjectProvider<QaPorts.QaReadPort> readPorts = mock(ObjectProvider.class);
@@ -65,7 +67,10 @@ class QaAttachmentServiceTest {
         when(storage.allocateKey(any())).thenReturn("project2/dev/qa/attachment/original/object");
         when(storage.signPut(any(), any(), any(Long.class), any())).thenReturn(
                 new QaAttachmentStorage.SignedUpload("https://bucket.example/put", Map.of("Content-Type", "application/pdf")));
-        service = new QaAttachmentService(uploads, objects, attachments, storage, tasks, readPorts, transactionManager, Clock.fixed(NOW, ZoneOffset.UTC), 3600, 1024, QaAttachmentService.DEFAULT_UPLOAD_URL_TTL_SECONDS, QaAttachmentService.DEFAULT_READ_URL_TTL_SECONDS, null, null, QaAttachmentLimits.defaults());
+        when(guard.lockOwnedForAttachmentWriteInTx(ACTOR, SESSION))
+                .thenReturn(QaAttachmentSessionGuard.SessionWriteState.WRITABLE);
+        service = customService(3600, 1024, QaAttachmentService.DEFAULT_UPLOAD_URL_TTL_SECONDS,
+                QaAttachmentService.DEFAULT_READ_URL_TTL_SECONDS);
     }
 
     @Test
@@ -84,7 +89,8 @@ class QaAttachmentServiceTest {
 
     @Test
     void issuingRejectsArchivedSessions() {
-        when(reads.readOwnedSnapshot(ACTOR, SESSION, null)).thenReturn(snapshot(NOW));
+        when(guard.lockOwnedForAttachmentWriteInTx(ACTOR, SESSION))
+                .thenReturn(QaAttachmentSessionGuard.SessionWriteState.ARCHIVED);
 
         assertThatThrownBy(() -> service.beginUpload(ACTOR, SESSION,
                 request("notes.pdf", "application/pdf", PDF.length, "SHA256", CHECKSUM)))
@@ -113,7 +119,7 @@ class QaAttachmentServiceTest {
     void replayWithSameRequestRenewsSignatureButDifferentSpecificationConflicts() {
         QaAttachmentUploadEntity existing = new QaAttachmentUploadEntity(UPLOAD, SESSION, ACTOR, REQUEST, OBJECT, PDF.length, "notes.pdf", "application/pdf", "SHA-256", CHECKSUM, specHash("notes.pdf", PDF.length), NOW.minusSeconds(10), NOW);
         QaAttachmentObjectEntity object = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf", NOW);
-        when(uploads.findByIssuerIdAndSessionIdAndRequestId(ACTOR, SESSION, REQUEST))
+        when(uploads.findLockedByRequest(ACTOR, SESSION, REQUEST))
                 .thenReturn(Optional.of(existing));
         when(objects.findLocked(OBJECT)).thenReturn(Optional.of(object));
 
@@ -132,7 +138,7 @@ class QaAttachmentServiceTest {
     void reissueCapsSignatureAtTheUploadWindowEnd() {
         QaAttachmentUploadEntity existing = new QaAttachmentUploadEntity(UPLOAD, SESSION, ACTOR, REQUEST, OBJECT, PDF.length, "notes.pdf", "application/pdf", "SHA-256", CHECKSUM, specHash("notes.pdf", PDF.length), NOW.minusSeconds(3500), NOW.minusSeconds(3500));
         QaAttachmentObjectEntity object = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf", NOW.minusSeconds(3500));
-        when(uploads.findByIssuerIdAndSessionIdAndRequestId(ACTOR, SESSION, REQUEST))
+        when(uploads.findLockedByRequest(ACTOR, SESSION, REQUEST))
                 .thenReturn(Optional.of(existing));
         when(objects.findLocked(OBJECT)).thenReturn(Optional.of(object));
 
@@ -146,7 +152,7 @@ class QaAttachmentServiceTest {
     void reissueRejectsUploadsPastTheUploadWindowWithoutSigning() {
         QaAttachmentUploadEntity existing = new QaAttachmentUploadEntity(UPLOAD, SESSION, ACTOR, REQUEST, OBJECT, PDF.length, "notes.pdf", "application/pdf", "SHA-256", CHECKSUM, specHash("notes.pdf", PDF.length), NOW.minusSeconds(3600), NOW.minusSeconds(3600));
         QaAttachmentObjectEntity object = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf", NOW.minusSeconds(3600));
-        when(uploads.findByIssuerIdAndSessionIdAndRequestId(ACTOR, SESSION, REQUEST))
+        when(uploads.findLockedByRequest(ACTOR, SESSION, REQUEST))
                 .thenReturn(Optional.of(existing));
         when(objects.findLocked(OBJECT)).thenReturn(Optional.of(object));
 
@@ -158,7 +164,9 @@ class QaAttachmentServiceTest {
 
     @Test
     void issuingAndConfirmationRevalidateSessionInsideTheTransaction() throws Exception {
-        when(reads.readOwnedSnapshot(ACTOR, SESSION, null)).thenReturn(snapshot(null), snapshot(NOW));
+        when(guard.lockOwnedForAttachmentWriteInTx(ACTOR, SESSION))
+                .thenReturn(QaAttachmentSessionGuard.SessionWriteState.ARCHIVED,
+                        QaAttachmentSessionGuard.SessionWriteState.MISSING);
         assertThatThrownBy(() -> service.beginUpload(ACTOR, SESSION,
                 request("notes.pdf", "application/pdf", PDF.length, "SHA-256", CHECKSUM)))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
@@ -170,24 +178,16 @@ class QaAttachmentServiceTest {
         when(uploads.findByIdAndSessionId(UPLOAD, SESSION)).thenReturn(Optional.of(ticket));
         when(objects.findById(OBJECT)).thenReturn(Optional.of(object));
         when(storage.inspect("prefix/key", PDF.length)).thenReturn(Optional.of(fullStat(NOW, PDF)));
-        when(uploads.findLocked(UPLOAD, SESSION)).thenReturn(Optional.of(ticket));
-        when(objects.findLocked(OBJECT)).thenReturn(Optional.of(object));
-        // The second revalidation reports a missing session after the storage read.
-        when(reads.readOwnedSnapshot(ACTOR, SESSION, null)).thenReturn(snapshot(null))
-                .thenThrow(new io.github.iy88.project2.qa.QaFailure(404, "QA_NOT_FOUND", "missing"));
         assertThatThrownBy(() -> service.confirmUpload(ACTOR, SESSION, UPLOAD))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
                         failure -> assertThat(failure.statusCode()).isEqualTo(404));
         verify(storage).inspect("prefix/key", PDF.length);
+        verify(uploads, never()).findLocked(UPLOAD, SESSION);
         verify(attachments, never()).save(any());
     }
 
     @Test
-    void confirmationUsesSessionGuardWhenAvailable() throws Exception {
-        QaAttachmentSessionGuard guard = mock(QaAttachmentSessionGuard.class);
-        when(guard.lockOwnedForAttachmentWriteInTx(ACTOR, SESSION))
-                .thenReturn(QaAttachmentSessionGuard.SessionWriteState.WRITABLE);
-        service = customService(3600, 1024, 900, 300, guard, null, QaAttachmentLimits.defaults());
+    void confirmationInspectsStorageBeforeLockingSessionAndTicket() throws Exception {
         QaAttachmentUploadEntity ticket = issuedTicket(NOW.plusSeconds(900));
         QaAttachmentObjectEntity object = issuedObject();
         when(uploads.findByIdAndSessionId(UPLOAD, SESSION)).thenReturn(Optional.of(ticket));
@@ -200,7 +200,11 @@ class QaAttachmentServiceTest {
         var view = service.confirmUpload(ACTOR, SESSION, UPLOAD);
 
         assertThat(view.availability()).isEqualTo("AVAILABLE");
-        verify(guard).lockOwnedForAttachmentWriteInTx(ACTOR, SESSION);
+        var order = inOrder(storage, guard, uploads, objects);
+        order.verify(storage).inspect("prefix/key", PDF.length);
+        order.verify(guard).lockOwnedForAttachmentWriteInTx(ACTOR, SESSION);
+        order.verify(uploads).findLocked(UPLOAD, SESSION);
+        order.verify(objects).findLocked(OBJECT);
     }
 
     @Test
@@ -265,6 +269,7 @@ class QaAttachmentServiceTest {
         ticket.confirm(ATTACHMENT);
         QaAttachmentEntity expired = new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", PDF.length, NOW.minusSeconds(4000), NOW.minusSeconds(1));
         when(uploads.findByIdAndSessionId(UPLOAD, SESSION)).thenReturn(Optional.of(ticket));
+        when(uploads.findLocked(UPLOAD, SESSION)).thenReturn(Optional.of(ticket));
         when(attachments.findByIdAndSessionId(ATTACHMENT, SESSION)).thenReturn(Optional.of(expired));
 
         var view = service.confirmUpload(ACTOR, SESSION, UPLOAD);
@@ -364,7 +369,7 @@ class QaAttachmentServiceTest {
         verify(storage, never()).stat(any());
         verify(storage, never()).inspect(any(), anyLong());
 
-        service = customService(3600, 1024, 900, 60, null, null, QaAttachmentLimits.defaults());
+        service = customService(3600, 1024, 900, 60);
         when(attachments.findByIdAndSessionId(ATTACHMENT, SESSION)).thenReturn(Optional.of(live));
         when(objects.findById(OBJECT)).thenReturn(Optional.of(object));
         when(storage.probe("prefix/key")).thenReturn(Optional.of(
@@ -429,9 +434,10 @@ class QaAttachmentServiceTest {
                         failure -> assertThat(failure.statusCode()).isEqualTo(410));
     }
 
-    private QaAttachmentService customService(long ttlSeconds, long maxBytes, long uploadTtl, long readTtl,
-            QaAttachmentSessionGuard guard, QaAttachmentPdfInspector pdfInspector, QaAttachmentLimits limits) {
-        return new QaAttachmentService(uploads, objects, attachments, storage, tasks, readPorts, transactionManager, Clock.fixed(NOW, ZoneOffset.UTC), ttlSeconds, maxBytes, uploadTtl, readTtl, guard, pdfInspector, limits);
+    private QaAttachmentService customService(long ttlSeconds, long maxBytes, long uploadTtl, long readTtl) {
+        return new QaAttachmentService(uploads, objects, attachments, storage, tasks, readPorts,
+                transactionManager, Clock.fixed(NOW, ZoneOffset.UTC), ttlSeconds, maxBytes, uploadTtl,
+                readTtl, guard, null, QaAttachmentLimits.defaults());
     }
 
     private QaAttachmentUploadEntity issuedTicket(Instant expiry) {

@@ -9,7 +9,11 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.ContentImageExtractor;
 import io.github.iy88.project2.contracts.course.ContentTextExtractor;
+import io.github.iy88.project2.postgresql.JpaOutboxStore;
+import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
+import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaSessionAttachmentTestConfiguration;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.rag.QaMediaPort;
 import java.io.IOException;
@@ -17,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -27,10 +32,12 @@ import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +63,7 @@ class QaAttachmentPersistenceIT {
     private static final UUID SESSION = UUID.fromString("00000000-0000-4000-8000-000000000082");
     private static final UUID OTHER_SESSION = UUID.fromString("00000000-0000-4000-8000-000000000083");
     private static final Instant NOW = Instant.parse("2026-12-21T05:00:00Z");
+    private static final byte[] IMAGE = {(byte) 0x89, 0x50, 0x4E, 0x47, 1};
 
     private JdbcTemplate adminJdbc;
     private JdbcTemplate jdbc;
@@ -78,6 +86,10 @@ class QaAttachmentPersistenceIT {
         Flyway.configure().dataSource(source).defaultSchema("public").load().migrate();
         jdbc = new JdbcTemplate(source);
         jdbc.update("""
+                INSERT INTO public.async_runtime_state (singleton, gate_state, recovery_epoch, topology_version)
+                VALUES (TRUE, 'OPEN', ?, 'test')
+                """, UUID.randomUUID());
+        jdbc.update("""
                 INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot)
                 VALUES (?, ?, 'DIRECT', '{"type":"DIRECT","titleSnapshots":{}}')
                 """, SESSION, ACTOR);
@@ -85,7 +97,6 @@ class QaAttachmentPersistenceIT {
         QaPorts.QaReadPort readPort = mock(QaPorts.QaReadPort.class);
         QaViews.SessionSnapshot snapshot = new QaViews.SessionSnapshot(SESSION, null, "1", "1", null, null, null, null, List.of(), List.of(), QaViews.ContextUsage.unavailable(), List.of(), null, null, null);
         when(readPort.readOwnedSnapshot(ACTOR, SESSION, null)).thenReturn(snapshot);
-        QaAttachmentTasks tasks = mock(QaAttachmentTasks.class);
         textExtractor = mock(ContentTextExtractor.class);
         imageExtractor = (fileName, mediaType, bytes) -> ContentImageExtractor.Result.empty();
         context = new AnnotationConfigApplicationContext();
@@ -97,8 +108,10 @@ class QaAttachmentPersistenceIT {
                         "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(QaPorts.QaReadPort.class, () -> readPort);
+        context.register(QaSessionAttachmentTestConfiguration.class);
         context.registerBean(QaAttachmentStorage.class, () -> storage);
-        context.registerBean(QaAttachmentTasks.class, () -> tasks);
+        context.register(QaAttachmentTasks.class, JpaOutboxStore.class, JpaRuntimeStateStore.class,
+                PostgresOutboxNotification.class);
         context.registerBean(ContentTextExtractor.class, () -> textExtractor);
         context.registerBean(ContentImageExtractor.class,
                 () -> (fileName, mediaType, bytes) -> imageExtractor.extract(fileName, mediaType, bytes));
@@ -346,6 +359,181 @@ class QaAttachmentPersistenceIT {
         assertThat(storage.size()).isEqualTo(1);
     }
 
+    @Test
+    void cleanupClaimBlocksPublishWhileProviderDeleteIsRunning() throws Exception {
+        QaPorts.AttachmentRef document = prepareDocumentWithImage();
+        CountDownLatch putEntered = new CountDownLatch(1);
+        CountDownLatch releasePut = new CountDownLatch(1);
+        CountDownLatch deleteEntered = new CountDownLatch(1);
+        CountDownLatch releaseDelete = new CountDownLatch(1);
+        storage.afterDerivedPut = () -> waitAt(putEntered, releasePut);
+        storage.beforeNextDelete.set(() -> waitAt(deleteEntered, releaseDelete));
+        Instant due = NOW.plus(QaAttachmentCleanup.DERIVED_CLEANUP_DELAY);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<?> publisher = pool.submit(() -> extractDocument(document));
+            try {
+                assertThat(putEntered.await(5, TimeUnit.SECONDS)).isTrue();
+                UUID derived = stagedObjectWithIntent(due);
+                Future<?> cleaner = pool.submit(() -> cleanup.processObjectCleanup(derived, due));
+                assertThat(deleteEntered.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(objectState(derived)).isEqualTo("CLEANUP_CLAIMED");
+                assertThat(storage.size()).isEqualTo(2);
+                releasePut.countDown();
+                assertThatThrownBy(() -> publisher.get(5, TimeUnit.SECONDS))
+                        .isInstanceOf(ExecutionException.class).hasCauseInstanceOf(QaAttachmentFailure.class);
+                releaseDelete.countDown();
+                cleaner.get(5, TimeUnit.SECONDS);
+                assertThat(objectState(derived)).isEqualTo("DELETED");
+                assertThat(count("qa_attachment_image")).isZero();
+                assertThat(storage.size()).isEqualTo(1);
+            } finally {
+                releasePut.countDown();
+                releaseDelete.countDown();
+            }
+        }
+    }
+
+    @Test
+    void cleanupBeforePutCompletesReclaimsLateProviderBytes() throws Exception {
+        QaPorts.AttachmentRef document = prepareDocumentWithImage();
+        CountDownLatch putEntered = new CountDownLatch(1);
+        CountDownLatch releasePut = new CountDownLatch(1);
+        storage.beforeDerivedPut = () -> waitAt(putEntered, releasePut);
+        Instant due = NOW.plus(QaAttachmentCleanup.DERIVED_CLEANUP_DELAY);
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<?> publisher = pool.submit(() -> extractDocument(document));
+            try {
+                assertThat(putEntered.await(5, TimeUnit.SECONDS)).isTrue();
+                UUID derived = stagedObjectWithIntent(due);
+                cleanup.processObjectCleanup(derived, due);
+                assertThat(objectState(derived)).isEqualTo("DELETED");
+                assertThat(storage.size()).isEqualTo(1);
+                releasePut.countDown();
+                assertThatThrownBy(() -> publisher.get(5, TimeUnit.SECONDS))
+                        .isInstanceOf(ExecutionException.class).hasCauseInstanceOf(QaAttachmentFailure.class);
+                assertThat(objectState(derived)).isEqualTo("DELETED");
+                assertThat(count("qa_attachment_image")).isZero();
+                assertThat(storage.size()).isEqualTo(1);
+                assertThat(jdbc.queryForObject("SELECT derived_put_pending FROM qa_attachment_object WHERE id = ?",
+                        Boolean.class, derived)).isFalse();
+            } finally {
+                releasePut.countDown();
+            }
+        }
+    }
+
+    @Test
+    void delayedCleanupPreservesPublishedManifestAndProviderBytes() throws Exception {
+        QaPorts.AttachmentRef document = prepareDocumentWithImage();
+        CountDownLatch putEntered = new CountDownLatch(1);
+        CountDownLatch releasePut = new CountDownLatch(1);
+        storage.afterDerivedPut = () -> waitAt(putEntered, releasePut);
+        Instant due = NOW.plus(QaAttachmentCleanup.DERIVED_CLEANUP_DELAY);
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<QaMediaPort.PreparedMedia> publisher = pool.submit(() -> extractDocument(document));
+            try {
+                assertThat(putEntered.await(5, TimeUnit.SECONDS)).isTrue();
+                UUID derived = stagedObjectWithIntent(due);
+                Future<?> cleaner = pool.submit(() -> {
+                    publisher.get(5, TimeUnit.SECONDS);
+                    cleanup.processObjectCleanup(derived, due);
+                    return null;
+                });
+                releasePut.countDown();
+                cleaner.get(5, TimeUnit.SECONDS);
+                assertThat(objectState(derived)).isEqualTo("CONFIRMED");
+                assertThat(count("qa_attachment_image")).isEqualTo(1);
+                assertThat(extractDocument(document).images()).singleElement().satisfies(image ->
+                        assertThat(image.content()).containsExactly(IMAGE));
+                assertThat(storage.size()).isEqualTo(2);
+            } finally {
+                releasePut.countDown();
+            }
+        }
+    }
+
+    @Test
+    void stageRollsBackWhenCleanupIntentCannotBeRegistered() throws Exception {
+        QaPorts.AttachmentRef document = prepareDocumentWithImage();
+        jdbc.update("UPDATE async_runtime_state SET gate_state = 'FENCED'");
+
+        assertThatThrownBy(() -> extractDocument(document)).isInstanceOf(QaAttachmentFailure.class);
+
+        assertThat(count("qa_attachment_object")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM async_outbox WHERE payload_ref LIKE 'object:%'
+                """, Integer.class)).isZero();
+        assertThat(storage.size()).isEqualTo(1);
+    }
+
+    @Test
+    void recoveryReclaimsAWriteArrivingAfterTheWriterWasLost() {
+        UUID derived = UUID.randomUUID();
+        String key = storage.allocateDerivedKey(derived);
+        jdbc.update("""
+                INSERT INTO qa_attachment_object
+                    (id, immutable_key, media_type, object_state, created_at, derived_execution_epoch, derived_put_pending)
+                VALUES (?, ?, 'image/png', 'STAGED', ?, ?, TRUE)
+                """, derived, key, Timestamp.from(NOW.minusSeconds(3600)), UUID.randomUUID());
+
+        cleanup.processObjectCleanup(derived, NOW);
+        assertThat(objectState(derived)).isEqualTo("DELETED");
+        storage.putKey(key, "image/png", IMAGE);
+        QaAttachmentOrphanCleanup recovery = context.getBean(QaAttachmentOrphanCleanup.class);
+        assertThat(recovery.candidates(NOW, 10)).doesNotContain(derived);
+        Instant retry = NOW.plus(QaAttachmentCleanup.UNCERTAIN_PUT_RECHECK);
+        assertThat(recovery.candidates(retry, 10)).containsExactly(derived);
+        cleanup.processObjectCleanup(derived, retry);
+        assertThat(objectState(derived)).isEqualTo("DELETED");
+        assertThat(storage.size()).isZero();
+        assertThat(recovery.candidates(retry, 10)).isEmpty();
+    }
+
+    private QaPorts.AttachmentRef prepareDocumentWithImage() throws Exception {
+        byte[] pdf = "%PDF-1.4\n1 0 obj<</Type /Page /Parent 2 0 R>>endobj\n%%EOF\n"
+                .getBytes(StandardCharsets.UTF_8);
+        QaAttachmentService.UploadTicket ticket = begin("race.pdf", "application/pdf", pdf);
+        storage.put("application/pdf", pdf);
+        QaViews.AttachmentView view = service.confirmUpload(ACTOR, SESSION, ticket.uploadId());
+        imageExtractor = (fileName, mediaType, bytes) -> new ContentImageExtractor.Result(List.of(
+                new ContentImageExtractor.ExtractedImage("PAGE", "p=1", 1, "image/png", IMAGE, sha256(IMAGE))));
+        when(textExtractor.extract("race.pdf", "application/pdf", pdf)).thenReturn(
+                new ContentTextExtractor.Result("test-text", "1", List.of()));
+        return new QaPorts.AttachmentRef(view.attachmentId(), view.filename(), view.mediaType(),
+                view.sizeBytes(), view.expiresAt(), true, UUID.randomUUID());
+    }
+
+    private QaMediaPort.PreparedMedia extractDocument(QaPorts.AttachmentRef document) {
+        return extraction.prepareMedia(ACTOR, SESSION, List.of(document),
+                new QaMediaPort.MediaBudget(4, 1024 * 1024, 4 * 1024 * 1024));
+    }
+
+    private UUID stagedObjectWithIntent(Instant due) {
+        UUID derived = jdbc.queryForObject("SELECT id FROM qa_attachment_object WHERE object_state = 'STAGED'",
+                UUID.class);
+        assertThat(jdbc.queryForObject("""
+                SELECT available_at FROM async_outbox WHERE payload_ref = ?
+                """, Timestamp.class, "object:" + derived)).isEqualTo(Timestamp.from(due));
+        return derived;
+    }
+
+    private String objectState(UUID objectId) {
+        return jdbc.queryForObject("SELECT object_state FROM qa_attachment_object WHERE id = ?",
+                String.class, objectId);
+    }
+
+    private static void waitAt(CountDownLatch entered, CountDownLatch release) {
+        entered.countDown();
+        try {
+            if (!release.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Timed out at the provider boundary.");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted at the provider boundary.", interrupted);
+        }
+    }
+
     private QaAttachmentService.UploadTicket begin(String filename, String mediaType, byte[] content) {
         return service.beginUpload(ACTOR, SESSION, request(UUID.randomUUID(), filename, mediaType, content));
     }
@@ -374,12 +562,15 @@ class QaAttachmentPersistenceIT {
 
     @Configuration(proxyBeanMethods = false)
     @EnableAutoConfiguration
-    @EntityScan(basePackages = "io.github.iy88.project2.qa.attachment")
+    @EntityScan(basePackages = {"io.github.iy88.project2.qa", "io.github.iy88.project2.postgresql"})
     static class JpaConfiguration {
     }
 
     private static final class InMemoryStorage implements QaAttachmentStorage {
         private final Map<String, Stored> objects = new java.util.concurrent.ConcurrentHashMap<>();
+        private final AtomicReference<Runnable> beforeNextDelete = new AtomicReference<>();
+        private volatile Runnable beforeDerivedPut = () -> { };
+        private volatile Runnable afterDerivedPut = () -> { };
         private String lastKey;
 
         void put(String mediaType, byte[] content) {
@@ -413,7 +604,9 @@ class QaAttachmentPersistenceIT {
 
         @Override
         public void put(String objectKey, String mediaType, byte[] content) {
+            beforeDerivedPut.run();
             objects.put(objectKey, new Stored(mediaType, content.clone(), NOW));
+            afterDerivedPut.run();
         }
 
         @Override
@@ -474,6 +667,7 @@ class QaAttachmentPersistenceIT {
 
         @Override
         public void delete(String objectKey) {
+            Optional.ofNullable(beforeNextDelete.getAndSet(null)).ifPresent(Runnable::run);
             objects.remove(objectKey);
         }
 

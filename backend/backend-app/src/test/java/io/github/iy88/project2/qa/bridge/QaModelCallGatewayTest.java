@@ -101,7 +101,7 @@ class QaModelCallGatewayTest {
                 () -> beforeCalled.set(true), deltas::add, reply -> {
                     sealedBatch[0] = 4L;
                     return 4L;
-                }, null);
+                }, UUID.randomUUID(), UUID.randomUUID());
 
         assertThat(result.text()).isEqualTo("Hello");
         assertThat(beforeObservedBeforeStream).isTrue();
@@ -130,10 +130,26 @@ class QaModelCallGatewayTest {
         assertThat(calls.lastReply).isNotNull();
         assertThat(calls.lastReply.receipt()).isNotNull();
         assertThat(calls.lastReply.receipt().generationId()).isEqualTo(context.generationId());
-        assertThat(calls.lastReply.receipt().taskId()).isEqualTo(call.callId());
+        assertThat(calls.lastReply.receipt().taskId()).isEqualTo(call.taskId());
+        assertThat(calls.invocations.getFirst().itemId()).isEqualTo(call.itemId()).isNotNull();
         assertThat(calls.lastReply.receipt().attemptId()).isEqualTo(context.streamAttemptId());
         assertThat(calls.lastReply.receipt().producerExecutionEpoch()).isEqualTo(1L);
         assertThat(calls.lastReply.receipt().finalBatchNo()).isEqualTo(4L);
+    }
+
+    @Test
+    void providerLimiterDenialPreservesTheRequestedRetryTime() {
+        Instant retryAt = NOW.plusSeconds(60);
+        var limited = new QaModelCalls.CallResult(UUID.randomUUID(), QaModelCalls.CallState.PROVIDER_LIMITED,
+                ModelUsagePort.Outcome.PREPARED, false, false, null, ModelBudgetPort.Usage.EMPTY, null,
+                "MODEL_PROVIDER_LIMITER_UNAVAILABLE", true, retryAt, null);
+
+        assertThatThrownBy(() -> QaModelCallGateway.requireSuccess(limited, "GENERATION_FAILED", null))
+                .isInstanceOfSatisfying(GenerationWorkFailure.class, failure -> {
+                    assertThat(failure.failureCode()).isEqualTo("MODEL_PROVIDER_LIMITER_UNAVAILABLE");
+                    assertThat(failure.retryable()).isTrue();
+                    assertThat(failure.retryAfter()).isEqualTo(retryAt);
+                });
     }
 
     @Test
@@ -209,7 +225,7 @@ class QaModelCallGatewayTest {
         assertThatThrownBy(() -> gateway.generate(context(), List.of(RagMessage.user("q", List.of())), 10L,
                 DEADLINE, () -> { }, delta -> {
                     throw new IllegalStateException("stream write failed");
-                }, reply -> 1L, null))
+                }, reply -> 1L, UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(GenerationWorkFailure.class)
                 .satisfies(failure -> {
                     GenerationWorkFailure workFailure = (GenerationWorkFailure) failure;
@@ -254,7 +270,7 @@ class QaModelCallGatewayTest {
         // 24 protocol tokens plus the image and text exceed the configured input limit by one.
         var messages = List.of(RagMessage.user("x".repeat(28672 - 2562 - 24 + 1), List.of(image)));
         assertThatThrownBy(() -> gateway.generate(context(), messages, 1, DEADLINE,
-                () -> { }, ignored -> { }, ignored -> 1L, null))
+                () -> { }, ignored -> { }, ignored -> 1L, UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOfSatisfying(RagException.class, ex ->
                         assertThat(ex.code()).isEqualTo(RagException.CONTEXT_LIMIT_EXCEEDED));
         assertThat(calls.calls).isEmpty();
@@ -272,7 +288,7 @@ class QaModelCallGatewayTest {
                 RagMessage.user("context", List.of()), RagMessage.user("question", List.of()));
 
         gateway.generate(context(), messages, 20L, DEADLINE, () -> { }, ignored -> { },
-                ignored -> 1L, null);
+                ignored -> 1L, UUID.randomUUID(), UUID.randomUUID());
 
         assertThat(provider.generationRequest.messages()).hasSize(3);
         assertThat(provider.generationRequest.messages()).extracting(GenerationProvider.Message::role)
@@ -297,7 +313,7 @@ class QaModelCallGatewayTest {
         QaModelCallGateway unsupported = newGateway(provider, calls, settings(),
                 new GenerationProvider.ThinkingOptions(true, null));
         assertThatThrownBy(() -> unsupported.generate(context(), messages, 20L, DEADLINE, () -> { },
-                ignored -> { }, ignored -> 1L, null))
+                ignored -> { }, ignored -> 1L, UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(GenerationWorkFailure.class)
                 .satisfies(failure -> assertThat(((GenerationWorkFailure) failure).failureCode())
                         .isEqualTo("MODEL_THINKING_UNSUPPORTED"));
@@ -309,7 +325,7 @@ class QaModelCallGatewayTest {
         QaModelCallGateway budgetDenied = newGateway(provider, calls, settings(),
                 new GenerationProvider.ThinkingOptions(true, 64));
         assertThatThrownBy(() -> budgetDenied.generate(context(), messages, 20L, DEADLINE, () -> { },
-                ignored -> { }, ignored -> 1L, null))
+                ignored -> { }, ignored -> 1L, UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(GenerationWorkFailure.class)
                 .satisfies(failure -> assertThat(((GenerationWorkFailure) failure).failureCode())
                         .isEqualTo("MODEL_THINKING_BUDGET_UNSUPPORTED"));
@@ -319,7 +335,7 @@ class QaModelCallGatewayTest {
         QaModelCallGateway enabled = newGateway(provider, calls, settings(),
                 new GenerationProvider.ThinkingOptions(true, null));
         enabled.generate(context(), messages, 20L, DEADLINE, () -> { }, ignored -> { },
-                ignored -> 1L, null);
+                ignored -> 1L, UUID.randomUUID(), UUID.randomUUID());
         assertThat(provider.generationRequest.options().enableThinking()).isTrue();
         assertThat(provider.generationRequest.options().thinkingBudgetTokens()).isNull();
         assertThat(calls.calls).hasSize(1);
@@ -384,6 +400,11 @@ class QaModelCallGatewayTest {
                     : ModelUsagePort.Outcome.FAILED;
             return new CallResult(call.callId(), state, outcome, true, true, null, reply.usage(),
                     reply.providerRequestId(), reply.errorCode(), reply.retryable(), null, null);
+        }
+
+        @Override
+        public CallResult callStreamingTask(QaCall call, ProviderCallback callback) {
+            return call(call, callback);
         }
 
         @Override

@@ -54,6 +54,7 @@ class QaDependencyAccessTest {
         when(content.sentSources(ANSWER)).thenReturn(List.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=1", null, null)), "AVAILABLE", null)));
         when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
         when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment()));
+        when(attachments.lockOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment()));
         when(objects.findById(OBJECT)).thenReturn(Optional.of(object()));
         when(storage.stat("prefix/key")).thenReturn(Optional.of(new QaAttachmentStorage.ObjectStat(12, "application/pdf", CHECKSUM, new byte[] {'%', 'P', 'D', 'F'}, NOW, null)));
     }
@@ -65,6 +66,7 @@ class QaDependencyAccessTest {
         var stamp = access.probe(dependencies);
         assertThat(stamp.fingerprint()).isNotBlank();
         access.lockSourcesInTx(dependencies);
+        verify(attachments, never()).lockOwned(any(), anyCollection());
         assertThat(access.validateLockedDependenciesInTx(dependencies, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.VALID);
 
@@ -83,9 +85,23 @@ class QaDependencyAccessTest {
                 .isEqualTo(QaPorts.DependencyState.INVALID);
 
         when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
-        when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12, NOW.minusSeconds(100), NOW.minusSeconds(1))));
+        when(attachments.lockOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12, NOW.minusSeconds(100), NOW.minusSeconds(1))));
         assertThat(access.validateLockedDependenciesInTx(dependencies, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.INVALID);
+    }
+
+    @Test
+    void missingNewAttachmentIsIdentifiedSeparatelyFromMissingHistoricalDependencies() throws Exception {
+        when(storage.stat("prefix/key")).thenReturn(Optional.empty());
+        var selection = new QaPorts.DependencySet(ACTOR, SESSION, List.of(QaPorts.MessageRef.assistant(ANSWER)),
+                Set.of(ATTACHMENT), Set.of(ATTACHMENT));
+
+        var newSelection = access.probe(selection);
+        assertThat(newSelection.newAttachmentStorageMissing()).isTrue();
+        assertThat(newSelection.fingerprint()).doesNotStartWith("missing:");
+        var historical = access.probe(dependencies());
+        assertThat(historical.newAttachmentStorageMissing()).isFalse();
+        assertThat(historical.fingerprint()).startsWith("missing:");
     }
 
     @Test
@@ -107,12 +123,12 @@ class QaDependencyAccessTest {
 
         // The expiry is re-evaluated against locked rows, not inherited from the probe stamp.
         when(objects.findById(OBJECT)).thenReturn(Optional.of(object()));
-        when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12, NOW.minusSeconds(100), NOW)));
+        when(attachments.lockOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12, NOW.minusSeconds(100), NOW)));
         var expired = access.validateLockedDependenciesInTx(dependencies(), stamp);
         assertThat(expired.state()).isEqualTo(QaPorts.DependencyState.INVALID);
         assertThat(expired.reason()).isEqualTo("ATTACHMENT_UNAVAILABLE");
 
-        when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment()));
+        when(attachments.lockOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment()));
         assertThat(access.validateLockedDependenciesInTx(dependencies(),
                 new QaPorts.ProbeStamp("missing:abc")).state()).isEqualTo(QaPorts.DependencyState.INVALID);
 

@@ -41,7 +41,7 @@ class MaterialTaskRecoverySchedulerTest {
         MaterialCleanupRecovery recovery = mock(MaterialCleanupRecovery.class);
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
-        when(recovery.candidates(8)).thenReturn(List.of(first, second));
+        when(recovery.candidates(NOW, 8)).thenReturn(List.of(first, second));
         doThrow(new IllegalStateException("database")).when(recovery).recover(first, NOW);
 
         new MaterialCleanupRecoveryScheduler(recovery, CLOCK, 8).recover();
@@ -55,7 +55,7 @@ class MaterialTaskRecoverySchedulerTest {
         MaterialExtractionRecovery recovery = mock(MaterialExtractionRecovery.class);
         when(recovery.candidates(NOW, 4)).thenThrow(new IllegalStateException("database"));
         MaterialCleanupRecovery cleanup = mock(MaterialCleanupRecovery.class);
-        when(cleanup.candidates(8)).thenThrow(new IllegalStateException("database"));
+        when(cleanup.candidates(NOW, 8)).thenThrow(new IllegalStateException("database"));
 
         new MaterialExtractionRecoveryScheduler(recovery, CLOCK, 4).recover();
         new MaterialCleanupRecoveryScheduler(cleanup, CLOCK, 8).recover();

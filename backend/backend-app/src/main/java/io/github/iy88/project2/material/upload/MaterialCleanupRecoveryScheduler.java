@@ -35,7 +35,7 @@ public class MaterialCleanupRecoveryScheduler {
         Instant now = clock.instant();
         List<UUID> candidates;
         try {
-            candidates = recovery.candidates(batchSize);
+            candidates = recovery.candidates(now, batchSize);
         } catch (RuntimeException failure) {
             LOG.warn("Material cleanup recovery could not read candidates ({})",
                     failure.getClass().getSimpleName());

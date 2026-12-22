@@ -49,6 +49,37 @@ class IdempotentConsumerTest {
                 }));
     }
 
+    @Test
+    void cleanupRunsOutsideReceiptTransactionAndDefersUntilWriterFinishes() {
+        UUID epoch = UUID.randomUUID();
+        var receipts = new InMemoryReceipts();
+        var transactions = new TransactionRunner() {
+            private boolean active;
+
+            @Override
+            public <T> T inTransaction(Supplier<T> work) {
+                active = true;
+                try {
+                    return work.get();
+                } finally {
+                    active = false;
+                }
+            }
+        };
+        var consumer = new IdempotentConsumer(new OpenRuntime(epoch), receipts, transactions);
+        var task = envelope(epoch);
+        assertEquals(DeliveryDisposition.STALE,
+                consumer.consumeCleanup(envelope(UUID.randomUUID()), "cleanup", "object", Instant.now(), () -> {
+                    throw new AssertionError("stale cleanup ran");
+                }));
+        assertEquals(DeliveryDisposition.DEFERRED,
+                consumer.consumeCleanup(task, "cleanup", "object", Instant.now(), () -> false));
+        assertEquals(0, receipts.claimed.size());
+        assertEquals(DeliveryDisposition.PROCESSED,
+                consumer.consumeCleanup(task, "cleanup", "object", Instant.now(), () -> !transactions.active));
+        assertEquals(1, receipts.claimed.size());
+    }
+
     private record OpenRuntime(UUID epoch) implements RuntimeStateStore {
         @Override
         public Optional<AsyncRuntimeState> current() {

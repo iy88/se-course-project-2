@@ -25,6 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class QaAttachmentCleanup {
     private static final Logger LOG = LoggerFactory.getLogger(QaAttachmentCleanup.class);
     static final Duration UPLOAD_CLEANUP_GRACE = Duration.ofMinutes(15);
+    static final Duration DERIVED_CLEANUP_DELAY = Duration.ofMinutes(15);
+    static final Duration UNCERTAIN_PUT_RECHECK = Duration.ofMinutes(15);
 
     private final QaAttachmentUploadRepository uploads;
     private final QaAttachmentObjectRepository objects;
@@ -34,6 +36,7 @@ public class QaAttachmentCleanup {
     private final QaAttachmentImageRepository images;
     private final QaAttachmentStorage storage;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate noTx;
 
     public QaAttachmentCleanup(QaAttachmentUploadRepository uploads, QaAttachmentObjectRepository objects,
             QaAttachmentRepository attachments, QaAttachmentExtractionRepository extractions,
@@ -48,6 +51,8 @@ public class QaAttachmentCleanup {
         this.storage = storage;
         this.transactions = new TransactionTemplate(transactionManager);
         this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.noTx = new TransactionTemplate(transactionManager);
+        this.noTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
     }
 
     public int cleanupExpiredUploads(Instant now, int limit) {
@@ -185,6 +190,10 @@ public class QaAttachmentCleanup {
     }
 
     private boolean deleteAll(List<PendingObject> pending) {
+        return Boolean.TRUE.equals(noTx.execute(status -> deleteOutsideTransaction(pending)));
+    }
+
+    private boolean deleteOutsideTransaction(List<PendingObject> pending) {
         for (PendingObject object : pending) {
             try {
                 storage.delete(object.objectKey());
@@ -198,34 +207,61 @@ public class QaAttachmentCleanup {
 
     /** Cleans one unreferenced staged/orphan object outside the business transaction. */
     public void processObjectCleanup(UUID objectId, Instant now) {
-        PendingDelete pending = transactions.execute(status -> prepareObjectDelete(objectId, now));
+        cleanupObject(objectId, now, false);
+    }
+
+    void discardStagedObject(UUID objectId, Instant now) {
+        cleanupObject(objectId, now, true);
+    }
+
+    private void cleanupObject(UUID objectId, Instant now, boolean discard) {
+        ClaimedObject pending = transactions.execute(status -> prepareObjectDelete(objectId, now, discard));
         if (pending == null) {
             return;
         }
-        if (!deleteAll(pending.objects())) {
+        if (!deleteAll(List.of(new PendingObject(objectId, pending.objectKey())))) {
             throw QaAttachmentFailure.storageUnavailable();
         }
-        transactions.executeWithoutResult(status -> finishObjectDelete(pending.objects()));
+        transactions.executeWithoutResult(status -> finishClaimedDelete(objectId, pending, now));
     }
 
-    private PendingDelete prepareObjectDelete(UUID objectId, Instant now) {
+    private ClaimedObject prepareObjectDelete(UUID objectId, Instant now, boolean discard) {
         QaAttachmentObjectEntity object = objects.findLocked(objectId).orElse(null);
-        if (object == null || object.objectState() == QaAttachmentObjectState.DELETED) {
+        if (object == null || !eligibleForObjectCleanup(object, now, discard)) {
             return null;
         }
         if (attachments.existsByObjectId(objectId) || uploads.existsByObjectId(objectId)
                 || images.existsByObjectId(objectId)) {
             return null;
         }
-        if (object.objectState() == QaAttachmentObjectState.ISSUED
-                && object.createdAt().isAfter(now.minus(UPLOAD_CLEANUP_GRACE))) {
-            return null;
+        object.claimCleanup();
+        objects.save(object);
+        return new ClaimedObject(object.immutableKey(), object.derivedPutPending());
+    }
+
+    private static boolean eligibleForObjectCleanup(QaAttachmentObjectEntity object, Instant now, boolean discard) {
+        return switch (object.objectState()) {
+            case CONFIRMED -> false;
+            case DELETED -> object.derivedPutPending() && !discard
+                    && (object.deleteRetryAt() == null || !object.deleteRetryAt().isAfter(now));
+            case STAGED -> discard || !object.createdAt().isAfter(now.minus(DERIVED_CLEANUP_DELAY));
+            case ISSUED -> !object.createdAt().isAfter(now.minus(UPLOAD_CLEANUP_GRACE));
+            case CLEANUP_PENDING, CLEANUP_CLAIMED -> true;
+        };
+    }
+
+    private void finishClaimedDelete(UUID objectId, ClaimedObject pending, Instant now) {
+        QaAttachmentObjectEntity object = objects.findLocked(objectId).orElse(null);
+        if (object == null || object.objectState() != QaAttachmentObjectState.CLEANUP_CLAIMED
+                || object.derivedPutPending() != pending.derivedPutPending()) {
+            return;
         }
-        if (object.objectState() != QaAttachmentObjectState.CLEANUP_PENDING) {
-            object.cleanupPending();
+        object.deleted();
+        if (pending.derivedPutPending()) {
+            // A timed-out or interrupted PUT may still reach the provider after this DELETE.
+            object.retryDeleteAt(now.plus(UNCERTAIN_PUT_RECHECK));
         }
         objects.save(object);
-        return new PendingDelete(List.of(new PendingObject(object.id(), object.immutableKey())));
     }
 
     private void finishObjectDelete(List<PendingObject> pending) {
@@ -262,6 +298,8 @@ public class QaAttachmentCleanup {
     private record PendingObject(UUID objectId, String objectKey) { }
 
     private record PendingDelete(List<PendingObject> objects) { }
+
+    private record ClaimedObject(String objectKey, boolean derivedPutPending) { }
 
     private enum Outcome {
         SKIPPED,

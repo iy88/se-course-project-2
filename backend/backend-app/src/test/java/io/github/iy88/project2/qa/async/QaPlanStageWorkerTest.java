@@ -200,7 +200,7 @@ class QaPlanStageWorkerTest {
             }
             return scores;
         });
-        when(gateway.generate(any(), any(), anyLong(), any(), any(), any(), any(), any()))
+        when(gateway.generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any()))
                 .thenAnswer(invocation -> {
                     invocation.getArgument(4, Runnable.class).run();
                     @SuppressWarnings("unchecked")

@@ -21,6 +21,7 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -106,6 +107,16 @@ class QuotaAdministrationIT {
             jdbc.update("DELETE FROM public.account WHERE id = ?", account);
         }
         accounts.clear();
+    }
+
+    @Test
+    void policyUpdateReturnsStoredTimestampForNanosecondClock() {
+        Clock clock = Clock.fixed(Instant.parse("2026-12-22T12:24:25.888477769Z"), ZoneOffset.UTC);
+        AccountQuotaService service = new AccountQuotaService(jdbc, transactions, clock);
+        QuotaPolicy updated = service.updatePolicy(
+                new QuotaPolicySettings(new BigDecimal("12"), new BigDecimal("6"), "price-v2"),
+                1L, ADMIN, "校验数据库时间精度");
+        assertThat(updated).isEqualTo(service.currentPolicy().orElseThrow());
     }
 
     @Test

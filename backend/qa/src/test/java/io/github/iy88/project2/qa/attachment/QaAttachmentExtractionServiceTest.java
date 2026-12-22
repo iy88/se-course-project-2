@@ -65,6 +65,9 @@ class QaAttachmentExtractionServiceTest {
     private final Map<UUID, QaAttachmentTextSegmentEntity> segmentStore = new LinkedHashMap<>();
     private final Map<UUID, QaAttachmentImageEntity> imageStore = new LinkedHashMap<>();
     private final Map<UUID, QaAttachmentObjectEntity> objectStore = new LinkedHashMap<>();
+    private final QaAttachmentTasks tasks = mock(QaAttachmentTasks.class);
+    private final QaAttachmentCleanup cleanup = new QaAttachmentCleanup(mock(QaAttachmentUploadRepository.class),
+            objects, attachments, extractions, segments, images, storage, transactionManager);
     private QaAttachmentExtractionService service;
 
     @BeforeEach
@@ -117,7 +120,7 @@ class QaAttachmentExtractionServiceTest {
         when(objects.findLocked(any())).thenAnswer(call -> Optional.ofNullable(objectStore.get(call.getArgument(0))));
         when(storage.allocateDerivedKey(any()))
                 .thenAnswer(call -> "prefix/derived/" + call.getArgument(0));
-        service = new QaAttachmentExtractionService(attachments, objects, extractions, segments, images, storage, extractor, (io.github.iy88.project2.contracts.course.ContentImageExtractor) null, transactionManager, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = service(null, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     @Test
@@ -196,7 +199,7 @@ class QaAttachmentExtractionServiceTest {
                         new ContentImageExtractor.ExtractedImage("PAGE", "p=3", 2, "image/png", second, checksum(second)))));
         when(extractor.extract("deck.pdf", "application/pdf", pdf)).thenReturn(
                 new ContentTextExtractor.Result("test", "1", List.of(new ContentTextExtractor.Unit("PAGE", "p=2", "page two"))));
-        service = new QaAttachmentExtractionService(attachments, objects, extractions, segments, images, storage, extractor, imageExtractor, transactionManager, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = service(imageExtractor, Clock.fixed(NOW, ZoneOffset.UTC));
         List<UUID> savedIds = new ArrayList<>();
         when(objects.save(any(QaAttachmentObjectEntity.class))).thenAnswer(call -> {
             QaAttachmentObjectEntity entity = call.getArgument(0);
@@ -255,7 +258,7 @@ class QaAttachmentExtractionServiceTest {
                         new ContentImageExtractor.ExtractedImage("PAGE", "p=2", 2, "image/png", second, checksum(second)))));
         when(extractor.extract("deck.pdf", "application/pdf", pdf)).thenReturn(
                 new ContentTextExtractor.Result("test", "1", List.of()));
-        service = new QaAttachmentExtractionService(attachments, objects, extractions, segments, images, storage, extractor, imageExtractor, transactionManager, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = service(imageExtractor, Clock.fixed(NOW, ZoneOffset.UTC));
         AtomicInteger puts = new AtomicInteger();
         doAnswer(call -> {
             if (puts.incrementAndGet() == 2) {
@@ -303,12 +306,12 @@ class QaAttachmentExtractionServiceTest {
             if (id.equals(OBJECT)) {
                 return Optional.of(original);
             }
-            if (derivedLocks.getAndIncrement() == 0) {
+            if (derivedLocks.incrementAndGet() == 3) {
                 throw new IllegalStateException("publish transaction failed");
             }
             return Optional.ofNullable(objectStore.get(id));
         });
-        service = new QaAttachmentExtractionService(attachments, objects, extractions, segments, images, storage, extractor, imageExtractor, transactionManager, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = service(imageExtractor, Clock.fixed(NOW, ZoneOffset.UTC));
 
         assertThatThrownBy(() -> service.prepareMedia(ACTOR, SESSION, List.of(ref(attachment)), budget()))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
@@ -464,7 +467,7 @@ class QaAttachmentExtractionServiceTest {
         });
         when(extractor.extract("deck.pdf", "application/pdf", pdf)).thenReturn(
                 new ContentTextExtractor.Result("test", "1", List.of()));
-        service = new QaAttachmentExtractionService(attachments, objects, extractions, segments, images, storage, extractor, imageExtractor, transactionManager, clock);
+        service = service(imageExtractor, clock);
 
         var media = service.prepareMedia(ACTOR, SESSION, List.of(ref(attachment)), budget());
 
@@ -502,8 +505,8 @@ class QaAttachmentExtractionServiceTest {
             }
             return new ContentTextExtractor.Result("test", "1", List.of(new ContentTextExtractor.Unit("PAGE", "p=1", "result")));
         });
-        QaAttachmentExtractionService first = new QaAttachmentExtractionService(attachments, objects, extractions, segments, images, storage, extractor, (io.github.iy88.project2.contracts.course.ContentImageExtractor) null, transactionManager, clock);
-        QaAttachmentExtractionService second = new QaAttachmentExtractionService(attachments, objects, extractions, segments, images, storage, extractor, (io.github.iy88.project2.contracts.course.ContentImageExtractor) null, transactionManager, clock);
+        QaAttachmentExtractionService first = service(null, clock);
+        QaAttachmentExtractionService second = service(null, clock);
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
             Future<?> late = pool.submit(() -> first.prepareMedia(ACTOR, SESSION, List.of(ref(attachment)), budget()));
@@ -526,6 +529,11 @@ class QaAttachmentExtractionServiceTest {
             assertThat(extraction.attempt()).isEqualTo(2);
         });
         assertThat(segmentStore).hasSize(1);
+    }
+
+    private QaAttachmentExtractionService service(ContentImageExtractor imageExtractor, Clock clock) {
+        return new QaAttachmentExtractionService(attachments, objects, extractions, segments, images, storage,
+                tasks, cleanup, extractor, imageExtractor, transactionManager, clock);
     }
 
     private static QaAttachmentEntity attachment(String mediaType) {

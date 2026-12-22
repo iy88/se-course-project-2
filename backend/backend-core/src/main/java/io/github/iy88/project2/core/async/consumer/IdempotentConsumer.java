@@ -7,6 +7,7 @@ import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 public final class IdempotentConsumer {
 
@@ -28,6 +29,23 @@ public final class IdempotentConsumer {
 
     public boolean canReceive() {
         return currentState().gateState() == AsyncRuntimeState.GateState.OPEN;
+    }
+
+    /**
+     * Storage cleanup owns its durable claim and must tolerate repeated delivery. A false
+     * result defers acknowledgement while a writer is active. Do not hold a receipt transaction
+     * across provider I/O. Recheck the runtime epoch and gate when recording completion.
+     */
+    public DeliveryDisposition consumeCleanup(MessageEnvelope envelope, String consumerName, String scopeKey,
+            Instant now, BooleanSupplier cleanup) {
+        AsyncRuntimeState state = currentState();
+        if (!state.recoveryEpoch().equals(envelope.recoveryEpoch())) {
+            return DeliveryDisposition.STALE;
+        }
+        if (state.gateState() != AsyncRuntimeState.GateState.OPEN || !cleanup.getAsBoolean()) {
+            return DeliveryDisposition.DEFERRED;
+        }
+        return consumeOnce(envelope, consumerName, scopeKey, now, () -> { });
     }
 
     public DeliveryDisposition consumeOnce(MessageEnvelope envelope, String consumerName, String scopeKey,

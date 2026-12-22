@@ -33,6 +33,15 @@ public class MaterialObjectEntity {
     @Column(name = "created_at")
     private Instant createdAt;
 
+    @Column(name = "staged_extraction_id")
+    private UUID stagedExtractionId;
+
+    @Column(name = "staging_epoch")
+    private UUID stagingEpoch;
+
+    @Column(name = "stage_expires_at")
+    private Instant stageExpiresAt;
+
     protected MaterialObjectEntity() { }
 
     public MaterialObjectEntity(UUID id, String objectKey, String mediaType, Instant now) {
@@ -69,6 +78,34 @@ public class MaterialObjectEntity {
 
     public String checksumAlgorithm() {
         return checksumAlgorithm;
+    }
+
+    public UUID stagedExtractionId() {
+        return stagedExtractionId;
+    }
+
+    public void stage(UUID extractionId, UUID epoch, Instant expiresAt) {
+        if (!"ISSUED".equals(objectStatus)) {
+            throw new IllegalStateException("Only a new object can be staged.");
+        }
+        stagedExtractionId = extractionId;
+        stagingEpoch = epoch;
+        stageExpiresAt = expiresAt;
+        objectStatus = "STAGED";
+    }
+
+    public boolean stagedFor(UUID extractionId, UUID epoch) {
+        return "STAGED".equals(objectStatus) && extractionId.equals(stagedExtractionId)
+                && epoch.equals(stagingEpoch);
+    }
+
+    public boolean cleanupDue(Instant now) {
+        return "CLEANUP_PENDING".equals(objectStatus) || "CLEANUP_CLAIMED".equals(objectStatus)
+                || ("STAGED".equals(objectStatus) && !stageExpiresAt.isAfter(now));
+    }
+
+    public void claimCleanup() {
+        objectStatus = "CLEANUP_CLAIMED";
     }
 
     public void confirm(long bytes, String digest, String algorithm, String contentType) {

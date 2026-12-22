@@ -20,6 +20,10 @@ public interface ModelAttemptStore {
     ModelBudgetPort.Authorization prepareAuthorized(PreparedCall call, ModelBudgetPort.AuthorizationRequest request,
             ModelBudgetPort budget);
 
+    /** Registers the claimed QA task and item with the authorization and attempt in one transaction. */
+    ModelBudgetPort.Authorization prepareStreamingTaskAuthorized(ModelTask task, PreparedCall call,
+            ModelBudgetPort.AuthorizationRequest request, ModelBudgetPort budget);
+
     /** Atomically confirms the single dispatch; false means the attempt is stale, expired or already sent. */
     boolean confirmDispatch(UUID callId, Instant now);
 

@@ -40,6 +40,11 @@ class TaskModelCallsTest {
             }
 
             @Override
+            public CallResult callStreamingTask(QaCall call, ProviderCallback callback) {
+                return call(call, callback);
+            }
+
+            @Override
             public int recoverExpired() {
                 return 0;
             }
@@ -78,6 +83,11 @@ class TaskModelCallsTest {
                 return new CallResult(call.callId(), CallState.SUCCEEDED,
                         ModelUsagePort.Outcome.SUCCEEDED, true, true, BigDecimal.ZERO,
                         ModelBudgetPort.Usage.EMPTY, "provider-request", null, false, null, null);
+            }
+
+            @Override
+            public CallResult callStreamingTask(QaCall call, ProviderCallback callback) {
+                return call(call, callback);
             }
 
             @Override
@@ -137,6 +147,11 @@ class TaskModelCallsTest {
                 return new CallResult(call.callId(), CallState.SUCCEEDED,
                         ModelUsagePort.Outcome.SUCCEEDED, true, true, BigDecimal.ZERO,
                         ModelBudgetPort.Usage.EMPTY, "provider-request", null, false, null, null);
+            }
+
+            @Override
+            public CallResult callStreamingTask(QaCall call, ProviderCallback callback) {
+                return call(call, callback);
             }
 
             @Override

@@ -24,7 +24,6 @@ import io.github.iy88.project2.core.async.outbox.OutboxPublisher;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.material.upload.MaterialCleanups;
-import io.github.iy88.project2.material.upload.MaterialObjectEntity;
 import io.github.iy88.project2.postgresql.JpaConsumerReceiptStore;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
@@ -172,9 +171,9 @@ class MaterialOutboxRabbitIT {
         UUID cleanup = UUID.randomUUID();
         UUID material = UUID.randomUUID();
         UUID version = extract;
-        var object = new MaterialObjectEntity(cleanup, "test/object", "application/pdf", Instant.now());
-        object.cleanupPending();
-        when(cleanups.find(cleanup)).thenReturn(Optional.of(object));
+        var deletion = new MaterialCleanups.Deletion(cleanup, "test/object", false);
+        when(cleanups.claim(eq(cleanup), eq("test/object"), any(Instant.class)))
+                .thenReturn(Optional.of(deletion));
         var candidate = new PublicationPort.Candidate(PublicationPort.Kind.MATERIAL, material, version, 2,
                 "fp-index");
         var intent = new PublicationPort.Intent(candidate, null, 1L, "fp-index");
@@ -200,7 +199,7 @@ class MaterialOutboxRabbitIT {
                 .filter(m -> m.routingKey().equals(IndexMessageCodec.CLEANUP_ROUTING_KEY))
                 .findFirst().orElseThrow();
         assertEquals(retired, new IndexMessageCodec().decodeRetiredScope(indexCleanup));
-        verifyMaterialTasks(jdbc, traffic, extractions, cleanups, extract, cleanup, object);
+        verifyMaterialTasks(jdbc, traffic, extractions, cleanups, extract, cleanup, deletion);
 
         Instant due = Instant.now().plusSeconds(2);
         UUID retry = UUID.randomUUID();
@@ -222,17 +221,17 @@ class MaterialOutboxRabbitIT {
 
     private static void verifyMaterialTasks(JdbcTemplate jdbc, ConsumerTraffic traffic,
             MaterialExtractions extractions, MaterialCleanups cleanups, UUID extract, UUID cleanup,
-            MaterialObjectEntity object) throws Exception {
+            MaterialCleanups.Deletion deletion) throws Exception {
         await("two material tasks completed and acknowledged", () ->
                 completedReceipts(jdbc, extract, "material.extraction", "0") == 1
-                        && completedReceipts(jdbc, cleanup, "material.cleanup", "root") == 1
+                        && completedReceipts(jdbc, cleanup, "material.cleanup", "1") == 1
                         && traffic.deliveries() >= 2 && traffic.acknowledgements() >= 2);
         assertEquals(1, completedReceipts(jdbc, extract, "material.extraction", "0"));
-        assertEquals(1, completedReceipts(jdbc, cleanup, "material.cleanup", "root"));
+        assertEquals(1, completedReceipts(jdbc, cleanup, "material.cleanup", "1"));
         assertEquals(2, traffic.deliveries(), "expected two material task deliveries");
         assertEquals(2, traffic.acknowledgements(), "expected two material task acknowledgements");
         verify(extractions).run(eq(extract), eq(0), any(Instant.class));
-        verify(cleanups).delete(object);
+        verify(cleanups).delete(deletion);
         verify(cleanups).markDeleted(cleanup);
     }
 
