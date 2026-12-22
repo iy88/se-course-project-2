@@ -38,7 +38,7 @@
 | Backend it-messaging | PostgreSQL、Redis、RabbitMQ，含统计投递、Outbox 和 Worker |
 | Backend coverage aggregation | 分片对账、必跑 IT、统一 JaCoCo 报告和阈值、各分片覆盖贡献 |
 | Frontend checks | 开发脚本回归、lint、格式、契约、测试、类型和构建 |
-| Frontend E2E | user-web 与 admin-web 各自运行 Playwright，各自阻塞门禁 |
+| Frontend E2E | user-web 与 admin-web 各自运行 Playwright，各自阻塞门禁。使用托管 runner 的浏览器运行库，独立缓存 Chromium 和文泉驿正黑字体，启动前验证中文字体可用 |
 | Java and TypeScript source metrics | 质量脚本回归、源码度量、部署工具检查 |
 
 ## 增改测试

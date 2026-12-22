@@ -322,8 +322,26 @@ jobs:
           key: ${{ runner.os }}-playwright-${{ hashFiles('frontend/pnpm-lock.yaml') }}
           restore-keys: |
             ${{ runner.os }}-playwright-
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Cache Chinese font for browser layout
+        id: font
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/share/fonts/project2
+          key: ${{ runner.os }}-wqy-zenhei-v1
+      - name: Install Chinese font on cache miss
+        if: steps.font.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          sudo apt-get update -qq
+          apt-get download fonts-wqy-zenhei
+          dpkg-deb -x fonts-wqy-zenhei_*.deb font-package
+          install -Dm644 font-package/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc \
+            "$HOME/.local/share/fonts/project2/wqy-zenhei.ttc"
+      - name: Check Chinese font and install Chromium
+        run: |
+          fc-cache "$HOME/.local/share/fonts/project2"
+          fc-list :lang=zh-cn file | grep -F 'wqy-zenhei.ttc'
+          pnpm exec playwright install --only-shell chromium
       - name: Run Playwright regression suite
         env:
           PLAYWRIGHT_WORKERS: '2'
