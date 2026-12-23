@@ -1,14 +1,23 @@
 const FENCE = /^[ \t]*(\x60{3,}|~{3,})(.*)$/u;
 const MARKER = /^[ \t]*\[cite:([1-9][0-9]*(?:,[1-9][0-9]*)*)\][ \t]*$/u;
 
-const SENTENCE = /[。！？.!?][ \t]*(\[cite:[1-9]\d*(?:,[1-9]\d*)*\])[ \t]*$/u;
+const TERMINATOR = /([。！？.!?])[ \t]*$/u;
 
-// Recognize only plain prose. A block quote or literal example must never
-// gain a new, top-level citation as a side effect of formatting.
-function suffixIndex(line: string): number {
-  const trimmed = line.trimStart();
-  if (/^(?:[>#|+*-]|\d+[.)]\s)/u.test(trimmed) || /[|\\$\x60]/u.test(line)) return -1;
-  return SENTENCE.test(line) ? line.lastIndexOf("[cite:") : -1;
+// Only split off a citation at the end of plain prose. Keep the punctuation
+// in the rendered paragraph without changing the saved or copied answer.
+function sentenceSuffix(line: string) {
+  const index = line.lastIndexOf("[cite:");
+  if (index <= 0) return;
+  const body = line.slice(0, index).trimEnd();
+  if (!body || /^(?:[>#|+*-]|\d+[.)]\s)/u.test(line.trimStart()) || /[|\\$\x60]/u.test(body))
+    return;
+  const marker = line.slice(index);
+  const punctuation = TERMINATOR.exec(marker);
+  if (punctuation) {
+    if (body.includes("[cite:") || /^(?: {4}| {0,3}\t)/u.test(line)) return;
+    return { body: body + punctuation[1], marker: marker.slice(0, punctuation.index) };
+  }
+  if (TERMINATOR.test(body)) return { body, marker };
 }
 
 function markerNumbers(line: string) {
@@ -50,22 +59,22 @@ export function qaCitationProjection(content: string, citations?: readonly { ord
       lines.push(line);
       continue;
     }
-    const index = suffixIndex(line);
-    const marker = index < 0 ? line : line.slice(index);
+    const suffix = sentenceSuffix(line);
+    const marker = suffix?.marker ?? line;
     const numbers = markerNumbers(marker);
     if (!numbers) {
       if (trimmed) hasBody = true;
       lines.push(line);
       continue;
     }
-    if (index >= 0) hasBody = true;
+    if (suffix) hasBody = true;
     const bound = numbers.filter((number) => !allowed || allowed.has(number));
     if (!hasBody || bound.length === 0) {
       lines.push(line);
       continue;
     }
     for (const n of bound) ordinals.add(n);
-    if (index >= 0) lines.push(line.slice(0, index).trimEnd());
+    if (suffix) lines.push(suffix.body);
     markerLines.add(lines.length);
     lines.push(marker);
   }

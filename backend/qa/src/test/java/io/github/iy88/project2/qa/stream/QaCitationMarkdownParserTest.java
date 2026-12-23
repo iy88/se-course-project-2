@@ -70,6 +70,20 @@ class QaCitationMarkdownParserTest {
     }
 
     @Test
+    void waitsForFinalPunctuationAcrossDeltasAndKeepsItInTheParagraph() {
+        List<Paragraph> paragraphs = new ArrayList<>();
+        QaCitationMarkdownParser parser = new QaCitationMarkdownParser(
+                (markdown, tokens) -> paragraphs.add(new Paragraph(markdown, tokens)));
+
+        parser.accept("正文 [ci");
+        parser.accept("te:1,3]");
+        parser.accept("。");
+        parser.flush();
+
+        assertThat(paragraphs).containsExactly(new Paragraph("正文。", List.of("1", "3")));
+    }
+
+    @Test
     void matchesSharedBrowserCases() throws IOException {
         try (var reader = new BufferedReader(new InputStreamReader(
                 getClass().getResourceAsStream("/citation-cases.tsv"), StandardCharsets.UTF_8))) {

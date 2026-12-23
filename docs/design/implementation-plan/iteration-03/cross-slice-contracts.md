@@ -15,7 +15,7 @@
 - 03 QaEventPort.appendInTx(sessionId,answerVersionId?,eventType,payload) → seq；调用方已锁 session，调用 01 nextStreamSeqInTx 取得唯一新序号并写事件仓储，不发送 Redis 直到 commit。API 与 Worker 共用 AfterCommitStreamWake + 真实 Redis publisher 在事务提交后唤醒其他实例（回滚不唤醒），Worker 独占 StreamWriter 与生成执行。01 路径切换/受理/归档/整会话删除调用；03 写 sources/delta/terminal/usage；消息软删不新造事件，按删除水位剔除旧流数据。事件 payload 只存对本人可见投影，禁止原始 provider 载荷、旧 parts 字段、签名 URL、对象键或二进制。
 - 03 StreamReader.readAfter(sessionId,afterSeq,limit,deleteRevision) → ordered events 或 GAP；只读 PG 已提交数据，有界，旧删除水位必须快照恢复。缺口一律回快照。01 不实现另一个 stream store。
 - 03 ContextMeter.measure(FrozenPath,modelConfig) → ContextUsage；只读，无外部模型调用，不保证计量时返回 UNAVAILABLE；03 最终请求再次计算；01 只消费展示。03 UsageProjection.readAnswerUsage(answerVersionId) → QueryTokenUsage，从实际 attempt 聚合；01 查询时按同快照读取。04 不另算单答 Token。
-- **依据读取**：03 QaAnswerBasisReader.readSentBasis(answerVersionId) → AnswerBasis{answerVersionId, materialVersionIds:[UUID], sentEvidence:[CitationSnapshot], citedCitationIds:[UUID]}。`materialVersionIds` 覆盖实际送入但未被正文引用的证据；供 01/02 续作校验历史依赖和 S（整会话归档）、A/C（来源打开）共用。`citedCitationIds` 是正文合法独立行 `[cite:n]` 与已发送 ordinal 的交集；稀疏编号合法，非法/越界编号不授权、不进入清单。
+- **依据读取**：03 QaAnswerBasisReader.readSentBasis(answerVersionId) → AnswerBasis{answerVersionId, materialVersionIds:[UUID], sentEvidence:[CitationSnapshot], citedCitationIds:[UUID]}。`materialVersionIds` 覆盖实际送入但未被正文引用的证据；供 01/02 续作校验历史依赖和 S（整会话归档）、A/C（来源打开）共用。`citedCitationIds` 是[公共契约](00-public-contract.md)允许的独立行或句末 `[cite:n]` 编号与已发送 ordinal 的交集所对应的引用 ID；稀疏编号合法，非法/越界编号不授权、不进入清单。
 
 ## 03 ↔ 04：预算、用量与管理员 A-32
 

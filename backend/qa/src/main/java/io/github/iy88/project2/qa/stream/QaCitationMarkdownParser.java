@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
  * before the first visible delta.
  */
 public final class QaCitationMarkdownParser {
+    private static final Pattern TERMINATOR = Pattern.compile("([。！？.!?])[ \\t]*$");
     private static final Pattern MARKER =
             Pattern.compile("^[ \\t]*\\[cite:([1-9][0-9]*+(?:,[1-9][0-9]*+)*+)\\][ \\t]*$");
 
@@ -117,14 +118,8 @@ public final class QaCitationMarkdownParser {
             handleTextLine(current);
             return;
         }
-        int marker = current.lastIndexOf("[cite:");
-        if (marker > 0 && sentenceEndsBefore(current, marker)) {
-            List<String> suffix = parseMarkerNumbers(current.substring(marker));
-            if (suffix != null) {
-                handleTextLine(current.substring(0, marker).stripTrailing());
-                handleMarker(suffix);
-                return;
-            }
+        if (handleSentenceCitation(current)) {
+            return;
         }
         List<String> tokens = parseMarkerNumbers(current);
         if (tokens != null) {
@@ -138,9 +133,37 @@ public final class QaCitationMarkdownParser {
         handleTextLine(current);
     }
 
-    private static boolean sentenceEndsBefore(String current, int marker) {
-        String body = current.substring(0, marker).strip();
-        if (body.isEmpty() || "。！？.!?".indexOf(body.charAt(body.length() - 1)) < 0) {
+    private boolean handleSentenceCitation(String current) {
+        int marker = current.lastIndexOf("[cite:");
+        if (marker <= 0) {
+            return false;
+        }
+        String body = current.substring(0, marker).stripTrailing();
+        if (body.isEmpty() || !isPlainProse(current.stripLeading())) {
+            return false;
+        }
+        String suffix = current.substring(marker);
+        Matcher punctuation = TERMINATOR.matcher(suffix);
+        if (punctuation.find()) {
+            if (body.contains("[cite:") || current.matches("^(?: {4}| {0,3}\\t).*")) {
+                return false;
+            }
+            body += punctuation.group(1);
+            suffix = suffix.substring(0, punctuation.start());
+        } else if (!TERMINATOR.matcher(body).find()) {
+            return false;
+        }
+        List<String> tokens = parseMarkerNumbers(suffix);
+        if (tokens == null) {
+            return false;
+        }
+        handleTextLine(body);
+        handleMarker(tokens);
+        return true;
+    }
+
+    private static boolean isPlainProse(String body) {
+        if (body.startsWith("~~~")) {
             return false;
         }
         return ">#|-+*".indexOf(body.charAt(0)) < 0 && !body.contains("|")

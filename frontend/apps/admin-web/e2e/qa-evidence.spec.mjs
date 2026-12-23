@@ -72,7 +72,7 @@ test("admin read-only evidence shares the safe raw renderer and never shows thin
           fileId: null,
           relatedMaterials: [],
           thinking: "不应显示的模型思考",
-          text: "# 标题\n\n| 列 | 值 |\n| --- | --- |\n| 引用 | 3 |\n\n```mermaid\ngraph TD; A-->B\n```\n\n温差为 4.8℃。[cite:1,2]\n\n> 示例。[cite:1]\n\n~~~\n代码。[cite:1]\n~~~\n\n未绑定。[cite:9]",
+          text: "# 标题\n\n| 列 | 值 |\n| --- | --- |\n| 引用 | 3 |\n\n```mermaid\ngraph TD; A-->B\n```\n\n温差为 4.8℃。[cite:1,2]\n\n应在同一高度测温 [cite:1]。\n\n> 示例。[cite:1]\n\n~~~\n代码。[cite:1]\n~~~\n\n未绑定。[cite:9]",
         },
         {
           versionId: "77777777-7777-4777-8777-777777777771",
@@ -116,7 +116,8 @@ test("admin read-only evidence shares the safe raw renderer and never shows thin
   await expect(evidence.getByRole("table")).toContainText("引用");
   await expect(evidence).toContainText("graph TD; A-->B");
   await expect(evidence).toContainText("数字信号处理");
-  await expect(evidence.locator(".qa-citation-line")).toHaveText("[1][2]");
+  await expect(evidence).toContainText("应在同一高度测温。");
+  await expect(evidence.locator(".qa-citation-line")).toHaveText(["[1][2]", "[1]"]);
   await expect(evidence.locator("blockquote")).toContainText("示例。[cite:1]");
   await expect(evidence).toContainText("代码。[cite:1]");
   await expect(evidence).toContainText("未绑定。[cite:9]");

@@ -5,6 +5,7 @@ import axios from "axios";
 import {
   createApiClient,
   parseQaCitationOrdinals,
+  qaCitationProjection,
   quotaResetFingerprintInput,
   resolveQaCitationOrdinals,
 } from "../src/index.ts";
@@ -39,6 +40,16 @@ test("shared citation parser handles cross-frame, sparse and fenced markers", ()
   for (const sample of fx.citationMarkerCases.invalid) {
     assert.deepEqual(parseQaCitationOrdinals(sample.content), sample.expected, sample.name);
   }
+});
+
+test("sentence projection keeps punctuation and leaves unbound markers untouched", () => {
+  const sources = [{ ordinal: 3 }];
+  const view = qaCitationProjection("温差为 4.8℃ [cite:3]。", sources);
+  assert.deepEqual(view.lines, ["温差为 4.8℃。", "[cite:3]"]);
+  assert.deepEqual([...view.markerLines], [1]);
+  assert.deepEqual(view.ordinals, [3]);
+  const unbound = "未绑定 [cite:9]。";
+  assert.deepEqual(qaCitationProjection(unbound, sources).lines, [unbound]);
 });
 
 test("quota reset fingerprint canonicalizes sorted account epochs and all fields", () => {

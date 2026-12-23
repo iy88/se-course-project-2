@@ -11,3 +11,27 @@
 3,1	正文。\n[cite:3,1,3]\n[cite:1]
 2	[cite:1]\n正文。\n[cite:2]
 1	[cite:1]\n正文。[cite:1]
+1	X (X.X) X，X；X，X [cite:1]。
+3,1	正文[cite:3,1,3]！
+2	问题 [cite:2]？
+1	Text [cite:1].
+2	Text[cite:2]!
+3	Question [cite:3]?
+-	[cite:1]。
+-	正文 [cite:1]。仍有后文
+-	正文 [cite:1]，
+-	正文 [cite:1,02]。
+-	正文 [cite:0,1]。
+-	正文 [cite:1,2147483648]。
+-	示例 [cite:2] [cite:1]。
+-	> 引文 [cite:1]。
+-	# 标题 [cite:1]。
+-	1. 列表 [cite:1]。
+-	- 列表 [cite:1]。
+-	表格 | 内容 [cite:1]。
+-	~~~\n代码 [cite:1]。\n~~~
+-	`示例` [cite:1]。
+-	$$\n公式 [cite:1]。\n$$
+-	转义 \[cite:1]。
+-	    缩进代码 [cite:1]。
+-	~~~示例 [cite:1]。\n正文 [cite:2]。\n~~~
