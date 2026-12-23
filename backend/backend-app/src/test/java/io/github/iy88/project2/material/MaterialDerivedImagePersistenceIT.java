@@ -41,6 +41,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -74,7 +75,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class MaterialDerivedImagePersistenceIT {
     private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-0000000000c1");
-    private static final Instant NOW = Instant.now();
+    // Match PostgreSQL timestamptz precision for exact lease-boundary comparisons after reload.
+    private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.MICROS);
     private static final Instant CLEANUP_DUE = NOW.plus(Duration.ofHours(1));
     private static final byte[] PDF = "pdf-with-two-images".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
@@ -505,8 +507,11 @@ class MaterialDerivedImagePersistenceIT {
                 await(parsing);
                 assertThat(jdbc.queryForObject("SELECT extraction_status FROM material_extraction WHERE attempt = 0",
                         String.class)).isEqualTo("RUNNING");
-                assertThat(extractions.recoverExpiredClaim(versionId, 0, NOW.plusSeconds(120),
-                        Duration.ofSeconds(120))).isTrue();
+                Duration timeout = Duration.ofSeconds(120);
+                Instant expiry = NOW.plus(timeout);
+                assertThat(extractions.recoverExpiredClaim(versionId, 0, expiry.minus(1, ChronoUnit.MICROS),
+                        timeout)).isFalse();
+                assertThat(extractions.recoverExpiredClaim(versionId, 0, expiry, timeout)).isTrue();
             } finally {
                 finishParse.countDown();
             }
