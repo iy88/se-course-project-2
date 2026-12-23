@@ -3,6 +3,7 @@ package io.github.iy88.project2.qa.projection;
 import io.github.iy88.project2.model.AnswerUsageReader;
 import io.github.iy88.project2.model.JpaAnswerUsageReader;
 import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.rag.PathContextMeter;
 import io.github.iy88.project2.qa.rag.PathContextReader;
 import io.github.iy88.project2.qa.rag.RagPipeline;
@@ -32,8 +33,10 @@ public class QaProjectionConfiguration {
     @Bean
     QaPorts.ContextMeter qaContextMeter(Environment environment,
             ObjectProvider<PathContextReader> pathReaders) {
+        var limits = modelLimits(environment);
+        var thinking = limits == null ? null : QaGenerationBridgeSettings.thinkingLimits(environment, limits);
         return new PathContextMeter(pathReaders.getIfAvailable(), PathContextMeter.SYSTEM_PROMPT,
-                modelLimits(environment));
+                thinking, limits);
     }
 
     @Bean

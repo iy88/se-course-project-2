@@ -80,6 +80,37 @@ class QaKContractMigrationIT {
     }
 
     @Test
+    void freshBaselineIncludesRenewableLeasesAndFencesInvalidMailOutcomes() {
+        migrate();
+        migrate();
+        assertThat(jdbc.queryForList("""
+                SELECT table_name FROM information_schema.columns
+                WHERE table_schema = 'public' AND data_type = 'timestamp with time zone' AND is_nullable = 'YES'
+                  AND (table_name, column_name) IN (
+                      ('material_extraction', 'lease_heartbeat_at'), ('qa_attachment_extraction', 'lease_heartbeat_at'),
+                      ('model_attempt', 'lease_expires_at'), ('qa_generation', 'intake_deadline'))
+                """, String.class)).containsExactlyInAnyOrder("material_extraction", "qa_attachment_extraction",
+                        "model_attempt", "qa_generation");
+        assertThat(jdbc.queryForObject("""
+                SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'
+                  AND tablename = 'qa_attachment_extraction' AND indexname = 'ix_qa_attachment_live_epoch'
+                """, String.class)).contains("(execution_epoch)", "WHERE", "EXTRACTING");
+
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO public.account_email_verification
+                    (id, email_normalized, purpose, operation_scope, code_digest, expires_at, next_delivery_at)
+                VALUES (?, 'fixture@example.test', 'REGISTER', 'scope', 'fixture', now() + interval '1 hour', now())
+                """, id);
+        String update = "UPDATE public.account_email_verification SET delivery_outcome = ? WHERE id = ?";
+        for (String outcome : List.of("SENDING", "NOT_SENT", "REJECTED", "UNKNOWN", "ACCEPTED")) {
+            assertThat(jdbc.update(update, outcome, id)).isOne();
+        }
+        assertThatThrownBy(() -> jdbc.update(update, "INVALID", id))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
+    @Test
     void freshDatabaseEnforcesFrozenTraceSchemaStreamLinksAndRoles() {
         migrate();
         assertThat(jdbc.queryForObject(

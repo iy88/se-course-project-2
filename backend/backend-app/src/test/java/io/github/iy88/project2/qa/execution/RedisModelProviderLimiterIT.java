@@ -173,6 +173,28 @@ class RedisModelProviderLimiterIT {
     }
 
     @Test
+    void renewalHoldsSlotWithoutReopeningDispatchAndExpiresAfterHeartbeatsStop() throws Exception {
+        alignToSafeWindow(firstConnection);
+        String group = "renewal";
+        var first = recovered(firstConnection, group, 10, 1000, 1, 1200);
+        var second = limiter(secondConnection, group, 10, 1000, 1, 1200);
+        var permit = (Permit) first.acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
+                ModelUsagePort.Purpose.QA_GENERATION, 7));
+        var other = request(group, UUID.randomUUID(), "dashscope", "qwen",
+                ModelUsagePort.Purpose.QA_GENERATION, 9);
+        Thread.sleep(1500);
+        assertThat(first.renew(permit)).isTrue();
+        assertThat(second.verify(permit, Instant.now())).isFalse();
+        Thread.sleep(850);
+        expectDenied(second.acquire(other), DenialReason.IN_FLIGHT);
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("7");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("1");
+        Thread.sleep(500);
+        assertThat(first.renew(permit)).isFalse();
+        assertThat(second.acquire(other)).isInstanceOf(Permit.class);
+    }
+
+    @Test
     void twoWorkersShareLastInflightSlotAtomically() throws Exception {
         alignToSafeWindow(firstConnection);
         String group = "it-slot";

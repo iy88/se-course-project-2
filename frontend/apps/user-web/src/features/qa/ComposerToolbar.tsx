@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { QaThinkingLevel } from "@project2/api-client";
 import { ContextRing } from "./ContextRing";
 import { EyeIcon, SendIcon } from "./icons";
 import type { QaContextUsage, QaSseStatus } from "./types";
@@ -21,6 +22,7 @@ export function ComposerToolbar({
   onTogglePreview,
   streamStatus,
   contextUsage,
+  thinkingLevel,
   editing,
   sending,
   generating,
@@ -32,6 +34,7 @@ export function ComposerToolbar({
   onTogglePreview: () => void;
   streamStatus: QaSseStatus;
   contextUsage: QaContextUsage | null;
+  thinkingLevel: QaThinkingLevel | null;
   editing: boolean;
   sending: boolean;
   generating: boolean;
@@ -46,7 +49,7 @@ export function ComposerToolbar({
           连接中断，正在重连…
         </span>
       ) : null}
-      <ContextRing usage={contextUsage} />
+      <ContextRing usage={contextUsage} thinkingLevel={thinkingLevel} />
       {generationOptions}
       <button
         type="button"

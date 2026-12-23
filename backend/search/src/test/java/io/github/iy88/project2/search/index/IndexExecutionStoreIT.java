@@ -204,10 +204,25 @@ class IndexExecutionStoreIT {
                 "sha256:stale");
         store.register(new PublicationPort.Intent(candidate, null, null, null));
         var first = store.claimDue().orElseThrow();
-        clock.advance(Duration.ofMinutes(16));
+        assertThat(store.beginProjection(first, "gtest:abandoned")).isTrue();
+        clock.advance(Duration.ofMinutes(10));
+        assertThat(store.renewAttempt(first)).isTrue();
+        clock.advance(Duration.ofMinutes(6));
+        assertThat(store.claimDue()).isEmpty();
+        assertThat(store.nextDueAt(clock.instant())).contains(clock.instant().plus(Duration.ofMinutes(9)));
+        clock.advance(Duration.ofMinutes(9));
+        assertThat(store.renewAttempt(first)).isFalse();
+        assertThat(store.markVerified(first,
+                new PublicationPort.Verification("gtest", 3, "gtest:abandoned", 1, 1, "sha256:stale"),
+                1)).isFalse();
         var second = store.claimDue().orElseThrow();
         assertThat(second.attempt().attempt()).isEqualTo(2);
         assertThat(second.attempt().status()).isEqualTo("RUNNING");
+        assertThat(store.saveBatch(first, () -> {
+            throw new AssertionError("The old attempt must not write a reusable snapshot");
+        })).isFalse();
+        assertThat(store.claimCleanup()).get().extracting(IndexExecutionStore.Cleanup::scope)
+                .isEqualTo("gtest:abandoned");
         assertThat(store.markVerified(first,
                 new PublicationPort.Verification("gtest", 3, "scope-stale", 1, 1, "sha256:stale"),
                 1)).isFalse();
@@ -228,7 +243,12 @@ class IndexExecutionStoreIT {
         var firstWorker = store.claimCleanup().orElseThrow();
         assertThat(firstWorker.cleanupAttempt()).isEqualTo(2);
         assertThat(store.claimCleanup()).isEmpty();
-        clock.advance(Duration.ofMinutes(16));
+        clock.advance(Duration.ofMinutes(10));
+        assertThat(store.renewCleanup(firstWorker)).isTrue();
+        clock.advance(Duration.ofMinutes(6));
+        assertThat(store.claimCleanup()).isEmpty();
+        clock.advance(Duration.ofMinutes(9));
+        assertThat(store.renewCleanup(firstWorker)).isFalse();
         var recoveredWorker = store.claimCleanup().orElseThrow();
         assertThat(recoveredWorker.scope()).isEqualTo("scope-cleanup");
         assertThat(recoveredWorker.cleanupAttempt()).isEqualTo(3);

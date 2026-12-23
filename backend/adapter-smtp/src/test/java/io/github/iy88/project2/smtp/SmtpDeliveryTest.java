@@ -5,16 +5,15 @@ import jakarta.mail.internet.MimeMessage;
 import java.util.Properties;
 import java.time.Duration;
 
+import org.eclipse.angus.mail.smtp.SMTPTransport;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
-import org.springframework.mail.MailSendException;
-import org.springframework.mail.javamail.JavaMailSender;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.when;
@@ -88,23 +87,24 @@ class SmtpDeliveryTest {
     }
 
     @Test
-    void buildsAnUtf8HtmlMessageAndReportsTransportFailure() throws Exception {
-        var sender = mock(JavaMailSender.class);
-        var mime = new MimeMessage(Session.getInstance(new Properties()));
-        when(sender.createMimeMessage()).thenReturn(mime);
+    void buildsAnUtf8HtmlMessageAndUsesTheSmtpAcceptanceResult() throws Exception {
+        var sender = mock(JavaMailSenderImpl.class);
+        var session = mock(Session.class);
+        var transport = mock(SMTPTransport.class);
+        when(sender.getSession()).thenReturn(session);
+        when(session.getProperties()).thenReturn(new Properties());
+        when(session.getTransport("smtp")).thenReturn(transport);
         var delivery = new SmtpDelivery(sender, "from@example.org");
-        delivery.sendHtml("test@example.org", "注册验证码", "<p>验证码</p>");
-        verify(sender).send(mime);
-        mime.saveChanges();
+        assertEquals(MailDelivery.Result.ACCEPTED,
+                delivery.sendHtml("test@example.org", "注册验证码", "<p>验证码</p>", () -> true));
+        var captured = ArgumentCaptor.forClass(MimeMessage.class);
+        verify(transport).sendMessage(captured.capture(), any());
+        var mime = captured.getValue();
         assertEquals("from@example.org", mime.getFrom()[0].toString());
         assertEquals("test@example.org", mime.getAllRecipients()[0].toString());
         assertEquals("注册验证码", mime.getSubject());
         assertTrue(mime.isMimeType("text/html"));
         assertEquals("<p>验证码</p>", mime.getContent());
 
-        doThrow(new MailSendException("private transport detail")).when(sender).send(any(MimeMessage.class));
-        var error = assertThrows(IllegalStateException.class,
-                () -> delivery.sendHtml("test@example.org", "Probe", "<p>Synthetic content</p>"));
-        assertEquals("SMTP delivery failed", error.getMessage());
     }
 }

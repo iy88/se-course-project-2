@@ -19,12 +19,15 @@ export function snapshotFromError(error: unknown): QaSessionSnapshot | null {
     : null;
 }
 
+export const CONTEXT_LIMIT_CODE = "QA_CONTEXT_LIMIT_EXCEEDED";
+export const CONTEXT_LIMIT_MESSAGE = "本轮输入超出上下文上限，请缩短问题、减少附件或新建对话。";
+
 const errorMessages: Record<string, string> = {
   REQUEST_ID_REUSED: "请求标识已用于不同内容，请重新发送。",
   GENERATION_IN_PROGRESS: "当前正在生成回答，请稍候。",
   HISTORY_CHANGED: "会话记录已变化，已为你刷新。",
   SESSION_ARCHIVED: "会话已归档，仅可继续阅读。",
-  QA_CONTEXT_LIMIT_EXCEEDED: "本轮输入超出上下文上限，请缩短输入或新建会话。",
+  [CONTEXT_LIMIT_CODE]: CONTEXT_LIMIT_MESSAGE,
   QA_CONTEXT_COUNT_UNAVAILABLE: "暂时无法确认上下文用量，请稍后重试。",
   MODEL_BUDGET_EXCEEDED: "模型调用额度已用完，请稍后再试。",
   MODEL_BUDGET_CONCURRENCY_LIMITED: "当前使用人数较多，请稍后重试。",

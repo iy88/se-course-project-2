@@ -66,11 +66,7 @@ function PendingUploadItem({
   );
 }
 
-/**
- * QA-10/11 upload control. Only confirmed attachments enter `value`; a pending or failed upload
- * never enters the generation request. Session creation is delegated to the workspace owner.
- */
-export function AttachmentPicker({
+function usePickerUploads({
   sessionId,
   attachmentLimits,
   disabled,
@@ -79,8 +75,6 @@ export function AttachmentPicker({
   onBusyChange,
   ensureSession,
 }: AttachmentPickerProps) {
-  const hintId = useId();
-  const input = useRef<HTMLInputElement>(null);
   const [fileError, setFileError] = useState("");
   const [createdSessionId, setCreatedSessionId] = useState<string | null>(null);
   useEffect(() => {
@@ -122,6 +116,26 @@ export function AttachmentPicker({
     );
     if (accepted.length) void uploads.startFiles(accepted);
   }
+  return {
+    effectiveSessionId,
+    uploads,
+    unavailable,
+    fileError,
+    clearError: () => setFileError(""),
+    addFiles,
+  };
+}
+
+/**
+ * QA-10/11 upload control. Only confirmed attachments enter `value`; a pending or failed upload
+ * never enters the generation request. Session creation is delegated to the workspace owner.
+ */
+export function AttachmentPicker(props: AttachmentPickerProps) {
+  const { attachmentLimits, value } = props;
+  const { effectiveSessionId, uploads, unavailable, fileError, clearError, addFiles } =
+    usePickerUploads(props);
+  const hintId = useId();
+  const input = useRef<HTMLInputElement>(null);
   useAttachmentDrop(input, addFiles);
 
   return (
@@ -162,7 +176,7 @@ export function AttachmentPicker({
       {fileError ? (
         <p className="qa-upload-error" role="alert">
           {fileError}{" "}
-          <button className="link-button" type="button" onClick={() => setFileError("")}>
+          <button className="link-button" type="button" onClick={clearError}>
             关闭
           </button>
         </p>

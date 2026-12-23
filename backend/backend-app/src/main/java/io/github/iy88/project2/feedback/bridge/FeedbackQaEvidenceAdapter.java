@@ -1,6 +1,7 @@
 package io.github.iy88.project2.feedback.bridge;
 
 import io.github.iy88.project2.feedback.FeedbackFailure;
+import io.github.iy88.project2.feedback.FeedbackViews;
 import io.github.iy88.project2.feedback.QaFeedbackEvidence;
 import io.github.iy88.project2.qa.QaFailure;
 import io.github.iy88.project2.qa.QaPorts;
@@ -33,6 +34,26 @@ final class FeedbackQaEvidenceAdapter implements QaFeedbackEvidence {
         }
         return new EvidenceBinding(binding.fingerprint(), binding.questionVersionId(),
                 binding.answerVersionId(), toSet(binding.citationIds()), toSet(binding.relatedMaterialIds()));
+    }
+
+    @Override
+    public FeedbackViews.FeedbackQuestion ownerContext(UUID feedbackId, UUID ownerId, UUID questionVersionId,
+            UUID answerVersionId, List<UUID> citationIds, List<UUID> materialIds) {
+        var context = port.ownerContext(feedbackId, ownerId).orElse(null);
+        if (context == null || !questionVersionId.equals(context.questionVersionId())
+                || !answerVersionId.equals(context.answerVersionId())) {
+            return null;
+        }
+        var remaining = new LinkedHashSet<>(citationIds);
+        var sources = context.citations().stream()
+                .filter(view -> answerVersionId.equals(view.answerVersionId())
+                        && materialIds.contains(view.materialId()) && remaining.remove(view.citationId()))
+                .map(view -> new FeedbackViews.FeedbackSource(view.titleSnapshot(), view.fileNameSnapshot(),
+                        view.courseTitleSnapshot(), view.ordinal(), locators(view.locators())))
+                .toList();
+        var origin = context.origin();
+        return new FeedbackViews.FeedbackQuestion(context.sessionId(), context.question(), context.answerVersion(),
+                origin.courseTitle(), origin.sectionTitle(), origin.materialTitle(), sources);
     }
 
     @Override

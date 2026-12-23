@@ -9,6 +9,7 @@ import type { QaSessionSnapshot } from "./types";
 
 export type QaMainColumnProps = {
   snapshot: QaSessionSnapshot | null;
+  sessionTitle: string | undefined;
   newSession: boolean;
   historyCollapsed: boolean;
   onToggleHistory: () => void;
@@ -26,8 +27,9 @@ export type QaMainColumnProps = {
 
 export function QaMainColumn(props: QaMainColumnProps) {
   return (
-    <main className={`qa-main${props.newSession ? " is-new-session" : ""}`}>
+    <div className={`qa-main${props.newSession ? " is-new-session" : ""}`}>
       <QaTopbar
+        sessionTitle={props.sessionTitle}
         snapshot={props.snapshot}
         historyCollapsed={props.historyCollapsed}
         onToggleHistory={props.onToggleHistory}
@@ -45,6 +47,6 @@ export function QaMainColumn(props: QaMainColumnProps) {
         <QaMessageArea {...props.messageArea} />
         <QaComposerSlot archived={props.archived} composerProps={props.composer} />
       </ThreadPrimitive.Root>
-    </main>
+    </div>
   );
 }

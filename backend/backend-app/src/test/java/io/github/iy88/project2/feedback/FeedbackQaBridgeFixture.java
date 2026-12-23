@@ -104,6 +104,8 @@ final class Fixture implements AutoCloseable {
                 () -> (subject, target, materials) -> {
                     throw FeedbackFailure.targetNotFound();
                 });
+        context.registerBean(FeedbackPorts.TargetDescriptions.class,
+                () -> (target, materials) -> new FeedbackPorts.TargetDescription(List.of(), List.of()));
         context.registerBean(FeedbackPorts.MaterialRevisions.class,
                 () -> (feedbackId, materialIds) -> List.of());
         context.register(JpaIntegrationConfiguration.class);

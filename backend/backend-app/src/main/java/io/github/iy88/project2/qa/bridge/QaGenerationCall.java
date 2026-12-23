@@ -141,7 +141,10 @@ final class QaGenerationCall {
 
     private QaModelCalls.ProviderReply providerReply(QaModelCalls.ProviderInvocation invocation,
             UUID callId) {
-        GenerationProvider.GenerationResult reply = provider.stream(request, this::forward);
+        GenerationProvider.GenerationResult reply = provider.stream(request, delta -> {
+            invocation.progress();
+            forward(delta);
+        });
         if (reply == null) {
             if (trace.enabled() && tracePrepared.get()) {
                 partialOutput();

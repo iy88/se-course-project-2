@@ -163,6 +163,8 @@ CREATE TABLE public.account_email_verification (
     next_delivery_at timestamptz NOT NULL,
     delivery_attempt_id uuid,
     delivery_deadline timestamptz,
+    delivery_outcome text
+        CHECK (delivery_outcome IN ('SENDING', 'NOT_SENT', 'REJECTED', 'UNKNOWN', 'ACCEPTED')),
     delivered_at timestamptz,
     CHECK ((purpose IN ('INVITE_TEACHER', 'INVITE_ADMIN')) = (invitation_id IS NOT NULL)),
     CHECK ((purpose IN ('PASSWORD_RESET', 'EMAIL_CHANGE')) = (account_id IS NOT NULL)),

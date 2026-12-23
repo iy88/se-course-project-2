@@ -1,25 +1,16 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   defaultGenerationOptionsDraft,
+  normalizeOptionsForCapabilities,
   supportedThinkingLevels,
-  thinkingLevelLabel,
   type QaGenerationOptionsControlProps,
-  type QaThinkingLevel,
 } from "@project2/api-client";
 import { QueryRewriteIcon, RefreshIcon } from "./icons";
+import { QaThinkingScale, thinkingScaleLabel } from "./QaThinkingScale";
 import "./qa-generation-options.css";
 
-function levelLabel(level: QaThinkingLevel | null) {
-  if (level === null) return "默认";
-  return level === "OFF" ? "关闭" : thinkingLevelLabel(level);
-}
-
-export function QaGenerationOptionsControl({
-  value,
-  capabilities,
-  disabled = false,
-  onChange,
-}: QaGenerationOptionsControlProps) {
+export function QaGenerationOptionsControl(props: QaGenerationOptionsControlProps) {
+  const { disabled = false, value } = props;
   const id = useId();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -44,20 +35,16 @@ export function QaGenerationOptionsControl({
       document.removeEventListener("keydown", escape);
     };
   }, [open]);
-  const levels = [null, ...supportedThinkingLevels(capabilities)];
-  const selected = Math.max(0, levels.indexOf(value.thinkingLevel));
-  const level = levels[selected] ?? null;
-  const current = levelLabel(level);
-  const rewrite = capabilities?.queryRewriteEnabledSupported;
-  const adjustable = levels.length > 1 || rewrite;
-  const changed = selected !== 0 || value.queryRewriteEnabled;
+  const level = value.thinkingLevel;
+  const current = level === null ? null : thinkingScaleLabel(level);
+  const triggerLabel = level === "OFF" ? "关闭思考" : current ? `思考 · ${current}` : "生成选项";
 
   return (
     <div className="qa-options" ref={root}>
       <button
         type="button"
         className="qa-option-toggle"
-        aria-label={`生成选项，思考强度${current}${value.queryRewriteEnabled ? "，查询改写已开启" : ""}`}
+        aria-label={`生成选项${current ? `，思考强度${current}` : ""}${value.queryRewriteEnabled ? "，查询改写已开启" : ""}`}
         title="生成选项"
         ref={trigger}
         aria-expanded={open}
@@ -79,7 +66,7 @@ export function QaGenerationOptionsControl({
           <circle cx="9.5" cy="7" r="2.5" />
           <circle cx="14.5" cy="17" r="2.5" />
         </svg>
-        <span>{selected === 0 ? "默认" : level === "OFF" ? "关闭思考" : `思考 · ${current}`}</span>
+        <span>{triggerLabel}</span>
         {value.queryRewriteEnabled ? <span className="qa-rewrite-dot" /> : null}
         <svg
           width="12"
@@ -93,95 +80,95 @@ export function QaGenerationOptionsControl({
           <path d="m2 4 4 4 4-4" />
         </svg>
       </button>
-      <div
-        className="qa-generation-options"
-        hidden={!open}
-        id={id}
-        role="group"
-        aria-label="生成选项"
-      >
-        <div className="qa-option-heading">
-          {rewrite ? (
-            <div className="qa-rewrite">
-              <button
-                type="button"
-                role="switch"
-                className="qa-icon-button"
-                aria-label="查询改写"
-                aria-checked={value.queryRewriteEnabled}
-                aria-describedby={id + "-rewrite"}
-                disabled={disabled}
-                onClick={() =>
-                  onChange({ ...value, queryRewriteEnabled: !value.queryRewriteEnabled })
-                }
-              >
-                <QueryRewriteIcon />
-              </button>
-              <span role="tooltip" id={id + "-rewrite"} className="qa-tool-hint">
-                查询改写已{value.queryRewriteEnabled ? "开启" : "关闭"}
-                。改写或拆分问题会额外消耗额度，可能增加等待时间。
-              </span>
-            </div>
+      <GenerationOptionsPanel {...props} id={id} open={open} />
+    </div>
+  );
+}
+
+function GenerationOptionsPanel({
+  id,
+  open,
+  value,
+  capabilities,
+  disabled = false,
+  onChange,
+}: QaGenerationOptionsControlProps & { id: string; open: boolean }) {
+  const levels = supportedThinkingLevels(capabilities);
+  const level = value.thinkingLevel;
+  const current = level === null ? null : thinkingScaleLabel(level);
+  const rewrite = capabilities?.queryRewriteEnabledSupported;
+  const adjustable = levels.length > 0 || rewrite;
+  const reset = normalizeOptionsForCapabilities(defaultGenerationOptionsDraft(), capabilities);
+  const changed = level !== reset.thinkingLevel || value.queryRewriteEnabled;
+
+  return (
+    <div
+      className="qa-generation-options"
+      hidden={!open}
+      id={id}
+      role="group"
+      aria-label="生成选项"
+    >
+      <div className="qa-option-heading">
+        {rewrite ? (
+          <div className="qa-rewrite">
+            <button
+              type="button"
+              role="switch"
+              className="qa-icon-button"
+              aria-label="查询改写"
+              aria-checked={value.queryRewriteEnabled}
+              aria-describedby={id + "-rewrite"}
+              disabled={disabled}
+              onClick={() =>
+                onChange({ ...value, queryRewriteEnabled: !value.queryRewriteEnabled })
+              }
+            >
+              <QueryRewriteIcon />
+            </button>
+            <span role="tooltip" id={id + "-rewrite"} className="qa-tool-hint">
+              查询改写已{value.queryRewriteEnabled ? "开启" : "关闭"}
+              。改写或拆分问题会额外消耗额度，可能增加等待时间。
+            </span>
+          </div>
+        ) : null}
+        <strong>
+          {levels.length ? "思考强度" : "生成选项"}
+          {current ? (
+            <>
+              {" · "}
+              <span>{current}</span>
+            </>
           ) : null}
-          <strong>
-            思考强度 · <span>{current}</span>
-          </strong>
-          {adjustable ? (
+        </strong>
+        {adjustable ? (
+          <div className="qa-options-reset">
             <button
               type="button"
               className="qa-icon-button"
-              title="恢复默认设置"
               aria-label="恢复默认设置"
-              disabled={disabled || !changed}
-              onClick={() => onChange(defaultGenerationOptionsDraft())}
+              aria-disabled={!changed}
+              disabled={disabled}
+              onClick={() => changed && onChange(reset)}
             >
               <RefreshIcon />
             </button>
-          ) : null}
-        </div>
-        {levels.length > 1 ? (
-          <div className="qa-thinking-scale">
-            <div className="qa-thinking-track">
-              <span style={{ width: `${(selected / (levels.length - 1)) * 100}%` }} />
-              {levels.map((step) => (
-                <i key={step ?? "default"} />
-              ))}
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={levels.length - 1}
-              step={1}
-              value={selected}
-              aria-label="思考强度"
-              aria-valuetext={current}
-              disabled={disabled}
-              onChange={(event) =>
-                onChange({ ...value, thinkingLevel: levels[event.target.valueAsNumber] ?? null })
-              }
-            />
-            <div className="qa-scale-labels">
-              {levels.map((level, index) => (
-                <button
-                  key={level ?? "default"}
-                  type="button"
-                  disabled={disabled}
-                  tabIndex={-1}
-                  aria-pressed={index === selected}
-                  onClick={() => onChange({ ...value, thinkingLevel: level })}
-                >
-                  {levelLabel(level)}
-                </button>
-              ))}
-            </div>
+            <span role="tooltip" className="qa-tool-hint">
+              恢复默认设置
+            </span>
           </div>
         ) : null}
-        {!adjustable ? (
-          <p>
-            {capabilities ? "当前模型仅支持默认设置。" : "暂时无法读取模型选项，将使用默认设置。"}
-          </p>
-        ) : null}
       </div>
+      {levels.length ? (
+        <QaThinkingScale
+          levels={levels}
+          value={level}
+          disabled={disabled}
+          onChange={(thinkingLevel) => onChange({ ...value, thinkingLevel })}
+        />
+      ) : (
+        <p>{capabilities ? "当前模型不支持调整思考强度。" : "暂时无法读取生成选项。"}</p>
+      )}
     </div>
   );
 }

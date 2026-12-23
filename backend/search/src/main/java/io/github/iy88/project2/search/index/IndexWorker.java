@@ -1,5 +1,6 @@
 package io.github.iy88.project2.search.index;
 
+import io.github.iy88.project2.core.async.runtime.WorkLease;
 import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.search.SearchProjection;
 import java.time.Clock;
@@ -137,7 +138,8 @@ public final class IndexWorker {
         if (!store.isCurrentRecovery(cleanup.recoveryEpoch())) {
             return;
         }
-        try {
+        try (WorkLease lease = WorkLease.start(WorkLease.interval(IndexExecutionStore.STALE_CLEANUP_AFTER),
+                IndexExecutionStore.STALE_CLEANUP_AFTER, () -> store.renewCleanup(cleanup))) {
             String generation = cleanup.scope().split(":", 2)[0];
             var indexName = generations.indexName(generation);
             if (indexName.isEmpty()) {
@@ -147,10 +149,16 @@ public final class IndexWorker {
             var indices = new java.util.LinkedHashSet<>(generations.liveIndices());
             indices.add(indexName.get());
             for (String index : indices) {
+                lease.progress();
                 if (projections.exists(index)) {
+                    lease.progress();
+                    if (!store.renewCleanup(cleanup)) {
+                        return;
+                    }
                     projections.deleteScope(index, cleanup.scope());
                 }
             }
+            lease.check();
             store.finishCleanup(cleanup, true, null);
         } catch (RuntimeException failure) {
             store.finishCleanup(cleanup, false, "INDEX_CLEANUP_FAILED");

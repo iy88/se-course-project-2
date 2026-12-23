@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from "react";
+import { CONTEXT_LIMIT_CODE } from "./api";
+import { ContextLimitAlert, questionEditor } from "./ContextLimitAlert";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -8,7 +10,12 @@ import {
   RefreshIcon,
 } from "./icons";
 import type { QaMessageViewValue } from "./QaMessageContext";
-import type { QaAssistantMessage, QaQueryTokenUsage, QaSiblingNavigation } from "./types";
+import type {
+  QaAssistantMessage,
+  QaQueryTokenUsage,
+  QaSiblingNavigation,
+  QaSessionSnapshot,
+} from "./types";
 
 export function QaIconButton({
   label,
@@ -170,7 +177,6 @@ const failureMessages: Record<string, string> = {
   MODEL_FAILURE: "回答生成失败，请稍后重试。",
   MODEL_BUDGET_EXCEEDED: "模型调用额度已用完，请稍后重试。",
   MODEL_BUDGET_CONCURRENCY_LIMITED: "当前问答人数较多，请稍后重试。",
-  QA_CONTEXT_LIMIT_EXCEEDED: "本轮输入超出上下文上限，请缩短输入或新建会话。",
   QA_CONTEXT_COUNT_UNAVAILABLE: "暂时无法确认上下文用量，请稍后重试。",
   SOURCE_UNAVAILABLE: "引用的资料当前不可用，请稍后重试。",
 };
@@ -183,6 +189,8 @@ export function failureMessage(code?: string | null, notice?: string | null): st
 
 export function FailureBox({
   message,
+  snapshot,
+  onEdit,
   notice,
   readOnly,
   archived,
@@ -190,12 +198,24 @@ export function FailureBox({
   onRegenerate,
 }: {
   message: QaAssistantMessage;
+  snapshot: QaSessionSnapshot | null;
+  onEdit?: QaMessageViewValue["onEdit"];
   notice?: { message?: string; retryable?: boolean };
   readOnly?: boolean;
   archived?: boolean;
   busy?: boolean;
   onRegenerate?: (message: QaAssistantMessage) => void;
 }) {
+  if (message.failureCode === CONTEXT_LIMIT_CODE) {
+    return (
+      <ContextLimitAlert
+        disabled={busy}
+        onEdit={
+          readOnly || archived ? undefined : questionEditor(snapshot, message.messageId, onEdit)
+        }
+      />
+    );
+  }
   return (
     <div
       className="qa-failure-box"

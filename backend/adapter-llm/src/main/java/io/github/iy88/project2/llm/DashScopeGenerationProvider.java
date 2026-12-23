@@ -21,6 +21,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.reactivex.Flowable;
+import io.reactivex.schedulers.Schedulers;
 import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -55,6 +56,8 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
     private static final String OPERATION_RERANK = "RERANK";
     private static final int MIN_TIMEOUT_MILLIS = 1;
     private static final int MAX_TIMEOUT_MILLIS = 600_000;
+    // DashScope documents a possible 10-token deviation from max_completion_tokens.
+    private static final long COMPLETION_LIMIT_TOLERANCE = 10L;
     private static final int HTTP_UNAUTHORIZED = 401;
     private static final int HTTP_REQUEST_TIMEOUT = 408;
     private static final int HTTP_TOO_MANY_REQUESTS = 429;
@@ -63,24 +66,45 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
     private final MultiModalConversation conversation;
     private final TextReRank reranker;
     private final String apiKey;
+    private final int firstMillis;
+    private final int idleMillis;
 
     /**
      * Creates one provider instance suitable for application assembly. The endpoint must be an
      * Alibaba Cloud DashScope HTTPS {@code /api/v1} endpoint. Timeouts apply to the SDK transport.
      */
     public DashScopeGenerationProvider(String endpoint, String apiKey, int timeoutMillis) {
-        validateEndpoint(endpoint);
+        this(validateEndpoint(endpoint), apiKey, timeoutMillis);
+    }
+
+    public DashScopeGenerationProvider(String endpoint, String apiKey, int timeoutMillis,
+            int connectMillis, int firstMillis, int idleMillis) {
+        this(validateEndpoint(endpoint), apiKey, timeoutMillis, connectMillis, firstMillis, idleMillis);
+    }
+
+    DashScopeGenerationProvider(URI endpoint, String apiKey, int timeoutMillis) {
+        this(endpoint, apiKey, timeoutMillis, timeoutMillis, timeoutMillis, timeoutMillis);
+    }
+
+    DashScopeGenerationProvider(URI endpoint, String apiKey, int timeoutMillis, int connectMillis,
+            int firstMillis, int idleMillis) {
         if (apiKey == null || apiKey.isBlank()) {
             throw new IllegalArgumentException("DashScope generation requires an API key");
         }
-        if (timeoutMillis < MIN_TIMEOUT_MILLIS || timeoutMillis > MAX_TIMEOUT_MILLIS) {
-            throw new IllegalArgumentException("Model timeout must be within 1-600000 ms");
+        for (int value : new int[] {timeoutMillis, connectMillis, firstMillis, idleMillis}) {
+            if (value < MIN_TIMEOUT_MILLIS || value > MAX_TIMEOUT_MILLIS) {
+                throw new IllegalArgumentException("Model timeout must be within 1-600000 ms");
+            }
         }
+        this.firstMillis = firstMillis;
+        this.idleMillis = idleMillis;
         Duration timeout = Duration.ofMillis(timeoutMillis);
-        var connection = ConnectionOptions.builder().connectTimeout(timeout).readTimeout(timeout)
-                .writeTimeout(timeout).build();
-        this.conversation = new MultiModalConversation("http", endpoint, connection);
-        this.reranker = new TextReRank("http", endpoint, connection);
+        Duration connect = Duration.ofMillis(connectMillis);
+        var connection = ConnectionOptions.builder().connectTimeout(connect)
+                .readTimeout(Duration.ofMillis(Math.max(firstMillis, idleMillis))).writeTimeout(timeout).build();
+        this.conversation = new MultiModalConversation("http", endpoint.toString(), connection);
+        this.reranker = new TextReRank("http", endpoint.toString(),
+                ConnectionOptions.builder().connectTimeout(connect).readTimeout(timeout).writeTimeout(timeout).build());
         this.apiKey = apiKey;
     }
 
@@ -95,22 +119,35 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
     }
 
     @Override
+    public long outputTokenUpperBound(GenerationOptions options) {
+        return options.maxOutputTokens()
+                + (options.reasoningEffort() == null ? 0L : COMPLETION_LIMIT_TOLERANCE);
+    }
+
+    @Override
     public GenerationResult stream(GenerationRequest request, Consumer<GenerationDelta> onDelta) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(onDelta, "onDelta");
         long startedNanos = System.nanoTime();
         GenerationOptions requestedOptions = request.options();
-        GenerationOptions appliedOptions = appliedOptions(request.model(), requestedOptions);
-        var param = generationParam(request, appliedOptions);
-        boolean exposeThinking = !Boolean.FALSE.equals(appliedOptions.enableThinking());
-        var stream = new StreamResult(onDelta, exposeThinking);
+        verifyThinkingOptions(request.model(), requestedOptions);
+        var param = generationParam(request);
+        boolean exposeThinking = !Boolean.FALSE.equals(requestedOptions.enableThinking());
+        var progress = new StreamProgress(Schedulers.computation(), firstMillis, idleMillis);
+        var stream = new StreamResult(delta -> {
+            progress.advanced();
+            onDelta.accept(delta);
+        }, exposeThinking);
         try {
             Flowable<MultiModalConversationResult> events = conversation.streamCall(param);
             if (events == null) {
                 throw new CallFailure(true, true, false, OPERATION_GENERATION + "_RESULT_UNKNOWN",
                         null, null, Usage.EMPTY, null);
             }
-            events.blockingForEach(stream::accept);
+            progress.watch(events).blockingForEach(stream::accept);
+        } catch (StreamProgress.Stalled stalled) {
+            throw new CallFailure(true, true, false, stalled.getMessage(), stream.requestId(), null,
+                    stream.usage(), stalled);
         } catch (CallbackFailure failure) {
             throw failure.callback();
         } catch (CallFailure failure) {
@@ -141,7 +178,7 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
             throw invalidResponse(OPERATION_GENERATION, stream.requestId(), stream.usage(), null);
         }
         CallMetadata metadata = new CallMetadata(PROVIDER_NAME, request.model(), requestedOptions,
-                appliedOptions, elapsedMillis(startedNanos));
+                requestedOptions, elapsedMillis(startedNanos));
         return new GenerationResult(stream.requestId(), stream.finishReason(), stream.usage(),
                 stream.text(), stream.thinking(), metadata);
     }
@@ -181,40 +218,41 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
                 new RerankMetadata(request.model(), request.topN(), elapsedMillis(startedNanos)));
     }
 
-    private static GenerationOptions appliedOptions(String model, GenerationOptions requested) {
-        boolean enableSupported = CAPABILITIES.supportsEnableThinking(model);
-        boolean budgetSupported = CAPABILITIES.supportsThinkingBudget(model);
-        Boolean enable = enableSupported ? requested.enableThinking() : null;
-        Integer budget = budgetSupported ? requested.thinkingBudgetTokens() : null;
-        if (budget != null && !Boolean.TRUE.equals(enable)) {
-            budget = null;
+    private static void verifyThinkingOptions(String model, GenerationOptions options) {
+        if (options.enableThinking() != null && !CAPABILITIES.supportsEnableThinking(model)) {
+            throw new CallFailure(false, false, false, "MODEL_THINKING_UNSUPPORTED",
+                    null, null, Usage.EMPTY, null);
         }
-        return new GenerationOptions(requested.maxOutputTokens(), requested.temperature(),
-                requested.topP(), new ThinkingOptions(enable, budget));
+        if (options.reasoningEffort() != null && !CAPABILITIES.supportsReasoningEffort(model)) {
+            throw new CallFailure(false, false, false, "MODEL_REASONING_EFFORT_UNSUPPORTED",
+                    null, null, Usage.EMPTY, null);
+        }
     }
 
-    private MultiModalConversationParam generationParam(GenerationRequest request,
-            GenerationOptions appliedOptions) {
+    private MultiModalConversationParam generationParam(GenerationRequest request) {
+        var options = request.options();
         var param = MultiModalConversationParam.builder()
                 .apiKey(apiKey)
                 .model(request.model())
                 .incrementalOutput(true)
-                .maxTokens(appliedOptions.maxOutputTokens())
-                .messages(messages(request.messages(), request.model()))
-                .build();
-        if (appliedOptions.temperature() != null) {
-            param.setTemperature(appliedOptions.temperature().floatValue());
+                .messages(messages(request.messages(), request.model()));
+        if (options.temperature() != null) {
+            param.temperature(options.temperature().floatValue());
         }
-        if (appliedOptions.topP() != null) {
-            param.setTopP(appliedOptions.topP());
+        param.topP(options.topP()).enableThinking(options.enableThinking());
+        ReasoningEffort effort = options.reasoningEffort();
+        if (effort == null) {
+            param.maxTokens(options.maxOutputTokens());
+        } else {
+            // For Qwen3.8, max_tokens limits the answer alone. The completion cap also covers reasoning.
+            param.parameter("max_completion_tokens", options.maxOutputTokens())
+                    .parameter("reasoning_effort", switch (effort) {
+                        case LOW -> "low";
+                        case MEDIUM -> "medium";
+                        case HIGH -> "xhigh";
+                    });
         }
-        if (appliedOptions.enableThinking() != null) {
-            param.setEnableThinking(appliedOptions.enableThinking());
-        }
-        if (appliedOptions.thinkingBudgetTokens() != null) {
-            param.setThinkingBudget(appliedOptions.thinkingBudgetTokens());
-        }
-        return param;
+        return param.build();
     }
 
     private static List<MultiModalMessage> messages(List<Message> messages, String model) {
@@ -455,7 +493,7 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
         return Math.max(0L, Duration.ofNanos(System.nanoTime() - startedNanos).toMillis());
     }
 
-    private static void validateEndpoint(String endpoint) {
+    private static URI validateEndpoint(String endpoint) {
         URI uri;
         try {
             uri = URI.create(endpoint);
@@ -471,6 +509,7 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
             throw new IllegalArgumentException(
                     "Expected an Alibaba Cloud DashScope HTTPS /api/v1 endpoint");
         }
+        return uri;
     }
 
     private static final class StreamResult {

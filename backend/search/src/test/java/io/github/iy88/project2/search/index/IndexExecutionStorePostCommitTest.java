@@ -58,7 +58,7 @@ class IndexExecutionStorePostCommitTest {
         jdbc = mock(JdbcTemplate.class);
         wake = mock(IndexWakeSignal.class);
         runtime = mock(RuntimeStateStore.class);
-        when(runtime.current()).thenReturn(Optional.of(
+        when(runtime.lockCurrent()).thenReturn(Optional.of(
                 new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "1")));
         listener = new RecordingListener();
         var platform = new AnnotationConfigApplicationContext();

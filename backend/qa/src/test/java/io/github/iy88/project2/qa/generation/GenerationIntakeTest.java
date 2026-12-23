@@ -33,14 +33,14 @@ import org.mockito.ArgumentCaptor;
 class GenerationIntakeTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaGenerationContextRepository contexts = mock(QaGenerationContextRepository.class);
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final OutboxStore outboxStore = mock(OutboxStore.class);
     private final QaGenerationTopology topology = new QaGenerationTopology(4);
     private final GenerationOutbox outbox = new GenerationOutbox(runtime, outboxStore, topology);
-    private final GenerationIntake intake = new GenerationIntake(generations, contexts, outbox, Clock.fixed(NOW, ZoneOffset.UTC), QaGenerationOptions.Policy.providerDefaultOnly());
+    private final GenerationIntake intake = optionIntake();
 
     GenerationIntakeTest() {
         when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, UUID.randomUUID(), "v1")));
@@ -75,18 +75,22 @@ class GenerationIntakeTest {
         GenerationPayloads.GenerationTask decoded = new GenerationPayloadCodec().decodeTask(task.payloadRef());
         assertThat(decoded.generationId()).isEqualTo(request.generationId());
         assertThat(decoded.stageRevision()).isZero();
+        assertThat(handle.options()).isEqualTo(DEFAULT_OPTIONS);
+        assertThat(decoded.options()).isEqualTo(DEFAULT_OPTIONS.frozen());
         MessageEnvelope deadline = envelopes.get(1);
         assertThat(deadline.routingKey()).isEqualTo("qa.deadline." + topology.shard(request.generationId()));
         assertThat(intents.getAllValues().get(1).availableAt()).isEqualTo(request.deadline());
     }
 
     @Test
-    void sameRequestAndGenerationIsIdempotentWithoutNewOutbox() {
+    void sameRequestReplaysTheLegacySnapshotWithoutNewOutbox() {
         QaPorts.NewGeneration request = request(UUID.randomUUID(), UUID.randomUUID(), "hash-a");
+        QaGenerationOptions.Resolved legacy = QaGenerationOptions.resolve(
+                request.requestedOptions(), QaGenerationOptions.Policy.providerDefaultOnly());
         QaGenerationEntity existing = QaGenerationEntity.queued(request.generationId(), request.sessionId(),
                 request.questionVersionId(), request.answerVersionId(), request.actorId(),
                 request.accessLevel(), request.requestId(), request.payloadHash(), request.deadline(), NOW,
-                DEFAULT_OPTIONS);
+                legacy);
         when(generations.findBySessionIdAndRequestId(request.sessionId(), request.requestId()))
                 .thenReturn(Optional.of(existing));
         when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(request.generationId()))
@@ -97,6 +101,8 @@ class GenerationIntakeTest {
         QaPorts.GenerationHandle handle = intake.createInTx(request);
 
         assertThat(handle.generationId()).isEqualTo(request.generationId());
+        assertThat(handle.options()).isEqualTo(legacy);
+        assertThat(handle.options().effective().thinkingLevel()).isEqualTo("PROVIDER_DEFAULT");
         verify(generations, never()).saveAndFlush(any());
         verify(outboxStore, never()).persist(any());
     }
@@ -156,7 +162,7 @@ class GenerationIntakeTest {
         assertThat(frozen.requested().thinkingLevel()).isEqualTo(QaGenerationOptions.ThinkingLevel.OFF);
         assertThat(frozen.effective().queryRewriteEnabled()).isTrue();
         assertThat(frozen.effective().thinkingLevel()).isEqualTo("OFF");
-        assertThat(frozen.version()).isEqualTo("qa-generation-options-v1");
+        assertThat(frozen.version()).isEqualTo("qa-generation-options-v2");
         assertThat(frozen.fingerprint()).hasSize(64).isNotEqualTo(DEFAULT_OPTIONS.fingerprint());
 
         ArgumentCaptor<MessageIntent> intents = ArgumentCaptor.forClass(MessageIntent.class);
@@ -206,9 +212,9 @@ class GenerationIntakeTest {
 
     @Test
     void rejectsUnsupportedOptionsBeforeCreatingRowsOrOutbox() {
-        GenerationIntake optionIntake = intake;
-        QaPorts.NewGeneration request = request(UUID.randomUUID(), UUID.randomUUID(), "hash-a",
-                new QaGenerationOptions.Request(false, QaGenerationOptions.ThinkingLevel.MEDIUM));
+        GenerationIntake optionIntake = new GenerationIntake(generations, contexts, outbox,
+                Clock.fixed(NOW, ZoneOffset.UTC), QaGenerationOptions.Policy.unverifiedModel());
+        QaPorts.NewGeneration request = request(UUID.randomUUID(), UUID.randomUUID(), "hash-a");
 
         assertThatThrownBy(() -> optionIntake.createInTx(request))
                 .isInstanceOfSatisfying(QaGenerationOptions.UnsupportedOptionException.class, failure -> {
@@ -235,7 +241,7 @@ class GenerationIntakeTest {
         assertThat(saved.getAllValues().get(0).generationOptions().fingerprint())
                 .isEqualTo(DEFAULT_OPTIONS.fingerprint());
         assertThat(saved.getAllValues().get(0).generationOptions().effective().thinkingLevel())
-                .isEqualTo(QaGenerationOptions.PROVIDER_DEFAULT);
+                .isEqualTo("MEDIUM");
         assertThat(saved.getAllValues().get(1).generationOptions().effective().queryRewriteEnabled())
                 .isTrue();
         assertThat(saved.getAllValues().get(1).generationOptions().effective().thinkingLevel())

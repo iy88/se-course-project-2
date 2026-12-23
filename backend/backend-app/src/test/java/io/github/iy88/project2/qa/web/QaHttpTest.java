@@ -90,7 +90,9 @@ class QaHttpTest {
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
         mvc.perform(get(path).cookie(session("student"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.generationOptionsCapabilities.queryRewriteEnabledSupported").value(true))
+                .andExpect(jsonPath("$.generationOptionsCapabilities.queryRewriteEnabledDefault").value(false))
                 .andExpect(jsonPath("$.generationOptionsCapabilities.supportedThinkingLevels.length()").value(4))
+                .andExpect(jsonPath("$.generationOptionsCapabilities.defaultThinkingLevel").value("MEDIUM"))
                 .andExpect(jsonPath("$.attachmentLimits.maxCount").value(3))
                 .andExpect(jsonPath("$.attachmentLimits.maxBytes").value(8192));
     }

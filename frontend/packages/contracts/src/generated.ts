@@ -4236,6 +4236,23 @@ export interface components {
             type: "citation_issue";
             description: string;
         };
+        FeedbackSource: {
+            titleSnapshot: string | null;
+            fileNameSnapshot: string | null;
+            courseTitleSnapshot: string | null;
+            ordinal: number | null;
+            locators: components["schemas"]["QaLocatorView"][];
+        };
+        FeedbackQuestion: {
+            /** Format: uuid */
+            sessionId: string;
+            question: string;
+            answerVersion: number;
+            courseTitle: string | null;
+            sectionTitle: string | null;
+            materialTitle: string | null;
+            citations: components["schemas"]["FeedbackSource"][];
+        };
         StudentFeedbackDetail: {
             /** Format: uuid */
             feedbackId: string;
@@ -4279,6 +4296,10 @@ export interface components {
                 auditOutcome: string;
                 visibleReasonSummary: string;
             }[];
+            targetLabel?: string;
+            coursePath?: string[];
+            relatedMaterialTitles?: string[];
+            qaContext?: components["schemas"]["FeedbackQuestion"] | null;
         };
         HandlerFeedbackDetail: {
             /** Format: uuid */
@@ -4382,6 +4403,8 @@ export interface components {
             usedInputTokens: number | null;
             contextLimitTokens: number | null;
             effectiveInputLimitTokens: number | null;
+            /** @description Effective input limit for OFF. When omitted, use effectiveInputLimitTokens. */
+            nonThinkingInputLimitTokens?: number | null;
             remainingInputTokens: number | null;
             maxOutputTokens: number | null;
             countKind: components["schemas"]["QaCountKind"];
@@ -4528,12 +4551,21 @@ export interface components {
         /** @enum {string} */
         QaGenerationSync: "CURRENT" | "REFRESH_REQUIRED";
         /**
-         * @description Explicit thinking level requested by the caller. Omitted means the provider default is preserved; unsupported levels are rejected with QA_MODEL_OPTION_UNSUPPORTED.
+         * @description New requests default to MEDIUM when omitted. Only levels advertised by the configured model are accepted. Unsupported levels return QA_MODEL_OPTION_UNSUPPORTED.
          * @enum {string}
          */
         QaThinkingLevel: "OFF" | "LOW" | "MEDIUM" | "HIGH";
-        /** @enum {string} */
+        /**
+         * @description Frozen applied level. PROVIDER_DEFAULT preserves historical provider behavior and cannot be requested.
+         * @enum {string}
+         */
         QaEffectiveThinkingLevel: "PROVIDER_DEFAULT" | "OFF" | "LOW" | "MEDIUM" | "HIGH";
+        /**
+         * @default {
+         *       "queryRewriteEnabled": false,
+         *       "thinkingLevel": "MEDIUM"
+         *     }
+         */
         QaGenerationOptionsRequest: {
             /**
              * @description Enables query rewrite planning before retrieval. Independent from thinkingLevel; defaults to false.
@@ -4567,7 +4599,8 @@ export interface components {
             queryRewriteEnabledSupported: boolean;
             queryRewriteEnabledDefault: boolean;
             supportedThinkingLevels: components["schemas"]["QaThinkingLevel"][];
-            defaultThinkingLevel: components["schemas"]["QaEffectiveThinkingLevel"];
+            /** @description Default for new requests. Selectable levels are restricted to supportedThinkingLevels. */
+            defaultThinkingLevel: components["schemas"]["QaThinkingLevel"];
             optionsVersion: string;
         };
         GenerationRequest: ({

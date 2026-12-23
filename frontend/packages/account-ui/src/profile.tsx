@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, type components } from "@project2/api-client";
+import { putObject } from "@project2/api-client/object-upload";
 import { useEffect, useRef, useState } from "react";
 import { ImageCropper } from "./image-cropper";
 import type { AccountApi, Identity } from "./types";
@@ -85,26 +86,12 @@ async function uploadAvatar(
     checksumAlgorithm: "SHA-256",
     checksum: await checksum(file),
   });
-  const putUrl = avatarUrl(ticket.putUrl);
   onStage("正在上传头像…");
-  // A PUT with a lost response may already have succeeded; confirmation is authoritative.
-  let response: Response | undefined;
-  try {
-    response = await fetch(putUrl, {
-      method: "PUT",
-      body: file,
-      headers: ticket.requiredHeaders,
-      credentials: "omit",
-      redirect: "error",
-      referrerPolicy: "no-referrer",
-      signal: AbortSignal.timeout(45_000),
-    });
-  } catch {
-    // Check the signed ticket rather than immediately repeat the upload.
-  }
-  if (response && !response.ok && response.status < 500 && ![409, 412].includes(response.status)) {
+  const { status } = await putObject(ticket, file);
+  if (status !== undefined && status >= 300 && status < 500 && ![409, 412].includes(status)) {
     throw new FormProblem("头像上传未完成，请重新选择图片。");
   }
+  // Confirm the signed ticket even when storage did not return a response.
   onStage("正在确认头像…");
   const receipt = await accountApi.confirmAvatarUpload(ticket.uploadId);
   return accountApi.setAvatar({
@@ -166,27 +153,14 @@ function useProfileUpdates(accountId: string, onIdentityChanged: () => void) {
   return { client, save, refreshAfterConflict };
 }
 
-function ProfileActions({
-  profile,
-  identity,
-  accountApi,
-  onIdentityChanged,
-}: {
-  profile: Profile;
-  identity: Identity;
-  accountApi: AccountApi;
-  onIdentityChanged: () => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(profile.displayName);
+function useAvatarActions(
+  profile: Profile,
+  accountApi: AccountApi,
+  action: ReturnType<typeof useAction>,
+  { client, save, refreshAfterConflict }: ReturnType<typeof useProfileUpdates>,
+) {
   const [file, setFile] = useState<File>();
   const [stage, setStage] = useState("");
-  const action = useAction();
-  const { client, save, refreshAfterConflict } = useProfileUpdates(
-    profile.accountId,
-    onIdentityChanged,
-  );
-  useEffect(() => setName(profile.displayName), [profile.displayName]);
   function selectAvatar(selected: File) {
     if (
       !acceptedTypes.includes(selected.type) ||
@@ -223,6 +197,39 @@ function ProfileActions({
     }, refreshAfterConflict);
   }
 
+  return {
+    file,
+    stage,
+    selectAvatar,
+    removeAvatar,
+    uploadCropped,
+    cancelCrop: () => setFile(undefined),
+  };
+}
+
+function ProfileActions({
+  profile,
+  identity,
+  accountApi,
+  onIdentityChanged,
+}: {
+  profile: Profile;
+  identity: Identity;
+  accountApi: AccountApi;
+  onIdentityChanged: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(profile.displayName);
+  const action = useAction();
+  const updates = useProfileUpdates(profile.accountId, onIdentityChanged);
+  useEffect(() => setName(profile.displayName), [profile.displayName]);
+  const { save, refreshAfterConflict } = updates;
+  const { file, stage, selectAvatar, removeAvatar, uploadCropped, cancelCrop } = useAvatarActions(
+    profile,
+    accountApi,
+    action,
+    updates,
+  );
   return (
     <>
       <div className="profile-summary">
@@ -248,9 +255,7 @@ function ProfileActions({
           {editing ? "取消修改" : "修改昵称"}
         </button>
       </div>
-      {file ? (
-        <ImageCropper file={file} onConfirm={uploadCropped} onCancel={() => setFile(undefined)} />
-      ) : null}
+      {file ? <ImageCropper file={file} onConfirm={uploadCropped} onCancel={cancelCrop} /> : null}
       <div id="profile-name-form" hidden={!editing}>
         {editing ? (
           <form

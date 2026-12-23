@@ -286,7 +286,7 @@ class RetryTest {
     @Test
     void generationWorkerRetryReusesFrozenOptionsWithoutReResolvingThePolicy() {
         QaGenerationOptions.Resolved options = QaGenerationOptions.resolve(
-                new QaGenerationOptions.Request(true, QaGenerationOptions.ThinkingLevel.OFF),
+                new QaGenerationOptions.Request(true, null),
                 QaGenerationOptions.Policy.dashScopeVerified());
         generation = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, questionId, answerId,
                 actorId, AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(120), NOW,
@@ -306,6 +306,7 @@ class RetryTest {
                 new GenerationPayloads.GenerationTask(generation.id(), 1, 2, options.frozen()));
 
         assertThat(outcome).isEqualTo(GenerationWorker.ProcessingOutcome.PROCESSED);
+        assertThat(options.effective().thinkingLevel()).isEqualTo("MEDIUM");
         org.mockito.ArgumentCaptor<QaGenerationModelStageEntity> saved =
                 org.mockito.ArgumentCaptor.forClass(QaGenerationModelStageEntity.class);
         verify(stageStore).saveAndFlush(saved.capture());

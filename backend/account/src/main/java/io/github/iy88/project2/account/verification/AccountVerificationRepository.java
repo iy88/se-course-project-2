@@ -1,5 +1,6 @@
 package io.github.iy88.project2.account.verification;
 
+import io.github.iy88.project2.account.verification.AccountEmailVerificationEntity.DeliveryOutcome;
 import io.github.iy88.project2.account.verification.AccountEmailCodes.Purpose;
 
 import java.sql.PreparedStatement;
@@ -17,6 +18,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Repository
 public class AccountVerificationRepository {
+    public static final Duration DELIVERY_LEASE = Duration.ofSeconds(60);
+    public static final Duration DELIVERY_RETRY_DELAY = Duration.ofSeconds(30);
+    public static final int MAX_DELIVERY_ATTEMPTS = 3;
+
     private static final String ACTIVE = """
             entity.consumedAt IS NULL AND entity.revokedAt IS NULL AND entity.expiresAt > :now
             """;
@@ -79,8 +84,10 @@ public class AccountVerificationRepository {
                   AND oldCode.revokedAt IS NULL AND newCode.revokedAt IS NULL
                   AND oldCode.expiresAt > :now AND newCode.expiresAt > :now
                   AND oldCode.failedAttempts < 5 AND newCode.failedAttempts < 5
-                  AND (oldCode.deliveredAt IS NOT NULL OR oldCode.protectedCode IS NOT NULL)
-                  AND (newCode.deliveredAt IS NOT NULL OR newCode.protectedCode IS NOT NULL)
+                  AND (oldCode.deliveredAt IS NOT NULL OR oldCode.protectedCode IS NOT NULL
+                    OR oldCode.deliveryOutcome = :unknown)
+                  AND (newCode.deliveredAt IS NOT NULL OR newCode.protectedCode IS NOT NULL
+                    OR newCode.deliveryOutcome = :unknown)
                 ORDER BY oldCode.expiresAt DESC
                 """, Object[].class)
                 .setParameter("account", account)
@@ -89,6 +96,7 @@ public class AccountVerificationRepository {
                 .setParameter("oldEmail", oldEmail)
                 .setParameter("newEmail", newEmail)
                 .setParameter("now", now)
+                .setParameter("unknown", DeliveryOutcome.UNKNOWN)
                 .setMaxResults(1)
                 .getResultList().stream()
                 .findFirst()
@@ -211,16 +219,27 @@ public class AccountVerificationRepository {
     public Optional<AccountEmailVerificationEntity> claimDelivery(UUID id, Instant now, UUID attempt) {
         return transactions.execute(status -> {
             var entity = entities.find(AccountEmailVerificationEntity.class, id, LockModeType.PESSIMISTIC_WRITE);
-            if (entity == null || !claimable(entity, now)) {
+            if (entity == null) {
                 return Optional.empty();
             }
-            entity.claimDelivery(attempt, now.plusSeconds(60));
+            if (entity.deliveryOutcome() == DeliveryOutcome.SENDING) {
+                if (!entity.deliveryInFlight(now)) {
+                    // The first worker could have submitted the message before losing its lease.
+                    entity.abandonSubmission();
+                }
+                return Optional.empty();
+            }
+            if (!claimable(entity, now)) {
+                return Optional.empty();
+            }
+            entity.claimDelivery(attempt, now.plus(DELIVERY_LEASE));
             return Optional.of(entity);
         });
     }
 
     private static boolean claimable(AccountEmailVerificationEntity entity, Instant now) {
-        return entity.active(now) && entity.protectedCode() != null && entity.deliveryAttempts() < 3
+        return entity.active(now) && entity.protectedCode() != null
+                && entity.deliveryAttempts() < MAX_DELIVERY_ATTEMPTS
                 && !entity.nextDeliveryAt().isAfter(now)
                 && (entity.deliveryDeadline() == null || !entity.deliveryDeadline().isAfter(now));
     }
@@ -235,26 +254,48 @@ public class AccountVerificationRepository {
         return entity != null && entity.mayDeliver(attempt, now);
     }
 
+    public boolean renewDelivery(UUID id, UUID attempt, Instant now) {
+        return Boolean.TRUE.equals(transactions.execute(status -> entities.createQuery("""
+                UPDATE AccountEmailVerificationEntity entity
+                SET entity.deliveryDeadline = CASE WHEN entity.expiresAt < :deadline
+                    THEN entity.expiresAt ELSE :deadline END
+                WHERE entity.id = :id AND entity.deliveryAttemptId = :attempt
+                  AND entity.deliveryDeadline > :now AND entity.protectedCode IS NOT NULL
+                  AND entity.consumedAt IS NULL AND entity.revokedAt IS NULL AND entity.expiresAt > :now
+                """).setParameter("deadline", now.plus(DELIVERY_LEASE)).setParameter("now", now)
+                .setParameter("id", id).setParameter("attempt", attempt).executeUpdate() == 1));
+    }
+
+    public boolean beginDelivery(UUID id, UUID attempt, Instant now) {
+        return Boolean.TRUE.equals(transactions.execute(status -> entities.createQuery("""
+                UPDATE AccountEmailVerificationEntity entity SET entity.deliveryOutcome = :sending
+                WHERE entity.id = :id AND entity.deliveryAttemptId = :attempt
+                  AND entity.deliveryDeadline > :now AND entity.protectedCode IS NOT NULL
+                  AND entity.consumedAt IS NULL AND entity.revokedAt IS NULL AND entity.expiresAt > :now
+                  AND (entity.deliveryOutcome IS NULL OR entity.deliveryOutcome <> :sending)
+                """).setParameter("sending", DeliveryOutcome.SENDING).setParameter("now", now)
+                .setParameter("id", id).setParameter("attempt", attempt).executeUpdate() == 1));
+    }
+
     /**
      * Settles the attempt that still owns the claim. The claim identifier, not the lease deadline,
-     * decides the owner: a lease that expired without a takeover must still settle here, otherwise the
-     * retry of a failed send would never be registered. An attempt that finishes after the credential
-     * expired is not settled, so the caller reports STALE and the row keeps its claimed state.
+     * decides the owner, including a response that arrives shortly after lease expiry. A takeover or
+     * an expired or retired credential prevents settlement and scheduling a retry.
      */
-    public boolean finishDelivery(UUID id, UUID attempt, boolean sent, Instant now) {
+    public boolean finishDelivery(UUID id, UUID attempt, DeliveryOutcome outcome, Instant retryAt, Instant now) {
         return entities.createQuery("""
                 UPDATE AccountEmailVerificationEntity entity
-                SET entity.deliveredAt = :deliveredAt,
-                    entity.protectedCode = CASE WHEN :sent = TRUE OR entity.deliveryAttempts >= 3
-                        THEN NULL ELSE entity.protectedCode END,
+                SET entity.deliveryOutcome = :outcome, entity.deliveredAt = :deliveredAt,
+                    entity.protectedCode = CASE WHEN :retry = TRUE THEN entity.protectedCode ELSE NULL END,
                     entity.deliveryAttemptId = NULL, entity.deliveryDeadline = NULL,
                     entity.nextDeliveryAt = :nextDeliveryAt
                 WHERE entity.id = :id AND entity.deliveryAttemptId = :attempt
-                  AND entity.consumedAt IS NULL AND entity.revokedAt IS NULL
-                  AND entity.expiresAt > :now
-                """).setParameter("now", now).setParameter("deliveredAt", sent ? now : null)
-                .setParameter("sent", sent)
-                .setParameter("nextDeliveryAt", now.plusSeconds(30))
+                  AND entity.consumedAt IS NULL AND entity.revokedAt IS NULL AND entity.expiresAt > :now
+                  AND entity.protectedCode IS NOT NULL
+                """).setParameter("now", now)
+                .setParameter("deliveredAt", outcome == DeliveryOutcome.ACCEPTED ? now : null)
+                .setParameter("outcome", outcome).setParameter("retry", retryAt != null)
+                .setParameter("nextDeliveryAt", retryAt == null ? now : retryAt)
                 .setParameter("id", id)
                 .setParameter("attempt", attempt)
                 .executeUpdate() == 1;
@@ -263,11 +304,17 @@ public class AccountVerificationRepository {
     public void cleanExpired(Instant now, Duration retention) {
         transactions.executeWithoutResult(status -> {
             entities.createQuery("""
+                    UPDATE AccountEmailVerificationEntity entity SET entity.deliveryOutcome = :unknown,
+                        entity.protectedCode = NULL, entity.deliveryAttemptId = NULL, entity.deliveryDeadline = NULL
+                    WHERE entity.deliveryOutcome = :sending AND entity.deliveryDeadline <= :now
+                    """).setParameter("sending", DeliveryOutcome.SENDING)
+                    .setParameter("unknown", DeliveryOutcome.UNKNOWN).setParameter("now", now).executeUpdate();
+            entities.createQuery("""
                     UPDATE AccountEmailVerificationEntity entity SET entity.protectedCode = NULL
                     WHERE entity.protectedCode IS NOT NULL
                       AND (entity.expiresAt <= :now
-                        OR (entity.deliveryAttempts >= 3 AND entity.deliveryDeadline <= :now))
-                    """).setParameter("now", now).executeUpdate();
+                        OR (entity.deliveryAttempts >= :limit AND entity.deliveryDeadline <= :now))
+                    """).setParameter("now", now).setParameter("limit", MAX_DELIVERY_ATTEMPTS).executeUpdate();
             entities.createQuery("""
                     DELETE FROM AccountSecurityRequestEntity request WHERE request.expiresAt <= :now
                     """).setParameter("now", now).executeUpdate();

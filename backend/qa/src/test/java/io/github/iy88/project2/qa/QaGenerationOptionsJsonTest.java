@@ -30,12 +30,12 @@ class QaGenerationOptionsJsonTest {
         JsonNode view = mapper.readTree(mapper.writeValueAsString(QaGenerationOptions.view(resolved)));
         assertThat(view.at("/requested/queryRewriteEnabled").asBoolean()).isTrue();
         assertThat(view.at("/requested/thinkingLevel").isNull()).isTrue();
-        assertThat(view.at("/effective/thinkingLevel").asText()).isEqualTo("PROVIDER_DEFAULT");
-        assertThat(view.at("/version").asText()).isEqualTo("qa-generation-options-v1");
+        assertThat(view.at("/effective/thinkingLevel").asText()).isEqualTo("MEDIUM");
+        assertThat(view.at("/version").asText()).isEqualTo("qa-generation-options-v2");
         JsonNode capabilities = mapper.readTree(mapper.writeValueAsString(
                 QaGenerationOptions.capabilities(QaGenerationOptions.Policy.dashScopeVerified())));
         assertThat(capabilities.at("/supportedThinkingLevels").toString()).isEqualTo("[\"OFF\",\"LOW\",\"MEDIUM\",\"HIGH\"]");
-        assertThat(capabilities.at("/defaultThinkingLevel").asText()).isEqualTo("PROVIDER_DEFAULT");
+        assertThat(capabilities.at("/defaultThinkingLevel").asText()).isEqualTo("MEDIUM");
         assertThat(capabilities.at("/queryRewriteEnabledDefault").asBoolean()).isFalse();
     }
 

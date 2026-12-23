@@ -15,20 +15,23 @@ import {
 const capabilities = {
   queryRewriteEnabledSupported: true,
   queryRewriteEnabledDefault: false,
-  supportedThinkingLevels: ["OFF"],
-  defaultThinkingLevel: "PROVIDER_DEFAULT",
-  optionsVersion: "qa-generation-options-v1",
+  supportedThinkingLevels: ["OFF", "MEDIUM"],
+  defaultThinkingLevel: "MEDIUM",
+  optionsVersion: "qa-generation-options-v2",
 };
 const view = {
   requested: { queryRewriteEnabled: true, thinkingLevel: "OFF" },
   effective: { queryRewriteEnabled: true, thinkingLevel: "OFF" },
-  version: "qa-generation-options-v1",
+  version: "qa-generation-options-v2",
 };
 
-test("defaults keep rewrite disabled and preserve provider default thinking", () => {
+test("defaults explicitly request medium with rewrite disabled", () => {
   const draft = defaultGenerationOptionsDraft();
-  assert.deepEqual(draft, { queryRewriteEnabled: false, thinkingLevel: null });
-  assert.deepEqual(generationOptionsRequest(draft), { queryRewriteEnabled: false });
+  assert.deepEqual(draft, { queryRewriteEnabled: false, thinkingLevel: "MEDIUM" });
+  assert.deepEqual(generationOptionsRequest(draft), {
+    queryRewriteEnabled: false,
+    thinkingLevel: "MEDIUM",
+  });
   assert.deepEqual(generationOptionsRequest(undefined), { queryRewriteEnabled: false });
   assert.deepEqual(generationOptionsRequest({ queryRewriteEnabled: true, thinkingLevel: "OFF" }), {
     queryRewriteEnabled: true,
@@ -37,7 +40,7 @@ test("defaults keep rewrite disabled and preserve provider default thinking", ()
 });
 
 test("only capability-declared thinking levels are offered", () => {
-  assert.deepEqual(supportedThinkingLevels(capabilities), ["OFF"]);
+  assert.deepEqual(supportedThinkingLevels(capabilities), ["OFF", "MEDIUM"]);
   assert.deepEqual(supportedThinkingLevels({ ...capabilities, supportedThinkingLevels: [] }), []);
   assert.deepEqual(
     supportedThinkingLevels({ ...capabilities, supportedThinkingLevels: ["HIGH", "OFF"] }),
@@ -46,13 +49,13 @@ test("only capability-declared thinking levels are offered", () => {
   assert.deepEqual(supportedThinkingLevels(null), []);
 });
 
-test("unsupported levels are hidden and normalized without touching rewrite independently", () => {
+test("unsupported levels fall back to a verified default independently of rewrite", () => {
   assert.equal(
     normalizeOptionsForCapabilities(
       { queryRewriteEnabled: true, thinkingLevel: "LOW" },
       capabilities,
     ).thinkingLevel,
-    null,
+    "MEDIUM",
   );
   assert.equal(
     normalizeOptionsForCapabilities(
@@ -78,16 +81,27 @@ test("unsupported levels are hidden and normalized without touching rewrite inde
     true,
   );
   assert.equal(
-    isGenerationOptionSupported(
-      { queryRewriteEnabled: true, thinkingLevel: "MEDIUM" },
-      capabilities,
-    ),
+    isGenerationOptionSupported({ queryRewriteEnabled: true, thinkingLevel: "HIGH" }, capabilities),
     false,
   );
   assert.equal(
     isGenerationOptionSupported({ queryRewriteEnabled: true, thinkingLevel: null }, null),
     false,
   );
+});
+
+test("unverified thinking capability omits the request level", () => {
+  const draft = defaultGenerationOptionsDraft();
+  for (const options of [null, { ...capabilities, supportedThinkingLevels: [] }]) {
+    assert.equal(normalizeOptionsForCapabilities(draft, options).thinkingLevel, null);
+    assert.deepEqual(generationOptionsRequest(normalizeOptionsForCapabilities(draft, options)), {
+      queryRewriteEnabled: false,
+    });
+    assert.equal(
+      isGenerationOptionSupported({ queryRewriteEnabled: false, thinkingLevel: null }, options),
+      false,
+    );
+  }
 });
 
 test("thinking labels distinguish provider default from explicit levels", () => {

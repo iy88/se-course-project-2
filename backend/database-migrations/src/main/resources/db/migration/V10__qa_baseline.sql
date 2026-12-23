@@ -170,6 +170,7 @@ CREATE TABLE public.qa_generation (
     stream_producer_execution_epoch integer CHECK (stream_producer_execution_epoch >= 0),
     committed_batch_no bigint NOT NULL DEFAULT 0 CHECK (committed_batch_no >= 0),
     generation_deadline timestamptz NOT NULL,
+    intake_deadline timestamptz,
     accepted_at timestamptz NOT NULL,
     ended_at timestamptz,
     dispatch_no integer NOT NULL DEFAULT 1 CHECK (dispatch_no > 0),
@@ -306,6 +307,7 @@ CREATE TABLE public.qa_attachment_extraction (
     attempt INT NOT NULL CHECK (attempt >= 1),
     execution_epoch UUID,
     started_at TIMESTAMPTZ,
+    lease_heartbeat_at TIMESTAMPTZ,
     completed_at TIMESTAMPTZ,
     failure_code VARCHAR(64),
     retryable BOOLEAN NOT NULL DEFAULT FALSE,
@@ -316,6 +318,10 @@ CREATE TABLE public.qa_attachment_extraction (
 
 CREATE INDEX ix_qa_attachment_extraction_attachment
     ON public.qa_attachment_extraction (attachment_id);
+
+CREATE INDEX ix_qa_attachment_live_epoch
+    ON public.qa_attachment_extraction (execution_epoch)
+    WHERE extraction_status = 'EXTRACTING';
 
 CREATE TABLE public.qa_attachment_text_segment (
     id UUID PRIMARY KEY,

@@ -1,5 +1,6 @@
 import type { Options } from "./index";
 import type { components } from "@project2/contracts";
+import { UPLOAD_CONFIRM_TIMEOUT_MS } from "@project2/api-client/object-upload";
 
 type Schemas = components["schemas"];
 type QaRequest = <T>(path: string, options?: Options) => Promise<T>;
@@ -94,7 +95,7 @@ export function qaMethods(request: QaRequest) {
     confirmAttachmentUpload: (sessionId: string, uploadId: string, signal?: AbortSignal) =>
       request<QaAttachmentView>(
         `/qa/sessions/${resourceId(sessionId)}/attachments/uploads/${resourceId(uploadId)}/confirm`,
-        { method: "POST", signal },
+        { method: "POST", signal, timeout: UPLOAD_CONFIRM_TIMEOUT_MS },
       ),
   };
 }

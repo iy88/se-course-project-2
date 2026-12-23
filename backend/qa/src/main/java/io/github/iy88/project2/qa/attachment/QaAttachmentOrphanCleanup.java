@@ -25,7 +25,8 @@ public class QaAttachmentOrphanCleanup {
         if (limit < 1) {
             throw new IllegalArgumentException("Orphan cleanup batch size must be positive.");
         }
-        return objects.findStaleUnreferencedCleanupIds(now.minus(RECOVERY_DELAY), now, PageRequest.of(0, limit));
+        return objects.findStaleUnreferencedCleanupIds(now.minus(RECOVERY_DELAY), now,
+                now.minus(QaAttachmentExtractionService.CLAIM_TIMEOUT), PageRequest.of(0, limit));
     }
 
     @Transactional

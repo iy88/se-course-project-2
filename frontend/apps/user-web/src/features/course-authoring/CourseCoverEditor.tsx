@@ -1,36 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { courseAuthoringApi, type CourseCoverUploadTicket, type CourseDraftView } from "./api";
+import { putObject } from "@project2/api-client/object-upload";
+import { courseAuthoringApi, type CourseDraftView } from "./api";
 import { courseErrorMessage, isDraftConflict } from "./messages";
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const MEDIA_TYPES = ["image/jpeg", "image/png"];
-
-async function putCoverObject(file: File, ticket: CourseCoverUploadTicket) {
-  let response: Response | undefined;
-  try {
-    response = await fetch(ticket.putUrl, {
-      method: "PUT",
-      body: file,
-      headers: ticket.requiredHeaders,
-      credentials: "omit",
-      redirect: "error",
-      referrerPolicy: "no-referrer",
-      signal: AbortSignal.timeout(45_000),
-    });
-  } catch {
-    // Confirmation is authoritative when the signed PUT response is lost.
-  }
-  if (response && !response.ok && response.status < 500 && ![409, 412].includes(response.status)) {
-    throw new Error("封面图片上传未完成，请重新选择图片。");
-  }
-}
 
 async function uploadAndSave(courseId: string, file: File, revision: number) {
   const ticket = await courseAuthoringApi.beginCoverUpload(courseId, {
     sizeBytes: file.size,
     mediaType: file.type as "image/jpeg" | "image/png",
   });
-  await putCoverObject(file, ticket);
+  const { status } = await putObject(ticket, file);
+  if (status !== undefined && status >= 300 && status < 500 && ![409, 412].includes(status)) {
+    throw new Error("封面图片上传未完成，请重新选择图片。");
+  }
+  // The application can verify the object when the signed PUT response is lost.
   return courseAuthoringApi.saveDraftCover(courseId, {
     draftRevision: revision,
     uploadId: ticket.uploadId,

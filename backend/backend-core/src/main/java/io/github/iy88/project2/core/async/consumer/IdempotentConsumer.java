@@ -38,11 +38,23 @@ public final class IdempotentConsumer {
      */
     public DeliveryDisposition consumeCleanup(MessageEnvelope envelope, String consumerName, String scopeKey,
             Instant now, BooleanSupplier cleanup) {
+        return consumeDurable(envelope, consumerName, scopeKey, now, cleanup);
+    }
+
+    /** Work owns an idempotent durable claim and commits it before the short receipt transaction. */
+    public DeliveryDisposition consumeDurable(MessageEnvelope envelope, String consumerName, String scopeKey,
+            Instant now, BooleanSupplier work) {
         AsyncRuntimeState state = currentState();
         if (!state.recoveryEpoch().equals(envelope.recoveryEpoch())) {
             return DeliveryDisposition.STALE;
         }
-        if (state.gateState() != AsyncRuntimeState.GateState.OPEN || !cleanup.getAsBoolean()) {
+        if (state.gateState() != AsyncRuntimeState.GateState.OPEN) {
+            return DeliveryDisposition.DEFERRED;
+        }
+        if (receipts.completed(new ConsumerReceiptKey(envelope.eventOrTaskId(), consumerName, scopeKey))) {
+            return DeliveryDisposition.DUPLICATE;
+        }
+        if (!work.getAsBoolean()) {
             return DeliveryDisposition.DEFERRED;
         }
         return consumeOnce(envelope, consumerName, scopeKey, now, () -> { });

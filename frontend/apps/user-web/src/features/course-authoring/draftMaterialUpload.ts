@@ -1,6 +1,6 @@
 import { uploadAndConfirmMaterial } from "@project2/api-client/material";
 import type { components } from "@project2/api-client";
-import { materialSettings } from "../../../../../material-settings";
+import { api } from "../../api";
 import { courseAuthoringApi, type PickerMaterialRow } from "./api";
 
 type MaterialFileInput = components["schemas"]["MaterialFileInput"];
@@ -75,8 +75,11 @@ export async function createDraftMaterialAndUpload(
   await uploadAndConfirmMaterial(
     created.upload,
     file,
-    () => courseAuthoringApi.confirmMaterialUpload(created.upload.fileId, created.upload.uploadId),
-    { idleTimeoutMs: materialSettings.uploadTimeoutMs, onProgress },
+    () =>
+      api.materials.confirmMaterialUpload(created.upload.fileId, {
+        uploadId: created.upload.uploadId,
+      }),
+    { onProgress },
   );
   return {
     materialId: created.materialId,
@@ -100,7 +103,10 @@ export async function createMaterialVersionAndUpload(
   await uploadAndConfirmMaterial(
     created.upload,
     file,
-    () => courseAuthoringApi.confirmMaterialUpload(created.upload.fileId, created.upload.uploadId),
-    { idleTimeoutMs: materialSettings.uploadTimeoutMs, onProgress },
+    () =>
+      api.materials.confirmMaterialUpload(created.upload.fileId, {
+        uploadId: created.upload.uploadId,
+      }),
+    { onProgress },
   );
 }

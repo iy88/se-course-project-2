@@ -36,6 +36,18 @@ class QaContractFreezeTest {
     }
 
     @Test
+    void contextUsageSerializesTheAlternativeLimitOnlyWhenKnown() throws Exception {
+        var legacy = new QaViews.ContextUsage(10L, 100L, 90L, 80L, 10L, "EXACT");
+        var bothLimits = new QaViews.ContextUsage(10L, 100L, 90L, 80L, 10L, "EXACT", 120L);
+        assertThat(mapper.valueToTree(legacy).has("nonThinkingInputLimitTokens")).isFalse();
+        JsonNode serialized = mapper.valueToTree(bothLimits);
+        assertThat(serialized.get("nonThinkingInputLimitTokens").asLong()).isEqualTo(120L);
+        assertThat(mapper.treeToValue(serialized, QaViews.ContextUsage.class)).isEqualTo(bothLimits);
+        assertThat(mapper.readValue(mapper.writeValueAsString(legacy), QaViews.ContextUsage.class))
+                .isEqualTo(legacy);
+    }
+
+    @Test
     void assistantMessageKeepsExactSingleContentAndNullableThinking() throws Exception {
         UUID messageId = UUID.randomUUID();
         UUID parentId = UUID.randomUUID();

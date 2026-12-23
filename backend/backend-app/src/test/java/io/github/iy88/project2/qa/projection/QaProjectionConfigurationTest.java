@@ -56,6 +56,12 @@ class QaProjectionConfigurationTest {
         assertThat(usage.effectiveInputLimitTokens()).isEqualTo(900L);
         assertThat(usage.maxOutputTokens()).isEqualTo(100L);
         assertThat(usage.remainingInputTokens()).isEqualTo(900L - usage.usedInputTokens());
+        when(environment.getProperty("LLM_THINKING_INPUT_LIMIT_TOKENS")).thenReturn("800");
+        var dual = configuration.qaContextMeter(environment, provider(reader))
+                .measure(SESSION, List.of(), "q", List.of());
+        assertThat(dual.effectiveInputLimitTokens()).isEqualTo(800L);
+        assertThat(dual.nonThinkingInputLimitTokens()).isEqualTo(900L);
+        assertThat(dual.usedInputTokens()).isEqualTo(usage.usedInputTokens());
     }
 
     @Test

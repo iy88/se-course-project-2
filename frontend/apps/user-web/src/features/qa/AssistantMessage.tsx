@@ -25,6 +25,8 @@ export function QaAssistantThreadMessage() {
       {message.status === "FAILED" ? (
         <FailureBox
           message={message}
+          snapshot={view.snapshot}
+          onEdit={view.onEdit}
           notice={answerNotice}
           archived={view.archived}
           busy={view.busy}

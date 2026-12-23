@@ -116,7 +116,7 @@ APP_ROLE=api java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar
 
 DOCX、PPTX 和 XLSX 在 JVM 堆内解压。两项展开预算分别控制单条目和整个文件，默认 100 MiB 和 256 MiB。启动时要求上传上限不大于单条目预算，单条目预算不大于总预算。原件、解压副本和解析结果都可能占用堆内存。`MATERIAL_EXTRACTION_PLANNED_DEADLINE_SECONDS` 只记录任务的计划截止时间，不会中断正在读取或解析的任务。扫描、重试、签名有效期、MQ 和表单长度的配置见 [后端开发样例](backend/.env.dev.example)。
 
-两端 SPA 构建和开发服务器从进程环境读取以下公开配置。
+两端 SPA 构建和开发服务器从进程环境读取以下公开配置。资料、附件、头像和封面共用直传空闲时限。上传结果不明时仍用原票据确认，确认请求最多等待 180 秒。详见[超时、续租与恢复](docs/design/implementation-plan/iteration-03/runtime-dependencies-contract.md#超时续租与恢复)。
 
 | 配置项 | 默认值 |
 | --- | --- |

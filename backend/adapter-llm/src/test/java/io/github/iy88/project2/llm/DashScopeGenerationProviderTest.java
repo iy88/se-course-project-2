@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.alibaba.dashscope.aigc.multimodalconversation.MultiModalConversation;
@@ -32,11 +33,14 @@ import com.google.gson.JsonObject;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.CallFailure;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.DeltaKind;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.GenerationDelta;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.GenerationOptions;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.GenerationRequest;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.Image;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.Message;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.ReasoningEffort;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.RerankItem;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.RerankRequest;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.ThinkingOptions;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.Usage;
 import io.reactivex.Flowable;
 import java.util.ArrayList;
@@ -175,41 +179,26 @@ class DashScopeGenerationProviderTest {
     }
 
     @Test
-    void sendsThinkingAndBudgetOnlyForVerifiedModel() throws Exception {
+    void refusesUnverifiedThinkingOptionsWithoutAnSdkCall() throws Exception {
         try (var conversations = mockConstruction(MultiModalConversation.class);
                 var rerankers = mockConstruction(TextReRank.class)) {
             var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
             assertEquals(1, rerankers.constructed().size());
             var client = conversations.constructed().getFirst();
-            var unsupportedChunk = chunk("req-unsupported", "a", null, "stop", null);
-            var verifiedChunk = chunk("req-verified", "b", null, "stop", null);
-            when(client.streamCall(any(MultiModalConversationParam.class)))
-                    .thenReturn(Flowable.just(unsupportedChunk))
-                    .thenReturn(Flowable.just(verifiedChunk));
+            var options = new GenerationOptions(64, null, null,
+                    new ThinkingOptions(true, ReasoningEffort.MEDIUM));
+            var request = new GenerationRequest(List.of(Message.user("hi")), "qwen-vl-max", options);
 
-            var unsupported = provider.stream(new GenerationRequest(
-                    List.of(Message.user("hi")), "qwen-vl-max", 64, null, null, true, 512),
-                    ignored -> { });
-            var verified = provider.stream(new GenerationRequest(
-                    List.of(Message.user("hi")), "qwen3.8-flash", 64, null, null, true, 512),
-                    ignored -> { });
+            var failure = assertThrows(CallFailure.class, () -> provider.stream(request, ignored -> { }));
 
-            var captor = ArgumentCaptor.forClass(MultiModalConversationParam.class);
-            verify(client, org.mockito.Mockito.times(2)).streamCall(captor.capture());
-            assertNull(captor.getAllValues().get(0).getEnableThinking());
-            assertEquals(Boolean.TRUE, captor.getAllValues().get(1).getEnableThinking());
+            assertEquals("MODEL_THINKING_UNSUPPORTED", failure.errorCode());
+            assertFalse(failure.sent());
+            assertFalse(failure.retryable());
+            verifyNoInteractions(client);
             assertTrue(provider.capabilities().supportsEnableThinking("qwen3.8-flash"));
             assertFalse(provider.capabilities().supportsEnableThinking("qwen-vl-max"));
-            assertTrue(provider.capabilities().supportsThinkingBudget("qwen3.8-flash"));
-            assertEquals(512, captor.getAllValues().get(1).getParameters().get("thinking_budget"));
-            assertEquals(Boolean.TRUE, unsupported.metadata().requestedOptions().enableThinking());
-            assertEquals(512, unsupported.metadata().requestedOptions().thinkingBudgetTokens());
-            assertNull(unsupported.metadata().appliedOptions().enableThinking());
-            assertNull(unsupported.metadata().appliedOptions().thinkingBudgetTokens());
-            assertEquals(Boolean.TRUE, verified.metadata().appliedOptions().enableThinking());
-            assertEquals(512, verified.metadata().appliedOptions().thinkingBudgetTokens());
-            assertTrue(unsupported.metadata().elapsedMillis() >= 0);
-            assertTrue(verified.metadata().elapsedMillis() >= 0);
+            assertTrue(provider.capabilities().supportsReasoningEffort("qwen3.8-flash"));
+            assertFalse(provider.capabilities().supportsReasoningEffort("qwen-vl-max"));
         }
     }
 
@@ -233,6 +222,28 @@ class DashScopeGenerationProviderTest {
             assertNull(result.usage().outputTokens());
             assertNull(result.usage().totalTokens());
             assertNull(result.usage().cacheHitInputTokens());
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(10)
+    void silentAndStalledSdkStreamsAreIndeterminateAndNeverRetried() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var rerankers = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000, 1000, 500, 150);
+            assertEquals(1, rerankers.constructed().size());
+            var client = conversations.constructed().getFirst();
+            var empty = Flowable.<MultiModalConversationResult>never();
+            var partial = Flowable.just(chunk("req-stall", "partial", null, null, null)).concatWith(empty);
+            when(client.streamCall(any(MultiModalConversationParam.class))).thenReturn(empty).thenReturn(partial);
+
+            for (String expected : List.of("GENERATION_FIRST_RESPONSE_TIMEOUT", "GENERATION_IDLE_TIMEOUT")) {
+                var failure = assertThrows(CallFailure.class, () -> provider.stream(request(), ignored -> { }));
+                assertEquals(expected, failure.errorCode());
+                assertTrue(failure.sent());
+                assertTrue(failure.unknownOutcome());
+                assertFalse(failure.retryable());
+            }
         }
     }
 

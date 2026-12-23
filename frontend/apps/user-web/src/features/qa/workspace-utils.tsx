@@ -37,11 +37,3 @@ export function mergeMessagesSignature(snapshot: QaSessionSnapshot | null): stri
     })
     .join("|");
 }
-
-export function ArchiveReason({ reason }: { reason: string | null }) {
-  if (!reason) return null;
-  if (reason === "SOURCE_EXPIRED") return <>引用的资料版本已更新或撤下</>;
-  if (reason === "ATTACHMENT_EXPIRED") return <>会话附件已过期</>;
-  if (reason === "DEPENDENCY_INVALID") return <>历史依赖已失效</>;
-  return <>{reason}</>;
-}

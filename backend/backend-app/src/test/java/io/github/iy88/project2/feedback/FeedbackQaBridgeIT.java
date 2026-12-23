@@ -167,8 +167,22 @@ class FeedbackQaBridgeIT {
         assertThat(f.queries().inbox(admin1, AccessLevel.ADMIN, null, 1, 20).items())
                 .extracting(FeedbackViews.FeedbackInboxItem::feedbackId)
                 .contains(feedbackId, citationFeedbackId);
-        assertThat(f.queries().detail(student, AccessLevel.STUDENT, feedbackId))
-                .isInstanceOf(FeedbackViews.StudentFeedbackDetail.class);
+        var submitted = (FeedbackViews.StudentFeedbackDetail) f.queries().detail(student,
+                AccessLevel.STUDENT, feedbackId);
+        assertThat(submitted.qaContext().question()).isEqualTo(QUESTION);
+        assertThat(submitted.qaContext().answerVersion()).isOne();
+        assertThat(submitted.qaContext().sessionId()).isEqualTo(seed.session());
+        assertThat(submitted.qaContext().citations()).extracting(FeedbackViews.FeedbackSource::ordinal)
+                .containsExactly(1, 3);
+        var targeted = (FeedbackViews.StudentFeedbackDetail) f.queries().detail(student,
+                AccessLevel.STUDENT, citationFeedbackId);
+        assertThat(targeted.qaContext().citations()).singleElement().satisfies(source -> {
+            assertThat(source.ordinal()).isEqualTo(3);
+            assertThat(source.courseTitleSnapshot()).isEqualTo("示例课程");
+            assertThat(source.fileNameSnapshot()).isEqualTo("notes.pdf");
+            assertThat(source.locators().getFirst().unitRef()).isEqualTo("PAGE/p=3");
+        });
+        assertThat(f.qaPort().ownerContext(feedbackId, admin1)).isEmpty();
         assertThat(f.queries().detail(admin1, AccessLevel.ADMIN, feedbackId))
                 .isInstanceOf(FeedbackViews.AdminFeedbackDetail.class);
         assertThat(f.authorizer().canReadEvidence(feedbackId, admin1)).isFalse();
@@ -471,6 +485,7 @@ class FeedbackQaBridgeIT {
                     .map(FeedbackViews.AnswerEvidence.class::cast).findFirst().orElseThrow();
             assertThat(retained.versionId()).isEqualTo(bindFirst.answer());
             assertThat(retained.targetId()).isEqualTo(bindFirst.answer());
+            assertThat(f.qaPort().ownerContext(receipt.feedbackId(), student)).isEmpty();
             var retainedProjection = f.qaPort().readFeedbackEvidence(receipt.feedbackId(), admin);
             assertThat(retainedProjection.questionText()).isEqualTo("先绑定后删除");
             assertThat(retainedProjection.content()).isEqualTo("仍保留的回答");

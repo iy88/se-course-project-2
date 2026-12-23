@@ -197,6 +197,33 @@ public class QaFeedbackService implements QaPorts.FeedbackEvidencePort {
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Optional<QaViews.OwnerFeedbackContext> ownerContext(UUID feedbackId, UUID ownerId) {
+        if (ownerId == null || feedbackId == null) {
+            return Optional.empty();
+        }
+        return repo.findEvidence(feedbackId).flatMap(binding -> repo.findSession(binding.sessionId)
+                .filter(session -> session.ownedBy(ownerId) && session.deletedAt == null)
+                .flatMap(session -> ownerContext(binding, session)));
+    }
+
+    // Retention for handlers does not restore deleted conversations to the owner.
+    private Optional<QaViews.OwnerFeedbackContext> ownerContext(QaFeedbackEvidenceEntity binding,
+            QaSessionEntity session) {
+        var question = repo.findQuestion(session.id, binding.questionVersionId).filter(q -> !q.deleted());
+        var answer = repo.findAnswerIncludingDeleted(session.id, binding.answerVersionId)
+                .filter(a -> !a.deleted() && binding.questionVersionId.equals(a.questionVersionId));
+        if (question.isEmpty() || answer.isEmpty()) {
+            return Optional.empty();
+        }
+        var citations = readCitations(parseCitationIds(binding.citationIds), binding.answerVersionId)
+                .stream().map(QaPorts.CitationRecord::view).toList();
+        return Optional.of(new QaViews.OwnerFeedbackContext(session.id, QaOriginCodec.decode(session).titleSnapshots(),
+                binding.questionVersionId, question.get().promptMarkdown, binding.answerVersionId,
+                answer.get().versionNo, citations));
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public QaViews.ReadOnlyEvidence readFeedbackEvidence(UUID feedbackId, UUID viewerId) {
         if (feedbackId == null) {
             throw QaFailure.input("feedbackId");

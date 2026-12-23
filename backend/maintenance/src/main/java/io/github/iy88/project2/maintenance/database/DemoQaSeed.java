@@ -5,6 +5,7 @@ import com.aliyun.sdk.service.oss2.exceptions.ServiceException;
 import com.aliyun.sdk.service.oss2.models.HeadObjectRequest;
 import com.aliyun.sdk.service.oss2.models.PutObjectRequest;
 import com.aliyun.sdk.service.oss2.transport.BinaryData;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -38,8 +39,8 @@ final class DemoQaSeed {
     static final String PDF_MEDIA_TYPE = "application/pdf";
     static final String PNG_MEDIA_TYPE = "image/png";
     static final String QA_EXTRACTOR_VERSION = "2";
-    static final String DEFAULT_OPTIONS_FINGERPRINT =
-            "46097a14a67b4a7685175ff25634824bbe5c550dbc16fcd56080009db29ffe96";
+    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
     static final String COURSE_TITLE = "城市热岛调查：从校园出发";
     static final String SECTION_TITLE = "从六次配对读数画出温差曲线";
     static final String FEEDBACK_QUEUE_REASON = "ADMIN_QUEUE";
@@ -346,7 +347,9 @@ final class DemoQaSeed {
                 "如果林下读数缺失，还能得出同样的温差结论吗？", q2Time);
         UUID answer2 = ctx.id("qa-answer:course:q2:1:1");
         insertAnswer(ctx, answer2, sessionId, question2, 1, "FAILED", FAILED_GENERATION_CODE, q2Time, q2End);
-        insertMessage(ctx, answer2, "FAILED", "已定位到部分观测记录，但模型调用在生成完整说明前失败。",
+        // Keep the partial output mid-sentence. The UI renders the failure separately.
+        insertMessage(ctx, answer2, "FAILED",
+                "如果林下读数缺失，就无法直接计算该时刻广场与林下的温差。要判断此前的温差结论是否仍然成立，还需要结合",
                 null, q2Time, q2End);
         insertGeneration(ctx, sessionId, "course:a2", question2, answer2, ownerId, "STUDENT", "FAILED",
                 q2Time, q2End, List.of(ContextRef.user(question1), ContextRef.assistant(answer1),
@@ -685,11 +688,11 @@ final class DemoQaSeed {
                     effective_query_rewrite_enabled, effective_thinking_level, options_version,
                     options_fingerprint
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'TERMINAL', 1, NULL, NULL, NULL, 0,
-                    ?, ?, ?, 1, 0, NULL, false, NULL, false, 'PROVIDER_DEFAULT',
-                    'qa-generation-options-v1', ?)
+                    ?, ?, ?, 1, 0, NULL, false, NULL, false, ?, ?, ?)
                 """, generationId, sessionId, questionVersionId, answerId, actorId, accessLevel, requestId, payloadHash,
                 state, DemoContext.ts(acceptedAt.plus(Duration.ofMinutes(5))),
-                DemoContext.ts(acceptedAt), DemoContext.ts(endedAt), DEFAULT_OPTIONS_FINGERPRINT);
+                DemoContext.ts(acceptedAt), DemoContext.ts(endedAt), DEFAULT_OPTIONS.effective().thinkingLevel(),
+                DEFAULT_OPTIONS.version(), DEFAULT_OPTIONS.fingerprint());
         int ordinal = 0;
         for (ContextRef ref : context) {
             ctx.insert("""

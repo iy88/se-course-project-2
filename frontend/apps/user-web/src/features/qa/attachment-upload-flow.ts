@@ -1,4 +1,6 @@
 import { ApiError, type QaAttachmentView } from "@project2/api-client";
+import { putObject } from "@project2/api-client/object-upload";
+import type { QaAttachmentUploadTicket } from "@project2/api-client/qa";
 import { api } from "../../api";
 import { componentErrorMessage } from "./qa-component-utils";
 
@@ -12,13 +14,6 @@ export type PendingUpload = {
   error?: string;
 };
 
-type UploadTicket = {
-  uploadId: string;
-  putUrl: string;
-  requiredHeaders: Record<string, string>;
-  uploadExpiresAt: string;
-};
-
 export type UploadTask = {
   key: string;
   file: File;
@@ -26,7 +21,7 @@ export type UploadTask = {
   requestId: string;
   checksum?: string;
   mediaType?: string;
-  ticket?: UploadTicket;
+  ticket?: QaAttachmentUploadTicket;
   needsConfirmReplay: boolean;
 };
 
@@ -103,7 +98,7 @@ function isUnknownStorage(error: unknown): boolean {
   return error.status === undefined || error.status >= 500 || error.status === 429;
 }
 
-function isExpiredTicket(ticket: UploadTicket): boolean {
+function isExpiredTicket(ticket: QaAttachmentUploadTicket): boolean {
   const expiry = Date.parse(ticket.uploadExpiresAt);
   return !Number.isFinite(expiry) || Date.now() >= expiry;
 }
@@ -116,31 +111,6 @@ export function mergeAttachmentValue(
     return current.map((item) => (item.attachmentId === confirmed.attachmentId ? confirmed : item));
   }
   return [...current, confirmed];
-}
-
-function putFileWithProgress(
-  ticket: UploadTicket,
-  file: File,
-  onProgress: (percent: number) => void,
-): Promise<{ ok: boolean; status: number | null }> {
-  return new Promise((resolve) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", ticket.putUrl, true);
-    // Signed OSS uploads use only their bound headers; never leak app cookies or CSRF tokens.
-    xhr.withCredentials = false;
-    for (const [name, value] of Object.entries(ticket.requiredHeaders)) {
-      xhr.setRequestHeader(name, value);
-    }
-    xhr.upload.onprogress = (event) => {
-      if (!event.lengthComputable || event.total <= 0) return;
-      onProgress(Math.max(0, Math.min(100, Math.round((event.loaded / event.total) * 100))));
-    };
-    xhr.onload = () => resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status });
-    xhr.onerror = () => resolve({ ok: false, status: null });
-    xhr.onabort = () => resolve({ ok: false, status: null });
-    xhr.ontimeout = () => resolve({ ok: false, status: null });
-    xhr.send(file);
-  });
 }
 
 async function confirmUploadTask(task: UploadTask, target: string): Promise<ConfirmOutcome> {
@@ -235,6 +205,7 @@ async function confirmAfterPut(context: UploadContext): Promise<void> {
 
 async function replayAfterPutFailure(context: UploadContext): Promise<void> {
   const { task, target, deps, stale, fail } = context;
+  deps.updatePending(task.key, { status: "confirming" });
   task.needsConfirmReplay = true;
   const replay = await confirmUploadTask(task, target);
   if (stale()) return;
@@ -265,12 +236,13 @@ async function uploadTaskFile(context: UploadContext): Promise<void> {
   if (!task.ticket || stale()) return;
   if (await refreshExpiredTicket(context)) return;
   deps.updatePending(task.key, { status: "uploading", progress: 0, error: undefined });
-  const ticket = task.ticket;
-  const put = await putFileWithProgress(ticket, task.file, (progress) => {
-    if (!stale()) deps.updatePending(task.key, { progress });
+  const { status } = await putObject(task.ticket, task.file, {
+    onProgress: (progress) => {
+      if (!stale()) deps.updatePending(task.key, { progress });
+    },
   });
   if (stale()) return;
-  if (put.ok) {
+  if (status !== undefined && status >= 200 && status < 300) {
     await confirmAfterPut(context);
     return;
   }

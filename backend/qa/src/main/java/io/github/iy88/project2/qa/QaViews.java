@@ -195,6 +195,9 @@ public final class QaViews {
         }
     }
 
+    public record OwnerFeedbackContext(UUID sessionId, TitleSnapshots origin, UUID questionVersionId,
+            String question, UUID answerVersionId, int answerVersion, List<CitationView> citations) { }
+
     public record LocatorView(String unitRef, Integer start, Integer end) { }
 
     public record CitationView(UUID citationId, UUID answerVersionId, UUID materialId,
@@ -208,7 +211,14 @@ public final class QaViews {
 
     public record ContextUsage(Long usedInputTokens, Long contextLimitTokens,
             Long effectiveInputLimitTokens, Long remainingInputTokens, Long maxOutputTokens,
-            String countKind) {
+            String countKind, @JsonInclude(JsonInclude.Include.NON_NULL) Long nonThinkingInputLimitTokens) {
+        public ContextUsage(Long usedInputTokens, Long contextLimitTokens,
+                Long effectiveInputLimitTokens, Long remainingInputTokens, Long maxOutputTokens,
+                String countKind) {
+            this(usedInputTokens, contextLimitTokens, effectiveInputLimitTokens, remainingInputTokens,
+                    maxOutputTokens, countKind, null);
+        }
+
         public static ContextUsage unavailable() {
             return new ContextUsage(null, null, null, null, null, "UNAVAILABLE");
         }

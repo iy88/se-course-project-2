@@ -5,7 +5,6 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
-import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.async.QaStageResults.PersistedEmbedding;
 import io.github.iy88.project2.qa.async.QaStageResults.PersistedPlan;
@@ -76,9 +75,7 @@ final class QaStageExecution {
     }
 
     QaStageOutcome execute(QaStageClaim claim) {
-        String frozenVersion = claim.generationOptions().version();
-        if (!QaGenerationOptions.OPTIONS_VERSION.equals(frozenVersion)
-                && !settings.optionsVersion().equals(frozenVersion)) {
+        if (!settings.supportsOptions(claim.generationOptions())) {
             throw new GenerationWorkFailure("QA_GENERATION_CONFIGURATION_CHANGED", false);
         }
         Instant deadline = claim.executionDeadline().isBefore(claim.generationDeadline())
@@ -409,8 +406,8 @@ final class QaStageExecution {
     }
 
     private RagPipeline.Request request(QaStageClaim claim) {
-        return new RagPipeline.Request(claim.sessionId(), PathContextMeter.SYSTEM_PROMPT, settings.limits(),
-                settings.budget());
+        return new RagPipeline.Request(claim.sessionId(), PathContextMeter.SYSTEM_PROMPT,
+                settings.limitsFor(claim.generationOptions()), settings.budget());
     }
 
     private static boolean matchesCandidateReferences(List<CandidateRef> refs,

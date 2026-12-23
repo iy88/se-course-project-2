@@ -27,6 +27,11 @@ public interface ModelAttemptStore {
     /** Atomically confirms the single dispatch; false means the attempt is stale, expired or already sent. */
     boolean confirmDispatch(UUID callId, Instant now);
 
+    /** Extend a live, sent attempt only. A lost lease must not be resurrected. */
+    default boolean renew(UUID callId, Instant now, Instant until) {
+        return false;
+    }
+
     boolean finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
             Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
             String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,

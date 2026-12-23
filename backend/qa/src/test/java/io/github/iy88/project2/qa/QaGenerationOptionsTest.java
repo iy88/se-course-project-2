@@ -3,23 +3,36 @@ package io.github.iy88.project2.qa;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class QaGenerationOptionsTest {
     @Test
-    void defaultsPreserveProviderThinkingAndDisableRewrite() {
+    void newRequestsDefaultToMediumAndDisableRewrite() {
         QaGenerationOptions.Resolved resolved = QaGenerationOptions.resolve(
                 QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
 
         assertThat(resolved.requested().queryRewriteEnabled()).isFalse();
         assertThat(resolved.requested().thinkingLevel()).isNull();
         assertThat(resolved.effective().queryRewriteEnabled()).isFalse();
-        assertThat(resolved.effective().thinkingLevel()).isEqualTo(QaGenerationOptions.PROVIDER_DEFAULT);
-        assertThat(resolved.effective().providerEnableThinking()).isNull();
-        assertThat(resolved.version()).isEqualTo("qa-generation-options-v1");
+        assertThat(resolved.effective().thinkingLevel()).isEqualTo("MEDIUM");
+        assertThat(resolved.effective().providerEnableThinking()).isTrue();
+        assertThat(resolved.version()).isEqualTo("qa-generation-options-v2");
         assertThat(resolved.fingerprint())
+                .isEqualTo("4482e6add70c3972a84af20b9f92f1c6a0fcb3cd8dd049dafd5205f6747f83e4");
+    }
+
+    @Test
+    void legacyProviderDefaultRetainsItsMeaningAndFingerprint() {
+        QaGenerationOptions.Resolved legacy = QaGenerationOptions.resolve(
+                QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+
+        assertThat(legacy.requested().thinkingLevel()).isNull();
+        assertThat(legacy.effective().thinkingLevel()).isEqualTo(QaGenerationOptions.PROVIDER_DEFAULT);
+        assertThat(legacy.effective().providerEnableThinking()).isNull();
+        assertThat(legacy.frozen().providerEnableThinking()).isNull();
+        assertThat(legacy.version()).isEqualTo("qa-generation-options-v1");
+        assertThat(legacy.fingerprint())
                 .isEqualTo("46097a14a67b4a7685175ff25634824bbe5c550dbc16fcd56080009db29ffe96");
     }
 
@@ -34,7 +47,7 @@ class QaGenerationOptionsTest {
                 new QaGenerationOptions.Request(true, QaGenerationOptions.ThinkingLevel.OFF), policy);
 
         assertThat(rewriteOnly.effective().queryRewriteEnabled()).isTrue();
-        assertThat(rewriteOnly.effective().thinkingLevel()).isEqualTo(QaGenerationOptions.PROVIDER_DEFAULT);
+        assertThat(rewriteOnly.effective().thinkingLevel()).isEqualTo("MEDIUM");
         assertThat(thinkingOnly.effective().queryRewriteEnabled()).isFalse();
         assertThat(thinkingOnly.effective().thinkingLevel()).isEqualTo("OFF");
         assertThat(thinkingOnly.effective().providerEnableThinking()).isFalse();
@@ -46,11 +59,9 @@ class QaGenerationOptionsTest {
     }
 
     @Test
-    void verifiedBudgetsAndUnsupportedModelOptionsHaveStableSemantics() {
-        QaGenerationOptions.Policy policy = QaGenerationOptions.Policy.providerDefaultOnly();
-        for (QaGenerationOptions.ThinkingLevel level : List.of(
-                QaGenerationOptions.ThinkingLevel.LOW, QaGenerationOptions.ThinkingLevel.MEDIUM,
-                QaGenerationOptions.ThinkingLevel.HIGH)) {
+    void unverifiedModelRejectsEveryThinkingLevelIncludingTheDefault() {
+        QaGenerationOptions.Policy policy = QaGenerationOptions.Policy.unverifiedModel();
+        for (QaGenerationOptions.ThinkingLevel level : QaGenerationOptions.ThinkingLevel.values()) {
             assertThatThrownBy(() -> QaGenerationOptions.resolve(
                     new QaGenerationOptions.Request(false, level), policy))
                     .isInstanceOfSatisfying(QaGenerationOptions.UnsupportedOptionException.class,
@@ -59,15 +70,14 @@ class QaGenerationOptionsTest {
                                 assertThat(failure.field()).isEqualTo("options.thinkingLevel");
                             });
         }
-        QaGenerationOptions.Policy providerOnly = QaGenerationOptions.Policy.providerDefaultOnly();
-        assertThatThrownBy(() -> QaGenerationOptions.resolve(
-                new QaGenerationOptions.Request(false, QaGenerationOptions.ThinkingLevel.OFF), providerOnly))
-                .isInstanceOf(QaGenerationOptions.UnsupportedOptionException.class);
-        QaGenerationOptions.Resolved detachedRewrite = QaGenerationOptions.resolve(
-                new QaGenerationOptions.Request(true, null), providerOnly);
-        assertThat(detachedRewrite.effective().queryRewriteEnabled()).isTrue();
-        assertThat(detachedRewrite.effective().thinkingLevel())
-                .isEqualTo(QaGenerationOptions.PROVIDER_DEFAULT);
+        assertThatThrownBy(() -> QaGenerationOptions.resolve(null, policy))
+                .isInstanceOfSatisfying(QaGenerationOptions.UnsupportedOptionException.class,
+                        failure -> assertThat(failure.field()).isEqualTo("options.thinkingLevel"));
+        assertThat(QaGenerationOptions.capabilities(policy).supportedThinkingLevels()).isEmpty();
+    }
+
+    @Test
+    void checksRewriteSupportIndependentlyOfThinkingLevels() {
         QaGenerationOptions.Policy rewriteDisabled = new QaGenerationOptions.Policy(QaGenerationOptions.OPTIONS_VERSION, false, Set.of());
         assertThatThrownBy(() -> QaGenerationOptions.resolve(
                 new QaGenerationOptions.Request(true, null), rewriteDisabled))
@@ -75,9 +85,6 @@ class QaGenerationOptionsTest {
                     assertThat(failure.field()).isEqualTo("options.queryRewriteEnabled");
                     assertThat(failure.errorCode()).isEqualTo("QA_MODEL_OPTION_UNSUPPORTED");
                 });
-        QaGenerationOptions.Resolved defaults = QaGenerationOptions.resolve(null, providerOnly);
-        assertThat(defaults.requested()).isEqualTo(QaGenerationOptions.Request.defaults());
-        assertThat(defaults.effective()).isEqualTo(QaGenerationOptions.Effective.defaults());
     }
 
     @Test
@@ -97,12 +104,12 @@ class QaGenerationOptionsTest {
         assertThat(view.requested().thinkingLevel()).isEqualTo("OFF");
         assertThat(view.effective().queryRewriteEnabled()).isTrue();
         assertThat(view.effective().thinkingLevel()).isEqualTo("OFF");
-        assertThat(view.version()).isEqualTo("qa-generation-options-v1");
+        assertThat(view.version()).isEqualTo("qa-generation-options-v2");
         QaViews.GenerationCapabilitiesView capabilities = QaGenerationOptions.capabilities(
                 QaGenerationOptions.Policy.dashScopeVerified());
         assertThat(capabilities.queryRewriteEnabledSupported()).isTrue();
         assertThat(capabilities.queryRewriteEnabledDefault()).isFalse();
         assertThat(capabilities.supportedThinkingLevels()).containsExactly("OFF", "LOW", "MEDIUM", "HIGH");
-        assertThat(capabilities.defaultThinkingLevel()).isEqualTo("PROVIDER_DEFAULT");
+        assertThat(capabilities.defaultThinkingLevel()).isEqualTo("MEDIUM");
     }
 }

@@ -85,6 +85,7 @@ CREATE TABLE public.model_attempt (
     outbound_state text NOT NULL DEFAULT 'PREPARED',
     provider_permit_ref text,
     provider_permit_expires_at timestamptz,
+    lease_expires_at timestamptz,
     input_credit_rate numeric(18, 6),
     output_credit_rate numeric(18, 6),
     cache_hit_credit_rate numeric(18, 6),

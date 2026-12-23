@@ -374,6 +374,44 @@ public class CoursePortsAdapter extends CourseSupport
         return new Evidence(target, label, null, materials, maintainers);
     }
 
+    /** Only use the published revision that the student actually reported. */
+    @Transactional(readOnly = true)
+    public List<String> feedbackPath(Target target, List<UUID> materialIds) {
+        if (target.type() == TargetType.COURSE || target.contentId() == null) {
+            return List.of();
+        }
+        var content = repo.content(target.contentId())
+                .filter(row -> row.courseId.equals(target.courseId()) && PUBLISHED.equals(row.kind));
+        if (content.isEmpty()) {
+            return List.of();
+        }
+        List<String> path = new ArrayList<>();
+        path.add(content.get().name);
+        if (target.type() == TargetType.CHAPTER) {
+            return path;
+        }
+        UUID sectionId = target.targetId();
+        if (target.type() == TargetType.MATERIAL) {
+            var sections = repo.references(target.contentId()).stream()
+                    .filter(ref -> materialIds.contains(ref.materialId))
+                    .map(ref -> ref.sectionId).distinct().toList();
+            // A reused file does not identify the section from which it was opened.
+            if (sections.size() != 1) {
+                return path;
+            }
+            sectionId = sections.getFirst();
+        }
+        repo.section(target.contentId(), sectionId).ifPresent(section -> {
+            repo.chapters(target.contentId()).stream()
+                    .filter(chapter -> chapter.chapterId.equals(section.chapterId)).findFirst()
+                    .ifPresent(chapter -> path.add(chapter.title));
+            if (target.type() == TargetType.MATERIAL) {
+                path.add(section.title);
+            }
+        });
+        return List.copyOf(path);
+    }
+
     private CourseEntity requireFeedbackCourse(Target target) {
         if (target.courseId() == null || target.type() == TargetType.MATERIAL) {
             throw CourseFailure.notFound("FEEDBACK_TARGET_NOT_FOUND", "Feedback target not found.");

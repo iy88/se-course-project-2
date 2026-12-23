@@ -8,6 +8,9 @@ import java.util.UUID;
 public interface QaFeedbackEvidence {
     EvidenceBinding bindInTx(UUID feedbackId, UUID actorId, String targetType, UUID targetId);
 
+    FeedbackViews.FeedbackQuestion ownerContext(UUID feedbackId, UUID ownerId, UUID questionVersionId,
+            UUID answerVersionId, List<UUID> citationIds, List<UUID> materialIds);
+
     ReadOnlyEvidence readFeedbackEvidence(UUID feedbackId, UUID viewer);
 
     record EvidenceBinding(String fingerprint, UUID questionVersionId, UUID answerVersionId,

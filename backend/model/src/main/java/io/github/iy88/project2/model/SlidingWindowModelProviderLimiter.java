@@ -110,6 +110,23 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
     }
 
     @Override
+    public synchronized boolean renew(Permit permit) {
+        GroupState group = groups.get(permit.quotaGroup());
+        Active active = group == null ? null : group.active.get(permit.permitRef());
+        Instant now = clock.instant();
+        if (active == null || !active.permit().grantedAt().equals(permit.grantedAt())
+                || !now.isBefore(active.permit().expiresAt())) {
+            return false;
+        }
+        Instant until = now.plus(callTimeout);
+        if (until.isAfter(active.permit().expiresAt())) {
+            group.active.put(permit.permitRef(), new Active(new Permit(permit.permitRef(), permit.quotaGroup(),
+                    permit.grantedAt(), permit.sendBefore(), until)));
+        }
+        return true;
+    }
+
+    @Override
     public synchronized void release(String permitRef) {
         if (permitRef == null) {
             return;

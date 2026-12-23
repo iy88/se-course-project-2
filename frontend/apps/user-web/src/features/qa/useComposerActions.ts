@@ -3,7 +3,7 @@ import {
   defaultGenerationOptionsDraft,
   normalizeOptionsForCapabilities,
 } from "@project2/api-client";
-import { performRegenerate, performSubmit } from "./composer-actions";
+import { performRegenerate, performSubmit, type ComposerError } from "./composer-actions";
 import type { QaAttachmentView, QaUserMessage } from "./types";
 import type { EditingDraft } from "./workspace-requests";
 import type { useQaGateway } from "./useQaGateway";
@@ -21,7 +21,7 @@ export function useComposerActions(
   const [attachmentsTouched, setAttachmentsTouched] = useState(false);
   const [editing, setEditing] = useState<EditingDraft | null>(null);
   const [sending, setSending] = useState(false);
-  const [composerError, setComposerError] = useState<string | null>(null);
+  const [composerError, setComposerError] = useState<ComposerError | null>(null);
   const [options, setOptions] = useState(defaultGenerationOptionsDraft);
   const sendingRef = useRef(false);
 
@@ -62,6 +62,7 @@ export function useComposerActions(
   }
 
   function cancelEdit() {
+    setComposerError(null);
     if (editing) {
       setDraft(editing.backupDraft);
       setAttachments(editing.backupAttachments);
@@ -89,6 +90,7 @@ export function useComposerActions(
     submitText: (text: string) => void performSubmit({ ...runtime(), draft: text }),
     regenerate: (messageId: string) => void performRegenerate(runtime(), messageId),
     changeAttachments: (value: QaAttachmentView[]) => {
+      setComposerError(null);
       setAttachments(value);
       if (editing) setAttachmentsTouched(true);
     },

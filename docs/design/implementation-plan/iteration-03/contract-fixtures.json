@@ -77,7 +77,7 @@
       },
       "expect": {
         "status": 202,
-        "version": "qa-generation-options-v1",
+        "version": "qa-generation-options-v2",
         "requested": {
           "queryRewriteEnabled": true,
           "thinkingLevel": "OFF"
@@ -106,14 +106,14 @@
       },
       "expect": {
         "status": 202,
-        "version": "qa-generation-options-v1",
+        "version": "qa-generation-options-v2",
         "requested": {
           "queryRewriteEnabled": false,
           "thinkingLevel": null
         },
         "effective": {
           "queryRewriteEnabled": false,
-          "thinkingLevel": "PROVIDER_DEFAULT"
+          "thinkingLevel": "MEDIUM"
         },
         "requestWithoutOptionsUsesDefaults": true
       }
@@ -199,10 +199,13 @@
         "queryRewriteEnabledSupported": true,
         "queryRewriteEnabledDefault": false,
         "supportedThinkingLevels": [
-          "OFF"
+          "OFF",
+          "LOW",
+          "MEDIUM",
+          "HIGH"
         ],
-        "defaultThinkingLevel": "PROVIDER_DEFAULT",
-        "optionsVersion": "qa-generation-options-v1"
+        "defaultThinkingLevel": "MEDIUM",
+        "optionsVersion": "qa-generation-options-v2"
       },
       "expect": {
         "oldApiWithoutOptionsReadable": true,
@@ -256,15 +259,16 @@
       "id": "QA-CONTEXT",
       "owner": "01/03",
       "contextUsage": {
-        "usedInputTokens": 18000,
-        "contextLimitTokens": 128000,
-        "effectiveInputLimitTokens": 120000,
-        "remainingInputTokens": 102000,
-        "maxOutputTokens": 8000,
+        "usedInputTokens": 245904,
+        "contextLimitTokens": 1000000,
+        "effectiveInputLimitTokens": 983616,
+        "nonThinkingInputLimitTokens": 991808,
+        "remainingInputTokens": 737712,
+        "maxOutputTokens": 131072,
         "countKind": "UPPER_BOUND"
       },
       "expect": {
-        "usedPercent": 15,
+        "usedPercent": 25,
         "overflowCode": "QA_CONTEXT_LIMIT_EXCEEDED",
         "compression": false
       }
@@ -438,7 +442,7 @@
             "queryRewriteEnabled": true,
             "thinkingLevel": "OFF"
           },
-          "version": "qa-generation-options-v1"
+          "version": "qa-generation-options-v2"
         }
       }
     },
@@ -561,7 +565,7 @@
             "queryRewriteEnabled": true,
             "thinkingLevel": "OFF"
           },
-          "version": "qa-generation-options-v1"
+          "version": "qa-generation-options-v2"
         }
       },
       "events": [
@@ -623,7 +627,7 @@
             "queryRewriteEnabled": true,
             "thinkingLevel": "OFF"
           },
-          "version": "qa-generation-options-v1"
+          "version": "qa-generation-options-v2"
         }
       },
       "events": [
@@ -863,7 +867,7 @@
             "queryRewriteEnabled": true,
             "thinkingLevel": "OFF"
           },
-          "version": "qa-generation-options-v1"
+          "version": "qa-generation-options-v2"
         }
       },
       "nextInputMessageIds": [
@@ -915,7 +919,7 @@
             "queryRewriteEnabled": true,
             "thinkingLevel": "OFF"
           },
-          "version": "qa-generation-options-v1"
+          "version": "qa-generation-options-v2"
         }
       },
       "terminal": {

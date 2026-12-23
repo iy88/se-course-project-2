@@ -1,6 +1,7 @@
 import axios, { AxiosHeaders, type AxiosError } from "axios";
 import type { components } from "@project2/contracts";
 import { notificationMethods } from "@project2/api-client/notifications";
+import { UPLOAD_CONFIRM_TIMEOUT_MS } from "@project2/api-client/object-upload";
 import { qaMethods } from "@project2/api-client/qa";
 import type {
   AccountListQuery,
@@ -345,7 +346,7 @@ function accountLifecycleMethods(request: AccountRequest) {
     confirmAvatarUpload: (uploadId: string) =>
       request<Schemas["AvatarUploadReceipt"]>(
         `/account/profile/avatar-uploads/${segment(uploadId)}/confirm`,
-        { method: "POST" },
+        { method: "POST", timeout: UPLOAD_CONFIRM_TIMEOUT_MS },
       ),
   };
 }

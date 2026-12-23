@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
  */
 class QaKContractMigrationTest {
     private static final String ACCOUNT = "V2__account_baseline.sql";
+    private static final String MATERIAL = "V4__material_baseline.sql";
     private static final String MODEL = "V6__model_baseline.sql";
     private static final String QA = "V10__qa_baseline.sql";
     private static final String PRECHECK = "qa_integrity_inventory.sql";
@@ -36,7 +37,7 @@ class QaKContractMigrationTest {
     @Test
     void consolidatedBaselinesUseDomainScopedNumbers() throws IOException {
         Set<String> migrations = migrationFiles();
-        assertThat(migrations).contains(ACCOUNT, MODEL, QA);
+        assertThat(migrations).contains(ACCOUNT, MATERIAL, MODEL, QA);
         List<String> versions = migrations.stream().map(this::version)
                 .sorted(Comparator.comparingInt(Integer::parseInt)).toList();
         assertThat(versions).doesNotHaveDuplicates();
@@ -59,6 +60,16 @@ class QaKContractMigrationTest {
                 .doesNotContain("qa_part_citation")
                 .doesNotContain("qa_part_citation_same_answer")
                 .doesNotContain("markdownAppend");
+    }
+
+    @Test
+    void leaseFieldsBelongToTheirDomainBaselines() throws IOException {
+        assertThat(stripComments(sql("db/migration/" + ACCOUNT))).contains("delivery_outcome text");
+        assertThat(stripComments(sql("db/migration/" + MATERIAL))).contains("lease_heartbeat_at timestamptz");
+        assertThat(stripComments(sql("db/migration/" + MODEL))).contains("lease_expires_at timestamptz");
+        assertThat(stripComments(sql("db/migration/" + QA)))
+                .containsIgnoringCase("lease_heartbeat_at timestamptz")
+                .contains("intake_deadline timestamptz", "CREATE INDEX ix_qa_attachment_live_epoch");
     }
 
     @Test

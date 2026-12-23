@@ -55,7 +55,7 @@ class QaGenerationService {
             ObjectProvider<QaPorts.ActivityPublisher> activityPublisher,
             ObjectProvider<QaGenerationOptions.Policy> optionsPolicies,
             PlatformTransactionManager transactionManager,
-            @Value("${QA_GENERATION_DEADLINE_MS:300000}") long generationDeadlineMs) {
+            @Value("${QA_GENERATION_DEADLINE_MS:180000}") long generationDeadlineMs) {
         if (generationDeadlineMs <= 0) {
             throw new IllegalArgumentException("QA_GENERATION_DEADLINE_MS must be positive");
         }
@@ -73,7 +73,7 @@ class QaGenerationService {
         this.readTx = new TransactionTemplate(transactionManager);
         this.readTx.setReadOnly(true);
         this.generationDeadlineMs = generationDeadlineMs;
-        this.optionsPolicy = optionsPolicies.getIfAvailable(QaGenerationOptions.Policy::providerDefaultOnly);
+        this.optionsPolicy = optionsPolicies.getIfAvailable(QaGenerationOptions.Policy::unverifiedModel);
     }
 
     QaViews.GenerationAccepted acceptGeneration(UUID actorId, AccessLevel accessLevel,
@@ -299,7 +299,8 @@ class QaGenerationService {
             List<QaPorts.AttachmentRef> confirmed,
             QaPorts.GenerationIntake intake, Instant now) {
         validateBudget(actorId, accessLevel);
-        validateContext(session.id, plan.historyRefs(), plan.prompt(), plan.attachmentIds());
+        validateContext(session.id, plan.historyRefs(), plan.prompt(), plan.attachmentIds(),
+                resolvedOptions.effective());
         UUID questionId = UUID.randomUUID();
         UUID questionVersionId = UUID.randomUUID();
         UUID answerVersionId = UUID.randomUUID();
@@ -340,7 +341,7 @@ class QaGenerationService {
             QaPorts.GenerationIntake intake, Instant now) {
         validateBudget(actorId, accessLevel);
         validateContext(session.id, plan.historyRefs(), plan.prompt(),
-                plan.pendingAttachmentIds());
+                plan.pendingAttachmentIds(), resolvedOptions.effective());
         UUID newQuestionVersionId = UUID.randomUUID();
         UUID newAnswerVersionId = UUID.randomUUID();
         QaQuestionVersionEntity question = QaQuestionVersionEntity.create(newQuestionVersionId,
@@ -377,7 +378,7 @@ class QaGenerationService {
             QaPorts.GenerationIntake intake, Instant now) {
         validateBudget(actorId, accessLevel);
         validateContext(session.id, plan.historyRefs(), plan.prompt(),
-                plan.targetAttachmentIds());
+                plan.targetAttachmentIds(), resolvedOptions.effective());
         UUID newAnswerVersionId = UUID.randomUUID();
         QaAnswerVersionEntity answer = QaAnswerVersionEntity.create(newAnswerVersionId, session.id,
                 plan.questionId(), plan.answerVersionNo(), now);
@@ -473,7 +474,7 @@ class QaGenerationService {
     }
 
     private void validateContext(UUID sessionId, List<QaPorts.MessageRef> historyRefs,
-            String pendingText, List<UUID> pendingAttachmentIds) {
+            String pendingText, List<UUID> pendingAttachmentIds, QaGenerationOptions.Effective options) {
         if (contextMeter == null) {
             throw QaFailure.contextCountUnavailable();
         }
@@ -488,7 +489,10 @@ class QaGenerationService {
                 || usage.effectiveInputLimitTokens() == null) {
             throw QaFailure.contextCountUnavailable();
         }
-        if (usage.usedInputTokens() > usage.effectiveInputLimitTokens()) {
+        Long limit = Boolean.FALSE.equals(options.providerEnableThinking())
+                && usage.nonThinkingInputLimitTokens() != null
+                ? usage.nonThinkingInputLimitTokens() : usage.effectiveInputLimitTokens();
+        if (usage.usedInputTokens() > limit) {
             throw QaFailure.contextLimitExceeded();
         }
     }

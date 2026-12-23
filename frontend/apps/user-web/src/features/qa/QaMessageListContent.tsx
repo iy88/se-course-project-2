@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type RefObject } from "react";
 import type { QaComponents } from "./component-types";
-import { QaArchivedBanner, QaLoadError, QaWelcome } from "./QaMessageStates";
+import { QaLoadError, QaWelcome } from "./QaMessageStates";
 import {
   QaMessageViewProvider,
   type QaMessageAnswerNotice,
@@ -66,9 +66,7 @@ function QaMessageState({
   }
   if (!snapshot && Boolean(loadError)) return <QaLoadError error={loadError} onReload={onReload} />;
   if (!snapshot) return <QaWelcome emptySession={false} />;
-  if (snapshot.archivedAt !== null && snapshot.archivedAt !== undefined) {
-    return <QaArchivedBanner snapshot={snapshot} />;
-  }
+  if (snapshot.archivedAt) return null;
   if (snapshot.messages.length === 0) return <QaWelcome emptySession />;
   return null;
 }

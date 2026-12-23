@@ -2,14 +2,15 @@ import { useMemo, type ReactNode } from "react";
 import type { Identity } from "../../identity";
 import { qaErrorMessage } from "./api";
 import { HistoryItem } from "./HistoryItem";
-import { flattenHistory, groupSessions } from "./history-utils";
-import { useQaHistory } from "./hooks";
+import { groupSessions } from "./history-utils";
+import type { useQaHistory } from "./hooks";
 import { CloseIcon, PlusIcon, RefreshIcon } from "./icons";
 import { QaIconButton } from "./message-components";
 import { useQaHistoryDelete } from "./useQaHistoryDelete";
 
 export type QaHistorySidebarProps = {
   identity: Identity | null;
+  history: ReturnType<typeof useQaHistory>;
   currentSessionId: string | null;
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -63,6 +64,7 @@ function SidebarHeader({
 
 export function QaHistorySidebar({
   identity,
+  history,
   currentSessionId,
   mobileOpen,
   onCloseMobile,
@@ -70,10 +72,8 @@ export function QaHistorySidebar({
   onAfterDeleteCurrent,
   footer,
 }: QaHistorySidebarProps) {
-  const history = useQaHistory(identity);
   const deletion = useQaHistoryDelete(identity, currentSessionId, onAfterDeleteCurrent);
-  const flattened = useMemo(() => flattenHistory(history.data?.pages), [history.data]);
-  const groups = useMemo(() => groupSessions(flattened.items), [flattened.items]);
+  const groups = useMemo(() => groupSessions(history.data?.items ?? []), [history.data]);
 
   return (
     <aside className={`qa-sidebar${mobileOpen ? " is-open" : ""}`} aria-label="问答历史">
@@ -101,7 +101,7 @@ export function QaHistorySidebar({
           </button>
         </div>
       ) : null}
-      {history.data && flattened.items.length === 0 ? (
+      {history.data && history.data.items.length === 0 ? (
         <p className="muted qa-history-status">暂无历史会话。</p>
       ) : null}
       <nav className="qa-history-groups" aria-label="历史会话列表">

@@ -9,7 +9,7 @@ export default defineConfig({
   outputDir: "test-results/qa",
   workers: playwrightWorkers(),
   projects: [
-    { name: "regression", testMatch: "**/qa.spec.mjs" },
+    { name: "regression", testMatch: ["**/qa.spec.mjs", "**/qa-options.spec.mjs"] },
     { name: "screenshots", testMatch: "**/qa-screenshots.spec.mjs" },
   ],
   use: { baseURL, browserName: "chromium" },

@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.attachment;
 
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,6 +26,14 @@ public interface QaAttachmentExtractionRepository extends JpaRepository<QaAttach
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select e from QaAttachmentExtractionEntity e where e.id = :id")
     Optional<QaAttachmentExtractionEntity> findLockedById(@Param("id") UUID id);
+
+    @Query("""
+            select count(e) > 0 from QaAttachmentExtractionEntity e
+            where e.executionEpoch = :epoch
+              and e.extractionStatus = io.github.iy88.project2.qa.attachment.QaAttachmentExtractionState.EXTRACTING
+              and coalesce(e.leaseHeartbeatAt, e.startedAt) > :staleBefore
+            """)
+    boolean executionLive(@Param("epoch") UUID epoch, @Param("staleBefore") Instant staleBefore);
 
     List<QaAttachmentExtractionEntity> findByAttachmentId(UUID attachmentId);
 }

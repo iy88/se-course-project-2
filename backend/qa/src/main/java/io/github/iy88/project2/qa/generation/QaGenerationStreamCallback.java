@@ -3,6 +3,7 @@ package io.github.iy88.project2.qa.generation;
 import io.github.iy88.project2.qa.stream.GenerationStreamCallback;
 import io.github.iy88.project2.qa.stream.StreamException;
 import io.github.iy88.project2.qa.stream.StreamTerminalCredential;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
@@ -15,8 +16,15 @@ import java.util.UUID;
 public final class QaGenerationStreamCallback implements GenerationStreamCallback {
     private final GenerationCompletionReceipt.Reader receipts;
     private final QaGenerationRepository generations;
+    private final Clock clock;
 
     public QaGenerationStreamCallback(QaGenerationRepository generations, GenerationCompletionReceipt.Reader receipts) {
+        this(generations, receipts, Clock.systemUTC());
+    }
+
+    QaGenerationStreamCallback(QaGenerationRepository generations, GenerationCompletionReceipt.Reader receipts,
+            Clock clock) {
+        this.clock = Objects.requireNonNull(clock);
         this.receipts = Objects.requireNonNull(receipts);
         this.generations = Objects.requireNonNull(generations);
     }
@@ -42,9 +50,13 @@ public final class QaGenerationStreamCallback implements GenerationStreamCallbac
         if (sealed != null && sealed.isPresent()) {
             throw stale("stream attempt is sealed by a completion receipt");
         }
+        long previous = generation.committedBatchNo();
         if (producerExecutionEpoch < 1 || producerExecutionEpoch > Integer.MAX_VALUE
                 || !generation.recordCommittedBatch(attemptId, (int) producerExecutionEpoch, batchNo)) {
             throw stale("stream batch does not match the active generation attempt");
+        }
+        if (batchNo > previous) {
+            generation.progress(clock.instant());
         }
     }
 

@@ -92,6 +92,9 @@ class QaPathAndAcceptanceIT {
 
         QaViews.GenerationAccepted ask1 = ask(service, emptySession, "第一问", null, "0", UUID.randomUUID(),
                 null);
+        assertThat(ask1.generationOptions().requested().thinkingLevel()).isNull();
+        assertThat(ask1.generationOptions().effective().thinkingLevel()).isEqualTo("MEDIUM");
+        assertThat(ask1.generationOptions().effective().queryRewriteEnabled()).isFalse();
         fixture.complete(emptySession, ask1.answerVersionId(), "COMPLETED", null);
         fixture.content.put(ask1.answerVersionId(), null, "答案一", List.of());
         UUID gen1 = fixture.persistGenerationForAnswer(ask1.answerVersionId());
@@ -260,6 +263,33 @@ class QaPathAndAcceptanceIT {
         fixture.meter.preflightResult = new QaPorts.ContextPreflight(QaPorts.ContextPreflightDisposition.READY, overLimit);
         assertRejectedWithoutWrites(sessionId, 422, "QA_CONTEXT_LIMIT_EXCEEDED",
                 new GenerationCommand(UUID.randomUUID(), "ASK", "已知文本超限", null, new GenerationBase(accepted.answerVersionId(), service.getSession(OWNER, sessionId, null).historyRevision()), null));
+    }
+
+    @Test
+    void contextPreflightSelectsTheCapFromTheResolvedThinkingLevel() {
+        QaSessionService service = fixture.service;
+        UUID sessionId = service.createSession(OWNER, new CreateSessionCommand("DIRECT", null, null, null))
+                .sessionId();
+        var bothLimits = new QaViews.ContextUsage(1400L, 1500L, 900L, 0L, 100L, "EXACT", 1400L);
+        fixture.meter.preflightResult = new QaPorts.ContextPreflight(QaPorts.ContextPreflightDisposition.READY,
+                bothLimits);
+        var base = new GenerationBase(null, "0");
+        var off = new QaGenerationOptions.Request(false, QaGenerationOptions.ThinkingLevel.OFF);
+
+        assertRejectedWithoutWrites(sessionId, 422, "QA_CONTEXT_LIMIT_EXCEEDED",
+                new GenerationCommand(UUID.randomUUID(), "ASK", "检查思考档位", null, base, null));
+        var accepted = service.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
+                new GenerationCommand(UUID.randomUUID(), "ASK", "检查思考档位", null, base, null, off));
+        assertThat(accepted.generationOptions().effective().thinkingLevel()).isEqualTo("OFF");
+        fixture.complete(sessionId, accepted.answerVersionId(), "COMPLETED", null);
+
+        var high = new QaGenerationOptions.Request(false, QaGenerationOptions.ThinkingLevel.HIGH);
+        assertRejectedWithoutWrites(sessionId, 422, "QA_CONTEXT_LIMIT_EXCEEDED",
+                new GenerationCommand(UUID.randomUUID(), "EDIT", "修改问题", null, null,
+                        accepted.questionVersionId(), high));
+        service.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
+                new GenerationCommand(UUID.randomUUID(), "EDIT", "修改问题", null, null,
+                        accepted.questionVersionId(), off));
     }
 
     @Test
@@ -480,9 +510,7 @@ class QaPathAndAcceptanceIT {
                 AccessLevel.STUDENT, sessionId, command);
         assertThat(accepted.generationOptions().effective().thinkingLevel()).isEqualTo("HIGH");
 
-        var policies = new StaticListableBeanFactory();
-        policies.addBean("policy", QaGenerationOptions.Policy.providerDefaultOnly());
-        QaGenerationService narrowPolicy = new QaGenerationService(fixture.context.getBean(QaRepository.class), fixture.context.getBean(QaSnapshotAssembler.class), fixture.context.getBeanProvider(QaPorts.Attachments.class), fixture.context.getBeanProvider(QaPorts.DependencyAccess.class), fixture.context.getBeanProvider(QaPorts.GenerationIntake.class), fixture.context.getBeanProvider(QaPorts.BudgetPrecheck.class), fixture.context.getBeanProvider(QaPorts.ContextMeter.class), fixture.context.getBeanProvider(QaPorts.QaEventPort.class), fixture.context.getBeanProvider(QaPorts.ActivityPublisher.class), policies.getBeanProvider(QaGenerationOptions.Policy.class), fixture.context.getBean(PlatformTransactionManager.class), 300000L);
+        QaGenerationService narrowPolicy = generationService(QaGenerationOptions.Policy.unverifiedModel());
         QaViews.GenerationAccepted replay = narrowPolicy.acceptGeneration(OWNER,
                 AccessLevel.STUDENT, sessionId, command);
         assertThat(replay.answerVersionId()).isEqualTo(accepted.answerVersionId());
@@ -497,6 +525,51 @@ class QaPathAndAcceptanceIT {
                 sessionId, new GenerationCommand(UUID.randomUUID(), "ASK", "新请求", null, new GenerationBase(null, "0"), null, options)))
                 .isInstanceOf(QaGenerationOptions.UnsupportedOptionException.class);
         assertThat(fixture.count("qa_question_version")).isEqualTo(1);
+    }
+
+    @Test
+    void replayOfLegacyOmittedThinkingLevelKeepsTheProviderDefaultSnapshot() {
+        var source = fixture.dataSource;
+        fixture.close();
+        fixture = QaPersistenceIT.Fixture.open(source,
+                new QaTestDoubles.FakeGenerationIntake(QaGenerationOptions.Policy.providerDefaultOnly()),
+                new QaTestDoubles.FakeActivityRoute(2));
+        UUID sessionId = fixture.service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null)).sessionId();
+        UUID requestId = UUID.randomUUID();
+        GenerationBase base = new GenerationBase(null, "0");
+        var command = new GenerationCommand(requestId, "ASK", "冻结历史默认选项", null, base, null, null);
+        QaViews.GenerationAccepted accepted = fixture.service.acceptGeneration(OWNER,
+                AccessLevel.STUDENT, sessionId, command);
+
+        QaGenerationService current = generationService(QaGenerationOptions.Policy.dashScopeVerified());
+        QaViews.GenerationAccepted replay = current.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId,
+                command);
+        assertThat(replay.answerVersionId()).isEqualTo(accepted.answerVersionId());
+        assertThat(replay.generationOptions()).isEqualTo(accepted.generationOptions());
+        assertThat(replay.generationOptions().requested().thinkingLevel()).isNull();
+        assertThat(replay.generationOptions().effective().thinkingLevel()).isEqualTo("PROVIDER_DEFAULT");
+        assertThat(replay.generationOptions().version()).isEqualTo("qa-generation-options-v1");
+
+        var explicit = new QaGenerationOptions.Request(false, QaGenerationOptions.ThinkingLevel.MEDIUM);
+        var changed = new GenerationCommand(requestId, "ASK", "冻结历史默认选项", null, base, null, explicit);
+        assertThatThrownBy(() -> current.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId, changed))
+                .isInstanceOfSatisfying(QaFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("REQUEST_ID_REUSED"));
+        assertThat(fixture.count("qa_question_version")).isEqualTo(1);
+    }
+
+    private QaGenerationService generationService(QaGenerationOptions.Policy policy) {
+        var policies = new StaticListableBeanFactory();
+        policies.addBean("policy", policy);
+        var context = fixture.context;
+        return new QaGenerationService(context.getBean(QaRepository.class),
+                context.getBean(QaSnapshotAssembler.class), context.getBeanProvider(QaPorts.Attachments.class),
+                context.getBeanProvider(QaPorts.DependencyAccess.class), context.getBeanProvider(QaPorts.GenerationIntake.class),
+                context.getBeanProvider(QaPorts.BudgetPrecheck.class), context.getBeanProvider(QaPorts.ContextMeter.class),
+                context.getBeanProvider(QaPorts.QaEventPort.class), context.getBeanProvider(QaPorts.ActivityPublisher.class),
+                policies.getBeanProvider(QaGenerationOptions.Policy.class), context.getBean(PlatformTransactionManager.class),
+                300000L);
     }
 
     private void lockSessionRowOnSecondConnection(UUID sessionId) throws Exception {

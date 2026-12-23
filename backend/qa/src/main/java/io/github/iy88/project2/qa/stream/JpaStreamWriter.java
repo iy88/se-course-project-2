@@ -75,7 +75,7 @@ public final class JpaStreamWriter implements StreamWriter {
                         "batch number must be the next committed batch");
             }
             Instant now = Instant.now(clock);
-            if (lock.generationDeadline() != null && now.isAfter(lock.generationDeadline())) {
+            if (lock.generationDeadline() != null && !now.isBefore(lock.generationDeadline())) {
                 throw new StreamException(StreamException.Code.STALE_GENERATION,
                         "generation deadline has expired");
             }

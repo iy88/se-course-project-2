@@ -35,6 +35,11 @@ public interface GenerationProvider {
         return ProviderCapabilities.none();
     }
 
+    /** Provider output bound used to reserve context and quota before dispatch. */
+    default long outputTokenUpperBound(GenerationOptions options) {
+        return options.maxOutputTokens();
+    }
+
     enum Role {
         SYSTEM,
         USER,
@@ -69,19 +74,21 @@ public interface GenerationProvider {
         }
     }
 
-    /** Explicit thinking request. A budget requires thinking to be enabled. */
-    record ThinkingOptions(Boolean enableThinking, Integer thinkingBudgetTokens) {
+    /** Named effort levels independent of a provider's wire values. */
+    enum ReasoningEffort {
+        LOW,
+        MEDIUM,
+        HIGH
+    }
+
+    /** Explicit thinking request. Reasoning effort requires thinking to be enabled. */
+    record ThinkingOptions(Boolean enableThinking, ReasoningEffort reasoningEffort) {
         public static final ThinkingOptions NONE = new ThinkingOptions(null, null);
 
         public ThinkingOptions {
-            if (thinkingBudgetTokens != null) {
-                if (thinkingBudgetTokens < 1) {
-                    throw new IllegalArgumentException("thinkingBudgetTokens must be positive");
-                }
-                if (!Boolean.TRUE.equals(enableThinking)) {
-                    throw new IllegalArgumentException(
-                            "thinkingBudgetTokens requires enableThinking to be true");
-                }
+            if (reasoningEffort != null && !Boolean.TRUE.equals(enableThinking)) {
+                throw new IllegalArgumentException(
+                        "reasoningEffort requires enableThinking to be true");
             }
         }
 
@@ -89,9 +96,6 @@ public interface GenerationProvider {
             return Boolean.TRUE.equals(enableThinking);
         }
 
-        public boolean hasThinkingBudget() {
-            return thinkingBudgetTokens != null;
-        }
     }
 
     /**
@@ -121,22 +125,22 @@ public interface GenerationProvider {
             return thinking.enableThinking();
         }
 
-        public Integer thinkingBudgetTokens() {
-            return thinking.thinkingBudgetTokens();
+        public ReasoningEffort reasoningEffort() {
+            return thinking.reasoningEffort();
         }
     }
 
     /** Verified transport capabilities; absent sets mean the option must not be sent. */
     record ProviderCapabilities(Set<String> verifiedEnableThinkingModels,
-            Set<String> verifiedThinkingBudgetModels) {
+            Set<String> verifiedReasoningEffortModels) {
         public ProviderCapabilities {
             verifiedEnableThinkingModels = verifiedEnableThinkingModels == null ? Set.of()
                     : Set.copyOf(verifiedEnableThinkingModels);
-            verifiedThinkingBudgetModels = verifiedThinkingBudgetModels == null ? Set.of()
-                    : Set.copyOf(verifiedThinkingBudgetModels);
-            if (!verifiedEnableThinkingModels.containsAll(verifiedThinkingBudgetModels)) {
+            verifiedReasoningEffortModels = verifiedReasoningEffortModels == null ? Set.of()
+                    : Set.copyOf(verifiedReasoningEffortModels);
+            if (!verifiedEnableThinkingModels.containsAll(verifiedReasoningEffortModels)) {
                 throw new IllegalArgumentException(
-                        "Thinking budget models must also support enable_thinking");
+                        "Reasoning effort models must also support enable_thinking");
             }
         }
 
@@ -148,8 +152,8 @@ public interface GenerationProvider {
             return model != null && verifiedEnableThinkingModels.contains(model);
         }
 
-        public boolean supportsThinkingBudget(String model) {
-            return model != null && verifiedThinkingBudgetModels.contains(model);
+        public boolean supportsReasoningEffort(String model) {
+            return model != null && verifiedReasoningEffortModels.contains(model);
         }
     }
 
@@ -291,13 +295,6 @@ public interface GenerationProvider {
                     new ThinkingOptions(enableThinking, null)));
         }
 
-        public GenerationRequest(List<Message> messages, String model, int maxOutputTokens,
-                Double temperature, Double topP, Boolean enableThinking,
-                Integer thinkingBudgetTokens) {
-            this(messages, model, new GenerationOptions(maxOutputTokens, temperature, topP,
-                    new ThinkingOptions(enableThinking, thinkingBudgetTokens)));
-        }
-
         public int maxOutputTokens() {
             return options.maxOutputTokens();
         }
@@ -314,8 +311,8 @@ public interface GenerationProvider {
             return options.enableThinking();
         }
 
-        public Integer thinkingBudgetTokens() {
-            return options.thinkingBudgetTokens();
+        public ReasoningEffort reasoningEffort() {
+            return options.reasoningEffort();
         }
     }
 

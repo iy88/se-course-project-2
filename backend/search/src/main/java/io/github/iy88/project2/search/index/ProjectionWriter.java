@@ -24,12 +24,18 @@ public final class ProjectionWriter {
 
     public SearchProjection.Manifest write(IndexAttempt attempt, String generation, String index,
             int dimensions, String scope, List<IndexDocument> documents, List<float[]> vectors) {
+        return write(attempt, generation, index, dimensions, scope, documents, vectors, () -> { });
+    }
+
+    SearchProjection.Manifest write(IndexAttempt attempt, String generation, String index,
+            int dimensions, String scope, List<IndexDocument> documents, List<float[]> vectors, Runnable progress) {
         if (projection == null) {
             throw new SearchFailure(SearchFailure.Kind.UNAVAILABLE, "search projection unavailable");
         }
         if (documents.size() != vectors.size()) {
             throw new IllegalArgumentException("Projection documents and vectors differ");
         }
+        progress.run();
         projection.ensureIndex(index, dimensions);
         List<SearchIndex.Document> batch = new ArrayList<>(BATCH);
         for (int position = 0; position < documents.size(); position++) {
@@ -37,16 +43,21 @@ public final class ProjectionWriter {
             batch.add(new SearchIndex.Document(document.documentId(generation, scope),
                     document.fields(attempt, generation, scope, vectors.get(position))));
             if (batch.size() == BATCH) {
+                progress.run();
                 projection.write(index, List.copyOf(batch));
                 batch.clear();
             }
         }
         if (!batch.isEmpty()) {
+            progress.run();
             projection.write(index, List.copyOf(batch));
         }
         String digest = IndexDocumentBuilder.digest(documents);
+        progress.run();
         projection.write(index, List.of(manifest(attempt, generation, scope, documents.size(), digest)));
+        progress.run();
         projection.refresh(index);
+        progress.run();
         SearchProjection.Manifest manifest = projection.verify(index, scope);
         if (manifest.chunkCount() != documents.size() || manifest.documentCount() != documents.size()
                 || !digest.equals(manifest.chunkDigest())) {

@@ -30,6 +30,7 @@ class IndexWorkerTest {
         when(store.claimCleanup()).thenReturn(Optional.of(cleanup), Optional.empty());
         when(store.cleanupStillSafe(cleanup)).thenReturn(true);
         when(store.isCurrentRecovery(cleanup.recoveryEpoch())).thenReturn(true);
+        when(store.renewCleanup(cleanup)).thenReturn(true);
 
         new IndexWorker(store, executor, projection, generations, mock(IndexWorkScheduler.class), java.time.Clock.systemUTC()).runDue();
 

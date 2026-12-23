@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -42,6 +43,25 @@ class QaAttachmentCleanupTest {
         when(transactionManager.getTransaction(any(TransactionDefinition.class)))
                 .thenReturn(new SimpleTransactionStatus());
         cleanup = new QaAttachmentCleanup(uploads, objects, attachments, extractions, segments, images, storage, transactionManager);
+    }
+
+    @Test
+    void orphanCleanupProtectsImagesOfAnActivelyRenewedExtraction() throws Exception {
+        UUID epoch = UUID.randomUUID();
+        var object = new QaAttachmentObjectEntity(DERIVED, "prefix/derived", "image/png", NOW.minusSeconds(1_900));
+        object.stageDerived(epoch);
+        when(objects.findLocked(DERIVED)).thenReturn(Optional.of(object));
+        when(extractions.executionLive(epoch, NOW.minusSeconds(120))).thenReturn(true);
+
+        cleanup.processObjectCleanup(DERIVED, NOW);
+
+        assertThat(object.objectState()).isEqualTo(QaAttachmentObjectState.STAGED);
+        verify(storage, never()).delete("prefix/derived");
+
+        cleanup.processObjectCleanup(DERIVED, NOW.plusSeconds(120));
+
+        assertThat(object.objectState()).isEqualTo(QaAttachmentObjectState.DELETED);
+        verify(storage).delete("prefix/derived");
     }
 
     @Test

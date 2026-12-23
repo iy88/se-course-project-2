@@ -410,9 +410,10 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
                 throw new IllegalArgumentException("QA attachment prefix must not be blank.");
             }
             String browserEndpoint = "https://oss-" + region + ".aliyuncs.com";
-            opened = OssConnection.open(region, endpoint, id, secret);
+            var timeouts = OssConnection.Timeouts.fromProperties(environment::getProperty);
+            opened = OssConnection.open(region, endpoint, id, secret, List.of(), timeouts);
             openedSigner = OssConnection.open(region, browserEndpoint, id, secret,
-                    List.of("content-length"));
+                    List.of("content-length"), timeouts);
             client = opened;
             signer = openedSigner;
             bucket = configuredBucket;

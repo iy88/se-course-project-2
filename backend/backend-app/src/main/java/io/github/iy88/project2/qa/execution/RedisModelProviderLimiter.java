@@ -284,7 +284,8 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
             if expires == nil or expires <= now then
               return 0
             end
-            if expires - timeoutMs <= now then
+            local renewing = ARGV[3] == 'renew'
+            if not renewing and expires - timeoutMs <= now then
               return 0
             end
             if redis.call('ZCARD', inflight) ~= activeCount then
@@ -300,6 +301,15 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
             end
             if top ~= activeUntil then
               return 0
+            end
+            if renewing and now + timeoutMs > expires then
+              -- A refreshed score minus timeoutMs is never in the future: dispatch stays closed.
+              local renewed = now + timeoutMs
+              local newTop = math.max(top, renewed)
+              redis.call('ZADD', inflight, 'XX', renewed, permit)
+              redis.call('PEXPIREAT', inflight, newTop + 60000)
+              redis.call('HSET', continuity, 'activeUntil', string.format('%.0f', newTop),
+                  'inflightUntil', string.format('%.0f', newTop + 60000))
             end
             return 1
             """;
@@ -427,7 +437,16 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
 
     @Override
     public boolean verify(Permit permit, Instant now) {
-        if (permit == null || now == null || !isOwnedGroup(permit.quotaGroup())) {
+        return now != null && checkPermit(permit, "verify");
+    }
+
+    @Override
+    public boolean renew(Permit permit) {
+        return checkPermit(permit, "renew");
+    }
+
+    private boolean checkPermit(Permit permit, String operation) {
+        if (permit == null || !isOwnedGroup(permit.quotaGroup())) {
             return false;
         }
         knownGroups.add(permit.quotaGroup());
@@ -435,7 +454,7 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         try {
             Long verified = redis.eval(VERIFY_SCRIPT, ScriptOutputType.INTEGER,
                     new String[] {keys.inflightKey(), keys.continuityKey()}, permit.permitRef(),
-                    Long.toString(callTimeoutMillis));
+                    Long.toString(callTimeoutMillis), operation);
             return verified != null && verified == 1L;
         } catch (RuntimeException unavailable) {
             return false;

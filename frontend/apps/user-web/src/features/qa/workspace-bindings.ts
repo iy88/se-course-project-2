@@ -1,4 +1,5 @@
 import type { QaComponents } from "./component-types";
+import { questionEditor } from "./ContextLimitAlert";
 import type { QaComposerProps } from "./QaComposer";
 import type { QaMessageListContentProps } from "./QaMessageListContent";
 import type { useComposerActions } from "./useComposerActions";
@@ -46,6 +47,7 @@ export function buildComposerProps(
   generating: boolean,
   loadingSession: boolean,
 ): QaComposerProps {
+  const error = composer.composerError;
   return {
     sessionId: gateway.activeSessionId,
     disabled: loadingSession || gateway.conversation.reconnectAvailable,
@@ -66,7 +68,11 @@ export function buildComposerProps(
     onSubmit: composer.submitGeneration,
     contextUsage: gateway.snapshot?.contextUsage ?? null,
     streamStatus: gateway.conversation.streamStatus,
-    error: composer.composerError,
+    error,
+    onEditRejectedAnswer:
+      error && typeof error !== "string" && error.answerId
+        ? questionEditor(gateway.snapshot, error.answerId, composer.beginEdit)
+        : undefined,
     components,
     options: composer.options,
     onOptionsChange: composer.setOptions,

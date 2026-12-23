@@ -96,7 +96,13 @@ class IndexExecutorBatchRetryTest {
         when(generations.ensure(any())).thenReturn(new IndexGeneration("gtest", "model", 3, SETTINGS.indexName(),
                 "ACTIVE"));
         when(store.isCurrentRecovery(any())).thenReturn(true);
-        when(writer.write(any(), anyString(), anyString(), anyInt(), anyString(), anyList(), anyList()))
+        when(store.beginProjection(eq(claim), anyString())).thenReturn(true);
+        when(store.saveBatch(eq(claim), any())).thenAnswer(call -> {
+            Runnable save = call.getArgument(1);
+            save.run();
+            return true;
+        });
+        when(writer.write(any(), anyString(), anyString(), anyInt(), anyString(), anyList(), anyList(), any()))
                 .thenAnswer(invocation -> {
                     List<IndexDocument> documents = invocation.getArgument(5);
                     return new SearchProjection.Manifest(documents.size(),

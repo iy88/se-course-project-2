@@ -3,7 +3,13 @@ import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
-import { QA_IDS, completedSnapshot, createQaDouble, unknownUsage } from "./support/fake-qa-api.mjs";
+import {
+  QA_IDS,
+  completedSnapshot,
+  contextUsage,
+  createQaDouble,
+  unknownUsage,
+} from "./support/fake-qa-api.mjs";
 
 // Review evidence only: the PNG files stay in the git-ignored test-results directory.
 const outputDirectory = resolve("test-results", "screens");
@@ -75,6 +81,56 @@ test("captures the QA new session and conversation states", async ({ page }) => 
     .click();
 });
 
+test("captures generation options before the first desktop question", async ({ page }) => {
+  await attachQaScreenshotDoubles(page);
+  await page.goto("/qa");
+  await page.getByRole("button", { name: "生成选项，思考强度中" }).click();
+  await expect(page.getByRole("slider", { name: "思考强度" })).toHaveAttribute(
+    "aria-valuetext",
+    "中",
+  );
+  await page.mouse.move(0, 0);
+  await capture(page, "71-qa-generation-options-desktop");
+});
+
+test.describe("mobile generation options", () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: narrow });
+
+  test("captures selected generation options before the first mobile question", async ({
+    page,
+  }) => {
+    await attachQaScreenshotDoubles(page);
+    await page.goto("/qa");
+    await page.getByRole("button", { name: "生成选项，思考强度中" }).tap();
+    await page.getByRole("switch", { name: "查询改写" }).tap();
+    await page.getByRole("button", { name: "高", exact: true }).tap();
+    await expect(page.getByRole("slider", { name: "思考强度" })).toHaveAttribute(
+      "aria-valuetext",
+      "高",
+    );
+    await capture(page, "72-qa-generation-options-mobile", narrow, false);
+  });
+});
+
+test("captures the context input limit with thinking off", async ({ page }) => {
+  const qa = await attachQaScreenshotDoubles(page);
+  qa.seedSession(
+    completedSnapshot({
+      contextUsage: {
+        ...contextUsage(),
+        contextLimitTokens: 256000,
+        nonThinkingInputLimitTokens: 240000,
+      },
+    }),
+  );
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await page.getByRole("button", { name: "生成选项，思考强度中" }).click();
+  await page.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.getByRole("button", { name: /上下文用量 8%/ }).click();
+  await expect(page.getByRole("tooltip")).toContainText("18k / 240k tokens");
+  await capture(page, "73-qa-context-limit-thinking-off");
+});
+
 test("captures QA branch, failure, archive and attachment states", async ({ page }) => {
   const qa = await attachQaScreenshotDoubles(page);
   qa.seedSession(qa.branchSnapshot(), { title: "编辑后的提问" });
@@ -130,10 +186,13 @@ test("captures QA branch, failure, archive and attachment states", async ({ page
     archivedAt: new Date().toISOString(),
     archiveReason: "SOURCE_EXPIRED",
   });
-  qa.seedSession(archivedSnapshot, { title: "已归档会话" });
+  qa.seedSession(archivedSnapshot, { title: "低通滤波的原理与应用" });
   await page.goto(`/qa/${QA_IDS.earlierSession}`);
-  await expect(page.getByText("会话已归档，仅可继续阅读。").first()).toBeVisible();
+  await expect(page.locator(".qa-topbar h1")).toHaveText("低通滤波的原理与应用");
+  await expect(page.locator(".qa-topbar").getByRole("status")).toHaveText("已归档");
   await capture(page, "60-qa-archived");
+  await capture(page, "60-qa-archived-mobile", narrow);
+  await page.setViewportSize(desktop);
   await page.getByRole("button", { name: "查看引用 1" }).click();
   const archivedCitation = page.getByRole("complementary", { name: "引用来源" });
   await expect(archivedCitation).toBeVisible();

@@ -264,9 +264,9 @@ class QaFakeServer {
       generationOptionsCapabilities: {
         queryRewriteEnabledSupported: true,
         queryRewriteEnabledDefault: false,
-        supportedThinkingLevels: ["LOW", "MEDIUM", "HIGH", "OFF"],
-        defaultThinkingLevel: "PROVIDER_DEFAULT",
-        optionsVersion: "qa-generation-options-v1",
+        supportedThinkingLevels: ["OFF", "LOW", "MEDIUM", "HIGH"],
+        defaultThinkingLevel: "MEDIUM",
+        optionsVersion: "qa-generation-options-v2",
       },
       attachmentLimits: { maxCount: 20, maxBytes: 104857600 },
     });

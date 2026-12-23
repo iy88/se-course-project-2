@@ -9,6 +9,7 @@ import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -72,6 +73,9 @@ public class QaGenerationEntity {
     @Column(name = "generation_deadline", nullable = false)
     private Instant generationDeadline;
 
+    @Column(name = "intake_deadline")
+    private Instant intakeDeadline;
+
     @Column(name = "accepted_at", nullable = false)
     private Instant acceptedAt;
 
@@ -108,15 +112,12 @@ public class QaGenerationEntity {
         generation.options = new QaGenerationOptionsColumns(options);
         generation.state = GenerationState.QUEUED;
         generation.stage = GenerationStage.ACCEPTED;
-        generation.stageRevision = 0;
-        generation.committedBatchNo = 0;
         generation.generationDeadline = Objects.requireNonNull(deadline, "deadline");
         generation.acceptedAt = Objects.requireNonNull(acceptedAt, "acceptedAt");
         if (!deadline.isAfter(acceptedAt)) {
             throw new IllegalArgumentException("generation deadline must be after acceptance");
         }
         generation.dispatchNo = 1;
-        generation.executionEpoch = 0;
         return generation;
     }
 
@@ -142,6 +143,23 @@ public class QaGenerationEntity {
     public Integer streamProducerExecutionEpoch() { return streamProducerExecutionEpoch; }
     public long committedBatchNo() { return committedBatchNo; }
     public Instant generationDeadline() { return generationDeadline; }
+    public Instant intakeDeadline() { return intakeDeadline == null ? generationDeadline : intakeDeadline; }
+
+    /** Called under the generation row lock, only on a new stage or newly committed stream data. */
+    public void progress(Instant now) {
+        if (state != GenerationState.RUNNING || !now.isBefore(generationDeadline)
+                || executionDeadline == null || !now.isBefore(executionDeadline)) {
+            return;
+        }
+        Duration window = Duration.between(acceptedAt, intakeDeadline());
+        Instant next = now.plus(window);
+        if (next.isAfter(generationDeadline)) {
+            intakeDeadline = intakeDeadline();
+            generationDeadline = next;
+            executionDeadline = next;
+        }
+    }
+
     public Instant acceptedAt() { return acceptedAt; }
     public Instant endedAt() { return endedAt; }
     public int dispatchNo() { return dispatchNo; }
@@ -222,18 +240,11 @@ public class QaGenerationEntity {
     }
 
     public boolean markTerminalFromStream(String terminalState, String failureCode, Instant endedAt) {
-        if (terminalState == null) {
-            return false;
-        }
-        GenerationState target;
-        try {
-            target = GenerationState.valueOf(terminalState);
-        } catch (IllegalArgumentException invalid) {
-            return false;
-        }
-        if (!target.terminal() || terminal()) {
-            return false;
-        }
+        GenerationState target = GenerationState.terminalFromStream(terminalState);
+        return target != null && !terminal() && finish(target, endedAt);
+    }
+
+    private boolean finish(GenerationState target, Instant endedAt) {
         state = target;
         stage = GenerationStage.TERMINAL;
         this.endedAt = endedAt;
@@ -280,11 +291,6 @@ public class QaGenerationEntity {
                 || endedAt == null || endedAt.isBefore(acceptedAt)) {
             return false;
         }
-        state = terminalState;
-        stage = GenerationStage.TERMINAL;
-        this.endedAt = endedAt;
-        activeModelTaskId = null;
-        executionDeadline = null;
-        return true;
+        return finish(terminalState, endedAt);
     }
 }

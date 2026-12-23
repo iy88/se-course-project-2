@@ -117,7 +117,10 @@ class FeedbackHttpTest {
                 new FeedbackViews.FeedbackDisputed("in_progress", null, 1));
 
         mvc.perform(get("/api/v1/feedbacks/" + FEEDBACK).cookie(session("student")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.stage").value("pending"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.stage").value("pending"))
+                .andExpect(jsonPath("$.targetLabel").value("物理"))
+                .andExpect(jsonPath("$.coursePath").isArray())
+                .andExpect(jsonPath("$.qaContext").isEmpty());
         mvc.perform(post(WRITE_ORIGIN + "/api/v1/feedbacks/" + FEEDBACK + "/acceptance")
                         .cookie(session("admin")).header("Origin", ORIGIN).header("X-CSRF-Token", "csrf"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.stage").value("in_progress"));
@@ -164,7 +167,7 @@ class FeedbackHttpTest {
     private static FeedbackViews.StudentFeedbackDetail studentDetail() {
         return new FeedbackViews.StudentFeedbackDetail(FEEDBACK, "course_metadata", "pending", 1, "course",
                 HANDLER, null, null, new FeedbackViews.FeedbackEvidenceSummary(1, null), UUID.randomUUID(),
-                "说明", List.of(), false, List.of());
+                "说明", List.of(), false, List.of(), "物理", List.of(), List.of(), null);
     }
 
     private static FeedbackViews.FeedbackConclusion conclusion() {

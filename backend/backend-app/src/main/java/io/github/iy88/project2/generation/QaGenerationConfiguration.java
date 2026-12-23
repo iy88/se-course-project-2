@@ -62,7 +62,7 @@ public class QaGenerationConfiguration {
             QaGenerationContextRepository contexts, GenerationOutbox outbox,
             ObjectProvider<QaGenerationOptions.Policy> optionsPolicies) {
         return new GenerationIntake(generations, contexts, outbox, Clock.systemUTC(),
-                optionsPolicies.getIfAvailable(QaGenerationOptions.Policy::providerDefaultOnly));
+                optionsPolicies.getIfAvailable(QaGenerationOptions.Policy::unverifiedModel));
     }
 
     @Bean
@@ -113,7 +113,7 @@ public class QaGenerationConfiguration {
         GenerationStreamPort streamPort = require(stream.getIfAvailable(), "GenerationStreamPort");
         return new GenerationWorker(runner, generations, contexts, modelStages, outbox, mutationPort,
                 streamPort, clock.getIfAvailable(() -> Clock.systemUTC()),
-                Duration.ofMillis(positiveLong(environment, "QA_GENERATION_DEADLINE_MS", 120_000L)),
+                Duration.ofMillis(positiveLong(environment, "QA_GENERATION_DEADLINE_MS", 180_000L)),
                 Duration.ofSeconds(1),
                 positiveInt(environment, "MODEL_MAX_ATTEMPTS", 1));
     }

@@ -29,7 +29,10 @@ class ModelExecutionConfiguration {
     GenerationProvider generationProvider(Environment env) {
         return new DashScopeGenerationProvider(env.getRequiredProperty("DASHSCOPE_BASE_URL"),
                 env.getRequiredProperty("DASHSCOPE_API_KEY"),
-                env.getRequiredProperty("MODEL_CALL_TIMEOUT_MS", Integer.class));
+                env.getRequiredProperty("MODEL_CALL_TIMEOUT_MS", Integer.class),
+                env.getProperty("MODEL_CONNECT_TIMEOUT_MS", Integer.class, 15000),
+                env.getProperty("MODEL_FIRST_RESPONSE_TIMEOUT_MS", Integer.class, 120000),
+                env.getProperty("MODEL_STREAM_IDLE_TIMEOUT_MS", Integer.class, 90000));
     }
 
     @Bean
@@ -57,7 +60,7 @@ class ModelExecutionConfiguration {
                 env.getRequiredProperty("MODEL_REQUESTS_PER_MINUTE", Integer.class),
                 env.getRequiredProperty("MODEL_TOKENS_PER_MINUTE", Long.class),
                 env.getRequiredProperty("MODEL_MAX_INFLIGHT", Integer.class),
-                env.getRequiredProperty("MODEL_CALL_TIMEOUT_MS", Long.class));
+                lease(env).toMillis());
     }
 
     @Bean
@@ -66,13 +69,22 @@ class ModelExecutionConfiguration {
             ModelTaskService tasks, ModelProviderLimiter limiter) {
         String group = env.getRequiredProperty("MODEL_QUOTA_GROUP");
         return new io.github.iy88.project2.model.TaskModelCalls(tasks,
-                new QaModelCallService(attempts, budget, limiter, group, clock, timeout(env)));
+                new QaModelCallService(attempts, budget, limiter, group, clock, timeout(env), lease(env),
+                        Duration.ofMillis(env.getProperty("QA_GENERATION_DEADLINE_MS", Long.class, 180000L))));
     }
 
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     QaModelAttemptRecovery qaModelAttemptRecovery(QaModelCalls calls) {
         return new QaModelAttemptRecovery(calls);
+    }
+
+    private static Duration lease(Environment env) {
+        long millis = env.getProperty("MODEL_EXECUTION_LEASE_MS", Long.class, 60000L);
+        if (millis <= 0) {
+            throw new IllegalArgumentException("MODEL_EXECUTION_LEASE_MS must be positive");
+        }
+        return Duration.ofMillis(millis);
     }
 
     private static Duration timeout(Environment env) {

@@ -9,6 +9,7 @@ import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.review.MaterialFeedbackPorts;
 
 import java.util.List;
+import java.util.UUID;
 
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
@@ -19,7 +20,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @Primary
-class FeedbackTargetEvidenceRouter implements FeedbackPorts.TargetEvidence {
+class FeedbackTargetEvidenceRouter implements FeedbackPorts.TargetEvidence, FeedbackPorts.TargetDescriptions {
     private final CoursePortsAdapter courses;
     private final MaterialFeedbackPorts materials;
 
@@ -41,6 +42,14 @@ class FeedbackTargetEvidenceRouter implements FeedbackPorts.TargetEvidence {
         } catch (CourseFailure failure) {
             throw translate(failure.status(), failure.code(), failure.getMessage());
         }
+    }
+
+    @Override
+    public FeedbackPorts.TargetDescription describe(FeedbackPorts.Target target, List<UUID> materialIds) {
+        var path = courses.feedbackPath(target, materialIds);
+        var titles = target.type() == FeedbackPorts.TargetType.MATERIAL || materialIds.isEmpty()
+                ? List.<String>of() : materials.feedbackTitles(materialIds);
+        return new FeedbackPorts.TargetDescription(path, titles);
     }
 
     private static FeedbackFailure translate(int status, String code, String message) {

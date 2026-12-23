@@ -58,10 +58,17 @@ public final class FeedbackViews {
     public sealed interface FeedbackDetail
             permits StudentFeedbackDetail, HandlerFeedbackDetail, AdminFeedbackDetail { }
 
+    public record FeedbackSource(String titleSnapshot, String fileNameSnapshot, String courseTitleSnapshot,
+            Integer ordinal, List<QaFeedbackEvidence.Locator> locators) { }
+
+    public record FeedbackQuestion(UUID sessionId, String question, int answerVersion, String courseTitle,
+            String sectionTitle, String materialTitle, List<FeedbackSource> citations) { }
+
     public record StudentFeedbackDetail(UUID feedbackId, String type, String stage, long revision, String targetType,
             FeedbackAssignee assignee, String transferReason, FeedbackConclusion conclusion,
             FeedbackEvidenceSummary evidenceSummary, UUID targetVersion, String description,
-            List<FeedbackDispute> disputes, boolean canDispute, List<FeedbackMaterialRevision> materialRevisions)
+            List<FeedbackDispute> disputes, boolean canDispute, List<FeedbackMaterialRevision> materialRevisions,
+            String targetLabel, List<String> coursePath, List<String> relatedMaterialTitles, FeedbackQuestion qaContext)
             implements FeedbackDetail { }
 
     public record HandlerFeedbackDetail(UUID feedbackId, String type, String stage, long revision, String targetType,

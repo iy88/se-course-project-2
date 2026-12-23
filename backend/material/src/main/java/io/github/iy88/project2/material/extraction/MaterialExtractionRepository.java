@@ -26,13 +26,14 @@ public class MaterialExtractionRepository {
                 lock ? LockModeType.PESSIMISTIC_WRITE : LockModeType.NONE));
     }
 
-    /** Tests whether the staging writer has released its attempt without blocking the cleanup claim. */
-    public boolean tryLockWriter(UUID id) {
-        return !em.createQuery("FROM MaterialExtractionEntity e WHERE e.id = :id", MaterialExtractionEntity.class)
+    /** A live PUT or publication may still be using the staged object. Never block with its row locked. */
+    public boolean tryLockWriter(UUID id, Instant staleBefore) {
+        List<MaterialExtractionEntity> locked = em.createQuery("FROM MaterialExtractionEntity e WHERE e.id = :id", MaterialExtractionEntity.class)
                 .setParameter("id", id)
                 .setLockMode(LockModeType.PESSIMISTIC_WRITE)
                 .setHint(SpecHints.HINT_SPEC_LOCK_TIMEOUT, -2)
-                .getResultList().isEmpty();
+                .getResultList();
+        return locked.stream().anyMatch(extraction -> !extraction.leaseLiveAt(staleBefore));
     }
 
     public Optional<MaterialExtractionEntity> latest(UUID versionId) {
@@ -107,7 +108,8 @@ public class MaterialExtractionRepository {
                                    WHERE other.materialVersionId = e.materialVersionId)
                   AND ((e.extractionStatus = :waiting AND e.nextAttemptAt <= :now)
                     OR (e.extractionStatus = :running
-                        AND (e.startedAt IS NULL OR e.startedAt <= :staleBefore)))
+                        AND (COALESCE(e.leaseHeartbeatAt, e.startedAt) IS NULL
+                             OR COALESCE(e.leaseHeartbeatAt, e.startedAt) <= :staleBefore)))
                 ORDER BY e.createdAt, e.id
                 """, MaterialExtractionEntity.class)
                 .setParameter("waiting", MaterialExtractionState.WAITING)

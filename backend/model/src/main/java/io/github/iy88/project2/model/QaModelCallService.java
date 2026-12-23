@@ -3,6 +3,7 @@ package io.github.iy88.project2.model;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.core.async.runtime.WorkLease;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
@@ -26,6 +27,8 @@ public final class QaModelCallService implements QaModelCalls {
     private final String quotaGroup;
     private final Clock clock;
     private final Duration recoveryGrace;
+    private final Duration executionLease;
+    private final Duration progressLimit;
 
     public QaModelCallService(ModelAttemptStore attempts, ModelBudgetPort budget, ModelProviderLimiter limiter,
             String quotaGroup, Clock clock) {
@@ -34,6 +37,14 @@ public final class QaModelCallService implements QaModelCalls {
 
     public QaModelCallService(ModelAttemptStore attempts, ModelBudgetPort budget, ModelProviderLimiter limiter,
             String quotaGroup, Clock clock, Duration recoveryGrace) {
+        this(attempts, budget, limiter, quotaGroup, clock, recoveryGrace, Duration.ofSeconds(60),
+                Duration.ofMinutes(3));
+    }
+
+    public QaModelCallService(ModelAttemptStore attempts, ModelBudgetPort budget, ModelProviderLimiter limiter,
+            String quotaGroup, Clock clock, Duration recoveryGrace, Duration executionLease, Duration progressLimit) {
+        this.executionLease = Objects.requireNonNull(executionLease);
+        this.progressLimit = Objects.requireNonNull(progressLimit);
         this.attempts = Objects.requireNonNull(attempts);
         this.budget = Objects.requireNonNull(budget);
         this.limiter = Objects.requireNonNull(limiter);
@@ -179,6 +190,14 @@ public final class QaModelCallService implements QaModelCalls {
                 call.requestKey(), List.of(item));
     }
 
+    private boolean renew(DispatchGuard guard, ModelProviderLimiter.Permit permit) {
+        if (!guard.confirmed()) {
+            return false;
+        }
+        Instant now = clock.instant();
+        return limiter.renew(permit) && attempts.renew(permit.permitId(), now, now.plus(executionLease));
+    }
+
     private boolean verifyPermit(ModelProviderLimiter.Permit permit, Instant checkAt) {
         try {
             return limiter.verify(permit, checkAt);
@@ -199,10 +218,11 @@ public final class QaModelCallService implements QaModelCalls {
         ProviderReply reply = null;
         String preDispatchError = null;
         boolean indeterminate = false;
-        try {
+        try (WorkLease lease = WorkLease.start(WorkLease.interval(executionLease), progressLimit,
+                () -> renew(guard, permit))) {
             ProviderInvocation invocation = new ProviderInvocation(call.callId(), call.taskId(), call.itemId(),
                     call.answerVersionId(), call.provider(), call.model(), call.operation(), call.purpose(),
-                    invocationSentAt, effectiveSendBefore, guard::verify);
+                    invocationSentAt, effectiveSendBefore, guard::verify, lease::progress);
             try {
                 reply = callback.invoke(invocation);
             } catch (InterruptedException interrupted) {

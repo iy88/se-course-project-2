@@ -48,7 +48,18 @@ public interface QaModelCalls {
 
     record ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
             String model, ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, Instant sentAt,
-            Instant sendBefore, Runnable sendGuard) {
+            Instant sendBefore, Runnable sendGuard, Runnable progressGuard) {
+        public ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
+                String model, ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, Instant sentAt,
+                Instant sendBefore, Runnable sendGuard) {
+            this(callId, taskId, itemId, answerVersionId, provider, model, operation, purpose, sentAt, sendBefore,
+                    sendGuard, () -> { });
+        }
+
+        public void progress() {
+            progressGuard.run();
+        }
+
         public void verifySendWindow() {
             sendGuard.run();
         }

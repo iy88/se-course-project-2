@@ -18544,6 +18544,128 @@
           }
         ]
       },
+      "FeedbackSource": {
+        "type": "object",
+        "required": [
+          "titleSnapshot",
+          "fileNameSnapshot",
+          "courseTitleSnapshot",
+          "ordinal",
+          "locators"
+        ],
+        "properties": {
+          "titleSnapshot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fileNameSnapshot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "courseTitleSnapshot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ordinal": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QaLocatorView"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FeedbackQuestion": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "question",
+          "answerVersion",
+          "courseTitle",
+          "sectionTitle",
+          "materialTitle",
+          "citations"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "question": {
+            "type": "string"
+          },
+          "answerVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "courseTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sectionTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "materialTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FeedbackSource"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "StudentFeedbackDetail": {
         "type": "object",
         "required": [
@@ -18737,6 +18859,31 @@
               },
               "additionalProperties": false
             }
+          },
+          "targetLabel": {
+            "type": "string"
+          },
+          "coursePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "relatedMaterialTitles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "qaContext": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackQuestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
@@ -19313,6 +19460,18 @@
             ]
           },
           "effectiveInputLimitTokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nonThinkingInputLimitTokens": {
+            "description": "Effective input limit for OFF. When omitted, use effectiveInputLimitTokens.",
             "anyOf": [
               {
                 "type": "integer",
@@ -19993,9 +20152,10 @@
           "MEDIUM",
           "HIGH"
         ],
-        "description": "Explicit thinking level requested by the caller. Omitted means the provider default is preserved; unsupported levels are rejected with QA_MODEL_OPTION_UNSUPPORTED."
+        "description": "New requests default to MEDIUM when omitted. Only levels advertised by the configured model are accepted. Unsupported levels return QA_MODEL_OPTION_UNSUPPORTED."
       },
       "QaEffectiveThinkingLevel": {
+        "description": "Frozen applied level. PROVIDER_DEFAULT preserves historical provider behavior and cannot be requested.",
         "type": "string",
         "enum": [
           "PROVIDER_DEFAULT",
@@ -20007,6 +20167,10 @@
       },
       "QaGenerationOptionsRequest": {
         "type": "object",
+        "default": {
+          "queryRewriteEnabled": false,
+          "thinkingLevel": "MEDIUM"
+        },
         "properties": {
           "queryRewriteEnabled": {
             "type": "boolean",
@@ -20136,7 +20300,8 @@
             "uniqueItems": true
           },
           "defaultThinkingLevel": {
-            "$ref": "#/components/schemas/QaEffectiveThinkingLevel"
+            "description": "Default for new requests. Selectable levels are restricted to supportedThinkingLevels.",
+            "$ref": "#/components/schemas/QaThinkingLevel"
           },
           "optionsVersion": {
             "type": "string",

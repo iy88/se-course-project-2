@@ -93,6 +93,10 @@ public class QaAttachmentObjectEntity {
         return objectState == QaAttachmentObjectState.STAGED && epoch.equals(derivedExecutionEpoch);
     }
 
+    UUID derivedExecutionEpoch() {
+        return derivedExecutionEpoch;
+    }
+
     boolean derivedPutPending() {
         return derivedPutPending;
     }
