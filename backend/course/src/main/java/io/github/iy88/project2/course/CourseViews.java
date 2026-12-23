@@ -29,6 +29,7 @@ public final class CourseViews {
     public record CourseDraftView(UUID courseId, UUID contentId, String name, String intro, String cover,
             long draftRevision, List<AccountSummary> maintainers, List<DraftChapterView> chapters,
             List<DraftBindingView> bindings, List<DraftMaterialView> materials, PublishedInfo published,
+            boolean previouslyPublished,
             OpenReviewInfo openReviewRequest, PendingOfflineInfo pendingOfflineRequest,
             PublicationInfo publication) { }
 

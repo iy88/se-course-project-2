@@ -16,13 +16,24 @@ import {
   ReviewStatusSummary,
 } from "./ReviewPanelSections";
 
+function submissionType(draft: CourseDraftView): CourseReviewSubmission["type"] {
+  if (draft.published) return "UPDATE_PUBLISH";
+  return draft.previouslyPublished ? "REPUBLISH" : "FIRST_PUBLISH";
+}
+
+const reviewLabels = {
+  FIRST_PUBLISH: "提交首次上线审核",
+  REPUBLISH: "提交重新上线审核",
+  UPDATE_PUBLISH: "提交更新审核",
+};
+
 function ReviewSubmitSection({
   note,
   onNoteChange,
   busy,
   hasOpenRequest,
   hasPendingOffline,
-  published,
+  type,
   joint,
   blockedReason,
   onSubmit,
@@ -32,7 +43,7 @@ function ReviewSubmitSection({
   busy: string | null;
   hasOpenRequest: boolean;
   hasPendingOffline: boolean;
-  published: boolean;
+  type: CourseReviewSubmission["type"];
   joint: boolean;
   blockedReason: string | null;
   onSubmit: () => void;
@@ -57,13 +68,7 @@ function ReviewSubmitSection({
           disabled={busy !== null || hasOpenRequest || hasPendingOffline || blockedReason !== null}
           onClick={onSubmit}
         >
-          {busy === "review"
-            ? "正在提交…"
-            : joint
-              ? "提交联合审核"
-              : published
-                ? "提交更新审核"
-                : "提交首次上线审核"}
+          {busy === "review" ? "正在提交…" : joint ? "提交联合审核" : reviewLabels[type]}
         </button>
       </div>
     </>
@@ -103,9 +108,7 @@ function useReviewPanelActions(
       setError("送审说明不能超过 500 个字。");
       return;
     }
-    const type: CourseReviewSubmission["type"] = draft.published
-      ? "UPDATE_PUBLISH"
-      : "FIRST_PUBLISH";
+    const type = submissionType(draft);
     await runAction("review", async () => {
       const result = await courseAuthoringApi.submitReview(courseId, {
         type,
@@ -203,7 +206,7 @@ export function ReviewPanel({
         busy={actions.busy}
         hasOpenRequest={hasOpenRequest}
         hasPendingOffline={hasPendingOffline}
-        published={Boolean(draft.published)}
+        type={submissionType(draft)}
         joint={joint}
         blockedReason={blockedReason}
         onSubmit={() => void actions.submitReview()}

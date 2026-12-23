@@ -251,6 +251,7 @@ function draftView(state, courseId) {
         waitingForTargetVersion: false,
         ...state.materialStates.get(material.materialId),
       })),
+    previouslyPublished: Boolean(draft.previouslyPublished || draft.published),
     published: draft.published,
     openReviewRequest: draft.openReviewRequest,
     pendingOfflineRequest: draft.pendingOfflineRequest,

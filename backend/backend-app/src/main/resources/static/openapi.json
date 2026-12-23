@@ -12290,6 +12290,9 @@
               "$ref": "#/components/schemas/CourseDraftMaterialView"
             }
           },
+          "previouslyPublished": {
+            "type": "boolean"
+          },
           "published": {
             "anyOf": [
               {
@@ -12431,6 +12434,7 @@
           "maintainers",
           "chapters",
           "bindings",
+          "previouslyPublished",
           "published",
           "openReviewRequest",
           "pendingOfflineRequest"

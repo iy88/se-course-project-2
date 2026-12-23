@@ -155,7 +155,7 @@ class CourseAuthoringServiceTest {
     @Test
     void draftViewExposesContentIdAndOnlyUnsettledPublication() {
         UUID courseId = UUID.randomUUID();
-        editableCourse(courseId, 2);
+        CourseEntity course = editableCourse(courseId, 2);
         CourseContentEntity draft = new CourseContentEntity();
         draft.id = UUID.randomUUID();
         draft.courseId = courseId;
@@ -170,6 +170,11 @@ class CourseAuthoringServiceTest {
         when(repo.latestPublication(courseId)).thenReturn(Optional.of(failed));
         var view = service.getDraft(teacher, courseId);
         assertThat(view.contentId()).isEqualTo(draft.id);
+        assertThat(view.previouslyPublished()).isFalse();
+        course.firstPublishedAt = Instant.now();
+        var offline = service.getDraft(teacher, courseId);
+        assertThat(offline.published()).isNull();
+        assertThat(offline.previouslyPublished()).isTrue();
         assertThat(view.publication()).isNotNull();
         assertThat(view.publication().status()).isEqualTo("FAILED");
         assertThat(view.publication().failureCode()).isEqualTo("INDEX_FAILED");

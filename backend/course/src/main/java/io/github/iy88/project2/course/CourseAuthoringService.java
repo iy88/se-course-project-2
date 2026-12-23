@@ -514,8 +514,8 @@ public class CourseAuthoringService extends CourseSupport {
                 .orElse(null);
         return new CourseViews.CourseDraftView(course.id, draft.id, draft.name, draft.intro,
                 CourseCoverUrls.authorizedUrl(course.id, draft.id, draft.coverObjectKey), course.draftRevision,
-                accounts(repo.maintainers(course.id)), chapters, bindings, materials, published, openInfo, offline,
-                publication);
+                accounts(repo.maintainers(course.id)), chapters, bindings, materials, published,
+                course.firstPublishedAt != null, openInfo, offline, publication);
     }
 
     private List<CourseViews.DraftMaterialView> draftMaterials(Actor actor, CourseContentEntity draft) {

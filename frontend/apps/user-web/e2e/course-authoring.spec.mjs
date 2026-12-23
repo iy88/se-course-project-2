@@ -627,6 +627,24 @@ test("学生直达节编辑链接时不得读取草稿", async ({ page }) => {
   expect(drafts).toHaveLength(0);
 });
 
+test("已下线课程按重新上线送审，不再提交首次上线", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  const draft = courses.state.drafts.get(courses.courseIds.published);
+  draft.previouslyPublished = true;
+  draft.published = null;
+  await courses.attach(page);
+  await signIn(page);
+  await openCourse(page, "已上线课程");
+  await page.getByRole("tab", { name: "审核与发布" }).click();
+  await expect(page.locator(".detail-row", { hasText: "上线状态" })).toContainText("已下线");
+  const sent = page.waitForRequest("**/courses/*/review-requests");
+  await page.getByRole("button", { name: "提交重新上线审核" }).click();
+  expect((await sent).postDataJSON().type).toBe("REPUBLISH");
+  await expect(page.getByText(/待审核申请：重新上线/)).toBeVisible();
+});
+
 test("已上线课程可提交并撤回下线申请", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);

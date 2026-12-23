@@ -2711,6 +2711,7 @@ export interface components {
             chapters: components["schemas"]["CourseDraftChapterView"][];
             bindings: components["schemas"]["CourseDraftBindingView"][];
             materials?: components["schemas"]["CourseDraftMaterialView"][];
+            previouslyPublished: boolean;
             published: {
                 /** Format: uuid */
                 publishedContentId: string;

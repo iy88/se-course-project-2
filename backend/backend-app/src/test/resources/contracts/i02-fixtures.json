@@ -829,6 +829,7 @@
           "maintainers": [],
           "chapters": [],
           "bindings": [],
+          "previouslyPublished": true,
           "published": {
             "publishedContentId": "00000000-0000-4000-8000-000000000011",
             "publishedAt": "2026-12-11T04:00:00Z"
