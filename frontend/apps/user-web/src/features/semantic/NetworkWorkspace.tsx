@@ -63,6 +63,7 @@ export function NetworkWorkspace({ root, scope, identity, refresh }: Props) {
       <div className="semantic-split">
         <NetworkStage
           courseId={scope.courseId}
+          availability={root.networkAvailability}
           nodes={nodes}
           edges={selection.edges}
           selection={selection.selected?.nodeKey ?? null}

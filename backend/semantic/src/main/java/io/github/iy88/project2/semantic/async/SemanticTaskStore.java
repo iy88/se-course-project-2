@@ -69,6 +69,40 @@ final class SemanticTaskStore {
                 && current(scope.recoveryEpoch);
     }
 
+    SemanticDirty.NetworkState networkState(String generation) {
+        // Read runtime epoch, pending, active, and failed coverage in one database snapshot.
+        String result = (String) entities.createNativeQuery("""
+                WITH scopes AS (
+                    SELECT s.* FROM public.semantic_compute_state s
+                    JOIN public.async_runtime_state r ON r.recovery_epoch = s.recovery_epoch
+                    WHERE r.singleton AND s.task_type IN ('VECTOR', 'NETWORK')
+                )
+                SELECT CASE
+                    WHEN EXISTS (
+                        SELECT 1 FROM scopes s
+                        LEFT JOIN public.semantic_compute_batch a ON a.batch_id = s.active_batch_id
+                        WHERE (s.pending_batch_id IS NOT NULL AND (:allGenerations
+                            OR s.desired_corpus_generation IS NULL OR s.desired_corpus_generation = :generation))
+                           OR (a.batch_id IS NOT NULL AND (:allGenerations
+                            OR a.corpus_generation IS NULL OR a.corpus_generation = :generation))
+                    ) THEN 'UPDATING'
+                    WHEN EXISTS (
+                        SELECT 1 FROM scopes s
+                        JOIN public.semantic_compute_batch f ON f.task_type = s.task_type
+                            AND f.scope_key = s.scope_key AND f.recovery_epoch = s.recovery_epoch
+                        WHERE f.compute_batch_status = 'FAILED'
+                            AND f.captured_to_revision > s.processed_revision
+                            AND (:allGenerations OR f.corpus_generation IS NULL OR f.corpus_generation = :generation)
+                    ) THEN 'FAILED'
+                    ELSE 'IDLE'
+                END
+                """)
+                .setParameter("allGenerations", generation == null)
+                .setParameter("generation", generation == null ? "" : generation)
+                .getSingleResult();
+        return SemanticDirty.NetworkState.valueOf(result);
+    }
+
     SemanticScope scopeFor(UUID batchId) {
         return entities.createQuery("""
                 SELECT b.taskType, b.scopeKey FROM SemanticBatch b WHERE b.batchId = :batchId
@@ -117,7 +151,9 @@ final class SemanticTaskStore {
                 INSERT INTO public.semantic_recommend_dispatch_receipt
                     (model_generation, corpus_revision, account_id, batch_id, registered_at)
                 VALUES (:generation, :revision, :account, :batch, :now)
-                ON CONFLICT (model_generation, corpus_revision, account_id) DO NOTHING
+                ON CONFLICT (model_generation, corpus_revision, account_id) DO UPDATE
+                    SET batch_id = EXCLUDED.batch_id, registered_at = EXCLUDED.registered_at
+                    WHERE semantic_recommend_dispatch_receipt.batch_id <> EXCLUDED.batch_id
                 """)
                 .setParameter("generation", generation)
                 .setParameter("revision", revision)

@@ -42,6 +42,11 @@ public final class SemanticTasks implements SemanticDirty {
     }
 
     @Override
+    public NetworkState networkState(String generation) {
+        return settings.enabled() ? store.networkState(generation) : NetworkState.IDLE;
+    }
+
+    @Override
     public boolean dispatchLearner(String generation, long corpusRevision, UUID accountId, UUID batchId) {
         if (!store.recordLearner(generation, corpusRevision, accountId, batchId, clock)) {
             return false;

@@ -214,6 +214,7 @@ export function createSemanticDouble() {
   const state = {
     availability: "READY",
     graphAvailability: "READY",
+    emptyGraph: false,
     failRecommendation: false,
     failGraph: 0,
     changedOnExpand: false,
@@ -259,10 +260,10 @@ export function createSemanticDouble() {
             state.projection = syntheticId(98);
             return route.fulfill({ status: 409, json: { code: "SEMANTIC_PROJECTION_CHANGED" } });
           }
-          if (state.graphAvailability === "EMPTY") {
+          if (state.emptyGraph || state.graphAvailability === "EMPTY") {
             return route.fulfill({
               json: graph([], [], {
-                networkAvailability: "EMPTY",
+                networkAvailability: state.graphAvailability,
                 projectionId: null,
                 computedAt: null,
               }),

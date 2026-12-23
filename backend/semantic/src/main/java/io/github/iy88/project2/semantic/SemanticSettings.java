@@ -15,7 +15,7 @@ public final class SemanticSettings {
     final double alpha;
     final double threshold;
     final int history, bucket, courseK, localK, crossK, recommendK, cacheTtl, batch, timeoutMs, scanSize;
-    final int cacheKeys, cacheBytes;
+    final int cacheKeys, cacheBytes, retentionDays;
     private final int concurrency, attempts;
     private final Duration executionLimit, taskLimit;
 
@@ -30,6 +30,7 @@ public final class SemanticSettings {
         localK = limit("LOCAL_K", 5, 64);
         crossK = limit("CROSS_K", 5, 64);
         recommendK = limit("RECOMMEND_K", 20, 20);
+        retentionDays = limit("RETENTION_DAYS", 7, 365);
         cacheTtl = limit("QUERY_CACHE_TTL_SECONDS", 3600, 86400);
         cacheKeys = limit("QUERY_CACHE_MAX_KEYS", 10000, 1000000);
         cacheBytes = limit("QUERY_CACHE_MAX_BYTES", 67108864, 1073741824);

@@ -37,14 +37,18 @@ record VectorProjection(SemanticSourcePort source, SemanticCourseCatalogPort cat
 
     private PreparedPage rebuild(String gen, String checkpoint) {
         UUID after = checkpoint == null ? null : json.readValue(checkpoint, UUID.class);
-        var page = catalog.scanCurrent(after, settings.batch);
+        // Both scans use PostgreSQL's unsigned UUID order. A signed UUID comparison would skip courses.
+        var published = catalog.scanCurrent(after, settings.batch).stream().map(c -> c.courseId());
+        var mapped = index.mappedCourses(gen, after, settings.batch).stream();
+        var page = java.util.stream.Stream.concat(published, mapped).map(UUID::toString)
+                .distinct().sorted().limit(settings.batch).toList();
         return () -> {
             if (!gen.equals(source.currentGeneration())) {
                 return PageResult.discard();
             }
-            page.forEach(c -> dirty.mark(SemanticTaskType.VECTOR, c.courseId().toString()));
+            page.forEach(id -> dirty.mark(SemanticTaskType.VECTOR, id));
             if (page.size() == settings.batch) {
-                return PageResult.next(json.writeValueAsString(page.getLast().courseId()));
+                return PageResult.next(json.writeValueAsString(page.getLast()));
             }
             corpora.initialize(gen);
             var head = corpora.lock(gen);
@@ -58,6 +62,9 @@ record VectorProjection(SemanticSourcePort source, SemanticCourseCatalogPort cat
         if (manifest.isPresent()) {
             String checkpoint = json.writeValueAsString(new SectionAggregation(manifest.get()));
             return () -> PageResult.next(checkpoint);
+        }
+        if (!catalog.readCurrent(List.of(course)).isEmpty()) {
+            return PageResult::discard;
         }
         return () -> publish(gen, course, null, new SectionAggregation.Result(List.of(), List.of()));
     }
@@ -85,8 +92,7 @@ record VectorProjection(SemanticSourcePort source, SemanticCourseCatalogPort cat
     private PageResult publish(String gen, UUID course, SourceManifestRef ref, SectionAggregation.Result result) {
         corpora.initialize(gen);
         Corpus head = corpora.lock(gen);
-        if (!gen.equals(source.currentGeneration())
-                || !Objects.equals(ref, source.freezePublishedVectorManifest(course, gen).orElse(null))) {
+        if (!matchesCurrentPublication(gen, course, ref)) {
             return PageResult.discard();
         }
         var before = index.byCourses(gen, head.corpusRevision, List.of(course));
@@ -95,6 +101,23 @@ record VectorProjection(SemanticSourcePort source, SemanticCourseCatalogPort cat
             refresh(gen, head.corpusRevision);
         }
         return PageResult.complete();
+    }
+
+    private boolean matchesCurrentPublication(String gen, UUID course, SourceManifestRef ref) {
+        if (!gen.equals(source.currentGeneration())) {
+            return false;
+        }
+        var current = catalog.readCurrent(List.of(course)).stream().findFirst();
+        if (ref == null && current.isPresent() || ref != null && current.filter(entry ->
+                entry.contentId().equals(ref.contentId()) && entry.publicationEpoch() == ref.publicationEpoch())
+                .isEmpty()) {
+            return false;
+        }
+        try {
+            return Objects.equals(ref, source.freezePublishedVectorManifest(course, gen).orElse(null));
+        } catch (SourceManifestUnavailable lost) {
+            return false;
+        }
     }
 
     private void refresh(String gen, long revision) {

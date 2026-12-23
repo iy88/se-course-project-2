@@ -5,6 +5,7 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 import org.springframework.beans.factory.annotation.Value;
@@ -27,6 +28,12 @@ final class NeighborCache {
             if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) or used + #ARGV[1] > tonumber(ARGV[4])
                 or redis.call('HEXISTS', KEYS[2], KEYS[3]) == 1 then return 0 end
             local ttl = tonumber(ARGV[2])
+            if KEYS[4] then
+              redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', now)
+              if redis.call('ZCARD', KEYS[4]) >= 64 then return 0 end
+              redis.call('ZADD', KEYS[4], now + ttl + 1, KEYS[3])
+              redis.call('EXPIRE', KEYS[4], ttl + 2)
+            end
             redis.call('HSET', KEYS[2], KEYS[3], #ARGV[1])
             redis.call('HINCRBY', KEYS[2], 'bytes', #ARGV[1])
             redis.call('ZADD', KEYS[1], now + ttl + 1, KEYS[3])
@@ -34,6 +41,16 @@ final class NeighborCache {
             redis.call('EXPIRE', KEYS[2], ttl + 2)
             redis.call('SET', KEYS[3], ARGV[1], 'EX', ttl)
             return 1
+            """;
+    private static final String EVICT = """
+            for _, key in ipairs(redis.call('ZRANGE', KEYS[3], 0, 63)) do
+              local size = tonumber(redis.call('HGET', KEYS[2], key) or '0')
+              if size > 0 then redis.call('HINCRBY', KEYS[2], 'bytes', -size) end
+              redis.call('HDEL', KEYS[2], key)
+              redis.call('ZREM', KEYS[1], key)
+              redis.call('DEL', key)
+            end
+            return redis.call('DEL', KEYS[3])
             """;
     private final StatefulRedisConnection<String, String> redis;
     private final SemanticSettings settings;
@@ -76,7 +93,27 @@ final class NeighborCache {
         return null;
     }
 
+    static String owner(UUID account) {
+        return VectorMath.digest("personal-owner-v1:" + account);
+    }
+
+    boolean evict(String owner) {
+        try {
+            redis.async().<Long>eval(EVICT, ScriptOutputType.INTEGER,
+                    new String[] {prefix + "expiry", prefix + "sizes", prefix + "owner:" + owner})
+                    .toCompletableFuture().orTimeout(200, TimeUnit.MILLISECONDS).join();
+            return true;
+        } catch (RuntimeException unavailable) {
+            errors.increment();
+            return false;
+        }
+    }
+
     void put(String key, List<Neighbor> rows) {
+        put(key, rows, null);
+    }
+
+    void put(String key, List<Neighbor> rows, UUID account) {
         if (paused()) {
             skipped.increment();
             return;
@@ -84,8 +121,11 @@ final class NeighborCache {
         try {
             String data = json.writeValueAsString(rows);
             if (rows.size() <= 64 && data.getBytes(StandardCharsets.UTF_8).length <= 32768) {
-                Long written = redis.async().<Long>eval(ADMIT, ScriptOutputType.INTEGER,
-                        new String[] {prefix + "expiry", prefix + "sizes", prefix + key}, data,
+                String[] keys = account == null
+                        ? new String[] {prefix + "expiry", prefix + "sizes", prefix + key}
+                        : new String[] {prefix + "expiry", prefix + "sizes", prefix + key,
+                            prefix + "owner:" + owner(account)};
+                Long written = redis.async().<Long>eval(ADMIT, ScriptOutputType.INTEGER, keys, data,
                         String.valueOf(settings.cacheTtl), String.valueOf(settings.cacheKeys),
                         String.valueOf(settings.cacheBytes))
                         .toCompletableFuture().orTimeout(200, TimeUnit.MILLISECONDS).join();

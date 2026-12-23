@@ -82,6 +82,9 @@ public class SemanticController {
             return request.get();
         } catch (SemanticViews.Missing missing) {
             throw new ApiFailure(HttpStatus.NOT_FOUND, "COURSE_NOT_FOUND", "Content is unavailable.");
+        } catch (SemanticViews.Unavailable unavailable) {
+            throw new ApiFailure(HttpStatus.SERVICE_UNAVAILABLE, "SEMANTIC_NETWORK_UNAVAILABLE",
+                    "The knowledge network is temporarily unavailable.");
         } catch (SemanticViews.Changed changed) {
             throw new ApiFailure(HttpStatus.CONFLICT, "SEMANTIC_PROJECTION_CHANGED", "The network has changed.");
         } catch (SemanticViews.Invalid invalid) {

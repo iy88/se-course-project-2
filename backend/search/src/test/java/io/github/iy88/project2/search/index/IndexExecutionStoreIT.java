@@ -364,6 +364,34 @@ class IndexExecutionStoreIT {
                 first.candidateId());
         assertThatThrownBy(() -> source.readFrozenVectorPage(ref, firstPage.nextCursor(), 1))
                 .isInstanceOf(SemanticSourcePort.SourceManifestUnavailable.class);
+        jdbc.update("""
+                UPDATE public.search_vector_snapshot SET text_content = 'wrong input'
+                WHERE candidate_id = ? AND chunk_key = 'outline'
+                """, second.candidateId());
+        assertThatThrownBy(() -> source.freezePublishedVectorManifest(courseId, "gtest"))
+                .isInstanceOf(SemanticSourcePort.SourceManifestUnavailable.class);
+        List<Map<String, Object>> originalOutline = jdbc.queryForList("""
+                DELETE FROM public.search_vector_snapshot WHERE candidate_id = ? AND chunk_key = 'outline'
+                RETURNING kind, subject_id, candidate_id, publication_epoch, model_generation, chunk_key,
+                    input_digest, model_id, vector_dimensions, embedding::text AS embedding, title,
+                    locator::text AS locator, projection_document::text AS projection_document
+                """, second.candidateId());
+        assertThatThrownBy(() -> source.freezePublishedVectorManifest(courseId, "gtest"))
+                .isInstanceOf(SemanticSourcePort.SourceManifestUnavailable.class);
+        var saved = originalOutline.getFirst();
+        jdbc.update("""
+                INSERT INTO public.search_vector_snapshot
+                    (kind, subject_id, candidate_id, publication_epoch, model_generation, chunk_key, input_digest,
+                     model_id, vector_dimensions, embedding, title, text_content, locator, projection_document)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?::vector, ?, '目录', ?::jsonb, ?::jsonb)
+                """, saved.get("kind"), saved.get("subject_id"), saved.get("candidate_id"),
+                saved.get("publication_epoch"), saved.get("model_generation"), saved.get("chunk_key"),
+                saved.get("input_digest"), saved.get("model_id"), saved.get("vector_dimensions"),
+                saved.get("embedding"), saved.get("title"), saved.get("locator"), saved.get("projection_document"));
+        assertThat(source.freezePublishedVectorManifest(courseId, "gtest")).contains(current);
+        when(catalog.readCurrent(List.of(courseId))).thenReturn(List.of());
+        assertThat(source.freezePublishedVectorManifest(courseId, "gtest")).isEmpty();
+
         runtime.rotate();
         assertThatThrownBy(() -> source.readFrozenVectorPage(current, null, 1))
                 .isInstanceOf(SemanticSourcePort.SourceManifestUnavailable.class);

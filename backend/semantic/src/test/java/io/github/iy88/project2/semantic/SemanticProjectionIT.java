@@ -111,7 +111,7 @@ class SemanticProjectionIT {
         cache = new NeighborCache(client.connect(), settings, database, json);
         var index = new VectorIndex(jdbc);
         var query = new ExactNeighbors(jdbc, settings, cache);
-        profiles = new ProfileStore(jdbc, json);
+        profiles = new ProfileStore(jdbc, json, cache);
         policy = new ReadPolicy(accounts, catalog, source, corpora, settings);
         jobs = new SemanticComputation(new VectorProjection(source, catalog, index, corpora, dirty, settings, json),
                 new NetworkProjection(corpora, index, query, settings, source, jdbc, json),
@@ -198,6 +198,124 @@ class SemanticProjectionIT {
     }
 
     @Test
+    void distinguishesAnEmptyDatabaseFromInitialBuildAndFailure() {
+        var scope = new Scope(null, null, false, null);
+        when(dirty.networkState(GEN)).thenReturn(SemanticDirty.NetworkState.IDLE,
+                SemanticDirty.NetworkState.UPDATING, SemanticDirty.NetworkState.FAILED);
+        assertThat(reader.graph(account, scope, null, null, 60).networkAvailability())
+                .isEqualTo(SemanticViews.Availability.EMPTY);
+        assertThat(reader.graph(account, scope, null, null, 60).networkAvailability())
+                .isEqualTo(SemanticViews.Availability.UPDATING);
+        assertThatThrownBy(() -> reader.graph(account, scope, null, null, 60))
+                .isInstanceOf(SemanticViews.Unavailable.class);
+    }
+
+    @Test
+    void reconcilesWithdrawalsAndProtectsPublishedAndResumableSnapshotsUntilRetirement() {
+        project(a, List.of(1f, 0f), List.of(0.8f, 0.6f));
+        project(b, List.of(1f, 0f), List.of(0f, 1f));
+        UUID first = run(SemanticTaskType.NETWORK, GEN);
+        visible = List.of(a);
+        when(catalog.scanCurrent(any(), anyInt())).thenAnswer(call -> {
+            UUID after = call.getArgument(0);
+            return after == null || after.toString().compareTo(a.courseId().toString()) < 0 ? List.of(a) : List.of();
+        });
+        run(SemanticTaskType.VECTOR, "*");
+        verify(dirty).mark(SemanticTaskType.VECTOR, b.courseId().toString());
+        verify(dirty).mark(SemanticTaskType.VECTOR, a.courseId().toString());
+        when(source.freezePublishedVectorManifest(b.courseId(), GEN)).thenReturn(Optional.empty());
+        run(SemanticTaskType.VECTOR, b.courseId().toString());
+        assertThat(corpora.findById(GEN).orElseThrow().corpusRevision).isEqualTo(3);
+        var retention = new SemanticRetention(jdbc, new SemanticSettings(new MockEnvironment()), source, cache);
+        jdbc.update("update semantic_vector_projection set retired_at=now()-interval '8 days' where valid_until is not null");
+        jdbc.update("update semantic_vector_value set created_at=now()-interval '8 days'");
+        jdbc.update("update semantic_network_neighbor set created_at=now()-interval '8 days'");
+        tx.executeWithoutResult(ignored -> retention.prune());
+        assertThat(mapped(b)).isEqualTo(3);
+        assertThat(edges(first)).isPositive();
+        UUID pinned = pinPersonalRevision();
+        UUID replacement = run(SemanticTaskType.NETWORK, GEN, 3L);
+        tx.executeWithoutResult(ignored -> retention.prune());
+        assertThat(edges(first)).isZero();
+        assertThat(edges(replacement)).isPositive();
+        assertThat(mapped(b)).isEqualTo(3);
+        jdbc.update("update semantic_compute_state set active_batch_id=null");
+        jdbc.update("update semantic_compute_batch set compute_batch_status='SUCCEEDED',checkpoint=null where batch_id=?", pinned);
+        tx.executeWithoutResult(ignored -> retention.prune());
+        assertThat(mapped(b)).isZero();
+        assertThat(mapped(a)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("""
+                select count(*) from semantic_vector_value v where not exists (
+                    select 1 from semantic_vector_projection p where p.vector_digest=v.vector_digest)
+                """, Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from semantic_compute_batch", Integer.class)).isOne();
+        jdbc.update("update semantic_compute_batch set retired_at=now()-interval '8 days'");
+        jdbc.update("insert into semantic_recommend_dispatch_receipt values (?,?,?,?,now()-interval '8 days')",
+                GEN, 2, account, pinned);
+        tx.executeWithoutResult(ignored -> retention.prune());
+        assertThat(jdbc.queryForObject("select count(*) from semantic_compute_batch", Integer.class)).isZero();
+        assertThat(edges(replacement)).isPositive();
+        when(dirty.networkState(GEN)).thenReturn(SemanticDirty.NetworkState.FAILED);
+        var scope = new Scope(null, null, false, null);
+        assertThat(reader.graph(account, scope, null, null, 60).nodes()).hasSize(1);
+        when(source.currentGeneration()).thenReturn("new-generation");
+        tx.executeWithoutResult(ignored -> retention.prune());
+        assertThat(edges(replacement)).isPositive();
+        jdbc.update("""
+                insert into semantic_corpus(model_generation, network_projection_id, network_revision, computed_at)
+                values ('new-generation',?,0,now())
+                """, UUID.randomUUID());
+        tx.executeWithoutResult(ignored -> retention.prune());
+        assertThat(mapped(a)).isEqualTo(3);
+        jdbc.update("update semantic_corpus set inactive_since=now()-interval '8 days' where model_generation=?", GEN);
+        tx.executeWithoutResult(ignored -> retention.prune());
+        assertThat(mapped(a)).isZero();
+    }
+
+    private int mapped(CourseEntry course) {
+        return jdbc.queryForObject("select count(*) from semantic_vector_projection where course_id=?", Integer.class,
+                course.courseId());
+    }
+
+    private int edges(UUID graph) {
+        return jdbc.queryForObject("select count(*) from semantic_network_neighbor where network_projection_id=?",
+                Integer.class, graph);
+    }
+
+    private UUID pinPersonalRevision() {
+        UUID batch = UUID.randomUUID();
+        UUID epoch = UUID.randomUUID();
+        jdbc.update("""
+                insert into semantic_compute_state(task_type,scope_key,recovery_epoch,dirty_revision)
+                values ('PERSONAL',?,?,1)
+                """, account.toString(), epoch);
+        jdbc.update("""
+                insert into semantic_compute_batch(batch_id,task_type,scope_key,recovery_epoch,compute_batch_status,
+                    captured_from_revision,captured_to_revision,window_first_dirty_at,window_last_dirty_at,
+                    window_hard_due_at,task_deadline_at,dispatch_no,execution_epoch,attempt_count,retry_at,checkpoint)
+                values (?,'PERSONAL',?,?,'READY',1,1,now(),now(),now(),now()+interval '10 minutes',1,1,0,now(),
+                    jsonb_build_object('gen',cast(? as text),'revision',2))
+                """, batch, account.toString(), epoch, GEN);
+        jdbc.update("update semantic_compute_state set active_batch_id=? where scope_key=?", batch, account.toString());
+        return batch;
+    }
+
+    @Test
+    void evictsOnlyTheDeletedLearnerAndReturnsTheAdmissionBudget() {
+        var hits = List.of(new Neighbor("COURSE:" + a.courseId(), "digest", .8));
+        cache.put("mine", hits, account);
+        cache.put("other", hits, UUID.randomUUID());
+        cache.put("shared", hits);
+        assertThat(cache.read("mine", 1)).isEqualTo(hits);
+        profiles.clear(account);
+        assertThat(cache.read("mine", 1)).isNull();
+        assertThat(cache.read("other", 1)).isEqualTo(hits);
+        assertThat(cache.read("shared", 1)).isEqualTo(hits);
+        cache.put("mine", hits, account);
+        assertThat(cache.read("mine", 1)).isEqualTo(hits);
+    }
+
+    @Test
     void enforcesCacheCapacityAndKeepsFirstTtlOnDuplicateAdmission() {
         var settings = new SemanticSettings(new MockEnvironment().withProperty("SEMANTIC_QUERY_CACHE_MAX_KEYS", "1"));
         try (var connection = client.connect()) {
@@ -258,10 +376,14 @@ class SemanticProjectionIT {
     }
 
     private UUID run(SemanticTaskType type, String key) {
+        return run(type, key, 2L);
+    }
+
+    private UUID run(SemanticTaskType type, String key, long revision) {
         UUID batch = UUID.randomUUID();
         String checkpoint = null;
         for (int page = 0; page < 20; page++) {
-            var work = jobs.prepare(type, key, GEN, 2L, batch, checkpoint);
+            var work = jobs.prepare(type, key, GEN, revision, batch, checkpoint);
             var result = tx.execute(ignored -> work.commit());
             if (result.outcome() == PageResult.Outcome.COMPLETE) {
                 return batch;

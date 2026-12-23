@@ -227,21 +227,54 @@ test("mobile supports title focus, a collapsible filter panel and bottom details
   }
 });
 
-test("empty and inaccessible graph states return safely and transient read failures can retry", async ({
-  page,
-}) => {
+test("an empty catalogue shows a stable empty state", async ({ page }) => {
   const state = await setup(page);
   state.graphAvailability = "EMPTY";
-  await page.goto(scope(READING_IDS.courseId));
-  await expect(page.getByRole("heading", { name: "知识网络正在准备" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "返回课程" })).toBeVisible();
+  await page.goto("/semantic-network");
+  await expect(page.getByRole("heading", { name: "暂无可浏览的知识网络" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "浏览课程" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "知识网络正在准备" })).toHaveCount(0);
+  await expect(graph(page)).toHaveCount(0);
   await capture(page, "network-empty");
+});
+
+test("a first projection in progress explains when to return", async ({ page }) => {
+  const state = await setup(page);
+  state.emptyGraph = true;
+  state.graphAvailability = "UPDATING";
+  await page.goto(scope(READING_IDS.courseId));
+  const status = page.getByRole("status").filter({ hasText: "知识网络正在准备" });
+  await expect(status).toContainText("正在计算课程关系，稍后可返回查看。");
+  await expect(page.getByRole("link", { name: "返回课程" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "暂无可浏览的知识网络" })).toHaveCount(0);
+  await expect(graph(page)).toHaveCount(0);
+  await capture(page, "network-updating-without-graph");
+});
+
+test("a failed first projection exposes a read retry and recovers", async ({ page }) => {
+  const state = await setup(page);
   state.failGraph = 503;
-  await page.reload();
-  await expect(page.getByRole("heading", { name: "暂时无法读取知识网络" })).toBeVisible();
-  await capture(page, "network-read-failure");
-  state.failGraph = 404;
+  await page.goto(scope(READING_IDS.courseId));
+  await expect(page.getByRole("alert")).toContainText("暂时无法读取知识网络");
+  await expect(page.getByRole("heading", { name: "知识网络正在准备" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "暂无可浏览的知识网络" })).toHaveCount(0);
+  await expect(graph(page)).toHaveCount(0);
+  await capture(page, "network-failed-without-graph");
+
+  const requestsBeforeRetry = state.requests.length;
+  state.failGraph = 0;
   await page.getByRole("button", { name: "重试知识网络" }).click();
+  await expect(graph(page)).toBeVisible();
+  const retry = state.requests.slice(requestsBeforeRetry);
+  expect(retry.map(({ method, url }) => [method, url.pathname])).toEqual([
+    ["GET", `/api/v1/courses/${READING_IDS.courseId}/semantic-network`],
+  ]);
+});
+
+test("inaccessible graph states return to the safe catalogue", async ({ page }) => {
+  const state = await setup(page);
+  state.failGraph = 404;
+  await page.goto(scope(READING_IDS.courseId));
   await expect(page.getByRole("heading", { name: "无法访问此知识网络" })).toBeVisible();
   await expect(page.getByRole("link", { name: "返回课程" })).toHaveCount(0);
   await capture(page, "network-inaccessible");

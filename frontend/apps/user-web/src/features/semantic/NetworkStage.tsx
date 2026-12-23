@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import type { SemanticEdge, SemanticNode } from "./api";
+import type { SemanticEdge, SemanticGraph, SemanticNode } from "./api";
 import { BrowseCourses } from "./BrowseCourses";
 import type { Pick } from "./NetworkDetails";
 
@@ -7,6 +7,7 @@ const Canvas = lazy(() => import("./NetworkCanvas"));
 
 type Props = {
   courseId?: string;
+  availability: SemanticGraph["networkAvailability"];
   nodes: SemanticNode[];
   edges: SemanticEdge[];
   selection: string | null;
@@ -18,6 +19,7 @@ type Props = {
 
 export function NetworkStage({
   courseId,
+  availability,
   nodes,
   edges,
   selection,
@@ -47,12 +49,25 @@ export function NetworkStage({
           />
         </Suspense>
       ) : (
-        <div className="semantic-stage-state">
-          <h2>知识网络正在准备</h2>
-          <p>当前还没有可浏览的课程关系。</p>
-          <BrowseCourses courseId={courseId} />
-        </div>
+        <EmptyNetwork availability={availability} courseId={courseId} />
       )}
     </div>
   );
 }
+
+function EmptyNetwork({ availability, courseId }: EmptyNetworkProps) {
+  const updating = availability === "UPDATING";
+  return (
+    <div className="semantic-stage-state">
+      <div className="semantic-stage-message" role={updating ? "status" : undefined}>
+        <h2>{updating ? "知识网络正在准备" : "暂无可浏览的知识网络"}</h2>
+        <p>
+          {updating ? "正在计算课程关系，稍后可返回查看。" : "当前范围内还没有可浏览的课程关系。"}
+        </p>
+      </div>
+      <BrowseCourses courseId={courseId} />
+    </div>
+  );
+}
+
+type EmptyNetworkProps = { availability: Props["availability"]; courseId?: string };

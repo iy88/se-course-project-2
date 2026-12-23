@@ -3,6 +3,14 @@ package io.github.iy88.project2.semantic.async;
 import java.util.UUID;
 
 public interface SemanticDirty {
+    enum NetworkState {
+        IDLE, UPDATING, FAILED
+    }
+
+    default NetworkState networkState(String generation) {
+        return NetworkState.IDLE;
+    }
+
     default void mark(SemanticTaskType type, String scopeKey) {
         mark(type, scopeKey, null, null);
     }

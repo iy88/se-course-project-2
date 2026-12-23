@@ -1,6 +1,7 @@
 package io.github.iy88.project2.semantic.async;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.contracts.semantic.SemanticTopology;
@@ -23,6 +24,7 @@ import io.github.iy88.project2.rabbitmq.OutboxRabbitTransport;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import io.github.iy88.project2.semantic.SemanticSettings;
 import io.github.iy88.project2.semantic.async.SemanticTasks.Settlement;
+import io.github.iy88.project2.semantic.async.SemanticDirty.NetworkState;
 
 import jakarta.persistence.EntityManagerFactory;
 import java.nio.file.Files;
@@ -105,6 +107,9 @@ class SemanticTaskPostgresIT {
         receipts = new JpaConsumerReceiptStore(entities);
         var env = new MockEnvironment().withProperty("SEMANTIC_VECTOR_WINDOW_SECONDS", "5")
                 .withProperty("SEMANTIC_VECTOR_MAX_WAIT_SECONDS", "15")
+                .withProperty("SEMANTIC_CORPUS_WINDOW_SECONDS", "5")
+                .withProperty("SEMANTIC_PERSONAL_WINDOW_SECONDS", "5")
+                .withProperty("SEMANTIC_NETWORK_WINDOW_SECONDS", "5")
                 .withProperty("SEMANTIC_EXECUTION_ATTEMPT_TIMEOUT_SECONDS", "2")
                 .withProperty("SEMANTIC_STATEMENT_TIMEOUT_MS", "500")
                 .withProperty("SEMANTIC_TASK_TIMEOUT_SECONDS", "120")
@@ -215,7 +220,7 @@ class SemanticTaskPostgresIT {
     }
 
     @Test
-    void eventReceiptAndDirtyAreAtomicAndRecoveryBootstrapRunsOncePerEpoch() {
+    void eventReceiptAndDirtyAreAtomicAndStartupRefreshesWithinTheSameEpoch() {
         var producer = new SemanticEventOutbox(outbox, runtime);
         tx.inTransaction(() -> {
             producer.courseChanged(UUID.fromString(scope), "published-1", at(0));
@@ -244,7 +249,7 @@ class SemanticTaskPostgresIT {
             }
         }, clock);
         var envelope = records.getFirst().envelope();
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> failure.consume(envelope))
+        assertThatThrownBy(() -> failure.consume(envelope))
                 .isInstanceOf(IllegalStateException.class);
         assertThat(countTasks()).isZero();
         assertThat(events.consume(envelope)).isEqualTo(DeliveryDisposition.PROCESSED);
@@ -255,11 +260,95 @@ class SemanticTaskPostgresIT {
         events.bootstrap();
         assertThat(jdbc.queryForObject("SELECT dirty_revision FROM semantic_compute_state WHERE scope_key = '*'",
                 Long.class)).isOne();
+        var restarted = new SemanticEvents(runtime, receipts, tx, tasks, clock);
+        jdbc.update("UPDATE async_runtime_state SET gate_state = 'FENCED'");
+        restarted.bootstrap();
+        assertThat(scopeRevision("dirty_revision", "*")).isOne();
+        jdbc.update("UPDATE async_runtime_state SET gate_state = 'OPEN'");
+        restarted.bootstrap();
+        restarted.bootstrap();
+        assertThat(scopeRevision("dirty_revision", "*")).isEqualTo(2);
         jdbc.update("UPDATE async_runtime_state SET recovery_epoch = ?", UUID.randomUUID());
         assertThat(events.consume(envelope)).isEqualTo(DeliveryDisposition.STALE);
         events.bootstrap();
-        assertThat(jdbc.queryForObject("SELECT dirty_revision FROM semantic_compute_state WHERE scope_key = '*'",
-                Long.class)).isEqualTo(2);
+        assertThat(scopeRevision("dirty_revision", "*")).isEqualTo(3);
+    }
+
+    @Test
+    void rescanningAnUnchangedCorpusRedispatchesPersonalWorkWithoutResettingItsPendingWindow() {
+        String generation = "stable-model";
+        long revision = 7;
+        UUID learner = UUID.fromString(scope);
+        var corpusRoute = route(SemanticTaskType.CORPUS, generation);
+        var personalRoute = route(SemanticTaskType.PERSONAL, scope);
+        markScope(SemanticTaskType.CORPUS, generation, generation, revision);
+        var firstScan = claim(deliveryAt(5, corpusRoute), false).attempt();
+
+        assertThatThrownBy(() -> tx.inTransaction(() -> tasks.commit(firstScan, () -> {
+            assertThat(tasks.dispatchLearner(generation, revision, learner, firstScan.batchId())).isTrue();
+            throw new IllegalStateException("rollback the page");
+        }))).isInstanceOf(SemanticTasks.PageWriteFailure.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM semantic_recommend_dispatch_receipt",
+                Integer.class)).isZero();
+        assertThat(tx.inTransaction(() -> tasks.commit(firstScan, () -> {
+            assertThat(tasks.dispatchLearner(generation, revision, learner, firstScan.batchId())).isTrue();
+            assertThat(tasks.dispatchLearner(generation, revision, learner, firstScan.batchId())).isFalse();
+            return PageResult.complete();
+        }))).isEqualTo(Settlement.ACK);
+
+        markScope(SemanticTaskType.CORPUS, generation, generation, revision);
+        var firstPersonalDelivery = deliveryAt(10, personalRoute);
+        var firstPersonal = claim(firstPersonalDelivery, false).attempt();
+        var secondScan = claim(deliveryAt(10, corpusRoute), false).attempt();
+        assertThat(tx.inTransaction(() -> tasks.commit(secondScan, () -> {
+            assertThat(tasks.dispatchLearner(generation, revision, learner, secondScan.batchId())).isTrue();
+            return PageResult.complete();
+        }))).isEqualTo(Settlement.ACK);
+        assertThat(jdbc.queryForObject("SELECT batch_id FROM semantic_recommend_dispatch_receipt",
+                UUID.class)).isEqualTo(secondScan.batchId());
+
+        var exhaustedPersonal = claim(firstPersonalDelivery, true).attempt();
+        assertThat(commit(firstPersonal, PageResult.complete())).isEqualTo(Settlement.CLOSE);
+        assertThat(tx.inTransaction(() -> tasks.retry(exhaustedPersonal))).isEqualTo(Settlement.ACK);
+        assertThat(windowTimestamp("pending_first_dirty_at")).isEqualTo(START.plusSeconds(10));
+        assertThat(scopeRevision("pending_from_revision", scope)).isOne();
+        var replacement = claim(deliveryAt(15, personalRoute), false).attempt();
+        assertThat(replacement.capturedTo()).isEqualTo(2);
+        assertThat(commit(replacement, PageResult.complete())).isEqualTo(Settlement.ACK);
+    }
+
+    @Test
+    void networkStateFiltersGenerationsAndOldEpochsAndClearsCoveredFailures() {
+        String generation = "active-model";
+        var networkRoute = route(SemanticTaskType.NETWORK, generation);
+        assertThat(tasks.networkState(null)).isEqualTo(NetworkState.IDLE);
+        markScope(SemanticTaskType.NETWORK, generation, generation, 7);
+        assertThat(tasks.networkState(null)).isEqualTo(NetworkState.UPDATING);
+        assertThat(tasks.networkState("other-model")).isEqualTo(NetworkState.IDLE);
+
+        failNetwork(networkRoute, 5);
+        assertThat(tasks.networkState(generation)).isEqualTo(NetworkState.FAILED);
+        assertThat(tasks.networkState("other-model")).isEqualTo(NetworkState.IDLE);
+        markScope(SemanticTaskType.NETWORK, generation, generation, 7);
+        assertThat(tasks.networkState(generation)).isEqualTo(NetworkState.UPDATING);
+        var recovery = claim(deliveryAt(15, networkRoute), false).attempt();
+        assertThat(commit(recovery, PageResult.complete())).isEqualTo(Settlement.ACK);
+        assertThat(tasks.networkState(generation)).isEqualTo(NetworkState.IDLE);
+
+        markScope(SemanticTaskType.NETWORK, generation, generation, 8);
+        failNetwork(networkRoute, 20);
+        assertThat(tasks.networkState(null)).isEqualTo(NetworkState.FAILED);
+        jdbc.update("UPDATE async_runtime_state SET recovery_epoch = ?", UUID.randomUUID());
+        assertThat(tasks.networkState(null)).isEqualTo(NetworkState.IDLE);
+        markAt(27);
+        assertThat(tasks.networkState(generation)).isEqualTo(NetworkState.UPDATING);
+    }
+
+    private void failNetwork(OutboxRoute networkRoute, int atSeconds) {
+        var first = claim(deliveryAt(atSeconds, networkRoute), false).attempt();
+        assertThat(tx.inTransaction(() -> tasks.retry(first))).isEqualTo(Settlement.ACK);
+        var retry = claim(deliveryAt(atSeconds + 5, networkRoute), false).attempt();
+        assertThat(tx.inTransaction(() -> tasks.retry(retry))).isEqualTo(Settlement.ACK);
     }
 
     @Test
@@ -424,12 +513,27 @@ class SemanticTaskPostgresIT {
     }
 
     private OutboxRoute route() {
+        return route(SemanticTaskType.VECTOR, scope);
+    }
+
+    private static OutboxRoute route(SemanticTaskType type, String key) {
         return new OutboxRoute(SemanticTopology.TASK_EXCHANGE,
-                SemanticTopology.taskKey(SemanticTopology.VECTOR, SemanticTopology.shard(scope)));
+                SemanticTopology.taskKey(type.route(), SemanticTopology.shard(key)));
+    }
+
+    private void markScope(SemanticTaskType type, String key, String generation, long revision) {
+        tx.inTransaction(() -> {
+            tasks.mark(type, key, generation, revision);
+            return null;
+        });
     }
 
     private MessageEnvelope deliveryAt(int seconds) {
-        var records = outbox.due(epoch, route(), 20, at(seconds));
+        return deliveryAt(seconds, route());
+    }
+
+    private MessageEnvelope deliveryAt(int seconds, OutboxRoute route) {
+        var records = outbox.due(epoch, route, 20, at(seconds));
         assertThat(records).hasSize(1);
         var envelope = records.getFirst().envelope();
         outbox.recordConfirmed(envelope.messageId(), epoch, clock.instant());
@@ -449,8 +553,12 @@ class SemanticTaskPostgresIT {
     }
 
     private long revision(String column) {
+        return scopeRevision(column, scope);
+    }
+
+    private long scopeRevision(String column, String key) {
         return jdbc.queryForObject("SELECT " + column + " FROM semantic_compute_state WHERE scope_key = ?",
-                Long.class, scope);
+                Long.class, key);
     }
 
     private Instant windowTimestamp(String column) {

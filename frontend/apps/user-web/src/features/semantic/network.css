@@ -305,6 +305,12 @@
   height: 100%;
 }
 
+.semantic-stage-message {
+  display: grid;
+  gap: 0.45rem;
+  max-width: 28rem;
+}
+
 .semantic-standalone {
   min-height: 20rem;
   border: 1px solid var(--network-border);

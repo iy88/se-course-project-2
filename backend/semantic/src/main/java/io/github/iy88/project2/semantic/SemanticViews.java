@@ -22,6 +22,7 @@ public final class SemanticViews {
             List<Node> nodes, List<Edge> edges, String nextCursor, double minimumSimilarity) { }
     public record NodePage(List<Node> items, String nextCursor) { }
     public record Scope(UUID course, UUID section, boolean cross, UUID focusCourse) { }
+    public static class Unavailable extends RuntimeException { }
     public static class Changed extends RuntimeException { }
     public static class Missing extends RuntimeException { }
     public static class Invalid extends RuntimeException { }

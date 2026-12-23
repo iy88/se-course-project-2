@@ -21,6 +21,7 @@ final class SemanticEvents {
     private final TransactionRunner transactions;
     private final SemanticDirty dirty;
     private final Clock clock;
+    private boolean startupRefreshPending = true;
 
     SemanticEvents(RuntimeStateStore runtime, ConsumerReceiptStore receipts, TransactionRunner transactions,
             SemanticDirty dirty, Clock clock) {
@@ -88,17 +89,26 @@ final class SemanticEvents {
         });
     }
 
-    void bootstrap() {
-        transactions.inTransaction(() -> {
-            runtime.lockCurrent().filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN)
-                    .ifPresent(state -> {
-                        var key = new ConsumerReceiptKey(state.recoveryEpoch(), "semantic.bootstrap", "*");
-                        if (receipts.claim(key, clock.instant())) {
-                            dirty.mark(SemanticTaskType.VECTOR, "*");
-                            receipts.complete(key);
-                        }
-                    });
-            return null;
-        });
+    synchronized void bootstrap() {
+        boolean open = transactions.inTransaction(() -> runtime.lockCurrent()
+                .filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN)
+                .map(this::bootstrapOpenEpoch)
+                .orElse(false));
+        if (open) {
+            startupRefreshPending = false;
+        }
+    }
+
+    private boolean bootstrapOpenEpoch(AsyncRuntimeState state) {
+        var key = new ConsumerReceiptKey(state.recoveryEpoch(), "semantic.bootstrap", "*");
+        boolean newEpoch = receipts.claim(key, clock.instant());
+        // Startup must also catch facts produced while the feature was disabled in the same epoch.
+        if (startupRefreshPending || newEpoch) {
+            dirty.mark(SemanticTaskType.VECTOR, "*");
+        }
+        if (newEpoch) {
+            receipts.complete(key);
+        }
+        return true;
     }
 }

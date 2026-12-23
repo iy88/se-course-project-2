@@ -110,7 +110,7 @@ class ExactNeighbors {
                 """, VectorIndex.at(gen, revision).addValue("keys", keys).addValue("vector", vector)
                 .addValue("k", settings.recommendK), (rs, row) ->
                         new Neighbor(rs.getString(1), rs.getString(2), rs.getDouble(3)));
-        cache.put(key, result);
+        cache.put(key, result, account);
         return result;
     }
 }

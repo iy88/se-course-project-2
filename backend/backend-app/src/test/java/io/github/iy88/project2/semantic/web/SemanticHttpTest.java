@@ -78,6 +78,15 @@ class SemanticHttpTest {
     }
 
     @Test
+    void reportsFailedFirstBuildOnBothGraphRoutes() throws Exception {
+        when(network.graph(eq(account), any(), any(), any(), anyInt())).thenThrow(new SemanticViews.Unavailable());
+        for (String path : List.of(NETWORK, sections)) {
+            mvc.perform(get(path).cookie(cookie)).andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("SEMANTIC_NETWORK_UNAVAILABLE"));
+        }
+    }
+
+    @Test
     void mapsReadPolicyErrorsWithoutExposingHiddenObjects() throws Exception {
         when(network.graph(eq(account), any(), any(), any(), anyInt())).thenThrow(new SemanticViews.Changed(),
                 new SemanticViews.Missing(), new SemanticViews.Invalid(), new SemanticViews.Forbidden());

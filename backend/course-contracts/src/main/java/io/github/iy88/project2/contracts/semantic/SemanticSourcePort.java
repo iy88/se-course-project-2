@@ -8,6 +8,10 @@ import java.util.UUID;
 public interface SemanticSourcePort {
     String currentGeneration();
 
+    /**
+     * Returns empty when the course has no current published content.
+     * @throws SourceManifestUnavailable when the generation or the published course's verified snapshot is not ready
+     */
     Optional<SourceManifestRef> freezePublishedVectorManifest(UUID courseId, String modelGeneration);
 
     SourcePage readFrozenVectorPage(SourceManifestRef ref, String cursor, int limit);

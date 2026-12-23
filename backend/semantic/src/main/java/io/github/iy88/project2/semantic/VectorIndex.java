@@ -36,6 +36,15 @@ class VectorIndex {
         return new MapSqlParameterSource("generation", generation).addValue("revision", revision);
     }
 
+    List<UUID> mappedCourses(String generation, UUID after, int limit) {
+        return sql.query("""
+                select course_id from semantic_vector_projection
+                where model_generation=:gen and valid_until is null and section_id is null
+                and (cast(:after as uuid) is null or course_id>:after) order by course_id limit :size
+                """, new MapSqlParameterSource("gen", generation).addValue("after", after).addValue("size", limit),
+                (rs, row) -> rs.getObject(1, UUID.class));
+    }
+
     List<VectorNode> byCourses(String generation, long revision, Collection<UUID> courses) {
         if (courses.isEmpty()) {
             return List.of();
@@ -68,7 +77,7 @@ class VectorIndex {
     // The caller owns the generation head lock. Close only this course's previous interval.
     void replace(String generation, long revision, UUID course, List<VectorNode> nodes, Collection<Value> values) {
         sql.update("""
-                update semantic_vector_projection set valid_until=:revision
+                update semantic_vector_projection set valid_until=:revision, retired_at=now()
                 where model_generation=:generation and course_id=:course and valid_until is null
                 """, at(generation, revision).addValue("course", course));
         if (nodes.isEmpty()) {

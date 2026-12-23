@@ -8,7 +8,7 @@ import io.github.iy88.project2.semantic.SemanticViews.Node;
 import io.github.iy88.project2.semantic.SemanticViews.NodePage;
 import io.github.iy88.project2.semantic.SemanticViews.Scope;
 import io.github.iy88.project2.semantic.async.SemanticDirty;
-import io.github.iy88.project2.semantic.async.SemanticTaskType;
+import io.github.iy88.project2.semantic.async.SemanticDirty.NetworkState;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -44,19 +44,28 @@ class NetworkReader implements SemanticNetworkReadPort {
         }
         String filters = account + ":graph:" + scope + ":" + limit;
         String after = cursors.decode(cursor, filters, active);
+        var state = dirty.networkState(head == null ? policy.source().currentGeneration() : head.modelGeneration);
         if (active == null) {
-            return new Graph(Availability.UPDATING, null, null, List.of(), List.of(), null, policy.settings().threshold);
+            return new Graph(availability(state, true), null, null, List.of(), List.of(), null,
+                    policy.settings().threshold);
         }
         var result = collect(account, active, filters, after, limit, key -> {
             var page = rows.page(head, scope, key, PAGE);
             return new Batch(page, page.stream().map(VectorNode::key).toList());
         });
-        boolean updating = head.networkRevision < head.corpusRevision
-                || dirty.updating(SemanticTaskType.NETWORK, head.modelGeneration);
-        Availability availability = updating ? Availability.UPDATING
-                : result.items().isEmpty() ? Availability.EMPTY : Availability.READY;
+        Availability availability = availability(state, result.items().isEmpty());
         return new Graph(availability, active, head.computedAt, result.items(), edges(active, result.items()),
                 result.nextCursor(), head.minimumSimilarity);
+    }
+
+    private static Availability availability(NetworkState state, boolean empty) {
+        if (empty && state == NetworkState.FAILED) {
+            throw new SemanticViews.Unavailable();
+        }
+        if (state == NetworkState.UPDATING) {
+            return Availability.UPDATING;
+        }
+        return empty ? Availability.EMPTY : Availability.READY;
     }
 
     @Override

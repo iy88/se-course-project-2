@@ -53,7 +53,7 @@ public class SemanticVectorSource implements SemanticSourcePort {
     public Optional<SourceManifestRef> freezePublishedVectorManifest(UUID courseId, String modelGeneration) {
         Optional<UUID> epoch = openEpoch();
         if (epoch.isEmpty() || !activeGeneration(modelGeneration)) {
-            return Optional.empty();
+            throw new SourceManifestUnavailable();
         }
         var active = courses.readCurrent(List.of(courseId));
         if (active.isEmpty()) {
@@ -72,18 +72,16 @@ public class SemanticVectorSource implements SemanticSourcePort {
                 """, (row, index) -> new Verified(row.getString("index_scope"), row.getString("input_digest"),
                 row.getInt("projection_dimensions"), row.getInt("expected_count"), row.getString("verified_digest")),
                 courseId, course.contentId(), course.publicationEpoch(), modelGeneration);
-        return rows.stream().findFirst().flatMap(verified -> {
-            var identity = new SourceManifestRef(courseId, course.contentId(), course.publicationEpoch(),
-                    modelGeneration, epoch.get() + ":" + verified.scope(), "", verified.count(),
-                    verified.dimensions());
-            var summary = summarize(identity, verified);
-            if (!summary.matches(verified)) {
-                return Optional.empty();
-            }
-            return Optional.of(new SourceManifestRef(courseId, course.contentId(), course.publicationEpoch(),
-                    modelGeneration, identity.manifestId(), summary.vectorDigest(), verified.count(),
-                    verified.dimensions()));
-        });
+        Verified verified = rows.stream().findFirst().orElseThrow(SourceManifestUnavailable::new);
+        var identity = new SourceManifestRef(courseId, course.contentId(), course.publicationEpoch(),
+                modelGeneration, epoch.get() + ":" + verified.scope(), "", verified.count(), verified.dimensions());
+        var summary = summarize(identity, verified);
+        if (!summary.matches(verified)) {
+            throw new SourceManifestUnavailable();
+        }
+        return Optional.of(new SourceManifestRef(courseId, course.contentId(), course.publicationEpoch(),
+                modelGeneration, identity.manifestId(), summary.vectorDigest(), verified.count(),
+                verified.dimensions()));
     }
 
     @Override
