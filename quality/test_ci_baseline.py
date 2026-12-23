@@ -168,7 +168,13 @@ class BaselineTest(unittest.TestCase):
         self.assertEqual(areas, {"backend", "frontend", "user", "tooling", "metrics"})
         self.assertIn(f"whole PR against {updated[:8]}", reason)
 
-    def test_open_reopen_and_labels_do_not_look_up_prior_success(self):
+    def test_ignored_labels_do_not_hide_the_last_verified_gate(self):
+        ignored = dict(self.run_data, id=102, run_number=40, display_title="Ignored PR label")
+        self.api.side_effect = [{"workflow_runs": [ignored, self.run_data]}, {"jobs": [self.gate]}]
+        self.assertIn("incremental from run 101", self.plan()[1])
+        self.api.assert_called_with("runs/101/attempts/2/jobs")
+
+    def test_open_reopen_and_full_ci_label_changes_do_not_look_up_prior_success(self):
         for action in ("opened", "reopened", "labeled", "unlabeled"):
             with patch.dict(os.environ, PR_ACTION=action):
                 self.assertIn("whole PR", self.plan()[1])

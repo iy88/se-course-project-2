@@ -24,6 +24,9 @@ def previous_success():
                        "status": "success", "per_page": 100})
     runs = actions(f"workflows/ci.yml/runs?{query}")["workflow_runs"]
     for run in runs:
+        # An all-skipped label event can appear among successful runs without a gate.
+        if run.get("display_title") == "Ignored PR label":
+            continue
         if (run["run_number"] < int(env["GITHUB_RUN_NUMBER"])
                 and run["event"] == "pull_request" and run["conclusion"] == "success"
                 and run["status"] == "completed"

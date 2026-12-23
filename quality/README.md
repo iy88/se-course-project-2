@@ -6,15 +6,16 @@
 
 在 `Detect changed areas` 的 Summary 查看比较范围、基线和各项检查的执行计划。路径按 NUL 分隔，跨目录改名同时检查旧路径和新路径。变更范围取并集。质量脚本和部署工具共用一个任务，独立控制其中的源码度量步骤。按路径选取时，只有改动涉及 `backend/` 或 `frontend/` 才执行源码度量。强制全量和兜底全量均包含源码度量。空差异、未知代码路径、工作流和其他质量脚本变更按全量处理。
 
-- PR 首次打开、重新打开或标签变化时，比较本次合并结果和实际目标分支提交。若事件中的基线已经落后，核对合并提交的两个父提交、来源分支头及基线祖先关系后，采用实际检出的第一父提交。
+- PR 首次打开、重新打开或 `full-ci` 标签变化时，比较本次合并结果和实际目标分支提交。若事件中的基线已经落后，核对合并提交的两个父提交、来源分支头及基线祖先关系后，采用实际检出的第一父提交。
 - PR 更新时，使用只读 Actions 权限在同仓库、同分支的最近 100 次成功 PR 运行中查找本 PR 的上一轮成功门禁。按运行自身的 `head_sha` 定位代码。门禁步骤 `Verify plan` 记录两个父提交和合并结果的树 ID。目标分支提交相同且旧分支头是当前头的祖先时，用 `git merge-tree --write-tree` 重建旧合并结果并核对树 ID，再比较两次合并结果。中间失败或取消的运行不会推进基线。
 - 未找到历史成功记录、旧门禁缺少树 ID 或实际目标分支变化时，重新按整个 PR 计算。历史查询失败、父提交不可信、分支历史改写或合并树无法验证时全量执行。只复用比较基线，不下载或复用历史测试报告。
 - 主分支推送比较推送前后的提交。
 
 **强制全量验证**
 
-- 在 PR 的 Labels 中勾选 `full-ci`，立即对当前 PR 合并候选执行全量检查。后续提交保持全量，移除标签后重新按路径计算。添加或移除任何 PR 标签都会触发重新判定，只有 `full-ci` 强制全量。查看最新运行中 `Detect changed areas` 的 Summary 确认原因。重跑旧 Job 沿用原事件，不能用来刷新标签。
-- 要独立检查分支 HEAD，在 Actions → Project2 CI → Run workflow 选择分支，或执行 `gh workflow run ci.yml -R iy88/se-course-project-2 --ref integration/i03-05`。手动运行全量检查，验收 PR 合并结果仍以该 PR 的最新事件为准。
+- 在 PR 的 Labels 中勾选 `full-ci`，立即对当前 PR 合并候选执行全量检查。后续提交保持全量，移除标签后重新按路径计算。查看最新运行中 `Detect changed areas` 的 Summary 确认原因。重跑旧 Job 沿用原事件，不能用来刷新标签。
+- 其他标签的增删只留下 `Ignored PR label` 记录，即使 PR 已有 `full-ci` 也一样。每条记录使用独立并发组，跳过范围判定、构建、测试和清理，不替换同一 PR 排队或运行中的检查。跳过的门禁使用独立名称，增量基线查询忽略这些记录。
+- 要独立检查分支 HEAD，在 Actions → Project2 CI → Run workflow 选择分支，或执行 `gh workflow run ci.yml -R iy88/se-course-project-2 --ref integration/i03-05`。手动运行全量检查，验收 PR 合并结果仍以该 PR 最新提交对应的有效 `Quality Gate`为准。
 
 | 改动范围 | 计划执行的检查 |
 | --- | --- |
@@ -69,7 +70,7 @@ python3 quality/backend_shards.py it-search
 - 打包检查使用 `./mvnw -B -ntp -T 2 -DskipTests clean package checkstyle:check spotless:check pmd:check`。每个测试分片在独立干净的 checkout 上使用相同的 Maven Wrapper、POM 和 Temurin 27。只缓存依赖，不缓存测试结果。
 - [分片入口](backend_maven.sh)通过 `-pl <模块> -am` 构建所需依赖。单元测试走 `test -Dtest=<全限定类名列表>`。集成测试走 `-Pintegration test-compile failsafe:integration-test failsafe:verify -Dit.test=<全限定类名列表>`。集成环境变量和 JVM 属性见工作流。上游模块允许匹配零个选定测试，清单中每个类都必须有非空执行报告。测试分片省去全量打包和重复静态检查。Reactor 并发为 2，IT 类并发为 2，类内方法串行。
 - 每片临时上传移除运行属性与输出正文的测试 XML、Maven 日志、各模块执行数据、摘要和文件清单。只使用 CI 隔离夹具，禁止混入真实凭据和配置文件。聚合在新 checkout 中逐片核对提交 SHA、文件清单、SHA-256、执行数据头、用例身份和结果。缺文件、陈旧文件、重复报告或异常跳过都会阻断恢复。
-- 默认分支上的[清理工作流](../.github/workflows/cleanup-ci-artifacts.yml)在 Project2 CI 结束后删除该次运行的全部 artifacts，包括失败分片。成功、失败、取消及聚合跳过均执行。清理独立于 Quality Gate，结果见清理工作流日志。若清理未执行或失败，上传时设置的 1 天过期策略兜底。运行日志和 Job Summary 继续保留。
+- 默认分支上的[清理工作流](../.github/workflows/cleanup-ci-artifacts.yml)在实际执行的 Project2 CI 结束后删除该次运行的全部 artifacts，包括失败分片。成功、失败、取消及聚合跳过均执行。清理独立于 Quality Gate，结果见清理工作流日志。若清理未执行或失败，上传时设置的 1 天过期策略兜底。运行日志和 Job Summary 继续保留。
 - [必跑套件检查](check_required_it.py)读取还原的 Failsafe XML。`StatisticsMaterialOpenRabbitIT`、`QuestionActivityMessagingIT`、`ElasticsearchIndexIT` 和 `ElasticsearchResetIT` 均须有实际执行且失败、错误、跳过全为零。
 - `bash quality/backend_maven.sh aggregate` 在同一提交编译生产类，JaCoCo 一次读取所有模块的 `target/jacoco-<分片>.exec`，合并同一类的探针数据。`maintenance` 的测试贡献计入生产模块，维护代码不进分母。[覆盖率门禁](check_coverage.py)核对完整 20 个生产模块及汇总计数，按原始命中数要求行 ≥ 85%、分支 ≥ 65%。逐片覆盖率用同一分母独立展示，不能相加或取平均。
 

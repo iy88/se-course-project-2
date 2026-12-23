@@ -23,7 +23,7 @@ class WorkflowTest(unittest.TestCase):
         cls.coverage = cls.jobs["backend-coverage"]
         cls.shards = load_shards()
 
-    def test_labels_replan_the_same_pr_and_manual_dispatch_runs_everything(self):
+    def test_full_ci_label_controls_scope_and_manual_dispatch_runs_everything(self):
         triggers = self.workflow["on"]
         self.assertIn("workflow_dispatch", triggers)
         self.assertTrue({"opened", "reopened", "synchronize", "labeled", "unlabeled"}
@@ -36,6 +36,20 @@ class WorkflowTest(unittest.TestCase):
             for forced, expected in ((False, set()), (True, AREAS), (False, set())):
                 self.assertEqual(select("pull_request", base, head, force=forced)[0], expected)
 
+    def test_unrelated_labels_cannot_replace_a_pending_run_or_publish_a_gate(self):
+        ignored = "github.event.label.name && github.event.label.name != 'full-ci'"
+        active = "!github.event.label.name || github.event.label.name == 'full-ci'"
+        concurrency = self.workflow["concurrency"]
+        group = " ".join(concurrency["group"].split())
+        self.assertEqual(group, "${{ github.workflow }}-${{ " + ignored +
+                         " && format('label-{0}', github.run_id) || github.event.pull_request.number || github.run_id }}")
+        self.assertEqual(concurrency["cancel-in-progress"],
+                         "${{ github.event_name == 'pull_request' && (" + active + ") }}")
+        self.assertEqual(self.jobs["changes"]["if"], "${{ " + active + " }}")
+        self.assertEqual(self.gate["if"], "always() && (" + active + ")")
+        self.assertEqual(self.gate["name"], "${{ " + ignored + " && 'Ignored PR label' || 'Quality Gate' }}")
+        self.assertIn(ignored + " && 'Ignored PR label' ||", self.workflow["run-name"])
+
     def test_all_required_jobs_are_direct_dependencies(self):
         tests = {f"backend-{name}" for name in self.shards}
         required = tests | {
@@ -45,7 +59,6 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(set(self.coverage["needs"]), tests | {"changes"})
         self.assertEqual(set(self.gate["needs"]), required)
         self.assertEqual(set(self.jobs), required | {"quality-gate"})
-        self.assertEqual(self.gate["if"], "always()")
         for name, job in self.jobs.items():
             with self.subTest(job=name):
                 self.assertNotIn("continue-on-error", job)
@@ -98,7 +111,8 @@ class WorkflowTest(unittest.TestCase):
             "workflows": [self.workflow["name"]], "types": ["completed"]}})
         self.assertEqual(cleanup["permissions"], {"actions": "write"})
         job = cleanup["jobs"]["cleanup"]
-        self.assertNotIn("if", job)
+        self.assertEqual(job["if"], "github.event.workflow_run.event != 'pull_request' || "
+                         "github.event.workflow_run.display_title != 'Ignored PR label'")
         step, = job["steps"]
         self.assertNotIn("if", step)
         self.assertNotIn("uses", step)
