@@ -35,7 +35,7 @@
 | A-13／A-14（扩展） | GET /admin/accounts、GET /admin/accounts/{accountId} | 04 | 保留基础账号字段，增加额度摘要及策略 revision、全局 reset epoch、有效账号 reset epoch；A-13 增额度筛选及稳定排序，复用分页上限 |
 | A-29 | GET /admin/accounts/{accountId}/llm-quota | 04 | 200 现有 D0 全字段，`accountResetEpoch >= 1` 与 A-13/A-14 同口径 |
 | A-30 | GET /admin/llm-quota-policy | 04 | 200 policy/revision/epoch |
-| A-31 | PUT /admin/llm-quota-policy | 04 | two limits, pricingVersion, expectedRevision, reason；Idempotency-Key；200 `{policy,globalResetEpoch,effectiveAt}`；policy 沿用 A-30，两个 globalResetEpoch 均为本次提交后的代次；语义不变 |
+| A-31 | PUT /admin/llm-quota-policy | 04 | two limits, expectedRevision, reason；Idempotency-Key；200 `{policy,globalResetEpoch,effectiveAt}`；policy 沿用 A-30，两个 globalResetEpoch 均为本次提交后的代次。pricingVersion 只读，请求含未声明字段返回 400 INVALID_REQUEST |
 | A-32 | POST /admin/llm-quota-resets | 04 | SELECTED 按 D7 传 selectedAccounts + expectedPolicyRevision + expectedGlobalResetEpoch + reason；ALL 保留 confirmation=RESET_ALL_USERS + expectedPolicyRevision + reason；Idempotency-Key；200 reset receipt |
 | 本人额度（I02 既有） | GET /account/llm-quota | 04 | 200 MyLlmQuotaView，供账号设置与问答工作区复用 |
 | FB-01–09 | 沿现有 feedbacks / feedback-inbox 路径 | 04 | 增 answer/citation target；原 I02 类型不变 |

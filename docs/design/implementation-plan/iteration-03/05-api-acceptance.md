@@ -20,7 +20,7 @@
 | A-13／A-14 | 账号字段符合当前契约；额度摘要及 policyRevision/globalResetEpoch/accountResetEpoch 与 A-29 同一读视图；筛选、排序及分页正确 | 非管理员、非法筛选／排序、未知账户；在途占满与已结算耗尽区分；无状态行读投影=1 且不插行 |
 | A-29 | 管理员真实用户双窗明细；accountResetEpoch 有效值 >=1 | 非管理员/不存在/未知 |
 | A-30 | 策略及 epoch 一致快照 | 非管理员/策略缺失 |
-| A-31 | 策略变更、全量 epoch reset；按 [A-31-SUCCESS](contract-fixtures.json) 校验 200 的精确字段，后端、生成客户端、管理端使用同一已提交代次 | 同键返回原响应且不再递增代次；旧 revision/非法数值/授权竞争 |
+| A-31 | 策略变更、全量 epoch reset；按 [A-31-SUCCESS](contract-fixtures.json) 校验 200 的精确字段，后端、生成客户端、管理端使用同一已提交代次 | 请求含 pricingVersion（含 null）或其他未声明字段返回 400，两个代次不变；同键返回原响应且不再递增代次；旧 revision/非法数值/授权竞争 |
 | A-32 | SELECTED 按 [A-32-SELECTED](contract-fixtures.json) 的 selectedAccounts/expectedPolicyRevision/expectedGlobalResetEpoch 整批 reset，返回每账号新 epoch；ALL 原语义不变，历史保留 | 旧 accountIds 请求 422 INPUT_INVALID；缺代次/重复/非管理员；任一选中或全局基线变化 409 ACCOUNT_SELECTION_STALE 整批回滚；策略 revision 409；同键重放/异负载；正常消费/窗到期/启停/角色转换不误拒绝 |
 | 既有 GET /account/llm-quota | 账号设置与问答侧栏同口径；CREDIT、剩余百分比、暂时占满及到期；首次获出站授权时即开始计时，供应商成功回执前即可读到起止时间 | 匿名 401、非适用账号 403、依赖不可用 503；管理员豁免并隐藏组件；响应不含在途金额或费率 |
 | FB-01/02/03 | 两类反馈/本人详情/最小合法证据（无 thinking/规划/未绑定引用；共同原文渲染） | 重复、归档、越权、删除竞争、未接手管理员只摘要 |
@@ -45,7 +45,7 @@
 | T09 | QA-09 最小投影、本人/当前处理人/未接手管理员/原处理人/无权者；绑定/软删/归档/反馈唯一/通知回滚；无 thinking |
 | T10 | 反馈处理/回复/异议/改派/复核/通知深链与原反馈 ID；版本冲突/重投不变；A-32 无混淆 |
 | T11 | A-13/A-14/A-29 读视图与本人额度口径/空窗/最近使用/在途/管理员豁免；D7 epoch 字段一致 |
-| T12 | A-30/A-31 原语义；A-32 D7：selectedAccounts/双 epoch、1—100、旧请求 422、重放优先/异负载、冲突整批回滚（A/B/C/全局/策略/并发/丢回执）、正常变化不误拒、刷新新键重确认 |
+| T12 | A-30 计价版本只读，A-31 只调整额度；A-32 D7：selectedAccounts/双 epoch、1—100、旧请求 422、重放优先/异负载、冲突整批回滚（A/B/C/全局/策略/并发/丢回执）、正常变化不误拒、刷新新键重确认 |
 | T13 | COM-COST-01—07、实际 callId/attempt、授权与 reset 提交顺序、供应商限流、未知释放、跨窗/重试/缓存/费率快照（含 A-31/POLICY/旧 epoch 夹具） |
 | T14 | 学习统计/模型用量按实际已发送：未发/授权未确认/结果未知/重试/缓存/模型组合/日期桶；未发送不混入 calls/unknown/unknownUsage；不输出原文 |
 | T15 | BR-73：生成与 Query Rewrite 分别按真实 callId 回读有序有效输入与输出；正文/思考/PLAN 原文逐字一致；关闭/本地回退无调用；重试新 calls/retried；无二进制/Base64/签名/对象键；TTL 后 objectId 可定位但不可重授权 |
