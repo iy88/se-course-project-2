@@ -51,7 +51,8 @@ class SemanticScope {
         }
         pendingToRevision = dirtyRevision;
         pendingLastDirtyAt = latest(pendingLastDirtyAt, now);
-        pendingDueAt = earliest(pendingLastDirtyAt.plus(window), pendingHardDueAt);
+        pendingDueAt = pendingRecoveryScan ? pendingFirstDirtyAt
+                : earliest(pendingLastDirtyAt.plus(window), pendingHardDueAt);
     }
 
     void takePending(SemanticBatch batch, Instant now, Duration taskTimeout) {

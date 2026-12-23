@@ -216,11 +216,17 @@ class SemanticProjectionIT {
         project(b, List.of(1f, 0f), List.of(0f, 1f));
         UUID first = run(SemanticTaskType.NETWORK, GEN);
         visible = List.of(a);
+        UUID waiting = UUID.randomUUID();
+        when(catalog.scanPendingFirstPublications(any(), anyInt())).thenAnswer(call -> {
+            UUID after = call.getArgument(0);
+            return after == null || after.toString().compareTo(waiting.toString()) < 0 ? List.of(waiting) : List.of();
+        });
         when(catalog.scanCurrent(any(), anyInt())).thenAnswer(call -> {
             UUID after = call.getArgument(0);
             return after == null || after.toString().compareTo(a.courseId().toString()) < 0 ? List.of(a) : List.of();
         });
         run(SemanticTaskType.VECTOR, "*");
+        verify(dirty).awaitFirstPublication(waiting);
         verify(dirty).markRecovery(GEN, 2L);
         verify(dirty).mark(SemanticTaskType.VECTOR, b.courseId().toString());
         verify(dirty).mark(SemanticTaskType.VECTOR, a.courseId().toString());

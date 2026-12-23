@@ -243,6 +243,11 @@ class SemanticTaskPostgresIT {
             }
 
             @Override
+            public void awaitFirstPublication(UUID courseId) {
+                throw new AssertionError("Unexpected bootstrap");
+            }
+
+            @Override
             public boolean updating(SemanticTaskType type, String key) {
                 return false;
             }
@@ -282,6 +287,76 @@ class SemanticTaskPostgresIT {
         events.recover(nextEpoch);
         events.recover(nextEpoch);
         assertThat(scopeRevision("dirty_revision", "*")).isEqualTo(3);
+    }
+
+    @Test
+    void startupWakesDelayedWorkAndItsDescendantsWithoutChangingOrdinaryWindows() {
+        markAt(0);
+        at(1);
+        var events = new SemanticEvents(runtime, receipts, tx, tasks, clock);
+        events.bootstrap();
+        events.bootstrap();
+        var scan = claim(deliveryAt(1, route(SemanticTaskType.VECTOR, "*")), false).attempt();
+        assertThat(tx.inTransaction(() -> tasks.commit(scan, () -> {
+            tasks.mark(SemanticTaskType.VECTOR, scope);
+            return PageResult.complete();
+        }))).isEqualTo(Settlement.ACK);
+        markAt(1);
+        var wake = deliveryAt(1);
+        assertThat(wake.dispatchNo()).isEqualTo(2);
+        var course = claim(wake, false).attempt();
+        assertThat(course.capturedTo()).isEqualTo(3);
+        String gen = "bootstrap";
+        assertThat(tx.inTransaction(() -> tasks.commit(course, () -> {
+            tasks.mark(SemanticTaskType.NETWORK, gen, gen, 1L);
+            tasks.mark(SemanticTaskType.CORPUS, gen, gen, 1L);
+            return PageResult.complete();
+        }))).isEqualTo(Settlement.ACK);
+        var network = claim(deliveryAt(1, route(SemanticTaskType.NETWORK, gen)), false).attempt();
+        assertThat(commit(network, PageResult.complete())).isEqualTo(Settlement.ACK);
+        var corpus = claim(deliveryAt(1, route(SemanticTaskType.CORPUS, gen)), false).attempt();
+        assertThat(tx.inTransaction(() -> tasks.commit(corpus, () -> {
+            tasks.dispatchLearner(gen, 1, UUID.fromString(scope), corpus.batchId());
+            return PageResult.complete();
+        }))).isEqualTo(Settlement.ACK);
+        var personal = claim(deliveryAt(1, route(SemanticTaskType.PERSONAL, scope)), false).attempt();
+        assertThat(commit(personal, PageResult.complete())).isEqualTo(Settlement.ACK);
+        assertThat(claim(deliveryAt(5), false).settlement()).isEqualTo(Settlement.ACK);
+        markAt(6);
+        assertThat(outbox.due(epoch, route(), 20, at(10))).isEmpty();
+        assertThat(claim(deliveryAt(11), false).attempt().capturedTo()).isEqualTo(4);
+    }
+
+    @Test
+    void unpublishedCourseWaitsForItsEventThenSkipsOnlyTheFirstWindow() {
+        tx.inTransaction(() -> {
+            tasks.awaitFirstPublication(UUID.fromString(scope));
+            tasks.awaitFirstPublication(UUID.fromString(scope));
+            return null;
+        });
+        assertThat(countTasks()).isZero();
+        assertThat(tasks.updating(SemanticTaskType.VECTOR, scope)).isFalse();
+        markAt(100);
+        var first = claim(deliveryAt(100), false).attempt();
+        markAt(101);
+        assertThat(commit(first, PageResult.complete())).isEqualTo(Settlement.ACK);
+        assertThat(outbox.due(epoch, route(), 20, at(105))).isEmpty();
+        assertThat(claim(deliveryAt(106), false).attempt().capturedFrom()).isEqualTo(2);
+    }
+
+    @Test
+    void publicationRacingTheBootstrapPageAdvancesItsExistingWakeOnce() {
+        markAt(0);
+        at(1);
+        tx.inTransaction(() -> {
+            tasks.awaitFirstPublication(UUID.fromString(scope));
+            tasks.awaitFirstPublication(UUID.fromString(scope));
+            return null;
+        });
+        var fast = deliveryAt(1);
+        assertThat(fast.dispatchNo()).isEqualTo(2);
+        assertThat(claim(deliveryAt(5), false).settlement()).isEqualTo(Settlement.ACK);
+        assertThat(claim(fast, false).attempt()).isNotNull();
     }
 
     @Test

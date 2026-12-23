@@ -27,6 +27,8 @@ public final class SemanticTasks implements SemanticDirty {
 
     public record Claim(Settlement settlement, Attempt attempt) { }
 
+    // Only marks made synchronously by a fenced recovery page inherit its scheduling policy.
+    private final ScopedValue<Boolean> recoveryPage = ScopedValue.newInstance();
     private final SemanticTaskStore store;
     private final SemanticSettings settings;
     private final Clock clock;
@@ -59,7 +61,26 @@ public final class SemanticTasks implements SemanticDirty {
 
     @Override
     public void mark(SemanticTaskType type, String scopeKey, String generation, Long corpusRevision) {
-        mark(type, scopeKey, generation, corpusRevision, false);
+        mark(type, scopeKey, generation, corpusRevision, recoveryPage.orElse(false));
+    }
+
+    @Override
+    public void bootstrap() {
+        mark(SemanticTaskType.VECTOR, "*", null, null, true);
+    }
+
+    @Override
+    public void awaitFirstPublication(UUID courseId) {
+        if (!settings.enabled()) {
+            return;
+        }
+        var scope = lockedScope(SemanticTaskType.VECTOR, courseId.toString());
+        if (scope.pendingBatchId == null && scope.activeBatchId == null && scope.processedRevision == 0) {
+            scope.pendingRecoveryScan = true;
+        } else if (scope.pendingBatchId != null || scope.activeBatchId != null) {
+            // The publication event beat the scan commit. Reconcile the already registered work now.
+            register(scope, true);
+        }
     }
 
     @Override
@@ -72,6 +93,12 @@ public final class SemanticTasks implements SemanticDirty {
         if (!settings.enabled()) {
             return;
         }
+        var scope = lockedScope(type, scopeKey);
+        scope.target(generation, corpusRevision);
+        register(scope, recoveryScan);
+    }
+
+    private SemanticScope lockedScope(SemanticTaskType type, String scopeKey) {
         AsyncRuntimeState runtime = store.gate();
         if (runtime.gateState() != AsyncRuntimeState.GateState.OPEN) {
             throw new IllegalStateException("Semantic computation is fenced");
@@ -81,7 +108,10 @@ public final class SemanticTasks implements SemanticDirty {
         if (!scope.recoveryEpoch.equals(epoch)) {
             invalidatePriorEpoch(scope, epoch);
         }
-        scope.target(generation, corpusRevision);
+        return scope;
+    }
+
+    private void register(SemanticScope scope, boolean recoveryScan) {
         scope.pendingRecoveryScan |= recoveryScan;
         scope.dirtyRevision++;
         updatePending(scope, clock.instant());
@@ -112,10 +142,12 @@ public final class SemanticTasks implements SemanticDirty {
         if (pending != null && scope.activeBatchId != null) {
             from = store.batch(scope.activeBatchId).capturedToRevision + 1;
         }
+        Instant previousDue = scope.pendingDueAt;
         scope.updatePending(pending == null ? scope.pendingBatchId : pending.batchId, from, now,
                 settings.window(scope.taskType), settings.maxWait(scope.taskType));
-        if (pending != null && scope.activeBatchId == null) {
-            store.dispatch(pending, scope.pendingDueAt);
+        if (scope.activeBatchId == null && (pending != null || scope.pendingDueAt.isBefore(previousDue))) {
+            // Advancing a delayed outbox wake requires a new dispatch number to fence the old one.
+            store.dispatch(pending == null ? store.batch(scope.pendingBatchId) : pending, scope.pendingDueAt);
         }
     }
 
@@ -211,7 +243,7 @@ public final class SemanticTasks implements SemanticDirty {
         checkDeadline(attempt);
         PageResult result;
         try {
-            result = Objects.requireNonNull(prepared.commit());
+            result = Objects.requireNonNull(ScopedValue.where(recoveryPage, batch.recoveryScan).call(prepared::commit));
         } catch (GuardedWork.Unavailable lost) {
             throw lost;
         } catch (RuntimeException failure) {

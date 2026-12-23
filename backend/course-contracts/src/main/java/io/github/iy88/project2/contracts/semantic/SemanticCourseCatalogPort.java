@@ -12,6 +12,9 @@ public interface SemanticCourseCatalogPort {
 
     List<CourseEntry> scanCurrent(UUID afterCourseId, int limit);
 
+    /** IDs only. The contents remain private until a successful publication event. */
+    List<UUID> scanPendingFirstPublications(UUID afterCourseId, int limit);
+
     List<Node> validateNodes(UUID accountId, Collection<NodeKey> keys);
 
     List<String> searchTitles(UUID accountId, String query, UUID courseId, String afterNodeKey, int limit);

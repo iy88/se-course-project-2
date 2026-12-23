@@ -46,6 +46,14 @@ public class SemanticCourseCatalog implements SemanticCourseCatalogPort {
     }
 
     @Override
+    public List<UUID> scanPendingFirstPublications(UUID afterCourseId, int limit) {
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw new IllegalArgumentException("Invalid semantic course page size");
+        }
+        return repo.scanPendingFirstPublications(afterCourseId, limit);
+    }
+
+    @Override
     public List<Node> validateNodes(UUID accountId, Collection<NodeKey> keys) {
         var byCourse = readCurrent(accountId, keys.stream().map(NodeKey::courseId).distinct().toList()).stream()
                 .collect(Collectors.toMap(CourseEntry::courseId, Function.identity()));

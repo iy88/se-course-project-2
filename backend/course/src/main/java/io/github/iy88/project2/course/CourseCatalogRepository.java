@@ -38,6 +38,19 @@ abstract class CourseCatalogRepository {
                 """, CoursePublicRow.class).setParameter("courseIds", courseIds).getResultList();
     }
 
+    List<UUID> scanPendingFirstPublications(UUID afterCourseId, int limit) {
+        String after = afterCourseId == null ? "" : " AND c.id > :afterCourseId";
+        var query = em.createQuery("""
+                SELECT c.id FROM CourseEntity c
+                WHERE c.firstPublishedAt IS NULL AND c.currentPublishedContentId IS NULL
+                  AND c.publicationStatus = 'PENDING_PUBLICATION'
+                """ + after + " ORDER BY c.id ASC", UUID.class).setMaxResults(limit);
+        if (afterCourseId != null) {
+            query.setParameter("afterCourseId", afterCourseId);
+        }
+        return query.getResultList();
+    }
+
     List<CoursePublicRow> scanPublishedCourses(UUID afterCourseId, int limit) {
         String after = afterCourseId == null ? "" : " AND c.id > :afterCourseId";
         var query = em.createQuery("""

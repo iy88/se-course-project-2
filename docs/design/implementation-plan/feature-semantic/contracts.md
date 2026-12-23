@@ -12,6 +12,7 @@ Version-Datetime: 2026-12-23T19:52:00+08:00
 | Provider → Consumer | Port/事件 | 语义 |
 | --- | --- | --- |
 | search → semantic | SemanticSourcePort.freezePublishedVectorManifest(courseId, generation) → SourceManifestRef；readFrozenVectorPage(ref, cursor, limit) → SourcePage | 首次在一致短事务固定已核验活动 COURSE 发布版本；后续仅按冻结引用读精确快照，禁止重新解析活动指针。见下文冻结来源契约。 |
+| course → semantic | SemanticCourseCatalogPort.scanPendingFirstPublications(afterCourseId, limit) | 按 UUID 升序返回已批准且仍在等待首次发布的课程 ID。只用于后台启动对账，待发布内容保持不可见。 |
 | course → semantic | SemanticCourseCatalogPort.readCurrent/validateNodes(accountId, keys) | 批读当前内容版本、章/节及课程摘要、可访问资格；不接受调用者自报身份 |
 | statistics → semantic | SemanticLearningPort.readRecentSectionVisits(accountId, cursor, limit), readVisitedCourseIds(accountId, candidateIds) | 读取本人已确认事实及候选课访问集合，按 occurredAt/visitId 稳定分页；业务确认、统计归属不改变 |
 | statistics → semantic | SemanticLearningPort.openSectionLearnerScan() → LearnerScanRef；readSectionLearnerAccounts(ref, afterAccountId, limit) → LearnerAccountPage | 按已确认节访问发现账号，不要求存在 semantic 画像、不要求登录；有界 keyset 分页、固定扫描上界，见下文全局刷新契约。 |
@@ -63,7 +64,9 @@ LearnerScanRef = {upperAccountId?, scanOpenedAt}，由 statistics 在短事务�
 
 ### 3.1 持久执行协议
 
-- scope 行锁是窗口合并的串行点。业务事件按公共 event_consumer_receipt 去重，dirtyRevision 单调增加，首次 pending 分配独立 batchId、保存 first/last、hardDue=first+h；后续仅更新 pendingToRevision、last、due=min(last+w,hardDue)，不重置 first/hardDue。无活动批次时首次登记一个到期 Outbox；已有待唤醒意图则到期后复核并必要时以递增 dispatchNo 登记唯一替代意图，不每次事件发送；有活动批次时只持久 pending，活动收口后登记 pending Outbox。
+- Worker 启动和恢复时，全量扫描及其派生任务沿用同一套批次、回执和执行代次校验。启动扫描将 pendingRecoveryScan 置为 true，领取时冻结为 recoveryScan。只有在持有执行权的页面提交中登记的派生任务继承该标记。带标记的窗口立即到期。普通窗口合入启动任务时，仅在到期时间提前且没有活动批次时递增 dispatchNo 并补发一次唤醒。原消息仍可到达，但不能再领取。已有活动批次先按原协议收口。
+- 对账先查待首次发布的课程 ID，再查公开课程，避免两次读取之间的发布被遗漏。若同一课程已公开或已有映射，则直接核对向量。其余待首次发布课程只登记一次性标记，不创建任务或读取候选内容。发布事件到达后消费标记，若事件抢先落库则提前唤醒已登记的任务。没有待执行批次的标记不计入图谱更新状态。
+- scope 行锁是窗口合并的串行点。日常业务事件按公共 event_consumer_receipt 去重，dirtyRevision 单调增加，首次 pending 分配独立 batchId、保存 first/last、hardDue=first+h；后续仅更新 pendingToRevision、last、due=min(last+w,hardDue)，不重置 first/hardDue。无活动批次时首次登记一个到期 Outbox；已有待唤醒意图则到期后复核并必要时以递增 dispatchNo 登记唯一替代意图，不每次事件发送；有活动批次时只持久 pending，活动收口后登记 pending Outbox。
 - 到期首次领取在短事务锁 scope/batch、核对 recoveryEpoch、taskId、dispatchNo、回执和 due，冻结 pending 捕获范围、时间、目标语料代次，转为 active RUNNING，清空仅被领取的 pending 字段；生成 executionAttemptId、递增 executionEpoch、计数并设置 attemptDeadlineAt=min(now+attemptLimit,taskDeadlineAt)，taskDeadlineAt 在首次领取设置且重试/接手不延长。计算在事务外，后续新事件另建 pending ID/时间窗。
 - 遵循 [公共长任务与 ACK](../../detailed-design/key-designs/异步任务与可靠事件.md#交付执行代次与-ack)：固定 SAC 分片、prefetch=1、原 channel 持未 ACK 投递。领取前用单次执行时限约束等待，领取后按持久化的 attemptDeadlineAt 收紧截止时间。GuardedWork 到期后由监听线程关闭原 channel（必要时物理连接）；broker 回收重投且仍 RUNNING、无终态/回执才可锁内接手，生成新 attemptId/epoch，核对尝试上限和原 taskDeadlineAt。不得仅因时间戳过期就在活动 channel 上并发接手。相同 channel 重复回调不再入场。所有页 checkpoint、结果及终态写入必须锁后校验 recoveryEpoch、batchId、dispatchNo、executionEpoch、executionAttemptId、截止期、捕获范围与当前业务资格；迟到执行者只能留允许的诊断。
 - 本轮成功：提交结果、processedRevision 推进至 capturedTo（不能直接赋 dirty）、回执、清 active 以及 pending 的唯一到期 Outbox 同事务，再原 channel ACK。pending 原 first/last/hardDue 保留，若已到期 available_at=now，不能重新等完整窗口。重试：本轮保持 active/captured、checkpoint，原窗口及 pending 不变，提交 RETRY_WAIT、dispatchNo+1、retryAt 和 Outbox 后 ACK；接手不清 pending。提交不明关闭 channel，由重投读 PG。

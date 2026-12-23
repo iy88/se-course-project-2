@@ -217,9 +217,14 @@ class CoursePersistenceIT {
                 WHERE id = ?
                 """, "test/course-cover/persisted.jpg", draftContentId);
         SubmittedReview published = submitAndApprove(reviews, reads, jdbc, users, draft);
+        var catalog = context.getBean(SemanticCourseCatalogPort.class);
+        assertThat(catalog.scanPendingFirstPublications(null, 1)).containsExactly(draft.courseId());
+        assertThat(catalog.scanPendingFirstPublications(draft.courseId(), 1)).isEmpty();
+        assertThat(catalog.scanCurrent(null, 1)).isEmpty();
         assertThat(ports.isPublished(draft.sectionId())).isFalse();
         verifyPublishedReads(publication, reads, ports, reviews, jdbc, users, draft, published.candidateId());
-        verifySemanticCatalog(context.getBean(SemanticCourseCatalogPort.class), draft, published.candidateId());
+        assertThat(catalog.scanPendingFirstPublications(null, 1)).isEmpty();
+        verifySemanticCatalog(catalog, draft, published.candidateId());
         assertThat(semanticCourseChangeCount(jdbc, draft.courseId())).isEqualTo(1);
         verifyReviewHistoryBaseline(authoring, reviews, publication, jdbc, users, published);
         int beforeOffline = semanticCourseChangeCount(jdbc, draft.courseId());

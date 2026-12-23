@@ -18,6 +18,13 @@ public interface SemanticDirty {
     /** Merges newly committed facts into the pending window in the caller's transaction. */
     void mark(SemanticTaskType type, String scopeKey, String generation, Long corpusRevision);
 
+    default void bootstrap() {
+        mark(SemanticTaskType.VECTOR, "*");
+    }
+
+    /** Arm a one-shot wake-up without dispatching work for unpublished content. */
+    void awaitFirstPublication(UUID courseId);
+
     /** Registers a complete learner rebuild even if the active corpus revision did not change. */
     default void markRecovery(String generation, long corpusRevision) {
         mark(SemanticTaskType.CORPUS, generation, generation, corpusRevision);

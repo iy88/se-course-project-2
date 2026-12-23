@@ -113,7 +113,7 @@ final class SemanticEvents {
         boolean newEpoch = receipts.claim(key, clock.instant());
         // Startup must also catch facts produced while the feature was disabled in the same epoch.
         if (startupRefreshPending || newEpoch) {
-            dirty.mark(SemanticTaskType.VECTOR, "*");
+            dirty.bootstrap();
         }
         if (newEpoch) {
             receipts.complete(key);

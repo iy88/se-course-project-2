@@ -37,16 +37,25 @@ record VectorProjection(SemanticSourcePort source, SemanticCourseCatalogPort cat
 
     private PreparedPage rebuild(String gen, String checkpoint) {
         UUID after = checkpoint == null ? null : json.readValue(checkpoint, UUID.class);
-        // Both scans use PostgreSQL's unsigned UUID order. A signed UUID comparison would skip courses.
-        var published = catalog.scanCurrent(after, settings.batch).stream().map(c -> c.courseId());
-        var mapped = index.mappedCourses(gen, after, settings.batch).stream();
-        var page = java.util.stream.Stream.concat(published, mapped).map(UUID::toString)
-                .distinct().sorted().limit(settings.batch).toList();
+        // Read pending IDs first so a concurrent first publication cannot fall between scans.
+        var waiting = new java.util.HashSet<>(catalog.scanPendingFirstPublications(after, settings.batch));
+        var ready = new java.util.HashSet<>(index.mappedCourses(gen, after, settings.batch));
+        catalog.scanCurrent(after, settings.batch).forEach(course -> ready.add(course.courseId()));
+        waiting.removeAll(ready);
+        // PostgreSQL sorts UUIDs as unsigned values.
+        var page = java.util.stream.Stream.concat(ready.stream(), waiting.stream())
+                .sorted(java.util.Comparator.comparing(UUID::toString)).limit(settings.batch).toList();
         return () -> {
             if (!gen.equals(source.currentGeneration())) {
                 return PageResult.discard();
             }
-            page.forEach(id -> dirty.mark(SemanticTaskType.VECTOR, id));
+            for (UUID id : page) {
+                if (waiting.contains(id)) {
+                    dirty.awaitFirstPublication(id);
+                } else {
+                    dirty.mark(SemanticTaskType.VECTOR, id.toString());
+                }
+            }
             if (page.size() == settings.batch) {
                 return PageResult.next(json.writeValueAsString(page.getLast()));
             }
