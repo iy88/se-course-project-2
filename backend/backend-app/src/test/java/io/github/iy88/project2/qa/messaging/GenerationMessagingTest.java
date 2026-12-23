@@ -163,13 +163,14 @@ class GenerationMessagingTest {
         var message = received(titleEnvelope(taskId, 2, taskId.toString()));
         var messaging = new GenerationMessaging(runtime, topology, mock(CachingConnectionFactory.class),
                 new GenerationMessaging.Limits(1, 1), worker, modelHandler, titleWorker);
-        when(titleWorker.process(taskId, 2)).thenReturn(
-                DeliveryDisposition.PROCESSED, DeliveryDisposition.DUPLICATE, DeliveryDisposition.DEFERRED);
+        when(titleWorker.process(taskId, 2, EPOCH)).thenReturn(DeliveryDisposition.PROCESSED,
+                DeliveryDisposition.DUPLICATE, DeliveryDisposition.DEFERRED, DeliveryDisposition.STALE);
 
         assertThat(messaging.processModel(route, message)).isEqualTo(DeliveryDisposition.PROCESSED);
         assertThat(messaging.processModel(route, message)).isEqualTo(DeliveryDisposition.DUPLICATE);
         assertThat(messaging.processModel(route, message)).isEqualTo(DeliveryDisposition.DEFERRED);
-        when(titleWorker.process(taskId, 2)).thenThrow(new IllegalStateException("transaction failed"));
+        assertThat(messaging.processModel(route, message)).isEqualTo(DeliveryDisposition.STALE);
+        when(titleWorker.process(taskId, 2, EPOCH)).thenThrow(new IllegalStateException("transaction failed"));
         assertThat(messaging.processModel(route, message)).isEqualTo(DeliveryDisposition.DEFERRED);
         verifyNoInteractions(worker, modelHandler);
     }
@@ -301,11 +302,12 @@ class GenerationMessagingTest {
 
         recovery.recoveryRequested(new RecoveryRequested(EPOCH));
         verify(scanner).scan(10);
-        verify(titleWorker).recover(10);
+        verify(titleWorker).recover(10, EPOCH);
 
         when(scanner.scan(10)).thenThrow(new IllegalStateException("recovery unavailable"));
-        recovery.recoveryRequested(new RecoveryRequested(EPOCH));
-        verify(titleWorker, times(2)).recover(10);
+        UUID nextEpoch = UUID.randomUUID();
+        recovery.recoveryRequested(new RecoveryRequested(nextEpoch));
+        verify(titleWorker).recover(10, nextEpoch);
     }
 
     @Test

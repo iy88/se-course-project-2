@@ -29,7 +29,7 @@ final class QaGenerationRecovery {
     public void recoveryRequested(RecoveryRequested event) {
         recoverGenerations();
         try {
-            titleWorker.recover(limit);
+            titleWorker.recover(limit, event.recoveryEpoch());
         } catch (RuntimeException failure) {
             LOG.warn("QA title recovery deferred ({})", failure.getClass().getSimpleName());
         }

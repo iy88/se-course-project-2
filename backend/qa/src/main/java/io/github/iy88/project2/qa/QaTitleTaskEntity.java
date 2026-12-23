@@ -48,6 +48,12 @@ class QaTitleTaskEntity {
         recoverAt = now.plusSeconds(60);
     }
 
+    void limitRecovery(Instant deadline) {
+        if (recoverAt.isAfter(deadline)) {
+            recoverAt = deadline;
+        }
+    }
+
     void end(String state, String code, Instant now) {
         taskState = state;
         failureCode = code;

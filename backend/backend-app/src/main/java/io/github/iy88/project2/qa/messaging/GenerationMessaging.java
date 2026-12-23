@@ -238,7 +238,7 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
             return DeliveryDisposition.DEFERRED;
         }
         try {
-            return titleWorker.process(envelope.sourceId(), envelope.dispatchNo());
+            return titleWorker.process(envelope.sourceId(), envelope.dispatchNo(), envelope.recoveryEpoch());
         } catch (RuntimeException failure) {
             LOG.warn("Title delivery will retry ({})", failure.getClass().getSimpleName());
             return DeliveryDisposition.DEFERRED;

@@ -26,8 +26,8 @@ public final class QaTitleWorker {
         this.trace = trace;
     }
 
-    public DeliveryDisposition process(UUID taskId, int dispatchNo) {
-        var claimed = tasks.claim(taskId, dispatchNo);
+    public DeliveryDisposition process(UUID taskId, int dispatchNo, UUID recoveryEpoch) {
+        var claimed = tasks.claim(taskId, dispatchNo, recoveryEpoch);
         if (claimed.isEmpty()) {
             return DeliveryDisposition.DUPLICATE;
         }
@@ -44,10 +44,10 @@ public final class QaTitleWorker {
         return DeliveryDisposition.PROCESSED;
     }
 
-    public int recover(int limit) {
+    public int recover(int limit, UUID recoveryEpoch) {
         int count = 0;
         for (var due : tasks.due(limit)) {
-            if (tasks.recover(due, due.sending() ? completedOutput(due.callId()) : null)) {
+            if (tasks.recover(due, due.sending() ? completedOutput(due.callId()) : null, recoveryEpoch)) {
                 count++;
             }
         }
