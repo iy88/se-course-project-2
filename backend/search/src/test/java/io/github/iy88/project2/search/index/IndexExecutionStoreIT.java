@@ -3,13 +3,18 @@ package io.github.iy88.project2.search.index;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
-import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.contracts.course.PublicationPort.Candidate;
 import io.github.iy88.project2.contracts.course.PublicationPort.ExecutionKey;
 import io.github.iy88.project2.contracts.course.PublicationPort.Verification;
+import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
+import io.github.iy88.project2.contracts.semantic.SemanticSourcePort;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -316,6 +321,75 @@ class IndexExecutionStoreIT {
         assertThat(found).isPresent();
         assertThat(found.get().getFirst()).containsExactly(1f, 2f, 3f);
         assertThat(snapshots.find(attempt, "gtest", "sha256:other", List.of(input))).isEmpty();
+    }
+
+    @Test
+    void semanticSourceContinuesTheFrozenAttemptAndRejectsAnIncompleteSnapshot() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var snapshots = context.getBean(SnapshotStore.class);
+        var generations = context.getBean(IndexGenerationStore.class);
+        var jdbc = context.getBean(JdbcTemplate.class);
+        generations.ensure(new EmbeddingSettings("dashscope", "model", 3, 1000, "rag-chunks-gtest-", "gtest",
+                "rag-chunks-gtest-gtest"));
+        UUID courseId = UUID.randomUUID();
+        UUID chapterId = UUID.randomUUID();
+        UUID sectionId = UUID.randomUUID();
+        var first = new Candidate(PublicationPort.Kind.COURSE, courseId, UUID.randomUUID(), 1L, "test-input-1");
+        var second = new Candidate(PublicationPort.Kind.COURSE, courseId, UUID.randomUUID(), 2L, "test-input-2");
+        var catalog = mock(SemanticCourseCatalogPort.class);
+        when(catalog.readCurrent(List.of(courseId))).thenReturn(List.of(courseEntry(first)));
+        var source = new SemanticVectorSource(jdbc, runtime, generations, catalog);
+
+        saveSemanticVectors(store, snapshots, first, chapterId, sectionId, "semantic-scope-1");
+        var ref = source.freezePublishedVectorManifest(courseId, "gtest").orElseThrow();
+        assertThat(ref.expectedChunkCount()).isEqualTo(2);
+        var firstPage = source.readFrozenVectorPage(ref, null, 1);
+        assertThat(firstPage.complete()).isFalse();
+        assertThat(firstPage.chunks()).singleElement().satisfies(chunk -> {
+            assertThat(chunk.kind()).isEqualTo("SECTION_BODY");
+            assertThat(chunk.locator().sectionId()).isEqualTo(sectionId);
+            assertThat(chunk.embedding()).containsExactly(1f, 0f, 0f);
+        });
+
+        saveSemanticVectors(store, snapshots, second, chapterId, sectionId, "semantic-scope-2");
+        when(catalog.readCurrent(List.of(courseId))).thenReturn(List.of(courseEntry(second)));
+        var current = source.freezePublishedVectorManifest(courseId, "gtest").orElseThrow();
+        assertThat(current.manifestId()).isNotEqualTo(ref.manifestId());
+        assertThat(source.readFrozenVectorPage(ref, firstPage.nextCursor(), 1).chunks()).singleElement()
+                .satisfies(chunk -> assertThat(chunk.kind()).isEqualTo("COURSE_OUTLINE"));
+        assertThatThrownBy(() -> source.readFrozenVectorPage(current, firstPage.nextCursor(), 1))
+                .isInstanceOf(SemanticSourcePort.SourceManifestUnavailable.class);
+
+        jdbc.update("DELETE FROM public.search_vector_snapshot WHERE candidate_id = ? AND chunk_key = 'outline'",
+                first.candidateId());
+        assertThatThrownBy(() -> source.readFrozenVectorPage(ref, firstPage.nextCursor(), 1))
+                .isInstanceOf(SemanticSourcePort.SourceManifestUnavailable.class);
+        runtime.rotate();
+        assertThatThrownBy(() -> source.readFrozenVectorPage(current, null, 1))
+                .isInstanceOf(SemanticSourcePort.SourceManifestUnavailable.class);
+    }
+
+    private static SemanticCourseCatalogPort.CourseEntry courseEntry(Candidate candidate) {
+        return new SemanticCourseCatalogPort.CourseEntry(candidate.subjectId(), candidate.candidateId(),
+                candidate.publicationEpoch(), "title", "", null, null, null, List.of(), clock.instant(), List.of());
+    }
+
+    private static void saveSemanticVectors(IndexExecutionStore store, SnapshotStore snapshots,
+            Candidate candidate, UUID chapterId, UUID sectionId, String scope) {
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        var claim = store.claimDue().orElseThrow();
+        var locator = Map.<String, Object>of("chapterId", chapterId.toString(), "sectionId", sectionId.toString());
+        var body = new IndexDocument("body", "SECTION_BODY", candidate.subjectId(), candidate.candidateId(), sectionId,
+                null, null, null, "title", "正文", null, "SECTION", "section", "正文", locator);
+        var outline = new IndexDocument("outline", "COURSE_OUTLINE", candidate.subjectId(), candidate.candidateId(),
+                sectionId, null, null, null, "title", "目录", null, "OUTLINE", "section", "目录", locator);
+        var inputs = List.of(
+                new SnapshotStore.SnapshotInput("body", "正文", "title", locator, body),
+                new SnapshotStore.SnapshotInput("outline", "目录", "title", locator, outline));
+        snapshots.save(claim.attempt(), "gtest", "model", 3, inputs,
+                List.of(new float[] {1, 0, 0}, new float[] {0, 1, 0}));
+        String digest = IndexDocumentBuilder.digest(List.of(body, outline));
+        assertThat(store.markVerified(claim, new Verification("gtest", 3, scope, 2, 2, digest), 2)).isTrue();
     }
 
     @Test

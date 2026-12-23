@@ -61,7 +61,7 @@ python3 quality/backend_shards.py it-search
 - [分片入口](backend_maven.sh)通过 `-pl <模块> -am` 构建所需依赖。单元测试走 `test -Dtest=<全限定类名列表>`。集成测试走 `-Pintegration test-compile failsafe:integration-test failsafe:verify -Dit.test=<全限定类名列表>`。集成环境变量和 JVM 属性见工作流。上游模块允许匹配零个选定测试，清单中每个类都必须有非空执行报告。测试分片省去全量打包和重复静态检查。Reactor 并发为 2，IT 类并发为 2，类内方法串行。
 - 每片保留 7 天诊断产物，包括移除运行属性与输出正文的测试 XML、Maven 日志、各模块执行数据、摘要和文件清单。只使用 CI 隔离夹具，禁止混入真实凭据和配置文件。聚合在新 checkout 中逐片核对提交 SHA、文件清单、SHA-256、执行数据头、用例身份和结果。缺文件、陈旧文件、重复报告或异常跳过都会阻断恢复。
 - [必跑套件检查](check_required_it.py)读取还原的 Failsafe XML。`StatisticsMaterialOpenRabbitIT`、`QuestionActivityMessagingIT`、`ElasticsearchIndexIT` 和 `ElasticsearchResetIT` 均须有实际执行且失败、错误、跳过全为零。
-- `bash quality/backend_maven.sh aggregate` 在同一提交编译生产类，JaCoCo 一次读取所有模块的 `target/jacoco-<分片>.exec`，合并同一类的探针数据。`maintenance` 的测试贡献计入生产模块，维护代码不进分母。[覆盖率门禁](check_coverage.py)核对完整 20 个生产模块及汇总计数，按原始命中数要求行 ≥ 85%、分支 ≥ 65%。逐片覆盖率用同一分母独立展示，不能相加或取平均。
+- `bash quality/backend_maven.sh aggregate` 在同一提交编译生产类，JaCoCo 一次读取所有模块的 `target/jacoco-<分片>.exec`，合并同一类的探针数据。`maintenance` 的测试贡献计入生产模块，维护代码不进分母。[覆盖率门禁](check_coverage.py)核对完整 21 个生产模块及汇总计数，按原始命中数要求行 ≥ 85%、分支 ≥ 65%。逐片覆盖率用同一分母独立展示，不能相加或取平均。
 
 ## 复验一轮聚合
 

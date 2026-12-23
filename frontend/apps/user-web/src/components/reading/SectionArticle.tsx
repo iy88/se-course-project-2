@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { CourseSectionBody, SectionMaterialReference } from "../../reading/api";
 import type { MarkdownRenderer } from "../../reading/types";
+import { NetworkLink } from "../../features/semantic/NetworkLink";
 import { QaEntryLink } from "../../features/qa/QaEntryLink";
 import { ReadingFeedbackButton, ReadingHeader } from "./ReadingHeader";
 import { ReadingLink } from "./ReadingLink";
@@ -37,6 +38,7 @@ export function SectionArticle({
           mode !== "optimistic" ? (
             <>
               <QaEntryLink courseId={courseId} sectionId={body.sectionId} />
+              <NetworkLink courseId={courseId} sectionId={body.sectionId} />
               {onFeedbackSection ? (
                 <ReadingFeedbackButton label="反馈本节内容" onClick={onFeedbackSection} />
               ) : null}

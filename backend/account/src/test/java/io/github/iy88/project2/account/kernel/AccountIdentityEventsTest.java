@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.AccountStatus;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.Role;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.TeacherQualificationStatus;
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
@@ -37,7 +38,8 @@ class AccountIdentityEventsTest {
         UUID epoch = UUID.randomUUID();
         when(runtime.current()).thenReturn(Optional.of(new AsyncRuntimeState(
                 AsyncRuntimeState.GateState.OPEN, epoch, "test")));
-        AccountIdentityEvents events = new AccountIdentityEvents(entities, outbox, runtime);
+        var semantic = mock(SemanticEventOutbox.class);
+        AccountIdentityEvents events = new AccountIdentityEvents(entities, outbox, runtime, semantic);
         AccountEntity actor = account(Role.ADMIN, TeacherQualificationStatus.APPROVED);
         AccountEntity target = account(Role.STUDENT, TeacherQualificationStatus.NONE);
 
@@ -53,6 +55,7 @@ class AccountIdentityEventsTest {
         assertThat(change.changeType()).isEqualTo("ACCOUNT_DISABLED");
         assertThat(change.reason()).isEqualTo("账号停用");
         assertThat(change.occurredAt()).isEqualTo(NOW.truncatedTo(ChronoUnit.MICROS));
+        verify(semantic).accountInvalidated(target.id(), change.changeId().toString(), change.occurredAt());
         assertThat(rows.stream().filter(IdentityChangeDeliveryEntity.class::isInstance)
                 .map(IdentityChangeDeliveryEntity.class::cast))
                 .extracting(IdentityChangeDeliveryEntity::consumer, IdentityChangeDeliveryEntity::deliveryStatus,

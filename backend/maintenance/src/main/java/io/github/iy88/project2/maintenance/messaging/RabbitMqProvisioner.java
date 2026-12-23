@@ -1,6 +1,7 @@
 package io.github.iy88.project2.maintenance.messaging;
 
 import io.github.iy88.project2.account.kernel.IdentityChangeContract;
+import io.github.iy88.project2.contracts.semantic.SemanticTopology;
 import io.github.iy88.project2.maintenance.config.MessagingSettings;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 
@@ -24,7 +25,7 @@ import com.rabbitmq.client.impl.NetworkConnection;
 
 public final class RabbitMqProvisioner {
 
-    private static final String ALLOWED_EXCHANGES = "^(project2\\.task|project2\\.event)$";
+    private static final String ALLOWED_EXCHANGES = "^(project2\\.task|project2\\.event|project2\\.dead)$";
     private static final String ALLOWED_QUEUES = "^project2\\.(task|event|dead)\\..+$";
     private static final String NONE = "^$";
 
@@ -119,8 +120,27 @@ public final class RabbitMqProvisioner {
             putQueue(binding.queue());
             bindQueue(binding.exchange(), binding.queue(), binding.routingKey());
         }
+        provisionSemanticTopology();
         putPermissions(settings.publisherUsername(), NONE, ALLOWED_EXCHANGES, NONE);
         putPermissions(settings.consumerUsername(), NONE, NONE, ALLOWED_QUEUES);
+    }
+
+    private void provisionSemanticTopology() throws IOException, InterruptedException {
+        // Recovery fencing and transient store failures may require unbounded broker redelivery.
+        String workArguments = ",\"x-single-active-consumer\":true,\"x-delivery-limit\":-1";
+        putQueue(SemanticTopology.EVENT_QUEUE, workArguments);
+        for (String route : SemanticTopology.EVENTS) {
+            bindQueue(SemanticTopology.EVENT_EXCHANGE, SemanticTopology.EVENT_QUEUE, route);
+        }
+        for (int shard = 0; shard < SemanticTopology.SHARDS; shard++) {
+            String queue = SemanticTopology.taskQueue(shard);
+            putQueue(queue, workArguments);
+            for (String task : SemanticTopology.TASKS) {
+                bindQueue(SemanticTopology.TASK_EXCHANGE, queue, SemanticTopology.taskKey(task, shard));
+            }
+        }
+        putQueue(SemanticTopology.DEAD_QUEUE);
+        bindQueue(SemanticTopology.DEAD_EXCHANGE, SemanticTopology.DEAD_QUEUE, SemanticTopology.DEAD_ROUTE);
     }
 
     public void checkResetTarget() throws IOException, InterruptedException {
@@ -295,10 +315,14 @@ public final class RabbitMqProvisioner {
     }
 
     private void putQueue(String name) throws IOException, InterruptedException {
+        putQueue(name, "");
+    }
+
+    private void putQueue(String name, String arguments) throws IOException, InterruptedException {
         URI uri = baseUri(settings.managementUrl()).resolve(
                 "api/queues/" + encodePath(settings.vhost()) + "/" + encodePath(name));
         put(uri, "{\"durable\":true,\"auto_delete\":false,\"arguments\":{"
-                + "\"x-queue-type\":\"quorum\",\"x-quorum-initial-group-size\":1}}");
+                + "\"x-queue-type\":\"quorum\",\"x-quorum-initial-group-size\":1" + arguments + "}}");
     }
 
     private void put(URI uri, String body) throws IOException, InterruptedException {

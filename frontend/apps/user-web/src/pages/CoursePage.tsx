@@ -6,6 +6,7 @@ import { FeedbackForm } from "../components/reading/FeedbackForm";
 import { TocColumn } from "../components/reading/CourseToc";
 import { ReadingFeedbackButton, ReadingHeader } from "../components/reading/ReadingHeader";
 import { ReadingLink } from "../components/reading/ReadingLink";
+import { NetworkLink } from "../features/semantic/NetworkLink";
 import { QaEntryLink } from "../features/qa/QaEntryLink";
 import { VisitNotice } from "../components/reading/VisitNotice";
 import { RetryPanel } from "../components/StatusPanel";
@@ -70,6 +71,7 @@ export function CoursePage({ courseId }: { courseId: string }) {
             outline.data ? (
               <>
                 <QaEntryLink courseId={courseId} />
+                <NetworkLink courseId={courseId} />
                 {contentId ? (
                   <ReadingFeedbackButton
                     label="反馈课程信息"

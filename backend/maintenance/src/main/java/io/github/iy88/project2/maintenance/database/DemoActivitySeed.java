@@ -1,5 +1,7 @@
 package io.github.iy88.project2.maintenance.database;
 
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
+
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -16,7 +18,7 @@ final class DemoActivitySeed {
 
     private DemoActivitySeed() { }
 
-    static void seed(DemoContext ctx) {
+    static void seed(DemoContext ctx, SemanticEventOutbox semanticEvents) {
         DemoContext.CourseRef main = ctx.courses.get("course0");
         DemoContext.CourseRef map = ctx.courses.get("course6");
         DemoContext.CourseRef wind = ctx.courses.get("course2");
@@ -33,8 +35,8 @@ final class DemoActivitySeed {
         UUID mapSection0 = map.chapters().get(0).sectionIds().getFirst();
         UUID windSection0 = wind.chapters().get(0).sectionIds().getFirst();
 
-        insertVisit(ctx, "field5", map.courseId(), mapContent, null);
-        insertVisit(ctx, "field5", map.courseId(), mapContent, mapSection0);
+        insertVisit(ctx, semanticEvents, "field5", map.courseId(), mapContent, null);
+        insertVisit(ctx, semanticEvents, "field5", map.courseId(), mapContent, mapSection0);
 
         new FeedbackBuilder(ctx, "feedback:map-course-field5", "field5", "COURSE", map.courseId(),
                 map.courseId(), mapContent, "地图上的十五分钟", null, "course_metadata",
@@ -65,10 +67,10 @@ final class DemoActivitySeed {
         for (int index = 0; index < 4; index++) {
             String student = "field" + (index + 5);
             int sectionCount = 4 - index;
-            insertVisit(ctx, student, main.courseId(), mainContent, null);
+            insertVisit(ctx, semanticEvents, student, main.courseId(), mainContent, null);
             for (int sectionIndex = 0; sectionIndex < sectionCount; sectionIndex++) {
                 UUID sectionId = mainSections.get(sectionIndex);
-                insertVisit(ctx, student, main.courseId(), mainContent, sectionId);
+                insertVisit(ctx, semanticEvents, student, main.courseId(), mainContent, sectionId);
                 for (DemoContext.ReferenceRef reference : main.referencesBySection().get(sectionId)) {
                     feedSeq++;
                     insertDirectMaterialOpen(ctx, ctx.id("material-open:" + student + ":"
@@ -193,18 +195,23 @@ final class DemoActivitySeed {
         fallbackFeedback.fallbackIneligible("field0", removedAt).insert();
     }
 
-    private static void insertVisit(DemoContext ctx, String studentKey, UUID courseId, UUID contentId,
-            UUID sectionId) {
+    private static void insertVisit(DemoContext ctx, SemanticEventOutbox semanticEvents, String studentKey,
+            UUID courseId, UUID contentId, UUID sectionId) {
         String target = sectionId == null ? "home" : sectionId.toString();
         String key = "learning:" + studentKey + ":" + contentId + ":" + target;
-        ctx.insert("""
+        UUID eventId = ctx.id("learning-event:" + key);
+        UUID accountId = ctx.account(studentKey).id();
+        Instant occurredAt = ctx.next();
+        int inserted = ctx.insert("""
                 INSERT INTO public.learning_visit (
                     event_id, account_id, course_id, content_id, section_id, visit_id, actor_role,
                     counts_as_student, occurred_at
                 ) VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', true, ?)
                 ON CONFLICT DO NOTHING
-                """, ctx.id("learning-event:" + key), ctx.account(studentKey).id(), courseId, contentId,
-                sectionId, ctx.id("visit:" + key), DemoContext.ts(ctx.next()));
+                """, eventId, accountId, courseId, contentId, sectionId, ctx.id("visit:" + key), DemoContext.ts(occurredAt));
+        if (inserted == 1 && sectionId != null) {
+            semanticEvents.learningConfirmed(accountId, eventId.toString(), occurredAt);
+        }
     }
 
     private static void insertDirectMaterialOpen(DemoContext ctx, UUID eventId, UUID visitId, UUID actorId,

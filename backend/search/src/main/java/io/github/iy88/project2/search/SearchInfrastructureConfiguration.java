@@ -6,6 +6,8 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.llm.DashScopeTextEmbeddingModel;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
@@ -27,6 +29,7 @@ import io.github.iy88.project2.search.index.IndexWakeSignal;
 import io.github.iy88.project2.search.index.IndexWorkScheduler;
 import io.github.iy88.project2.search.index.IndexWorker;
 import io.github.iy88.project2.search.index.ProjectionWriter;
+import io.github.iy88.project2.search.index.SemanticVectorSource;
 import io.github.iy88.project2.search.index.SnapshotStore;
 import io.github.iy88.project2.search.query.CourseDiscoveryService;
 import io.github.iy88.project2.search.query.CourseSearchService;
@@ -42,6 +45,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.lang.Nullable;
 
 @Configuration(proxyBeanMethods = false)
 public class SearchInfrastructureConfiguration {
@@ -87,6 +91,12 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
+    SemanticVectorSource semanticVectorSource(JdbcTemplate jdbc, RuntimeStateStore runtime,
+            IndexGenerationStore generations, SemanticCourseCatalogPort courses) {
+        return new SemanticVectorSource(jdbc, runtime, generations, courses);
+    }
+
+    @Bean
     EvidenceSnapshotStore evidenceSnapshotStore(JdbcTemplate jdbc) {
         return new JdbcEvidenceSnapshotStore(jdbc);
     }
@@ -108,8 +118,8 @@ public class SearchInfrastructureConfiguration {
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     GenerationRolloverStore generationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations,
-            RuntimeStateStore runtime) {
-        return new GenerationRolloverStore(jdbc, generations, runtime);
+            RuntimeStateStore runtime, @Nullable SemanticEventOutbox semanticEvents) {
+        return new GenerationRolloverStore(jdbc, generations, runtime, semanticEvents);
     }
 
     @Bean

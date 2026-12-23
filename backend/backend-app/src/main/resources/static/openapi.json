@@ -10436,6 +10436,355 @@
           "reason"
         ]
       }
+    },
+    "/me/recommendations": {
+      "get": {
+        "operationId": "getSemanticRecommendations",
+        "x-feature": "semantic",
+        "summary": "Read my published recommendations",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticRecommendations"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 4
+            },
+            "required": false
+          }
+        ]
+      }
+    },
+    "/semantic-network": {
+      "get": {
+        "operationId": "getSemanticNetwork",
+        "x-feature": "semantic",
+        "summary": "Browse the published course network",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticGraph"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "mode",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "COURSE"
+              ]
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "focusCourseId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "projectionId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 60
+            },
+            "required": false
+          }
+        ]
+      }
+    },
+    "/courses/{courseId}/semantic-network": {
+      "get": {
+        "operationId": "getCourseSemanticNetwork",
+        "x-feature": "semantic",
+        "summary": "Browse visible sections and their related sections",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticGraph"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true
+          },
+          {
+            "in": "query",
+            "name": "focusSectionId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "includeCrossCourse",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "projectionId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 60
+            },
+            "required": false
+          }
+        ]
+      }
+    },
+    "/semantic-network/nodes": {
+      "get": {
+        "operationId": "findSemanticNodes",
+        "x-feature": "semantic",
+        "summary": "Find visible network nodes by current title",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticNodePage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "required": true
+          },
+          {
+            "in": "query",
+            "name": "courseId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            },
+            "required": false
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -21345,6 +21694,353 @@
           "CONTENT"
         ],
         "description": "The two independent raw-text channels of one answer version."
+      },
+      "SemanticRecommendationItem": {
+        "type": "object",
+        "required": [
+          "courseId",
+          "name",
+          "intro",
+          "category",
+          "tagIds",
+          "cover",
+          "accessSummary",
+          "rank",
+          "reason"
+        ],
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "intro": {
+            "type": "string"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CourseCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tagIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "cover": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "accessSummary": {
+            "type": "object",
+            "required": [
+              "studentCount"
+            ],
+            "properties": {
+              "studentCount": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "rank": {
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "reasonType",
+                  "courseId",
+                  "sectionId",
+                  "title"
+                ],
+                "properties": {
+                  "reasonType": {
+                    "type": "string",
+                    "enum": [
+                      "RELATED_RECENT_SECTION"
+                    ]
+                  },
+                  "courseId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "sectionId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SemanticRecommendations": {
+        "type": "object",
+        "required": [
+          "recommendationAvailability",
+          "computedAt",
+          "items"
+        ],
+        "properties": {
+          "recommendationAvailability": {
+            "type": "string",
+            "enum": [
+              "EMPTY",
+              "UPDATING",
+              "READY"
+            ]
+          },
+          "computedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SemanticRecommendationItem"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "SemanticNode": {
+        "type": "object",
+        "required": [
+          "nodeKey",
+          "nodeType",
+          "courseId",
+          "sectionId",
+          "chapterId",
+          "contentId",
+          "title",
+          "courseTitle",
+          "chapterTitle"
+        ],
+        "properties": {
+          "nodeKey": {
+            "type": "string"
+          },
+          "nodeType": {
+            "type": "string",
+            "enum": [
+              "COURSE",
+              "SECTION"
+            ]
+          },
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sectionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "chapterId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "courseTitle": {
+            "type": "string"
+          },
+          "chapterTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SemanticEdge": {
+        "type": "object",
+        "required": [
+          "source",
+          "target",
+          "edgeType",
+          "similarity"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "edgeType": {
+            "type": "string",
+            "enum": [
+              "COURSE_SIMILARITY",
+              "SECTION_LOCAL_SIMILARITY",
+              "SECTION_CROSS_SIMILARITY",
+              "COURSE_MEMBERSHIP"
+            ]
+          },
+          "similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "SemanticGraph": {
+        "type": "object",
+        "required": [
+          "networkAvailability",
+          "projectionId",
+          "computedAt",
+          "nodes",
+          "edges",
+          "nextCursor",
+          "minimumSimilarity"
+        ],
+        "properties": {
+          "networkAvailability": {
+            "type": "string",
+            "enum": [
+              "EMPTY",
+              "UPDATING",
+              "READY"
+            ]
+          },
+          "projectionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "computedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SemanticNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SemanticEdge"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minimumSimilarity": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "SemanticNodePage": {
+        "type": "object",
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SemanticNode"
+            }
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
       }
     },
     "responses": {

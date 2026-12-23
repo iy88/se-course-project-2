@@ -98,6 +98,11 @@
         </dependency>
         <dependency>
             <groupId>io.github.iy88.project2</groupId>
+            <artifactId>semantic</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.iy88.project2</groupId>
             <artifactId>model</artifactId>
             <version>${project.version}</version>
         </dependency>

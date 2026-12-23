@@ -2,6 +2,7 @@ package io.github.iy88.project2.rabbitmq;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +47,26 @@ class RabbitPushConsumerTest {
 
             listener.onMessage(message("3", "not-a-uuid"), channel);
             verify(channel).basicAck(3, false);
+        } finally {
+            container.destroy();
+        }
+    }
+
+    @Test
+    void abortedTaskChannelLeavesTheOriginalDeliveryForBrokerRedelivery() throws Exception {
+        var consumer = new RabbitPushConsumer(mock(ConnectionFactory.class));
+        var channel = mock(Channel.class);
+        when(channel.isOpen()).thenReturn(true);
+        var container = consumer.controlledContainer("semantic.task", 1, 1, (message, control) -> {
+            control.closeChannel();
+            return DeliveryDisposition.PROCESSED;
+        }, true);
+        try {
+            var listener = (ChannelAwareMessageListener) container.getMessageListener();
+            listener.onMessage(message("1", UUID.randomUUID().toString()), channel);
+            verify(channel).abort();
+            verify(channel, never()).basicAck(1, false);
+            verify(channel, never()).basicNack(1, false, true);
         } finally {
             container.destroy();
         }

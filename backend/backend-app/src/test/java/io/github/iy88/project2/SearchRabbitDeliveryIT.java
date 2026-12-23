@@ -76,7 +76,7 @@ import tools.jackson.databind.json.JsonMapper;
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @SpringBootTest(classes = {Project2Application.class, SearchRabbitDeliveryIT.SearchPortsConfiguration.class},
         webEnvironment = SpringBootTest.WebEnvironment.NONE, properties = {
-        "APP_ROLE=worker",
+        "APP_ROLE=worker", "SEMANTIC_ENABLED=false",
         "spring.main.web-application-type=none", "SEARCH_INDEX_SCAN_INTERVAL_MS=3600000",
         "logging.level.io.github.iy88.project2.search=INFO"
 })

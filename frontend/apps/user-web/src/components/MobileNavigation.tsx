@@ -32,6 +32,13 @@ export function MobileNavigation({ teacher, signedIn }: { teacher: boolean; sign
                   浏览全部课程
                 </Link>
               </li>
+              {signedIn ? (
+                <li>
+                  <Link to="/semantic-network" search={{}} onClick={close}>
+                    知识网络
+                  </Link>
+                </li>
+              ) : null}
             </ul>
           </details>
           <Link to="/courses" search={{}} onClick={close}>

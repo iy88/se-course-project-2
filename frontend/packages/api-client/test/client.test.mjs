@@ -516,9 +516,25 @@ test("the published lifecycle contract covers I01 with only the read-only self q
 
   const allOperations = Object.values(doc.paths).flatMap((item) => Object.values(item));
   const operations = allOperations.filter(
-    (operation) => !["I02", "I03"].includes(operation["x-iteration"]),
+    (operation) =>
+      !["I02", "I03"].includes(operation["x-iteration"]) && operation["x-feature"] !== "semantic",
   );
   assert.equal(operations.length, 34);
+  const semantic = Object.entries(doc.paths).filter(
+    ([, item]) => item.get?.["x-feature"] === "semantic",
+  );
+  assert.deepEqual(semantic.map(([path]) => path).sort(), [
+    "/courses/{courseId}/semantic-network",
+    "/me/recommendations",
+    "/semantic-network",
+    "/semantic-network/nodes",
+  ]);
+  for (const [, item] of semantic) {
+    assert.deepEqual(Object.keys(item), ["get"]);
+    assert.deepEqual(item.get.security, [{ session: [] }]);
+    assert.ok(item.get.responses[401] && item.get.responses[403]);
+    assert.ok(item.get.parameters.every((parameter) => parameter.name !== "accountId"));
+  }
   assert.equal(
     new Set(allOperations.map((operation) => operation.operationId)).size,
     allOperations.length,

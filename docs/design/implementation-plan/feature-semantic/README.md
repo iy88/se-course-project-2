@@ -5,7 +5,7 @@ Version-Datetime: 2026-12-20T22:34:00+08:00
 
 # Feature：语义推荐与课程知识网络
 
-状态：设计评审候选，非实现、非开工批准。输入：main@348fc997。关联 [Q-06](../../decisions/questions/Q-06-语义推荐与跨课程知识网络.md)。独立于 I03 与 #111 运行角色重构；不阻塞现有课程、检索、问答和发布验收。
+[设计 PR #126](https://github.com/iy88/se-course-project-2/pull/126) 已合入 main。实现候选以 integration/i03-05 的 e3bcb92a 和 main 的 2e0cf859 为输入。部署步骤、已验证场景和限制见[实现记录](delivery.md)。原设计输入为 main@348fc997。关联 [Q-06](../../decisions/questions/Q-06-语义推荐与跨课程知识网络.md)。独立于 I03 与 #111 运行角色重构；不阻塞现有课程、检索、问答和发布验收。
 
 ## 目标与非目标
 
@@ -33,6 +33,6 @@ Version-Datetime: 2026-12-20T22:34:00+08:00
 - [异步任务与可靠事件](../../detailed-design/key-designs/异步任务与可靠事件.md)：available_at、稳定事件去重、Outbox 唤醒、重投、恢复代次、低频补偿。以此实现批处理，不另造轮询任务框架。
 - [首页与课程发现](../../detailed-design/key-designs/业务端首页与课程发现.md)：公开发现不做个性化排序，保持原入口和规则。
 
-## 决策边界
+## 设计提交时的决策边界
 
 本提案提交后先评审，确认再定正式 Feature/Issue 编号与负责人，合入共享 OpenAPI、生成 TS、Java Port、路由、消息、迁移及测试替身；本 PR 仅文档，不假称生产实现、测试、截图或发布完成。候选设计参数不是实测结论。

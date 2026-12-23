@@ -84,7 +84,7 @@ class QaKContractMigrationIT {
         migrate();
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM public.flyway_schema_history WHERE success AND version IS NOT NULL",
-                Integer.class)).isEqualTo(10);
+                Integer.class)).isEqualTo(13);
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM public.flyway_schema_history WHERE success AND version IN ('2','6','10')",
                 Integer.class)).isEqualTo(3);

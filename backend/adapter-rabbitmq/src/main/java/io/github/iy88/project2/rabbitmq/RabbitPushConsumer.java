@@ -15,6 +15,7 @@ import com.rabbitmq.client.ShutdownSignalException;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.core.Message;
+import org.springframework.amqp.rabbit.connection.ChannelProxy;
 import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionListener;
@@ -62,7 +63,14 @@ public final class RabbitPushConsumer implements QueueSubscriptionSource {
      */
     public SimpleMessageListenerContainer start(String queue, int concurrency, int prefetch,
             Function<ReceivedMessage, DeliveryDisposition> work) {
-        var container = container(queue, concurrency, prefetch, work);
+        return register(queue, container(queue, concurrency, prefetch, work));
+    }
+
+    public SimpleMessageListenerContainer startControlled(String queue, int concurrency, ControlledWork work) {
+        return register(queue, controlledContainer(queue, concurrency, 1, work, true));
+    }
+
+    private SimpleMessageListenerContainer register(String queue, SimpleMessageListenerContainer container) {
         var state = new SubscriptionState(queue, container);
         subscriptions.put(queue, state);
         container.setApplicationEventPublisher(event -> handleEvent(state, event));
@@ -78,6 +86,11 @@ public final class RabbitPushConsumer implements QueueSubscriptionSource {
 
     SimpleMessageListenerContainer container(String queue, int concurrency, int prefetch,
             Function<ReceivedMessage, DeliveryDisposition> work) {
+        return controlledContainer(queue, concurrency, prefetch, (message, control) -> work.apply(message), false);
+    }
+
+    SimpleMessageListenerContainer controlledContainer(String queue, int concurrency, int prefetch,
+            ControlledWork work, boolean controlled) {
         if (queue == null || queue.isBlank() || concurrency < 1 || prefetch < 1) {
             throw new IllegalArgumentException("RabbitMQ push consumer settings are invalid");
         }
@@ -90,12 +103,46 @@ public final class RabbitPushConsumer implements QueueSubscriptionSource {
         container.setMissingQueuesFatal(true);
         container.setMessageListener((ChannelAwareMessageListener) (message, channel) -> {
             long deliveryTag = message.getMessageProperties().getDeliveryTag();
-            switch (process(message, work)) {
+            var control = new DeliveryControl(channel);
+            DeliveryDisposition disposition = process(message, received -> work.apply(received, control));
+            if (controlled && !control.isOpen()) {
+                return;
+            }
+            switch (disposition) {
                 case DEFERRED -> requeueWithBackoff(channel, deliveryTag);
                 case PROCESSED, DUPLICATE, STALE -> channel.basicAck(deliveryTag, false);
             }
         });
         return container;
+    }
+
+    @FunctionalInterface
+    public interface ControlledWork {
+        DeliveryDisposition apply(ReceivedMessage message, DeliveryControl control);
+    }
+
+    public static final class DeliveryControl {
+        private final Channel channel;
+        private final AtomicBoolean closed = new AtomicBoolean();
+
+        private DeliveryControl(Channel channel) {
+            this.channel = channel instanceof ChannelProxy proxy ? proxy.getTargetChannel() : channel;
+        }
+
+        public boolean isOpen() {
+            return !closed.get() && channel.isOpen();
+        }
+
+        /** Aborts the original physical delivery channel without settling its unacked message. */
+        public void closeChannel() {
+            if (closed.compareAndSet(false, true) && channel.isOpen()) {
+                try {
+                    channel.abort();
+                } catch (IOException | RuntimeException failure) {
+                    channel.getConnection().abort();
+                }
+            }
+        }
     }
 
     void handleEvent(String queue, Object event) {

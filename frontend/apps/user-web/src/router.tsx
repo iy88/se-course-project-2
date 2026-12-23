@@ -35,6 +35,7 @@ import { courseReadingRoutes, type CourseReading } from "./routing/course-readin
 import { qaWorkspaceRoutes } from "./routing/qa-routes";
 import { requireEntry, requireGuest, requireIdentity } from "./routing/guards";
 import { rootRoute, RouteFailure } from "./routing/root-route";
+import { semanticNetworkRoute } from "./routing/semantic-network-route";
 
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -391,6 +392,7 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     invitationRoute,
     qualificationRoute,
     dashboardRoute,
+    semanticNetworkRoute,
     recentBrowsingRoute,
     notificationsRoute,
     feedbackRoute,

@@ -1,6 +1,7 @@
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
 import { ApiError, parseQaRouteSearch, qaEntryHref, type components } from "@project2/api-client";
 import { api } from "./api";
+import { parseNetworkSearch } from "./features/semantic/route-search";
 
 export type Identity = components["schemas"]["IdentityView"];
 export type AccessLevel = components["schemas"]["AccessLevel"];
@@ -11,6 +12,7 @@ export type AppPath =
   | "/login"
   | "/forbidden"
   | "/dashboard"
+  | "/semantic-network"
   | "/recent-browsing"
   | "/account"
   | "/notifications"
@@ -100,6 +102,7 @@ export function parseMaintenanceDetailPath(pathname: string): { itemId: string }
 export const protectedPaths: readonly AppPath[] = [
   "/forbidden",
   "/dashboard",
+  "/semantic-network",
   "/recent-browsing",
   "/account",
   "/notifications",
@@ -141,6 +144,7 @@ const allowAnyAuthenticated = () => true;
 
 const exactEntryRules: Record<string, (identity: Identity) => boolean> = {
   "/dashboard": studentEntry,
+  "/semantic-network": studentEntry,
   "/recent-browsing": studentEntry,
   "/teacher-qualification-applications": studentEntry,
   "/feedback": studentEntry,
@@ -187,6 +191,10 @@ export function resolvePostLoginPath(identity: Identity, requested: string | und
     if (target === "/qa" && queryIndex >= 0) {
       const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
       return qaEntryHref(parseQaRouteSearch(Object.fromEntries(params.entries())));
+    }
+    if (target === "/semantic-network" && queryIndex >= 0) {
+      const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
+      return targetPath(target, parseNetworkSearch(Object.fromEntries(params.entries())));
     }
     if (parseMaintenanceDetailPath(target) && queryIndex >= 0) {
       const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));

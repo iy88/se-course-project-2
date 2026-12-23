@@ -150,6 +150,10 @@ class PostgresqlIT {
                 """, Integer.class));
         assertEquals(9, jdbc.queryForObject(
                 "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'qa.index.write'", Integer.class));
+        assertEquals(11, jdbc.queryForObject(
+                "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'semantic.learning.confirmed'",
+                Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.semantic_profile", Integer.class));
         assertEquals(35, jdbc.queryForObject(
                 "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'course.search'", Integer.class));
         assertEquals(0, jdbc.queryForObject(

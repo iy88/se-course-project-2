@@ -2,6 +2,7 @@ package io.github.iy88.project2.maintenance.database;
 
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.material.extraction.DefaultMaterialTextExtractor;
@@ -107,6 +108,12 @@ final class DemoSeedConfiguration {
     OutboxStore outboxStore(EntityManager entities, PostgresOutboxNotification notifications,
             PlatformTransactionManager transactions) {
         return new JpaOutboxStore(entities, notifications, transactions);
+    }
+
+    @Bean
+    SemanticEventOutbox semanticEventOutbox(OutboxStore outbox, RuntimeStateStore runtime, DemoContext context) {
+        boolean enabled = Boolean.parseBoolean(context.external.values().getProperty("SEMANTIC_ENABLED", "true"));
+        return new SemanticEventOutbox(outbox, runtime, enabled);
     }
 
     @Bean(destroyMethod = "close")

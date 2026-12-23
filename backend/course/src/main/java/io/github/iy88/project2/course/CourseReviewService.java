@@ -311,6 +311,7 @@ public class CourseReviewService extends CourseSupport {
         course.publicationEpoch++;
         course.publicationStatus = "OFFLINE";
         course.updatedAt = now;
+        indexOutbox.recordVisibilityChange(course.id, snapshot.id, now);
         request.status = "APPROVED";
         request.reviewerId = actor.accountId();
         request.reviewerRole = actor.role();

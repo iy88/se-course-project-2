@@ -99,17 +99,35 @@ class RabbitMqProvisionerTest {
                         + "project2.event.qa.question-accepted.statistics.0",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/publisher",
                 "PUT http://127.0.0.1:15672/api/permissions/%2Fproject2/consumer"),
-                requests.stream().map(request -> request.method() + " " + request.uri()).toList());
+                requests.stream().map(request -> request.method() + " " + request.uri())
+                        .filter(request -> !request.contains(".semantic")).toList());
         assertEquals("Basic " + Base64.getEncoder().encodeToString("admin:admin-secret".getBytes()),
                 requests.getFirst().authorization());
         assertEquals("{\"password\":\"publisher-secret\",\"tags\":\"\"}", requests.get(2).body());
         assertEquals(
-                "{\"configure\":\"^$\",\"write\":\"^(project2\\\\.task|project2\\\\.event)$\",\"read\":\"^$\"}",
-                requests.get(49).body());
+                "{\"configure\":\"^$\",\"write\":\"^(project2\\\\.task|project2\\\\.event|project2\\\\.dead)$\",\"read\":\"^$\"}",
+                requests.get(requests.size() - 2).body());
         assertEquals(
                 "{\"configure\":\"^$\",\"write\":\"^$\",\"read\":\"^project2\\\\.(task|event|dead)\\\\..+$\"}",
-                requests.get(50).body());
+                requests.getLast().body());
         assertProvisionedBindingBodies(requests);
+        assertSemanticBindingBodies(requests);
+    }
+
+    private static void assertSemanticBindingBodies(List<Request> requests) {
+        assertRequestBody(requests, "/api/queues/%2Fproject2/project2.task.semantic.0",
+                "{\"durable\":true,\"auto_delete\":false,\"arguments\":{"
+                        + "\"x-queue-type\":\"quorum\",\"x-quorum-initial-group-size\":1,"
+                        + "\"x-single-active-consumer\":true,\"x-delivery-limit\":-1}}");
+        assertEquals(List.of(
+                "{\"routing_key\":\"semantic.vector.project.3\",\"arguments\":{}}",
+                "{\"routing_key\":\"semantic.network.refresh.3\",\"arguments\":{}}",
+                "{\"routing_key\":\"semantic.personal.refresh.3\",\"arguments\":{}}",
+                "{\"routing_key\":\"semantic.corpus.recommend.refresh.3\",\"arguments\":{}}"),
+                requests.stream().filter(request -> request.uri().getPath().endsWith(
+                        "/e/project2.task/q/project2.task.semantic.3")).map(Request::body).toList());
+        assertRequestBody(requests, "/api/bindings/%2Fproject2/e/project2.dead/q/project2.dead.semantic",
+                "{\"routing_key\":\"semantic.failed\",\"arguments\":{}}");
     }
 
     private static void assertProvisionedBindingBodies(List<Request> requests) {
@@ -215,7 +233,7 @@ class RabbitMqProvisionerTest {
         assertEquals("/api/vhosts//project2", requests.getFirst().uri().getPath());
         org.junit.jupiter.api.Assertions.assertTrue(requests.stream()
                 .noneMatch(request -> request.uri().getPath().startsWith("/api/users/")));
-        assertEquals(48, requests.size());
+        assertEquals(75, requests.size());
     }
 
     @Test

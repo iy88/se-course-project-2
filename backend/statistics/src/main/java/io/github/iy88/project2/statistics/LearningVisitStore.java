@@ -1,8 +1,12 @@
 package io.github.iy88.project2.statistics;
 
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
+
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,8 +18,16 @@ import org.springframework.transaction.annotation.Transactional;
 public class LearningVisitStore {
     private final LearningRepository repository;
 
-    public LearningVisitStore(LearningRepository repository) {
+    private final SemanticEventOutbox semanticEvents;
+
+    LearningVisitStore(LearningRepository repository) {
+        this(repository, null);
+    }
+
+    @Autowired
+    public LearningVisitStore(LearningRepository repository, @Nullable SemanticEventOutbox semanticEvents) {
         this.repository = repository;
+        this.semanticEvents = semanticEvents;
     }
 
     @Transactional(readOnly = true)
@@ -26,5 +38,8 @@ public class LearningVisitStore {
     @Transactional
     public void insert(LearningVisitEntity visit) {
         repository.insertVisit(visit);
+        if (visit.sectionId() != null && semanticEvents != null) {
+            semanticEvents.learningConfirmed(visit.accountId(), visit.eventId().toString(), visit.occurredAt());
+        }
     }
 }
