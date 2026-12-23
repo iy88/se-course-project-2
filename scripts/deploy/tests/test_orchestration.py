@@ -232,7 +232,7 @@ class InstallerTest(unittest.TestCase):
             shutil.copyfile(DEPLOY / "ReleasePreflight.java", root / "ReleasePreflight.java")
             backup = root / "saved"
             backup.mkdir()
-            host = {"verify_unit_files": lambda: None, "ensure_port_available": lambda port: None,
+            host = {"verify_unit_files": lambda: None, "nginx_workers": lambda: None, "ensure_port_available": lambda port: None,
                     "api_connections": lambda ports: False, "API_BANKS": release.API_BANKS}
             with patch.multiple(installer, ENTRY=entry, SBIN=root,
                                 OLD_SHA256=hashlib.sha256(b"old").hexdigest()), \

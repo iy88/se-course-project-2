@@ -20,10 +20,11 @@ def site(failure=None, **kwargs):
         origin = Origin(Path(tmp).resolve(), old_contract=COMPATIBLE,
                         contract=kwargs.pop("contract", COMPATIBLE), **kwargs)
         with patched(origin, failure), patch.object(release, "api_connections", return_value=False), \
+                patch.object(release, "nginx_workers", return_value=(1, {2})), \
                 patch.object(release, "wait_for_route",
                              side_effect=lambda path: origin.events.append(("marker", path.name))), \
                 patch.object(release, "drain_api",
-                             side_effect=lambda ports: origin.events.append(("drain", ports))):
+                             side_effect=lambda ports, before: origin.events.append(("drain", ports))):
             yield origin
 
 
@@ -132,8 +133,8 @@ class WarmTest(unittest.TestCase):
 
     def test_drain_requires_consecutive_idle_checks(self):
         with patch.object(release, "api_connections", side_effect=[True, False, True, False, False, False]) as ss, \
-                patch.object(release.time, "sleep"):
-            release.drain_api(release.API_BANKS[1])
+                patch.object(release.time, "sleep"), patch.object(release, "nginx_workers", return_value=(1, {3})):
+            release.drain_api(release.API_BANKS[1], (1, {2}))
             self.assertEqual(ss.call_count, 6)
 
     def test_real_child_completes_handover(self):
@@ -155,3 +156,62 @@ class WarmTest(unittest.TestCase):
                 release.activate(SHA, DIGEST, UPLOAD)
             self.assertNotIn(("stop", "api", "18180"), origin.events)
             self.assertEqual(origin.route.read_text(), origin.old_route_text)
+
+    def test_wait_for_previous_workers_even_when_sockets_are_idle(self):
+        before = (10, {11, 12})
+        retiring = (10, {12, 13})
+        with patch.object(release, "nginx_workers", side_effect=[retiring]*5 + [(10, {13})]*3) as ps, \
+                patch.object(release, "api_connections", return_value=False) as ss, \
+                patch.object(release.time, "sleep"):
+            release.drain_api(release.API_BANKS[0], before)
+            self.assertEqual(ps.call_count, 8)
+            self.assertEqual(ss.call_count, 3)
+
+    def test_lost_worker_observation_never_retires_api(self):
+        with patch.object(release, "nginx_workers", return_value=(20, {21})):
+            with self.assertRaisesRegex(RuntimeError, "master changed"):
+                release.drain_api(release.API_BANKS[0], (10, {11}))
+        with patch.object(release, "nginx_workers", return_value=(10, {11, 12})), \
+                patch.object(release.time, "monotonic", side_effect=[0, 1, 301]), \
+                patch.object(release.time, "sleep"), self.assertRaises(TimeoutError):
+            release.drain_api(release.API_BANKS[0], (10, {11}))
+
+    def test_forward_and_reverse_keep_only_same_site_hashed_assets(self):
+        for failure in (None, "smoke"):
+            with self.subTest(failure=failure), site(failure) as origin:
+                old, new = origin.old_release, origin.candidate
+                for app in ("admin-web", "user-web"):
+                    for folder, label in ((old, "old"), (new, "new")):
+                        base = folder / app / "static/js/async"
+                        base.mkdir(parents=True)
+                        (base / f"{label}.abcde12345.js").write_text(app)
+                        for name in ("plain.js", "sw.abcde12345.js", "other.abcde12345.html",
+                                     "other.abcde12345.js.map"):
+                            (base / (label + "-" + name if name.startswith("other") else name)).write_text(label)
+                        (folder / app / "sw.js").write_text(label)
+                        (folder / app / "index.html").write_text(label)
+                if failure:
+                    with self.assertRaisesRegex(RuntimeError, "smoke"):
+                        release.activate(SHA, DIGEST, UPLOAD)
+                else:
+                    release.activate(SHA, DIGEST, UPLOAD)
+                    release.rollback()
+                for app in ("user-web", "admin-web"):
+                    for folder, label, prior in ((new, "new", "old"), (old, "old", "new")):
+                        base = folder / app / "static/js/async"
+                        self.assertEqual((base / f"{prior}.abcde12345.js").read_text(), app)
+                        self.assertFalse(list(base.glob(f"{prior}-*")))
+                        for path in (base / "plain.js", base / "sw.abcde12345.js",
+                                     folder / app / "sw.js", folder / app / "index.html"):
+                            self.assertEqual(path.read_text(), label)
+
+    def test_conflicting_assets_abort_before_reload(self):
+        with site() as origin:
+            for folder in (origin.old_release, origin.candidate):
+                base = folder / "user-web/static/css"
+                base.mkdir(parents=True)
+                (base / "bundle.abcde12345.css").write_text(folder.name)
+            with self.assertRaisesRegex(RuntimeError, "Conflicting static asset"):
+                release.activate(SHA, DIGEST, UPLOAD)
+            self.assertEqual(origin.route.read_text(), origin.old_route_text)
+            self.assertNotIn(("stop", "api", "18180"), origin.events)

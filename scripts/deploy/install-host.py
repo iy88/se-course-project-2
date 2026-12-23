@@ -92,6 +92,7 @@ def upgrade():
     check_window()
     host = runpy.run_path(str(candidate))
     host["verify_unit_files"]()
+    host["nginx_workers"]()
     for port in host["API_BANKS"][1]:
         host["ensure_port_available"](port)
     host["api_connections"](host["API_BANKS"][1])

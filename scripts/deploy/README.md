@@ -82,7 +82,7 @@
 
 ## ubuntu-pve 发布准备
 
-1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd、Nginx、curl、setpriv 和 ss。首次建机额外建立同名独立组的非登录系统账号 `project2-probe`，不加入附加组，不授予 sudo 和两份配置的读取权。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755），并把同目录的 `ReleasePreflight.java` 安装到 `/usr/local/sbin/ReleasePreflight.java`（root 所有、0644，发布预检时以 `project2-maintenance` 身份读取执行）；sudoers 只允许部署账号非交互运行固定入口，人工回退也使用同一固定入口。
+1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd、Nginx、curl、setpriv、pgrep 和 ss。首次建机额外建立同名独立组的非登录系统账号 `project2-probe`，不加入附加组，不授予 sudo 和两份配置的读取权。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755），并把同目录的 `ReleasePreflight.java` 安装到 `/usr/local/sbin/ReleasePreflight.java`（root 所有、0644，发布预检时以 `project2-maintenance` 身份读取执行）；sudoers 只允许部署账号非交互运行固定入口，人工回退也使用同一固定入口。
 2. 创建 root 管理的 `/srv/project2/{releases,slots}`、`/etc/nginx/project2`。沿用 Project1 的 `incoming/` 命名：`/srv/project2/incoming` 归 SSH 发布账号（如 `deploy`）所有，权限 0700；`releases/`、`slots/` 和发布锁由 root 管理。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；应用配置只授权 `project2` 读取，维护配置只授权 `project2-maintenance` 读取。应用配置中补充 `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT`（默认 `2`、`2`），不要写入 `APP_ROLE`。`APP_ROLE` 与每进程 `APP_BACKEND_PORT` 由 systemd unit 注入。检查默认回环端口 `18180`、`18181`、`18280`、`18281`、`18380`（以及调大实例数时的其余端口）未被其他服务占用；Project1 v2 保留 `18081` 和 `18082`。
 3. 将 `systemd/project2-api@.service`、`project2-worker@.service`、`project2-scheduler@.service` 安装到 `/etc/systemd/system/` 并执行 `systemctl daemon-reload`。不需要手工 enable：发布器在每个发布目录就绪后按当前实例数启用目标 unit，并禁用旧 unit。unit 的 `WorkingDirectory` 为 `/srv/project2/slots/<port>`，由发布器原子指向当前发布目录；每个 unit 只设置本角色的 `APP_ROLE` 和 `APP_BACKEND_PORT`，统一使用 `--env-file=/etc/project2/application.env` 和优雅停机。
 4. 配置两台 Nginx 并运行 `nginx -t`。在 Ubuntu 将 `nginx/bootstrap.conf` 分别装到 `/etc/project2/maintenance-nginx.conf` 和 `/etc/nginx/project2/active.conf`（仅首次），再安装 FRP 源站、SPA 与 API 片段；之后的 `active.conf` 由发布器原子生成并写入。
@@ -126,8 +126,8 @@ sudo /bin/bash -eu -c '
 
 1. 首次发布、手动回退、实例数量变动、增加迁移或缺少共存声明时走下节维护流程。旧迁移被修改、MQ 协议冲突、依赖不可用等硬性预检错误仍直接拒绝。两版均为双 API，Worker 数量相同，迁移文件及其摘要、已应用脚本集合、拓扑版本和消息契约都一致时才允许平滑发布。两版 `release-contract.json` 要有相同的 `coexistenceVersion`。若旧页面、新旧 API、共享缓存或消息语义不能交叉使用，必须变更该值，或移除该字段以主动选择维护窗口。
 2. 正常状态在 `18180/18181` 与 `18182/18183` 间交替。确认旧实例和槽位一致、备用端口空闲后记录恢复点。运行一次无新增脚本的迁移校验，连续发出两次 systemd 启动请求，两台 JVM 同时预热，全部就绪前保持旧 API 和页面。默认配置下峰值为 7 个 JVM，堆上限合计约 8.25 GiB，应用池最多 116 个数据库连接。另留非堆、维护、Project1 和中间件余量。
-3. 一次切换两个 SPA 和全部 API 上游。重载后分别从回环按 Host 取回新发布目录中的临时随机标记，确认读到了新版本，再做业务冒烟。兼容窗口中旧后台继续消费。通过后先停旧 Scheduler 与 Worker，再启动新 Worker 和唯一 Scheduler。接管期间队列处理可能短暂停顿。
-4. 新实例和两站复核通过后记录发布状态。旧 API 禁用自启，逐秒检查两个端口的已建立连接，连续三次空闲才停止。最长等待 300 秒，超时保留两组 API 和恢复标记，阻止自动重试。所有权交接前的预热失败保留旧路由。切流后、记录成功前失败尝试恢复旧路由和已改变的后台槽位，排空候选后再停。反向重载失败时保留现场。
+3. 各站分别将旧版 `static/` 下符合 Rsbuild 十位哈希命名的脚本、样式、字体和图片硬链接到同站新目录。仅补缺失文件，同名内容冲突时中止。反向切换同样保留刚服务过的资源。HTML、Service Worker、源码映射和无版本文件按当前版本提供。两个发布目录须在同一文件系统，连续平滑发布会保留此前哈希资源，在维护窗口按旧页面支持周期评估磁盘与清理需求。一次切换两个 SPA 和全部 API 上游。重载后分别从回环按 Host 取回新发布目录中的临时随机标记，确认读到了新版本，再做业务冒烟。兼容窗口中旧后台继续消费。通过后先停旧 Scheduler 与 Worker，再启动新 Worker 和唯一 Scheduler。接管期间队列处理可能短暂停顿。
+4. 新实例和两站复核通过后记录发布状态。旧 API 禁用自启。每次正反向切流前通过 systemd 确认 Nginx 主进程，以 pgrep 记录其工作进程。等待这批进程全部退出后，再逐秒检查旧端口的已建立连接，连续三次空闲才停止。这样仍在接收请求体的旧工作进程可以完成转发。两阶段共用 300 秒期限，共用 Nginx 的其他站点长连接也可能延迟排空。主进程更换、观测异常或超时保留两组 API 和恢复标记，阻止自动重试。所有权交接前的预热失败保留旧路由。切流后、记录成功前失败尝试恢复旧路由和已改变的后台槽位，排空候选后再停。反向重载失败时保留现场。
 5. 发现 `/srv/project2/warm-pending` 时停止自动发布与回退。核对 `active.conf`、`recovery.conf`、两组服务的就绪与连接、slots、后台进程和 `release-state.json`。先确定实际在服务的版本及数据库和消息兼容性，确认恢复方向、旧连接排空和仅一组后台运行后再由管理员收尾。不要直接清理标记。
 
 ## 发布预检、切换与冒烟
@@ -219,4 +219,4 @@ seed 已完成主课与随附资料的联合送审和批准。若命令失败，
 python3 -B -m unittest discover -s scripts/deploy/tests -v
 ```
 
-发布前仍需在非生产目标按上文完成真实依赖、Nginx、systemd 和权限演练并单独登记证据；纯替身结果不作为真实部署通过依据。
+装有 Nginx 和 pgrep 的本地环境可单独运行 `python3 -B scripts/deploy/tests/nginx_handover.py -v`。测试仅启动临时回环监听器，混合慢请求体、SSE 和短请求，故意模拟 TCP 持续空闲以验证旧工作进程退出条件。发布前仍需在非生产目标单独核实 systemd、真实端口观测、两站资源和权限。

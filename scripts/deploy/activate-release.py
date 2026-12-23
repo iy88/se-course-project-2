@@ -2,6 +2,7 @@
 """Install and activate a verified three-role release on the Linux origin."""
 from contextlib import contextmanager
 import fcntl
+import filecmp
 import grp
 import hashlib
 import io
@@ -758,6 +759,39 @@ def switch_release(release, old, ports, verify_rollback=None):
             raise
 
 
+# Rsbuild emits hashes in the basename. Never share HTML, manifests, source
+# maps, service workers, or files between sites. Only root owns these trees.
+STATIC_ASSET = re.compile(
+    r"(?:js|css|font|image)/(?:[\w-]+/)*[\w.-]+\.[a-f0-9]{10}\."
+    r"(?:js|css|woff2?|ttf|webp|png|jpe?g|gif|avif|svg|ico)"
+)
+
+
+def preserve_assets(source, target):
+    for app in ("user-web", "admin-web"):
+        origin = source / app / "static"
+        dest = target / app / "static"
+        for path in origin.rglob("*"):
+            relative = path.relative_to(origin)
+            if not STATIC_ASSET.fullmatch(relative.as_posix()) or not path.is_file():
+                continue
+            if path.stem.split(".")[0].lower() in ("sw", "service-worker"):
+                continue
+            out = dest / relative
+            if (path.is_symlink() or path.resolve() != path or out.resolve() != out):
+                raise RuntimeError("Unsafe static asset path")
+            if out.exists():
+                if not out.is_file() or not filecmp.cmp(path, out, shallow=False):
+                    raise RuntimeError(f"Conflicting static asset in {app}: {relative}")
+                continue
+            for parent in reversed(relative.parents):
+                directory = dest / parent
+                if not directory.exists():
+                    directory.mkdir()
+                    directory.chmod(0o755)
+            os.link(path, out)
+
+
 def wait_for_route(release):
     # A previous worker can return a valid but stale SPA. A per-attempt file
     # distinguishes both the release and this reload without changing nginx.conf.
@@ -790,12 +824,35 @@ def api_connections(ports):
                     capture_output=True, timeout=5).stdout.strip())
 
 
-def drain_api(ports):
-    # Check both IPv4 and IPv6. Keep serving long-lived streams during the drain.
+def nginx_master():
+    pid = int(run("/usr/bin/systemctl", "show", "nginx", "-p", "MainPID", "--value",
+                  capture_output=True, text=True, timeout=5).stdout.strip())
+    if pid <= 1:
+        raise RuntimeError("No live Nginx master")
+    return pid
+
+
+def nginx_workers():
+    master = nginx_master()
+    output = run("/usr/bin/pgrep", "-P", str(master), "-f", "^nginx: worker process",
+                 capture_output=True, text=True, timeout=5).stdout
+    workers = frozenset(int(pid) for pid in output.split())
+    if not workers:
+        raise RuntimeError("No observable Nginx workers")
+    return master, workers
+
+
+def drain_api(ports, before):
+    # Until pre-reload workers exit they can still forward buffered bodies to
+    # the old upstream, even when no TCP connection to that API exists yet.
     deadline = time.monotonic() + 300
     quiet = 0
     while time.monotonic() < deadline:
-        quiet = 0 if api_connections(ports) else quiet + 1
+        master, workers = nginx_workers()
+        if master != before[0]:
+            raise RuntimeError("Nginx master changed while draining. Inspect both API banks.")
+        busy = bool(before[1] & workers) or api_connections(ports)
+        quiet = 0 if busy else quiet + 1
         if quiet >= 3:
             return
         time.sleep(1)
@@ -855,6 +912,8 @@ def warm_switch(release, old, ports):
             start_instances(request, {"api": ports["api"]})
             expect(request, "switch", 300)
             check_instances({"api": ports["api"]})
+            preserve_assets(old_release, release)
+            previous_workers = nginx_workers()
             switched = True
             atomic_write(ROUTE, nginx_route(release.name, ports))
             reload_nginx()
@@ -878,13 +937,15 @@ def warm_switch(release, old, ports):
         except BaseException:
             # Do not stop a potentially routed API if the reverse reload fails.
             if switched:
+                preserve_assets(release, old_release)
+                candidate_workers = nginx_workers()
                 atomic_write(ROUTE, previous)
                 reload_nginx()
                 wait_for_route(old_release)
             if handover:
                 restore_background(old_release, background)
             if switched:
-                drain_api(ports["api"])
+                drain_api(ports["api"], candidate_workers)
             for port in ports["api"]:
                 stop_and_disable("api", port)
             for path, data in saved.items():
@@ -900,7 +961,7 @@ def warm_switch(release, old, ports):
     for port in old_ports["api"]:
         unit("disable", "api", port)
     print("Candidate serving. Draining previous API connections.", flush=True)
-    drain_api(old_ports["api"])
+    drain_api(old_ports["api"], previous_workers)
     for port in old_ports["api"]:
         stop_and_disable("api", port)
     recovery.unlink()
@@ -1013,6 +1074,8 @@ def rollback():
 
     _, topology = verify_live()
     target_ports = release_ports(target)
+    if current is not None and current["release"] != release.name:
+        preserve_assets(ROOT / "releases" / current["release"], release)
     with switch_release(release, current, target_ports, verify_live):
         metadata = release_metadata(release, target_contract, target_migrations[-1]["version"],
                                     topology, target_ports)
