@@ -220,6 +220,9 @@ function DraftMaterialRow({
       <strong>{material.materialName}</strong>
       {material.shared ? "（多课程共享）" : ""}
       <MaterialStateText material={material} />
+      {material.inCurrentReview ? (
+        <p className="muted">该版本已随本课程送审，正在等待审核。</p>
+      ) : null}
       {blockReason ? <p className="notice">{blockReason}</p> : null}
       {mode === "review" && reviewGroup === "joint" ? (
         <p className="muted">将随课程审核联合送审该资料版本。</p>
@@ -288,6 +291,13 @@ function ReviewMaterialGroups({
   const groups = groupDraftMaterials(materials);
   return (
     <>
+      {groups.submitted.length > 0 ? (
+        <ReviewMaterialGroup
+          heading="已随本课程送审"
+          materials={groups.submitted}
+          context={context}
+        />
+      ) : null}
       {groups.joint.length > 0 ? (
         <ReviewMaterialGroup heading="本次随课程送审" materials={groups.joint} context={context} />
       ) : null}

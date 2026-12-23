@@ -1,3 +1,4 @@
+import { MATERIALS } from "./course-material-fixtures.mjs";
 // Same-origin test double for the I02-01 course authoring endpoints used by the teacher workbench.
 // It models GET /me/courses, POST /courses, draft metadata/structure/section body/taxonomy,
 // course taxonomy choices, review/offline requests and withdraw. State lives in memory only.
@@ -19,41 +20,6 @@ const CATEGORY_ID = "dddddddd-dddd-4ddd-8ddd-ddddddddddd1";
 const TAG_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1";
 
 const NOW = "2026-12-10T02:00:00Z";
-
-const MATERIALS = [
-  {
-    materialId: "22222222-2222-4222-8222-222222222221",
-    logicalFileId: "11111111-1111-4111-8111-111111111111",
-    fileName: "示意图.png",
-    mediaType: "image/png",
-  },
-  {
-    materialId: "22222222-2222-4222-8222-222222222222",
-    logicalFileId: "11111111-1111-4111-8111-111111111112",
-    fileName: "课程讲义.pdf",
-    mediaType: "application/pdf",
-  },
-  {
-    materialId: "22222222-2222-4222-8222-222222222223",
-    logicalFileId: "11111111-1111-4111-8111-111111111113",
-    fileName: "练习数据.zip",
-    mediaType: "application/zip",
-  },
-  {
-    materialId: "22222222-2222-4222-8222-222222222224",
-    logicalFileId: "11111111-1111-4111-8111-111111111114",
-    fileName: "不可用图片.png",
-    mediaType: "image/png",
-    failPreview: true,
-  },
-  {
-    materialId: "22222222-2222-4222-8222-222222222225",
-    logicalFileId: "11111111-1111-4111-8111-111111111115",
-    fileName: "受限资料.pdf",
-    mediaType: "application/pdf",
-    restricted: true,
-  },
-];
 
 const PNG_BYTES = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -617,6 +583,13 @@ function handleReviewSubmission(state, request) {
     targetRevision: request.body.draftRevision,
     submittedAt: NOW,
   };
+  for (const binding of draft.bindings) {
+    const material = state.materialStates.get(binding.materialId);
+    if (material?.targetVersionStatus === "EDITING") {
+      material.targetVersionStatus = "PENDING_REVIEW";
+      material.inCurrentReview = true;
+    }
+  }
   state.reviews.set(requestId, view);
   return { status: 201, json: view };
 }

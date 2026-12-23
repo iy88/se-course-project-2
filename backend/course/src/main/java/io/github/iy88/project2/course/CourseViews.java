@@ -37,7 +37,7 @@ public final class CourseViews {
             String mediaType, UUID availableVersionId, Integer availableVersionNo, UUID targetVersionId,
             Integer targetVersionNo, String targetVersionStatus, UUID targetFileId,
             String targetFileUploadState, String targetFileExtractionState, boolean bindable,
-            boolean maintainedByActor, boolean shared, boolean waitingForTargetVersion) { }
+            boolean maintainedByActor, boolean shared, boolean waitingForTargetVersion, boolean inCurrentReview) { }
 
     public record PublishedInfo(UUID publishedContentId, Instant publishedAt) { }
 

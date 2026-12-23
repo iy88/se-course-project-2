@@ -12586,6 +12586,9 @@
           "shared": {
             "type": "boolean"
           },
+          "inCurrentReview": {
+            "type": "boolean"
+          },
           "waitingForTargetVersion": {
             "type": "boolean"
           }

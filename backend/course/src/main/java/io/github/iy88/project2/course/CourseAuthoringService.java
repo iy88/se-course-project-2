@@ -495,7 +495,6 @@ public class CourseAuthoringService extends CourseSupport {
                         names.getOrDefault(binding.materialId, binding.materialId.toString()),
                         names.containsKey(binding.materialId)))
                 .toList();
-        List<CourseViews.DraftMaterialView> materials = draftMaterials(actor, draft);
         CourseViews.PublishedInfo published = null;
         if (course.currentPublishedContentId != null) {
             CourseContentEntity content = repo.content(course.currentPublishedContentId).orElse(null);
@@ -505,6 +504,13 @@ public class CourseAuthoringService extends CourseSupport {
         CourseReviewRequestEntity open = repo.openRequest(course.id).orElse(null);
         CourseViews.OpenReviewInfo openInfo = open == null || "OFFLINE".equals(open.type) ? null
                 : new CourseViews.OpenReviewInfo(open.id, open.type, open.targetRevision, open.submittedAt);
+        Set<UUID> submitted = new HashSet<>();
+        if (openInfo != null) {
+            for (var row : repo.reviewMaterials(open.id)) {
+                submitted.add(row.materialVersionId);
+            }
+        }
+        List<CourseViews.DraftMaterialView> materials = draftMaterials(actor, draft, submitted);
         CourseViews.PendingOfflineInfo offline = open != null && "OFFLINE".equals(open.type)
                 ? new CourseViews.PendingOfflineInfo(open.id, open.submittedAt) : null;
         CourseViews.PublicationInfo publication = repo.latestPublication(course.id)
@@ -518,7 +524,8 @@ public class CourseAuthoringService extends CourseSupport {
                 course.firstPublishedAt != null, openInfo, offline, publication);
     }
 
-    private List<CourseViews.DraftMaterialView> draftMaterials(Actor actor, CourseContentEntity draft) {
+    private List<CourseViews.DraftMaterialView> draftMaterials(Actor actor, CourseContentEntity draft,
+            Set<UUID> submitted) {
         List<UUID> materialIds = repo.bindings(draft.id).stream().map(binding -> binding.materialId).distinct()
                 .toList();
         if (materialIds.isEmpty()) {
@@ -543,7 +550,7 @@ public class CourseAuthoringService extends CourseSupport {
                     material.availableVersionNo(), material.targetVersionId(), material.targetVersionNo(),
                     material.targetVersionStatus(), material.targetFileId(), material.targetFileUploadState(),
                     material.targetFileExtractionState(), material.bindable(), material.maintainedByActor(), shared,
-                    waiting));
+                    waiting, material.targetVersionId() != null && submitted.contains(material.targetVersionId())));
         }
         return result;
     }

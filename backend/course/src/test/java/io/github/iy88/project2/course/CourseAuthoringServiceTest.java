@@ -273,7 +273,20 @@ class CourseAuthoringServiceTest {
             assertThat(material.shared()).isTrue();
             assertThat(material.waitingForTargetVersion()).isTrue();
             assertThat(material.targetVersionStatus()).isEqualTo("APPROVED_PENDING_PUBLICATION");
+            assertThat(material.inCurrentReview()).isFalse();
         });
+        var open = new CourseReviewRequestEntity();
+        open.id = UUID.randomUUID();
+        open.type = "UPDATE_PUBLISH";
+        open.targetRevision = 2L;
+        var attachment = new CourseReviewMaterialEntity();
+        attachment.materialId = materialId;
+        attachment.materialVersionId = versionId;
+        when(repo.openRequest(courseId)).thenReturn(Optional.of(open));
+        when(repo.reviewMaterials(open.id)).thenReturn(List.of(attachment));
+        assertThat(service.getDraft(teacher, courseId).materials().getFirst().inCurrentReview()).isTrue();
+        attachment.materialVersionId = UUID.randomUUID();
+        assertThat(service.getDraft(teacher, courseId).materials().getFirst().inCurrentReview()).isFalse();
     }
 
 }

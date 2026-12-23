@@ -2760,6 +2760,7 @@ export interface components {
             bindable: boolean;
             maintainedByActor: boolean;
             shared: boolean;
+            inCurrentReview?: boolean;
             waitingForTargetVersion: boolean;
         };
         CourseMaintainerChanges: {

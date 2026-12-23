@@ -438,6 +438,12 @@ test("无阻塞时联合资料与沿用资料同屏分组并可提交联合审�
   await expect(submit).toBeEnabled();
   await submit.click();
   await expect(page.getByText("审核申请已提交。")).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "已随本课程送审" })
+      .getByText("该版本已随本课程送审，正在等待审核。"),
+  ).toBeVisible();
+  await expect(page.getByText(/被另一审核流程占用/)).toHaveCount(0);
 });
 
 test("未保存的正文和引用在切节与离开时确认", async ({ page }) => {
