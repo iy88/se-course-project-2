@@ -2258,7 +2258,7 @@ export interface paths {
         get: operations["getLlmQuotaPolicy"];
         /**
          * A-31 update LLM quota policy and reset globally
-         * @description Update the singleton policy limits and pricing version, increment its revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits/version return 422 QUOTA_LIMIT_INVALID. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.
+         * @description Update only the two quota limits, increment the policy revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits or reason return 422 QUOTA_LIMIT_INVALID. The server owns pricingVersion. Supplying it or any unknown field returns 400 INVALID_REQUEST before any policy change or reset. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.
          */
         put: operations["updateLlmQuotaPolicy"];
         post?: never;
@@ -4833,7 +4833,8 @@ export interface components {
             fiveHourCostLimit: number;
             /** @constant */
             costUnit: "CREDIT";
-            pricingVersion: string;
+            /** @description Version of the server-configured credit rates. */
+            readonly pricingVersion: string;
             globalResetEpoch: number;
             /** Format: date-time */
             updatedAt: string;
@@ -4849,7 +4850,6 @@ export interface components {
         LLMQuotaPolicyUpdateRequest: {
             sevenDayCostLimit: number;
             fiveHourCostLimit: number;
-            pricingVersion: string;
             expectedRevision: number;
             reason: string;
         };

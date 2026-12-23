@@ -433,12 +433,28 @@ class AccountQuotaServiceIT {
     }
 
     @Test
+    void configuredVersionFollowsTheBackendAcrossLimitChanges() {
+        var actor = ModelBudgetPort.Actor.account(createAccount("STUDENT", "ENABLED"));
+        var priced = new AccountQuotaService(jdbc, new DataSourceTransactionManager(source),
+                request -> ModelCosting.GENERATION, "configured-v2");
+        assertThat(priced.currentPolicy().orElseThrow().pricingVersion()).isEqualTo("configured-v2");
+        var updated = priced.updatePolicy(new QuotaLimits(BigDecimal.TEN, BigDecimal.ONE),
+                1, UUID.randomUUID(), "adjust limits");
+        assertThat(updated.pricingVersion()).isEqualTo("configured-v2");
+        assertThat(jdbc.queryForObject("SELECT pricing_version FROM public.llm_quota_policy", String.class))
+                .isEqualTo("price-v1");
+        UUID attempt = generation(priced, actor);
+        assertThat(jdbc.queryForObject("SELECT pricing_version FROM public.account_llm_budget_reservation "
+                + "WHERE attempt_id = ?", String.class, attempt)).isEqualTo("configured-v2");
+    }
+
+    @Test
     void generationReceiptsUseTheCacheRateFrozenAtAuthorization() {
         var actor = ModelBudgetPort.Actor.account(createAccount("STUDENT", "ENABLED"));
         var rate = new java.util.concurrent.atomic.AtomicReference<>(new BigDecimal("12.5"));
         var priced = new AccountQuotaService(jdbc, new DataSourceTransactionManager(source),
                 request -> new ModelCosting.Rates(new BigDecimal("100"), new BigDecimal("337.5"), rate.get()));
-        priced.updatePolicy(new QuotaPolicySettings(BigDecimal.TEN, BigDecimal.ONE, "price-v2"),
+        priced.updatePolicy(new QuotaLimits(BigDecimal.TEN, BigDecimal.ONE),
                 1, UUID.randomUUID(), "raise allowance");
         UUID first = generation(priced, actor);
         rate.set(new BigDecimal("25"));
@@ -513,12 +529,12 @@ class AccountQuotaServiceIT {
         var oldAuth = ((ModelBudgetPort.Authorized) service.authorize(request(oldAttempt, actor, 1000)))
                 .authorization();
         assertThat(oldAuth.pricingVersion()).isEqualTo("price-v1");
-        service.updatePolicy(new QuotaPolicySettings(new BigDecimal("0.02"), new BigDecimal("0.008"), "price-v2"), 1,
+        service.updatePolicy(new QuotaLimits(new BigDecimal("0.02"), new BigDecimal("0.008")), 1,
                 UUID.randomUUID(), "adjust limits");
         UUID newAttempt = UUID.randomUUID();
         var newAuth = ((ModelBudgetPort.Authorized) service.authorize(request(newAttempt, actor, 1000)))
                 .authorization();
-        assertThat(newAuth.pricingVersion()).isEqualTo("price-v2");
+        assertThat(newAuth.pricingVersion()).isEqualTo("price-v1");
         assertThat(newAuth.estimatedCost()).isEqualByComparingTo("0.001000");
         assertThat(newAuth.sevenDayWindow().windowId()).isNotEqualTo(oldAuth.sevenDayWindow().windowId());
         assertThat(newAuth.fiveHourWindow().windowId()).isNotEqualTo(oldAuth.fiveHourWindow().windowId());
@@ -534,19 +550,19 @@ class AccountQuotaServiceIT {
         assertThat(jdbc.queryForObject("SELECT pricing_version FROM public.account_llm_budget_reservation "
                 + "WHERE attempt_id = ?", String.class, oldAttempt)).isEqualTo("price-v1");
         assertThat(jdbc.queryForObject("SELECT pricing_version FROM public.account_llm_budget_reservation "
-                + "WHERE attempt_id = ?", String.class, newAttempt)).isEqualTo("price-v2");
+                + "WHERE attempt_id = ?", String.class, newAttempt)).isEqualTo("price-v1");
         assertThat(jdbc.queryForObject("SELECT cost_points FROM public.account_llm_quota_usage "
                 + "WHERE window_id = ? AND pricing_version = 'price-v1'", BigDecimal.class,
                 oldAuth.sevenDayWindow().windowId())).isEqualByComparingTo("0.003000");
-        assertThat(service.currentPolicy().orElseThrow().pricingVersion()).isEqualTo("price-v2");
+        assertThat(service.currentPolicy().orElseThrow().pricingVersion()).isEqualTo("price-v1");
         assertThat(service.currentPolicy().orElseThrow().configRevision()).isEqualTo(2);
         service.settle(new ModelBudgetPort.Settlement(newAttempt, null,
                 new ModelBudgetPort.Usage(1000L, null, 1000L, null, null, null),
                 ModelBudgetPort.SettlementState.ACTUAL));
         assertThat(windowSettledForWindow(newAuth.sevenDayWindow().windowId())).isEqualByComparingTo("0.001000");
         QuotaPolicy reused = service.updatePolicy(
-                new QuotaPolicySettings(new BigDecimal("0.02"), new BigDecimal("0.008"), "price-v1"),
-                2, UUID.randomUUID(), "reuse version with fixed conversion");
+                new QuotaLimits(new BigDecimal("0.02"), new BigDecimal("0.008")),
+                2, UUID.randomUUID(), "retain version when updating limits");
         assertThat(reused.pricingVersion()).isEqualTo("price-v1");
         assertThat(reused.costUnit()).isEqualTo("CREDIT");
         assertThat(reused.configRevision()).isEqualTo(3);

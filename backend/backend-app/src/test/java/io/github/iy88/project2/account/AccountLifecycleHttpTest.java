@@ -48,6 +48,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -125,18 +126,34 @@ class AccountLifecycleHttpTest {
     }
 
     @Test
+    void rejectsReadOnlyOrUnexpectedPolicyFieldsBeforeAnyReset() throws Exception {
+        var path = API + "/admin/llm-quota-policy";
+        for (String extra : List.of("\"pricingVersion\":\"forged\"", "\"pricingVersion\":null",
+                "\"globalResetEpoch\":7", "\"costUnit\":\"TOKEN\"")) {
+            var fields = """
+                    "sevenDayCostLimit":1,"fiveHourCostLimit":0.002,"expectedRevision":1,"reason":"change"
+                    """;
+            for (var payload : List.of("{" + extra + "," + fields + "}", "{" + fields + "," + extra + "}")) {
+                mvc.perform(write(put(path), "admin", payload).header("Idempotency-Key", "invalid"))
+                        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+            }
+        }
+        verifyNoInteractions(policies);
+    }
+
+    @Test
     void adminQuotaRequiresCurrentAdministratorAndCsrfForWrites() throws Exception {
         var path = API + "/admin/llm-quota-policy";
         var detail = ADMIN_ACCOUNTS + "/" + STUDENT + "/llm-quota";
         var update = """
-                {"sevenDayCostLimit":1,"fiveHourCostLimit":0.002,"pricingVersion":"p1",
+                {"sevenDayCostLimit":1,"fiveHourCostLimit":0.002,
                  "expectedRevision":1,"reason":"change"}
                 """;
         var policy = new AdminQuotaViews.Policy(2, BigDecimal.ONE, new BigDecimal("0.002"), "CREDIT", "p1", 2,
                 NOW.toString(), new AdminQuotaViews.Editor(ADMIN, "Admin"), "ADMIN");
         when(policies.policy()).thenReturn(policy);
         when(policies.change(ADMIN, "change", new AdminQuotaViews.PolicyChange(BigDecimal.ONE,
-                new BigDecimal("0.002"), "p1", 1L, "change")))
+                new BigDecimal("0.002"), 1L, "change")))
                 .thenReturn(new AdminQuotaViews.ChangeResult(policy, 2, NOW.toString()));
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
         mvc.perform(get(detail).cookie(session("student"))).andExpect(status().isForbidden());
@@ -147,6 +164,7 @@ class AccountLifecycleHttpTest {
                 .andExpect(status().isForbidden());
         mvc.perform(write(put(path), "admin", update).header("Idempotency-Key", "change"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.policy.revision").value(2))
+                .andExpect(jsonPath("$.policy.pricingVersion").value("p1"))
                 .andExpect(jsonPath("$.globalResetEpoch").value(2));
         var reset = """
                 {"scope":"ALL","expectedPolicyRevision":2,"confirmation":"RESET_ALL_USERS","reason":"again"}

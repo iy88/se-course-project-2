@@ -39,9 +39,10 @@ final class AccountQuotaRows {
 
     private AccountQuotaRows() {}
 
-    static QuotaPolicy mapPolicy(ResultSet rs, int rowNum) throws SQLException {
+    static QuotaPolicy mapPolicy(ResultSet rs, String pricingVersion) throws SQLException {
         return new QuotaPolicy(rs.getBigDecimal("seven_day_cost_limit"), rs.getBigDecimal("five_hour_cost_limit"),
-                rs.getString("cost_unit"), rs.getString("pricing_version"), rs.getLong("config_revision"),
+                rs.getString("cost_unit"), pricingVersion == null ? rs.getString("pricing_version") : pricingVersion,
+                rs.getLong("config_revision"),
                 rs.getLong("global_reset_epoch"), rs.getObject("updated_by", UUID.class),
                 instant(rs, "updated_at"));
     }

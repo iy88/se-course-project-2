@@ -114,7 +114,7 @@ class QuotaAdministrationIT {
         Clock clock = Clock.fixed(Instant.parse("2026-12-22T12:24:25.888477769Z"), ZoneOffset.UTC);
         AccountQuotaService service = new AccountQuotaService(jdbc, transactions, clock);
         QuotaPolicy updated = service.updatePolicy(
-                new QuotaPolicySettings(new BigDecimal("12"), new BigDecimal("6"), "price-v2"),
+                new QuotaLimits(new BigDecimal("12"), new BigDecimal("6")),
                 1L, ADMIN, "校验数据库时间精度");
         assertThat(updated).isEqualTo(service.currentPolicy().orElseThrow());
     }
@@ -128,14 +128,18 @@ class QuotaAdministrationIT {
         assertThat(bootstrap.updatedBy()).isNull();
         assertThat(bootstrap.source()).isEqualTo("BOOTSTRAP_ENV");
 
-        var input = new PolicyChange(new BigDecimal("12.5"), new BigDecimal("4.25"), "price-v2", 1L, "年度调整");
+        var input = new PolicyChange(new BigDecimal("12.5"), new BigDecimal("4.25"), 1L, "年度调整");
         ChangeResult updated = administration.change(ADMIN, "policy-key", input);
         assertThat(updated.policy().revision()).isEqualTo(2);
         assertThat(updated.policy().globalResetEpoch()).isEqualTo(2);
         assertThat(updated.globalResetEpoch()).isEqualTo(2);
         assertThat(updated.policy().sevenDayCostLimit()).isEqualByComparingTo("12.5");
         assertThat(updated.policy().fiveHourCostLimit()).isEqualByComparingTo("4.25");
-        assertThat(updated.policy().pricingVersion()).isEqualTo("price-v2");
+        assertThat(updated.policy().pricingVersion()).isEqualTo(bootstrap.pricingVersion());
+        assertThat(count("""
+                SELECT count(*) FROM public.llm_quota_policy_change WHERE change_source = 'ADMIN_POLICY'
+                  AND previous_pricing_version = 'price-v1' AND new_pricing_version = previous_pricing_version
+                """)).isOne();
         assertThat(updated.policy().costUnit()).isEqualTo("CREDIT");
         assertThat(updated.policy().updatedBy().accountId()).isEqualTo(ADMIN);
         assertThat(updated.policy().updatedBy().displayName()).isEqualTo("管理员");
@@ -153,10 +157,10 @@ class QuotaAdministrationIT {
         assertThat(count("SELECT count(*) FROM public.llm_quota_policy_change WHERE change_source = 'ADMIN_POLICY'"))
                 .isOne();
         assertFailure(() -> administration.change(ADMIN, "policy-stale",
-                new PolicyChange(new BigDecimal("20"), new BigDecimal("6"), "price-v3", 1L, "旧版本")),
+                new PolicyChange(new BigDecimal("20"), new BigDecimal("6"), 1L, "旧版本")),
                 409, "QUOTA_POLICY_REVISION_CONFLICT");
         assertFailure(() -> administration.change(ADMIN, "policy-key",
-                new PolicyChange(new BigDecimal("12.5"), new BigDecimal("4.25"), "price-v2", 1L, "异负载")),
+                new PolicyChange(new BigDecimal("12.5"), new BigDecimal("4.25"), 1L, "异负载")),
                 409, "IDEMPOTENCY_CONFLICT");
         assertThat(administration.policy().revision()).isEqualTo(2);
         assertThat(administration.policy().globalResetEpoch()).isEqualTo(2);
@@ -208,7 +212,7 @@ class QuotaAdministrationIT {
         assertThat(windowSettled(newShort)).isEqualByComparingTo("0.003000");
 
         ChangeResult changed = administration.change(ADMIN, "policy-for-replay",
-                new PolicyChange(new BigDecimal("20"), new BigDecimal("8"), "price-v2", 1L, "更新"));
+                new PolicyChange(new BigDecimal("20"), new BigDecimal("8"), 1L, "更新"));
         assertThat(changed.globalResetEpoch()).isEqualTo(2);
         int eventsBeforeReplay = count("SELECT count(*) FROM public.account_llm_quota_reset_event");
         assertThat(administration.reset(ADMIN, "sel-key", request)).isEqualTo(receipt);

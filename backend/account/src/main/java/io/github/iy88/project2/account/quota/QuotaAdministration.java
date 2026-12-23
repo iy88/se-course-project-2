@@ -55,22 +55,21 @@ public class QuotaAdministration {
     @Transactional
     public ChangeResult change(UUID actor, String key, PolicyChange input) {
         return execute(actor, "POLICY", key, input, ChangeResult.class, () -> {
-            QuotaPolicySettings settings = settings(input);
+            QuotaLimits limits = limits(input);
             checkRevision(input.expectedRevision(), "UPDATE", "expectedRevision");
-            Policy updated = project(quotas.updatePolicy(settings, input.expectedRevision(), actor, input.reason()));
+            Policy updated = project(quotas.updatePolicy(limits, input.expectedRevision(), actor, input.reason()));
             return new ChangeResult(updated, updated.globalResetEpoch(), updated.updatedAt());
         });
     }
 
-    private static QuotaPolicySettings settings(PolicyChange input) {
+    private static QuotaLimits limits(PolicyChange input) {
         try {
-            var settings = new QuotaPolicySettings(input.sevenDayCostLimit(), input.fiveHourCostLimit(),
-                    input.pricingVersion());
-            if (settings.sevenDayCostLimit().precision() > 32 || settings.fiveHourCostLimit().precision() > 32
+            var limits = new QuotaLimits(input.sevenDayCostLimit(), input.fiveHourCostLimit());
+            if (limits.sevenDayCostLimit().precision() > 32 || limits.fiveHourCostLimit().precision() > 32
                     || input.reason() == null || input.reason().isBlank()) {
                 throw new IllegalArgumentException("Invalid policy");
             }
-            return settings;
+            return limits;
         } catch (IllegalArgumentException invalid) {
             throw new AccountLifecycleFailure(422, "QUOTA_LIMIT_INVALID", "Check the quota settings and reason.");
         }

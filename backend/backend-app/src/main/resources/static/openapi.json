@@ -10273,7 +10273,7 @@
       "put": {
         "operationId": "updateLlmQuotaPolicy",
         "summary": "A-31 update LLM quota policy and reset globally",
-        "description": "Update the singleton policy limits and pricing version, increment its revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits/version return 422 QUOTA_LIMIT_INVALID. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.",
+        "description": "Update only the two quota limits, increment the policy revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits or reason return 422 QUOTA_LIMIT_INVALID. The server owns pricingVersion. Supplying it or any unknown field returns 400 INVALID_REQUEST before any policy change or reset. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.",
         "security": [
           {
             "session": []
@@ -21166,6 +21166,8 @@
           },
           "pricingVersion": {
             "type": "string",
+            "readOnly": true,
+            "description": "Version of the server-configured credit rates.",
             "minLength": 1
           },
           "globalResetEpoch": {
@@ -21214,7 +21216,6 @@
         "required": [
           "sevenDayCostLimit",
           "fiveHourCostLimit",
-          "pricingVersion",
           "expectedRevision",
           "reason"
         ],
@@ -21226,10 +21227,6 @@
           "fiveHourCostLimit": {
             "type": "number",
             "exclusiveMinimum": 0
-          },
-          "pricingVersion": {
-            "type": "string",
-            "minLength": 1
           },
           "expectedRevision": {
             "type": "integer",

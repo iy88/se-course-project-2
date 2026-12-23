@@ -71,41 +71,30 @@ function receiptText(receipt: ChangeReceipt, scope: Change["scope"]) {
 }
 function Limits({ policy }: { policy: Policy }) {
   return (
-    <>
-      <div className="budget-pair">
-        <label className="field">
-          5 小时额度
-          <input
-            type="number"
-            required
-            min="0.000001"
-            step="0.000001"
-            name="fiveHourCostLimit"
-            defaultValue={policy.fiveHourCostLimit}
-          />
-        </label>
-        <label className="field">
-          7 天额度
-          <input
-            type="number"
-            required
-            min="0.000001"
-            step="0.000001"
-            name="sevenDayCostLimit"
-            defaultValue={policy.sevenDayCostLimit}
-          />
-        </label>
-      </div>
+    <div className="budget-pair">
       <label className="field">
-        计价版本
+        5 小时额度
         <input
+          type="number"
           required
-          name="pricingVersion"
-          defaultValue={policy.pricingVersion}
-          pattern=".*\S.*"
+          min="0.000001"
+          step="0.000001"
+          name="fiveHourCostLimit"
+          defaultValue={policy.fiveHourCostLimit}
         />
       </label>
-    </>
+      <label className="field">
+        7 天额度
+        <input
+          type="number"
+          required
+          min="0.000001"
+          step="0.000001"
+          name="sevenDayCostLimit"
+          defaultValue={policy.sevenDayCostLimit}
+        />
+      </label>
+    </div>
   );
 }
 function buildBody(change: Change, policy: Policy, data: FormData): ChangeRequest {
@@ -114,7 +103,6 @@ function buildBody(change: Change, policy: Policy, data: FormData): ChangeReques
     const body: LlmQuotaPolicyUpdateRequest = {
       expectedRevision: policy.revision,
       reason,
-      pricingVersion: String(data.get("pricingVersion")).trim(),
       fiveHourCostLimit: Number(data.get("fiveHourCostLimit")),
       sevenDayCostLimit: Number(data.get("sevenDayCostLimit")),
     };
@@ -366,10 +354,10 @@ function ChangeFields({
       </fieldset>
       {review ? (
         <div className="budget-review">
-          {"pricingVersion" in review ? (
+          {"fiveHourCostLimit" in review ? (
             <p>
               新额度：5 小时 {amount(review.fiveHourCostLimit)}，7 天{" "}
-              {amount(review.sevenDayCostLimit)} · 计价版本 {review.pricingVersion}
+              {amount(review.sevenDayCostLimit)}
             </p>
           ) : null}
           <AccountEpochs change={change} review={review} targets={targets} />

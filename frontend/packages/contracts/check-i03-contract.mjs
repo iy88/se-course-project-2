@@ -1074,6 +1074,11 @@ assertRejects("A-30 missing updater", schemas.LLMQuotaPolicyView, {
   ...fx.quotaPolicy,
   updatedBy: { accountId: fx.ids.admin },
 });
+assert.equal(schemas.LLMQuotaPolicyView.properties.pricingVersion.readOnly, true);
+assertRejects("A-31 cannot set pricing version", schemas.LLMQuotaPolicyUpdateRequest, {
+  ...fx.policyUpdateRequest,
+  pricingVersion: fx.quotaPolicy.pricingVersion,
+});
 assertRejects("A-31 zero limit request", schemas.LLMQuotaPolicyUpdateRequest, {
   ...fx.policyUpdateRequest,
   fiveHourCostLimit: 0,

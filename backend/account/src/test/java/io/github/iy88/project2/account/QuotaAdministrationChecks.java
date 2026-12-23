@@ -248,7 +248,7 @@ final class QuotaAdministrationChecks {
     private static void verifyPolicy(QuotaAdministration management, AdminQuotaDetail details,
             AccountAdministration accounts, AccountQuotaService service, UUID teacher, UUID admin) {
         var attempt = authorize(service, teacher);
-        var input = new PolicyChange(new BigDecimal("3.000002"), BigDecimal.ONE, "plan2", 1L, "change");
+        var input = new PolicyChange(new BigDecimal("3.000002"), BigDecimal.ONE, 1L, "change");
         var updated = management.change(admin, "same", input);
         assertThat(updated.policy().revision()).isEqualTo(2);
         assertThat(updated.policy().globalResetEpoch()).isEqualTo(2);
