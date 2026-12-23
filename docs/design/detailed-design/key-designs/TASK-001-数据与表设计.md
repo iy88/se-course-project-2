@@ -6,7 +6,8 @@ D0 草案 0.4.6。表名、字段、键、约束、读写事务和迁移验证�
 
 | 表 | 主字段 | 键、约束及访问路径 |
 |---|---|---|
-| `qa_session` | `id, owner_id, origin_type, origin_snapshot, course_id?, section_id?, material_version_id?, active_answer_id?, history_revision, last_message_delete_revision, stream_seq, last_activity_at, archived_at?, archive_reason?, deleted_at?` | PK `id`；复合外键 `(id, active_answer_id)` 指向本会话回答；本人列表按 `(owner_id, last_activity_at DESC, id DESC)` 对未删除会话索引。入口快照保留提问时归属 |
+| `qa_title_task` | `id, generation_id, dispatch_no, task_state, call_id?, recover_at?, ended_at?, failure_code?` | 每次首轮生成至多一个任务，按调用 ID 隔离过时领取，终态不再投递。 |
+| `qa_session` | `id, generated_title?, title_question_id?, owner_id, origin_type, origin_snapshot, course_id?, section_id?, material_version_id?, active_answer_id?, history_revision, last_message_delete_revision, stream_seq, last_activity_at, archived_at?, archive_reason?, deleted_at?` | PK `id`；复合外键 `(id, active_answer_id)` 指向本会话回答；本人列表按 `(owner_id, last_activity_at DESC, id DESC)` 对未删除会话索引。入口快照保留提问时归属 |
 | `qa_question_version` | `id, session_id, question_id, version_no, parent_answer_id?, prompt_markdown, created_at, deleted_at?` | PK `id`，候选键 `(session_id,id)`，唯一 `(session_id,question_id,version_no)`；父回答允许空，复合外键保证同会话。版本正文及父链只追加，允许标记软删；编辑保持逻辑问题及原父节点；索引父回答 ID 便于查后代 |
 | `qa_answer_version` | `id, session_id, question_version_id, version_no, state, failure_code?, created_at, ended_at?, deleted_at?` | PK `id`，候选键 `(session_id,id)`，唯一 `(question_version_id,version_no)`；复合外键保证问题同会话。终态必须有结束时间。按 `question_version_id` 列出未软删的同级版本 |
 | `qa_citation` | `citation_id, answer_version_id, material_id, material_version_id, material_file_id, title/file/course 快照, locator_snapshot, ordinal` | 外键关联回答，`(answer_version_id, ordinal)` 唯一。持久化使用非空的 0-based 序号，公开接口转换为 1-based 编号，允许稀疏。按冻结的资料版本打开并重新鉴权 |
@@ -73,4 +74,4 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ## 迁移与验证
 
-空库执行 V1—V10 基线。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。
+空库执行 V1—V10 基线。V10 包含首轮标题任务、恢复索引与终态约束。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。
