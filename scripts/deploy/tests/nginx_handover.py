@@ -107,8 +107,11 @@ http {{
 
         def switch(upstream, version):
             configure(upstream, version)
+            before = release.nginx_workers()
             proc.send_signal(signal.SIGHUP)
+            release.wait_for_handoff(before)
             ready(version)
+            return before
 
         configure(9, "bootstrap")
         proc = subprocess.Popen(["nginx", "-e", str(root / "error.log"),
@@ -139,8 +142,7 @@ class NginxTest(unittest.TestCase):
             upload.endheaders()
             self.assertIn(b"100 Continue", upload.sock.recv(1024))
             upload.send(b"abc")
-            before = release.nginx_workers()
-            switch(new[0], "new")
+            before = switch(new[0], "new")
             # Use a permanently idle TCP observation to isolate the worker barrier.
             with patch.object(release, "api_connections", return_value=False), ThreadPoolExecutor(1) as pool:
                 drain = pool.submit(release.drain_api, (str(old[0]),), before)

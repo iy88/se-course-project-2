@@ -215,3 +215,20 @@ class WarmTest(unittest.TestCase):
                 release.activate(SHA, DIGEST, UPLOAD)
             self.assertEqual(origin.route.read_text(), origin.old_route_text)
             self.assertNotIn(("stop", "api", "18180"), origin.events)
+
+    def test_reload_waits_for_all_old_listeners_but_allows_draining(self):
+        with patch.object(release, "nginx_workers", return_value=(10, {11, 12, 13})), \
+                patch.object(release, "retiring_workers", side_effect=[set(), {11}, {11, 12}]), \
+                patch.object(release.time, "sleep") as sleep:
+            release.wait_for_handoff((10, {11, 12}))
+            self.assertEqual(sleep.call_count, 2)
+
+    def test_reload_requires_new_worker_and_stable_master(self):
+        with patch.object(release, "nginx_workers", return_value=(11, {12})), \
+                self.assertRaisesRegex(RuntimeError, "master changed"):
+            release.wait_for_handoff((10, {9}))
+        with patch.object(release, "nginx_workers", return_value=(10, {9})), \
+                patch.object(release, "retiring_workers", return_value={9}), \
+                patch.object(release.time, "sleep"), \
+                patch.object(release.time, "monotonic", side_effect=[0, 1, 11]), self.assertRaises(TimeoutError):
+            release.wait_for_handoff((10, {9}))

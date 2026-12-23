@@ -267,7 +267,10 @@ def atomic_write(path, contents):
 
 def reload_nginx():
     run("/usr/sbin/nginx", "-t")
+    before = nginx_workers()
     run("/usr/bin/systemctl", "reload", "nginx")
+    wait_for_handoff(before)
+    return before
 
 
 def release_ports(route):
@@ -842,6 +845,32 @@ def nginx_workers():
     return master, workers
 
 
+def retiring_workers(master):
+    result = subprocess.run(
+        ["/usr/bin/pgrep", "-P", str(master), "-f", "^nginx: worker process is shutting down"],
+        capture_output=True, text=True, timeout=5)
+    if result.returncode == 1:
+        return frozenset()
+    result.check_returncode()
+    return frozenset(int(pid) for pid in result.stdout.split())
+
+
+def wait_for_handoff(before):
+    # New and old workers briefly accept in parallel. A single successful
+    # request to the new root cannot establish that every new request will.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        master, workers = nginx_workers()
+        if master != before[0]:
+            raise RuntimeError("Nginx master changed during reload")
+        retiring = retiring_workers(master)
+        accepting = workers - retiring
+        if accepting and not (accepting & before[1]):
+            return
+        time.sleep(0.1)
+    raise TimeoutError("Nginx worker handoff did not complete")
+
+
 def drain_api(ports, before):
     # Until pre-reload workers exit they can still forward buffered bodies to
     # the old upstream, even when no TCP connection to that API exists yet.
@@ -913,10 +942,9 @@ def warm_switch(release, old, ports):
             expect(request, "switch", 300)
             check_instances({"api": ports["api"]})
             preserve_assets(old_release, release)
-            previous_workers = nginx_workers()
             switched = True
             atomic_write(ROUTE, nginx_route(release.name, ports))
-            reload_nginx()
+            previous_workers = reload_nginx()
             wait_for_route(release)
             expect(request, "handover", 90)
             check_sites()
@@ -938,9 +966,8 @@ def warm_switch(release, old, ports):
             # Do not stop a potentially routed API if the reverse reload fails.
             if switched:
                 preserve_assets(release, old_release)
-                candidate_workers = nginx_workers()
                 atomic_write(ROUTE, previous)
-                reload_nginx()
+                candidate_workers = reload_nginx()
                 wait_for_route(old_release)
             if handover:
                 restore_background(old_release, background)
