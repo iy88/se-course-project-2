@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import axios from "axios";
@@ -114,4 +115,20 @@ test("sentence citations exclude Markdown examples and intersect frozen ordinals
     "温差为 4.8℃。[cite:1,2]\n> 这里演示。[cite:3]\n~~~\n示例。[cite:4]\n~~~\n$$\n公式。[cite:5]\n[cite:6]\n$$\n转义。\\[cite:7]\n行内 [cite:8] 不激活。\n未绑定。[cite:9]";
   assert.deepEqual(parseQaCitationOrdinals(answer), [1, 2, 9]);
   assert.deepEqual(resolveQaCitationOrdinals(answer, [{ ordinal: 1 }, { ordinal: 2 }]), [1, 2]);
+});
+
+test("shared Java and browser citation cases", () => {
+  const cases = readFileSync(
+    new URL("../../../../backend/qa/src/test/resources/citation-cases.tsv", import.meta.url),
+    "utf8",
+  );
+  for (const row of cases.trim().split(/\r?\n/u)) {
+    const [expected, raw] = row.split("\t");
+    const content = raw.replaceAll("\\n", "\n");
+    assert.deepEqual(
+      parseQaCitationOrdinals(content),
+      expected === "-" ? [] : expected.split(",").map(Number),
+      content,
+    );
+  }
 });

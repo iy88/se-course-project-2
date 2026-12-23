@@ -11,70 +11,74 @@ function suffixIndex(line: string): number {
   return SENTENCE.test(line) ? line.lastIndexOf("[cite:") : -1;
 }
 
-function scan(content: string, marker: (line: string) => void, allowed?: ReadonlySet<number>) {
-  let fence: string | undefined;
-  let math = false;
-  return content
-    .split(/\r\n|\r|\n/u)
-    .map((line) => {
-      const trimmed = line.trim();
-      if (!fence && (math || trimmed.startsWith("$$"))) {
-        math = math ? !trimmed.endsWith("$$") : trimmed.length === 2 || !trimmed.endsWith("$$");
-        return line;
-      }
-      const delimiter = FENCE.exec(line);
-      if (delimiter) {
-        const token = delimiter[1]!;
-        if (!fence) fence = token;
-        else if (token.startsWith(fence) && !delimiter[2]?.trim()) fence = undefined;
-        return line;
-      }
-      if (fence) return line;
-      const index = suffixIndex(line);
-      if (index < 0) {
-        marker(line);
-        return line;
-      }
-      const suffix = line.slice(index);
-      const match = MARKER.exec(suffix);
-      if (!match || (allowed && !match[1]!.split(",").some((raw) => allowed.has(Number(raw)))))
-        return line;
-      marker(suffix);
-      return line.slice(0, index).trimEnd() + "\n" + suffix;
-    })
-    .join("\n");
+function markerNumbers(line: string) {
+  const match = MARKER.exec(line);
+  if (!match) return null;
+  const numbers = match[1]!.split(",").map(Number);
+  return numbers.every((number) => number <= 2147483647) ? numbers : null;
 }
 
-/** Display only, never replace stored answer text or authorize an unbound source. */
-export function qaCitationMarkdown(
-  content: string,
-  citations: readonly { ordinal: number }[],
-): string {
-  if (!citations.length || !content.includes("[cite:")) return content;
-  return scan(content, () => {}, new Set(citations.map((item) => item.ordinal)));
+type LiteralState = { math: boolean; fence: string | undefined };
+
+function literalBlock(state: LiteralState, line: string, trimmed: string) {
+  if (!state.fence && (state.math || trimmed.startsWith("$$"))) {
+    state.math = state.math
+      ? !trimmed.endsWith("$$")
+      : trimmed.length === 2 || !trimmed.endsWith("$$");
+    return true;
+  }
+  const delimiter = FENCE.exec(line);
+  if (!state.fence && !delimiter) return false;
+  const token = delimiter?.[1];
+  if (!state.fence) state.fence = token;
+  else if (token?.startsWith(state.fence) && !delimiter?.[2]?.trim()) state.fence = undefined;
+  return true;
+}
+
+/** Citation positions are per occurrence. A later valid marker never enables a leading example. */
+export function qaCitationProjection(content: string, citations?: readonly { ordinal: number }[]) {
+  const allowed = citations && new Set(citations.map((item) => item.ordinal));
+  const ordinals = new Set<number>();
+  const lines: string[] = [];
+  const markerLines = new Set<number>();
+  const state: LiteralState = { math: false, fence: undefined };
+  let hasBody = false;
+  for (const line of content.split(/\r\n|\r|\n/u)) {
+    const trimmed = line.trim();
+    if (literalBlock(state, line, trimmed)) {
+      hasBody = true;
+      lines.push(line);
+      continue;
+    }
+    const index = suffixIndex(line);
+    const marker = index < 0 ? line : line.slice(index);
+    const numbers = markerNumbers(marker);
+    if (!numbers) {
+      if (trimmed) hasBody = true;
+      lines.push(line);
+      continue;
+    }
+    if (index >= 0) hasBody = true;
+    const bound = numbers.filter((number) => !allowed || allowed.has(number));
+    if (!hasBody || bound.length === 0) {
+      lines.push(line);
+      continue;
+    }
+    for (const n of bound) ordinals.add(n);
+    if (index >= 0) lines.push(line.slice(0, index).trimEnd());
+    markerLines.add(lines.length);
+    lines.push(marker);
+  }
+  return { lines, markerLines, ordinals: [...ordinals] };
 }
 
 export function parseQaCitationOrdinals(content: string): number[] {
-  const ordinals: number[] = [];
-  const seen = new Set<number>();
-  scan(content, (line) => {
-    const match = MARKER.exec(line);
-    if (!match) return;
-    for (const raw of match[1]!.split(",")) {
-      const ordinal = Number(raw);
-      if (!Number.isSafeInteger(ordinal) || ordinal < 1 || seen.has(ordinal)) continue;
-      seen.add(ordinal);
-      ordinals.push(ordinal);
-    }
-  });
-  return ordinals;
+  return qaCitationProjection(content).ordinals;
 }
 
-/** Intersects content markers with the server-frozen ordinals of one answer version. */
 export function resolveQaCitationOrdinals(
   content: string,
   citations: readonly { ordinal: number }[],
 ): number[] {
-  const allowed = new Set(citations.map((citation) => citation.ordinal));
-  return parseQaCitationOrdinals(content).filter((ordinal) => allowed.has(ordinal));
+  return qaCitationProjection(content, citations).ordinals;
 }

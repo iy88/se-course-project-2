@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
  */
 public final class QaCitationMarkdownParser {
     private static final Pattern MARKER =
-            Pattern.compile("^[ \\t]*\\[cite:([0-9]+(?:,[0-9]+)*)\\][ \\t]*$");
+            Pattern.compile("^[ \\t]*\\[cite:([1-9][0-9]*+(?:,[1-9][0-9]*+)*+)\\][ \\t]*$");
 
     @FunctionalInterface
     public interface Sink {
@@ -69,7 +69,13 @@ public final class QaCitationMarkdownParser {
         if (!matcher.matches()) {
             return null;
         }
-        return List.of(matcher.group(1).split(","));
+        List<String> tokens = List.of(matcher.group(1).split(","));
+        for (String token : tokens) {
+            if (token.length() > 10 || (token.length() == 10 && token.compareTo("2147483647") > 0)) {
+                return null;
+            }
+        }
+        return tokens;
     }
 
     private void acceptChar(char value) {
@@ -114,7 +120,7 @@ public final class QaCitationMarkdownParser {
         int marker = current.lastIndexOf("[cite:");
         if (marker > 0 && sentenceEndsBefore(current, marker)) {
             List<String> suffix = parseMarkerNumbers(current.substring(marker));
-            if (suffix != null && suffix.stream().noneMatch(token -> token.startsWith("0"))) {
+            if (suffix != null) {
                 handleTextLine(current.substring(0, marker).stripTrailing());
                 handleMarker(suffix);
                 return;

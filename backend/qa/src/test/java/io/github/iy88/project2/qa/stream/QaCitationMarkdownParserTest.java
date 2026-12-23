@@ -2,7 +2,12 @@ package io.github.iy88.project2.qa.stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -65,10 +70,24 @@ class QaCitationMarkdownParserTest {
     }
 
     @Test
+    void matchesSharedBrowserCases() throws IOException {
+        try (var reader = new BufferedReader(new InputStreamReader(
+                getClass().getResourceAsStream("/citation-cases.tsv"), StandardCharsets.UTF_8))) {
+            for (String line : reader.lines().toList()) {
+                String[] parts = line.split("\t", 2);
+                List<Integer> expected = "-".equals(parts[0]) ? List.of()
+                        : Arrays.stream(parts[0].split(",")).map(Integer::valueOf).toList();
+                String text = parts[1].replace("\\n", "\n");
+                assertThat(QaCitationMarkers.citedOrdinals(text)).as(text).containsExactlyElementsOf(expected);
+            }
+        }
+    }
+
+    @Test
     void detectsOnlyIndependentMarkerLines() {
         assertThat(QaCitationMarkdownParser.parseMarkerNumbers("[cite:1,2]")).containsExactly("1", "2");
         assertThat(QaCitationMarkdownParser.parseMarkerNumbers("  [cite:0] \t"))
-                .containsExactly("0");
+                .isNull();
         assertThat(QaCitationMarkdownParser.parseMarkerNumbers("正文 [cite:1]"))
                 .isNull();
         assertThat(QaCitationMarkdownParser.parseMarkerNumbers("[cite:1] 后缀"))

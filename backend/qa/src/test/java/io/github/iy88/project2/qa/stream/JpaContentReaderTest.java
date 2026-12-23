@@ -78,7 +78,7 @@ class JpaContentReaderTest {
                 citationRow(citation1, answerId, material, version, file, 0),
                 citationRow(citation3, answerId, material, version, file, 2),
                 citationRow(citation5, answerId, material, version, file, 4));
-        String content = "正文。\n[cite:3]\n\n说明。\n[cite:1,99]\r\n\r\n"
+        String content = "[cite:5]\n正文。[cite:3]\n[cite:0,5]\n\n说明。\n[cite:1,99]\r\n\r\n"
                 + "```text\n[cite:5]\n```\n\n[cite:01]\n行内 [cite:3]";
         List<String> statements = new ArrayList<>();
         EntityManager em = em(statements,
