@@ -946,6 +946,18 @@
         }
       },
       {
+        "method": "GET",
+        "path": "/feedbacks/{feedbackId}/assignment-candidates",
+        "status": 200,
+        "response": [
+          {
+            "accountId": "00000000-0000-4000-8000-000000000011",
+            "displayName": "示例教师",
+            "email": "teacher@example.test"
+          }
+        ]
+      },
+      {
         "method": "POST",
         "path": "/feedbacks/{feedbackId}/assignment",
         "status": 200,

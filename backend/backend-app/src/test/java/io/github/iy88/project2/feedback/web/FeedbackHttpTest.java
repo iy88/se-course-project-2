@@ -64,6 +64,20 @@ class FeedbackHttpTest {
     }
 
     @Test
+    void onlyAdministratorsCanQueryAssignmentCandidates() throws Exception {
+        String url = "/api/v1/feedbacks/" + FEEDBACK + "/assignment-candidates";
+        when(handling.assignmentCandidates(any(), eq(AccessLevel.STUDENT), eq(FEEDBACK)))
+                .thenThrow(FeedbackFailure.forbidden());
+        when(handling.assignmentCandidates(any(), eq(AccessLevel.ADMIN), eq(FEEDBACK))).thenReturn(List.of(
+                new FeedbackViews.AssignmentCandidate(HANDLER.id(), HANDLER.name(), "teacher@example.test")));
+        mvc.perform(get(url)).andExpect(status().isUnauthorized());
+        mvc.perform(get(url).cookie(session("student"))).andExpect(status().isForbidden());
+        mvc.perform(get(url).cookie(session("admin"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].accountId").value(HANDLER.id().toString()))
+                .andExpect(jsonPath("$[0].email").value("teacher@example.test"));
+    }
+
+    @Test
     void anonymousSubmissionIsRejected() throws Exception {
         mvc.perform(post("/api/v1/feedbacks").contentType(MediaType.APPLICATION_JSON)
                         .content(submitBody())).andExpect(status().isUnauthorized());

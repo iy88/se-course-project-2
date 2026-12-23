@@ -239,7 +239,7 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
         var administrators = context.getBean(ActiveAdministratorReader.class);
         UUID nextAdmin = UUID.randomUUID();
         when(context.getBean(FeedbackActors.class).find(nextAdmin))
-                .thenReturn(Optional.of(new FeedbackActors.Actor(nextAdmin, "复核人", "admin")));
+                .thenReturn(Optional.of(new FeedbackActors.Actor(nextAdmin, "复核人", "admin", "review@example.test")));
         when(administrators.listActiveAdministratorIds()).thenReturn(Set.of(admin, nextAdmin));
         assertThat(access.canReadEvidence(feedbackId, nextAdmin)).isFalse();
         handling.assign(admin, AccessLevel.ADMIN, feedbackId,

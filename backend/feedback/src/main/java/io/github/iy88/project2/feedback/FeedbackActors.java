@@ -10,5 +10,5 @@ import java.util.UUID;
 public interface FeedbackActors {
     Optional<Actor> find(UUID accountId);
 
-    record Actor(UUID accountId, String name, String role) { }
+    record Actor(UUID accountId, String name, String role, String email) { }
 }

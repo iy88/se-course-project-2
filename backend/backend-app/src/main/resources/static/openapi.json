@@ -2020,6 +2020,74 @@
         "x-iteration": "I02"
       }
     },
+    "/feedbacks/{feedbackId}/assignment-candidates": {
+      "get": {
+        "operationId": "listFeedbackAssignmentCandidates",
+        "summary": "FB-06 current eligible maintainers for non-QA feedback (admin only)",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedbackId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssignmentCandidate"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
     "/feedbacks/{feedbackId}/assignment": {
       "post": {
         "operationId": "assignFeedback",
@@ -11392,26 +11460,7 @@
           "transferCandidates": {
             "type": "array",
             "items": {
-              "type": "object",
-              "required": [
-                "accountId",
-                "displayName",
-                "email"
-              ],
-              "properties": {
-                "accountId": {
-                  "type": "string",
-                  "format": "uuid"
-                },
-                "displayName": {
-                  "type": "string"
-                },
-                "email": {
-                  "type": "string",
-                  "format": "email"
-                }
-              },
-              "additionalProperties": false
+              "$ref": "#/components/schemas/AssignmentCandidate"
             }
           },
           "allowedActions": {
@@ -17727,6 +17776,28 @@
           "materialVersionId": {
             "type": "string",
             "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "AssignmentCandidate": {
+        "type": "object",
+        "required": [
+          "accountId",
+          "displayName",
+          "email"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
           }
         },
         "additionalProperties": false

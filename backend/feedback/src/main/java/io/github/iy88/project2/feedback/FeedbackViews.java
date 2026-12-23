@@ -9,6 +9,8 @@ public final class FeedbackViews {
     private FeedbackViews() {
     }
 
+    public record AssignmentCandidate(UUID accountId, String displayName, String email) { }
+
     public record FeedbackAssignee(UUID id, String name, String role) { }
 
     public record FeedbackSubmitResult(UUID feedbackId, String stage, long revision, FeedbackAssignee assignee,

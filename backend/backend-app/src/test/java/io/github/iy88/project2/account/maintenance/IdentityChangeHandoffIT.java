@@ -606,7 +606,8 @@ class IdentityChangeHandoffIT {
             if (row == null) {
                 return Optional.empty();
             }
-            return Optional.of(new Actor(accountId, row.displayName(), row.role().toLowerCase()));
+            return Optional.of(new Actor(accountId, row.displayName(), row.role().toLowerCase(),
+                    accountId + "@example.test"));
         }
 
         @Override

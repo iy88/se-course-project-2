@@ -123,6 +123,8 @@ function feedbackMethods(request: ApiRequest) {
   return {
     inbox: (query: FeedbackInboxQuery) => request<FeedbackInboxPage>("/feedback-inbox", { query }),
     detail: (feedbackId: string) => request<FeedbackDetail>(detail(feedbackId)),
+    assignmentCandidates: (feedbackId: string) =>
+      request<Schemas["AssignmentCandidate"][]>(`${detail(feedbackId)}/assignment-candidates`),
     assign: (feedbackId: string, body: FeedbackAssignmentRequest, idempotencyKey?: string) =>
       request<FeedbackAssignmentResult>(`${detail(feedbackId)}/assignment`, {
         method: "POST",

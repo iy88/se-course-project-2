@@ -74,7 +74,7 @@ class FeedbackPersistenceIT {
             when(actors.find(any())).thenAnswer(invocation -> {
                 UUID accountId = invocation.getArgument(0);
                 String role = accountId.equals(administrator) ? "admin" : "teacher";
-                return Optional.of(new FeedbackActors.Actor(accountId, "示例处理人", role));
+                return Optional.of(new FeedbackActors.Actor(accountId, "示例处理人", role, "handler@example.test"));
             });
             var registration = mock(NotificationRegistration.class);
             var administrators = mock(ActiveAdministratorReader.class);
@@ -122,9 +122,12 @@ class FeedbackPersistenceIT {
                 var takeover = handling.assign(administrator, AccessLevel.ADMIN, feedbackId,
                         new FeedbackCommands.Assignment("take_over", "管理员接管", transfer.revision(), null));
                 assertThat(takeover.assignee().id()).isEqualTo(administrator);
+                assertCandidateRevalidation(handling, queries, eligibility, feedbackId, maintainer,
+                        administrator, student, takeover.revision());
                 var reassigned = handling.assign(administrator, AccessLevel.ADMIN, feedbackId,
                         new FeedbackCommands.Assignment("reassign", "转回课程维护人", takeover.revision(), maintainer));
                 assertThat(reassigned.assignee().id()).isEqualTo(maintainer);
+                assertThat(queries.mine(student, null, 1, 10).items().getFirst().handler().id()).isEqualTo(maintainer);
 
                 var concluded = handling.conclude(maintainer, AccessLevel.TEACHER, feedbackId,
                         new FeedbackCommands.Conclusion("已修正章节正文", "按新草稿重新送审", true,
@@ -153,6 +156,21 @@ class FeedbackPersistenceIT {
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    private static void assertCandidateRevalidation(FeedbackHandling handling, FeedbackQueries queries,
+            FeedbackEligibility eligibility, UUID feedbackId, UUID maintainer, UUID administrator,
+            UUID student, long revision) {
+        assertThat(handling.assignmentCandidates(administrator, AccessLevel.ADMIN, feedbackId))
+                .extracting(FeedbackViews.AssignmentCandidate::accountId).containsExactly(maintainer);
+        when(eligibility.eligibleHandler(maintainer)).thenReturn(false);
+        assertThatThrownBy(() -> handling.assign(administrator, AccessLevel.ADMIN, feedbackId,
+                new FeedbackCommands.Assignment("reassign", "资格已失效", revision, maintainer)))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure ->
+                        assertThat(failure.status()).isEqualTo(409));
+        assertThat(queries.mine(student, null, 1, 10).items().getFirst().handler().id())
+                .isEqualTo(administrator);
+        when(eligibility.eligibleHandler(maintainer)).thenReturn(true);
     }
 
     private static void assertAsiaShanghaiBoundaries(FeedbackStatistics statistics, JdbcTemplate jdbc,

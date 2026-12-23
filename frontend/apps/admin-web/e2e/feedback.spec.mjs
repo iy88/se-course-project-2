@@ -29,6 +29,47 @@ function facts(page) {
   return page.locator(".detail").first();
 }
 
+test("普通反馈排除同名非维护人，资格失效后清空选择并允许接管", async ({ page }) => {
+  const { server } = await openFeedback(page);
+  const teacher = server.state.accounts.find(
+    (entry) => entry.accountId === server.accountIds.teacher,
+  );
+  server.state.accounts.push({
+    ...teacher,
+    accountId: "aaaaaaaa-1234-4000-8000-000000000003",
+    email: "unrelated@example.test",
+  });
+  const directory = [];
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.endsWith("/admin/accounts")) directory.push(req.url());
+  });
+  await openDetail(page, "示例课程 A");
+  await page.getByLabel("分派操作").selectOption("reassign");
+  const choices = page.getByLabel("新处理人");
+  await expect(choices).toContainText(teacher.email);
+  await expect(choices).not.toContainText("unrelated@example.test");
+  await choices.selectOption(teacher.accountId);
+  teacher.accountStatus = "DISABLED";
+  await page.route(
+    "**/feedbacks/*/assignment",
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: { code: "FEEDBACK_ASSIGNEE_INELIGIBLE", message: "资格失效" },
+      }),
+    { times: 1 },
+  );
+  await page.getByLabel("分派原因").fill("移交维护人");
+  const submit = page.getByRole("button", { name: "提交分派" });
+  await submit.click();
+  await expect(page.getByText("暂无合格维护人，管理员可选择接管。")).toBeVisible();
+  await expect(submit).toBeDisabled();
+  expect(directory).toEqual([]);
+  await page.getByLabel("分派操作").selectOption("take_over");
+  await submit.click();
+  await expect(page.getByText("已更新处理人。")).toBeVisible();
+});
+
 test("按邮箱重新分派，提交处理人 UUID", async ({ page }) => {
   const { server } = await openFeedback(page);
   await openDetail(page, "示例课程 A");

@@ -54,6 +54,17 @@ function useFeedbackAction<Input>(mutate: (input: Input) => Promise<unknown>) {
   });
 }
 
+export function useAssignmentCandidates(feedbackId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: protectedQueryKey("feedback", "assignment-candidates", feedbackId),
+    queryFn: () => api.adminFeedback.assignmentCandidates(feedbackId),
+    enabled,
+    retry: false,
+    gcTime: 0,
+    staleTime: 0,
+  });
+}
+
 export function useFeedbackAssignment() {
   return useFeedbackAction(
     ({

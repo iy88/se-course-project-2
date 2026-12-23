@@ -51,7 +51,7 @@ class FeedbackSubmissionsTest {
                 targets);
         when(actors.find(any())).thenReturn(Optional.empty());
         when(actors.find(MAINTAINER)).thenReturn(Optional.of(
-                new FeedbackActors.Actor(MAINTAINER, "李老师", "teacher")));
+                new FeedbackActors.Actor(MAINTAINER, "李老师", "teacher", "li@example.test")));
     }
 
     @Test

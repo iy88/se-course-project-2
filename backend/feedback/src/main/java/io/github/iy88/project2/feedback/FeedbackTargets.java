@@ -6,6 +6,7 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
@@ -78,6 +79,15 @@ class FeedbackTargets {
             return null;
         }
         return actor(maintainers.getFirst(), FALLBACK_ROLE);
+    }
+
+    Optional<FeedbackViews.AssignmentCandidate> candidate(UUID accountId) {
+        try {
+            return actors.find(accountId)
+                    .map(actor -> new FeedbackViews.AssignmentCandidate(accountId, actor.name(), actor.email()));
+        } catch (RuntimeException failure) {
+            throw FeedbackFailure.unavailable();
+        }
     }
 
     FeedbackViews.FeedbackAssignee administrator(UUID accountId) {

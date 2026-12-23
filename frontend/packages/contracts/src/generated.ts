@@ -500,6 +500,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/feedbacks/{feedbackId}/assignment-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** FB-06 current eligible maintainers for non-QA feedback (admin only) */
+        get: operations["listFeedbackAssignmentCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/feedbacks/{feedbackId}/assignment": {
         parameters: {
             query?: never;
@@ -2510,13 +2527,7 @@ export interface components {
             progress?: string | null;
             conclusion?: string | null;
             pendingTransfer?: components["schemas"]["CourseMaintenanceTransfer"] | null;
-            transferCandidates: {
-                /** Format: uuid */
-                accountId: string;
-                displayName: string;
-                /** Format: email */
-                email: string;
-            }[];
+            transferCandidates: components["schemas"]["AssignmentCandidate"][];
             allowedActions: ("CLAIM" | "ASSIGN_FALLBACK" | "REQUEST_TRANSFER" | "ACCEPT_TRANSFER" | "REJECT_TRANSFER" | "WITHDRAW_TRANSFER" | "RETURN_TO_POOL" | "UPDATE_PROGRESS" | "COMPLETE")[];
             /** Format: date-time */
             createdAt: string;
@@ -4059,6 +4070,13 @@ export interface components {
             materialId: string;
             /** Format: uuid */
             materialVersionId: string;
+        };
+        AssignmentCandidate: {
+            /** Format: uuid */
+            accountId: string;
+            displayName: string;
+            /** Format: email */
+            email: string;
         };
         FeedbackAssignee: {
             /** Format: uuid */
@@ -5995,6 +6013,42 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listFeedbackAssignmentCandidates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentCandidate"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             503: components["responses"]["Unavailable"];
         };
     };

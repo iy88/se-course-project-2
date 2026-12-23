@@ -85,6 +85,8 @@ export function apiStatusMessage(error: unknown, fallback = defaultMessage): str
       case 404:
         return "目标不存在或你没有查看权限。";
       case 409:
+        if (error.code === "FEEDBACK_ASSIGNEE_INELIGIBLE")
+          return "该账号已不是合格维护人，请重新选择。";
         return "内容已更新，请刷新后重试。";
       case 503:
         return "服务暂不可用，请稍后重试。";
