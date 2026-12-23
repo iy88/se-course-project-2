@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -124,7 +125,7 @@ class QaModelCallServiceTest {
     }
 
     @Test
-    void callbackFailureWithoutUsageReleasesBudgetAndReportsUnknown() {
+    void callbackFailureWithoutUsageSettlesAsUnknown() {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
         var service = new QaModelCallService(store, budget, limiter(), "group", clock);
@@ -138,8 +139,35 @@ class QaModelCallServiceTest {
         assertThat(result.sent()).isTrue();
         assertThat(result.errorCode()).isEqualTo("MODEL_PROVIDER_RESULT_UNKNOWN");
         assertThat(store.finishedOutcome).isEqualTo(ModelUsagePort.Outcome.UNKNOWN);
-        assertThat(budget.releases).hasSize(1);
-        assertThat(budget.releases.getFirst().kind()).isEqualTo(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE);
+        assertThat(budget.releases).isEmpty();
+        assertThat(budget.settlements).singleElement().satisfies(settlement -> {
+            assertThat(settlement.state()).isEqualTo(ModelBudgetPort.SettlementState.UNKNOWN);
+            assertThat(settlement.costPoints()).isNull();
+            assertThat(settlement.outcome()).isEqualTo(ModelUsagePort.Outcome.UNKNOWN);
+        });
+    }
+
+    @Test
+    void successfulGenerationWithoutPriceableBreakdownPreservesReceiptAndUnknownCost() {
+        var store = new FakeStore(clock);
+        var budget = new FakeBudget(ModelCosting.GENERATION, false);
+        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var totalOnly = new ModelBudgetPort.Usage(null, null, 42L, null, null, null);
+
+        var result = service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION),
+                invocation -> {
+                    invocation.verifySendWindow();
+                    return QaModelCalls.ProviderReply.success("provider-id", totalOnly);
+                });
+
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.SUCCEEDED);
+        assertThat(result.costPoints()).isNull();
+        assertThat(budget.releases).isEmpty();
+        assertThat(budget.settlements).singleElement().satisfies(settlement -> {
+            assertThat(settlement.state()).isEqualTo(ModelBudgetPort.SettlementState.UNKNOWN);
+            assertThat(settlement.usage()).isEqualTo(totalOnly);
+            assertThat(settlement.providerRequestId()).isEqualTo("provider-id");
+        });
     }
 
     @Test
@@ -555,50 +583,17 @@ class QaModelCallServiceTest {
         }
 
         @Override
-        public boolean finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-                Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-                String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-                ModelBudgetPort.Settlement settlement) {
-            finishedOutcome = outcome;
-            finishedTokensIn = tokensIn;
-            cacheHit = cacheHitInputTokens;
-            finishedTokensOut = tokensOut;
-            if (settlement != null) {
-                budget.settle(settlement);
+        public Optional<ModelBudgetPort.Settlement> finishSettled(ModelBudgetPort.Settlement terminal,
+                Instant endedAt, Long latencyMs, String errorCode, ModelBudgetPort budget, boolean exempt,
+                ModelCompletionReceipt completionReceipt) {
+            finishedOutcome = terminal.outcome();
+            finishedTokensIn = terminal.usage().tokensIn();
+            cacheHit = terminal.usage().cacheHitTokens();
+            finishedTokensOut = terminal.usage().tokensOut();
+            if (!exempt) {
+                budget.settle(terminal);
             }
-            return true;
-        }
-
-        @Override
-        public boolean finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-                Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-                String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-                ModelBudgetPort.Settlement settlement, ModelCompletionReceipt completionReceipt) {
-            return finishSettled(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
-                    cacheHitInputTokens, providerRequestId, errorCode, actualCost, budget, settlement);
-        }
-
-        @Override
-        public boolean finishReleased(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-                Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-                String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-                ModelBudgetPort.ReleaseBasis basis) {
-            finishedOutcome = outcome;
-            cacheHit = cacheHitInputTokens;
-            finishedTokensOut = tokensOut;
-            if (basis != null) {
-                budget.release(callId, basis);
-            }
-            return true;
-        }
-
-        @Override
-        public boolean finishReleased(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-                Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-                String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-                ModelBudgetPort.ReleaseBasis basis, ModelCompletionReceipt completionReceipt) {
-            return finishReleased(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
-                    cacheHitInputTokens, providerRequestId, errorCode, actualCost, budget, basis);
+            return Optional.of(terminal);
         }
 
         @Override
@@ -607,13 +602,13 @@ class QaModelCallServiceTest {
         }
 
         @Override
-        public java.util.Optional<ModelCompletionReceipt> findCompletionReceipt(UUID taskId) {
-            return java.util.Optional.empty();
+        public Optional<ModelCompletionReceipt> findCompletionReceipt(UUID taskId) {
+            return Optional.empty();
         }
 
         @Override
-        public java.util.Optional<ModelCompletionReceipt> findLatestCompletionReceipt(UUID generationId) {
-            return java.util.Optional.empty();
+        public Optional<ModelCompletionReceipt> findLatestCompletionReceipt(UUID generationId) {
+            return Optional.empty();
         }
 
         @Override

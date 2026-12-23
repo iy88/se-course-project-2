@@ -4,10 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import io.github.iy88.project2.account.quota.AccountQuotaService;
+import io.github.iy88.project2.account.quota.QuotaPolicySettings;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
-import io.github.iy88.project2.qa.QaGenerationOptions;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.math.BigDecimal;
@@ -215,16 +216,12 @@ class ModelAttemptPersistenceIT {
         var attempts = context.getBean(ModelAttemptStore.class);
         var provider = context.getBean(RecordingProvider.class);
         var budget = context.getBean(RecordingBudget.class);
-        var stage = runningQaStage();
+        var stage = RunningQaStage.insert(jdbc, BASE);
         UUID callId = UUID.randomUUID();
         long finalBatchNo = 7L;
         var receipt = new ModelCompletionReceipt(stage.generationId(), stage.taskId(), stage.streamAttemptId(),
                 stage.executionEpoch(), finalBatchNo);
-        var request = new QaModelCalls.QaCall(stage.taskId(), stage.itemId(), callId, null, stage.executionEpoch(),
-                stage.answerId(), stage.requestId(), "qa-generation", stage.generationId().toString(), "GENERATE", "dashscope",
-                "qwen", ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION,
-                ModelBudgetPort.Actor.account(stage.actorId()), "pricing-v1", SNAPSHOT_RATES, 1000L,
-                BASE.plusSeconds(45), randomRef("qa-generate"), 1, null);
+        var request = stage.request(callId, SNAPSHOT_RATES, BASE);
         assertThat(count("SELECT count(*) FROM public.model_task WHERE id = ?", stage.taskId())).isZero();
         provider.respond(invocation -> {
             invocation.verifySendWindow();
@@ -275,49 +272,125 @@ class ModelAttemptPersistenceIT {
         assertThat(attempts.findCompletionReceipt(stage.taskId())).contains(receipt);
     }
 
-    private static RunningQaStage runningQaStage() {
-        var stage = new RunningQaStage(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
-                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 2L);
-        UUID sessionId = UUID.randomUUID();
-        UUID questionId = UUID.randomUUID();
-        var options = QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
-                QaGenerationOptions.Policy.dashScopeVerified());
+    @Test
+    void streamingTimeoutFinalizesAttemptAndBothBudgetWindows() {
+        var budget = new AccountQuotaService(jdbc, context.getBean(PlatformTransactionManager.class), clock);
+        budget.bootstrapPolicy(new QuotaPolicySettings(BigDecimal.TEN, BigDecimal.ONE, "pricing-v1"));
+        var calls = new QaModelCallService(context.getBean(ModelAttemptStore.class), budget,
+                context.getBean(RecordingLimiter.class), "qa-test", clock);
+        var partial = new ModelBudgetPort.Usage(99L, 1L, 100L, null, null, null);
+        verifyTimeout(calls, budget, ModelBudgetPort.Usage.EMPTY, null, "RELEASED", "UNKNOWN", "0");
+        verifyTimeout(calls, budget, partial, null, "SETTLED", "ACTUAL", "0.000100");
+        verifyTimeout(calls, budget, ModelBudgetPort.Usage.EMPTY, partial, "SETTLED", "PARTIAL", "0.000100");
+        var inputOnly = new ModelBudgetPort.Usage(99L, null, null, null, null, null, 4L);
+        verifyTimeout(calls, budget, ModelBudgetPort.Usage.EMPTY, inputOnly, "SETTLED", "PARTIAL", "0.000099");
+        verifyTimeout(calls, budget, partial, inputOnly, "SETTLED", "ACTUAL", "0.000100");
+        verifyRecovery(calls, budget, inputOnly);
+    }
+
+    @Test
+    void rejectedBeforeDispatchClosesAttemptAndReleasesBothWindows() {
+        var budget = new AccountQuotaService(jdbc, context.getBean(PlatformTransactionManager.class), clock);
+        budget.bootstrapPolicy(new QuotaPolicySettings(BigDecimal.TEN, BigDecimal.ONE, "pricing-v1"));
+        var calls = new QaModelCallService(context.getBean(ModelAttemptStore.class), budget,
+                context.getBean(RecordingLimiter.class), "qa-test", clock);
+        for (boolean expired : List.of(false, true)) {
+            clock.reset(BASE);
+            var stage = studentStage();
+            UUID id = UUID.randomUUID();
+            var request = stage.request(id, ModelCosting.GENERATION, BASE);
+            var result = calls.callStreamingTask(request, invocation -> {
+                if (expired) {
+                    clock.reset(BASE.plusSeconds(46));
+                    invocation.verifySendWindow();
+                }
+                throw new IllegalStateException("rejected before provider dispatch");
+            });
+            assertThat(result.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
+            assertThat(attemptRow(id)).containsEntry("sent_at", null).containsEntry("actual_cost", null)
+                    .containsEntry("error_code", expired ? "MODEL_SEND_WINDOW_EXPIRED" : "MODEL_PRE_SEND_REJECTED")
+                    .containsEntry("ended_at", Timestamp.from(clock.instant()));
+            assertThat(count("""
+                    SELECT count(*) FROM public.account_llm_budget_reservation WHERE attempt_id = ?
+                      AND reservation_status='RELEASED' AND usage_state IS NULL AND reserved_cost=0 AND settled_cost=0
+                    """, id)).isOne();
+            assertThat(count("""
+                    SELECT count(*) FROM public.account_llm_quota_window WHERE account_id = ?
+                      AND reserved_cost=0 AND settled_cost=0
+                    """, stage.actorId())).isEqualTo(2);
+        }
+    }
+
+    private static void verifyTimeout(QaModelCallService calls, AccountQuotaService budget,
+            ModelBudgetPort.Usage reported, ModelBudgetPort.Usage progress, String status, String usageState,
+            String expectedCost) {
+        var stage = studentStage();
+        UUID id = UUID.randomUUID();
+        var request = stage.request(id, ModelCosting.GENERATION, BASE);
+        String code = reported.hasReportedUsage() || progress != null
+                ? "GENERATION_IDLE_TIMEOUT" : "GENERATION_FIRST_RESPONSE_TIMEOUT";
+        var result = calls.callStreamingTask(request, invocation -> {
+            invocation.verifySendWindow();
+            if (progress != null) {
+                budget.updateInFlightUsage(id, 1, progress);
+            }
+            return new QaModelCalls.ProviderReply(false, reported, null, code, true, false, null);
+        });
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.UNKNOWN);
+        var effective = "PARTIAL".equals(usageState) ? progress : reported;
+        assertThat(result.usage()).isEqualTo(effective);
+        assertThat(result.costPoints()).isEqualTo(ModelCosting.GENERATION.cost(effective));
+        assertThat(calls.callStreamingTask(request, invocation -> {
+            throw new AssertionError("Already finished attempt dispatched again");
+        }).state()).isEqualTo(QaModelCalls.CallState.ALREADY_PREPARED);
+        verifyUsage(stage, id, code, effective, status, usageState, expectedCost);
+    }
+
+    private static void verifyRecovery(QaModelCallService calls, AccountQuotaService budget,
+            ModelBudgetPort.Usage progress) {
+        var stage = studentStage();
+        UUID id = UUID.randomUUID();
+        var request = stage.request(id, ModelCosting.GENERATION, BASE);
+        assertThatThrownBy(() -> calls.callStreamingTask(request, invocation -> {
+            invocation.verifySendWindow();
+            budget.updateInFlightUsage(id, 1, progress);
+            throw new AssertionError("worker terminated");
+        })).isInstanceOf(AssertionError.class).hasMessage("worker terminated");
+        var attempts = context.getBean(ModelAttemptStore.class);
+        attempts.recoverExpired(BASE.plusSeconds(600), Duration.ZERO, budget);
+        attempts.recoverExpired(BASE.plusSeconds(600), Duration.ZERO, budget);
+        verifyUsage(stage, id, "MODEL_RECOVERY_UNKNOWN", progress, "SETTLED", "PARTIAL", "0.000099");
+    }
+
+    private static RunningQaStage studentStage() {
+        var stage = RunningQaStage.insert(jdbc, BASE);
         jdbc.update("""
-                INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot)
-                VALUES (?, ?, 'DIRECT', '{"type":"DIRECT","titleSnapshots":{}}')
-                """, sessionId, stage.actorId());
-        jdbc.update("""
-                INSERT INTO public.qa_question_version (id, session_id, question_id, version_no, prompt_markdown)
-                VALUES (?, ?, ?, 1, 'Synthetic streaming question')
-                """, questionId, sessionId, questionId);
-        jdbc.update("""
-                INSERT INTO public.qa_answer_version (id, session_id, question_version_id, version_no, state)
-                VALUES (?, ?, ?, 1, 'RUNNING')
-                """, stage.answerId(), sessionId, questionId);
-        jdbc.update("UPDATE public.qa_session SET active_answer_id = ? WHERE id = ?", stage.answerId(), sessionId);
-        jdbc.update("""
-                INSERT INTO public.qa_generation (id, session_id, question_version_id, answer_version_id, actor_id,
-                    access_level, request_id, payload_hash, state, stage, stage_revision, active_model_task_id,
-                    stream_attempt_id, stream_producer_execution_epoch, execution_epoch, generation_deadline,
-                    accepted_at, execution_deadline, requested_query_rewrite_enabled, effective_query_rewrite_enabled,
-                    effective_thinking_level, options_version, options_fingerprint)
-                VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'qa-streaming-fixture', 'RUNNING', 'GENERATE', 4, ?, ?, ?, ?,
-                    ?, ?, ?, false, false, 'MEDIUM', ?, ?)
-                """, stage.generationId(), sessionId, questionId, stage.answerId(), stage.actorId(), stage.requestId(),
-                stage.taskId(), stage.streamAttemptId(), stage.executionEpoch(), stage.executionEpoch(),
-                Timestamp.from(BASE.plusSeconds(120)), Timestamp.from(BASE), Timestamp.from(BASE.plusSeconds(45)),
-                options.version(), options.fingerprint());
-        jdbc.update("""
-                INSERT INTO public.qa_generation_model_stage (task_id, item_id, generation_id, stage_revision,
-                    stage, route, execution_epoch, task_state, created_at, updated_at)
-                VALUES (?, ?, ?, 4, 'GENERATE', 'model.generate', ?, 'RUNNING', ?, ?)
-                """, stage.taskId(), stage.itemId(), stage.generationId(), stage.executionEpoch(),
-                Timestamp.from(BASE), Timestamp.from(BASE));
+                INSERT INTO public.account (id, email_normalized, display_name, password_hash, email_verified_at,
+                    role, teacher_qualification_status, account_status, credential_version, revision, created_at, updated_at)
+                VALUES (?, ?, 'Quota Test', 'synthetic-hash', now(), 'STUDENT', 'NONE', 'ENABLED', 1, 1, now(), now())
+                """, stage.actorId(), stage.actorId() + "@example.test");
         return stage;
     }
 
-    private record RunningQaStage(UUID generationId, UUID taskId, UUID itemId, UUID actorId, UUID answerId,
-            UUID requestId, UUID streamAttemptId, long executionEpoch) { }
+    private static void verifyUsage(RunningQaStage stage, UUID id, String code, ModelBudgetPort.Usage effective,
+            String status, String usageState, String expectedCost) {
+        assertThat(attemptRow(id)).containsEntry("outcome", "UNKNOWN").containsEntry("error_code", code)
+                .containsEntry("tokens_in", effective.tokensIn()).containsEntry("tokens_out", effective.tokensOut())
+                .containsEntry("cache_hit_input_tokens", effective.cacheHitTokens())
+                .containsEntry("total_tokens", effective.totalTokens())
+                .containsEntry("actual_cost", ModelCosting.GENERATION.cost(effective));
+        var answer = new JpaAnswerUsageReader(context.getBean(EntityManager.class)).read(stage.answerId());
+        assertThat(answer.inputTokens()).isEqualTo(effective.tokensIn());
+        assertThat(answer.outputTokens()).isEqualTo(effective.tokensOut());
+        assertThat(answer.cacheHitInputTokens()).isEqualTo(effective.cacheHitTokens());
+        assertThat(jdbc.queryForMap("""
+                SELECT reservation_status, usage_state FROM public.account_llm_budget_reservation WHERE attempt_id = ?
+                """, id)).containsEntry("reservation_status", status).containsEntry("usage_state", usageState);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM public.account_llm_quota_window
+                WHERE account_id = ? AND reserved_cost = 0 AND settled_cost = ?
+                """, Integer.class, stage.actorId(), new BigDecimal(expectedCost))).isEqualTo(2);
+    }
 
     @Test
     void heartbeatsFenceRecoveryUntilWorkerDisappearsWithoutReopeningDispatch() {
@@ -387,8 +460,8 @@ class ModelAttemptPersistenceIT {
         var settlement = new ModelBudgetPort.Settlement(callId, cost, usage,
                 ModelBudgetPort.SettlementState.ACTUAL, "req-direct", ModelUsagePort.Outcome.SUCCEEDED);
         var receipt = new ModelCompletionReceipt(generationId, task.id(), callId, task.executionEpoch(), 4L);
-        assertThat(attempts.finishSettled(callId, ModelUsagePort.Outcome.SUCCEEDED, BASE.plusSeconds(5), 5000L,
-                1000L, 500L, 1500L, 100L, "req-direct", null, cost, budget, settlement, receipt)).isTrue();
+        assertThat(attempts.finishSettled(settlement, BASE.plusSeconds(5), 5000L, null, budget, false, receipt))
+                .contains(settlement);
         assertThat(budget.settlements).hasSize(1);
         assertThat(attempts.findCompletionReceipt(task.id())).contains(receipt);
         Map<String, Object> finished = attemptRow(callId);
@@ -400,9 +473,8 @@ class ModelAttemptPersistenceIT {
         assertThat((BigDecimal) finished.get("actual_cost")).isEqualByComparingTo("0.003400000000");
         assertThat((BigDecimal) finished.get("input_credit_rate")).isEqualByComparingTo("2.000000");
         assertThat(instant(finished, "ended_at")).isEqualTo(BASE.plusSeconds(5));
-        assertThat(attempts.finishSettled(callId, ModelUsagePort.Outcome.SUCCEEDED, BASE.plusSeconds(6), 6000L,
-                2000L, 600L, 2600L, 200L, "req-direct-replay", null, new BigDecimal("0.005800000000"),
-                budget, settlement, receipt)).isFalse();
+        assertThat(attempts.finishSettled(settlement, BASE.plusSeconds(6), 6000L, null, budget, false, receipt))
+                .isEmpty();
         assertThat(budget.settlements).hasSize(1);
         assertThat(attemptRow(callId).get("ended_at")).isEqualTo(jdbcTimestamp(BASE.plusSeconds(5)));
         assertThat(attempts.recordCompletionReceipt(receipt)).isTrue();
@@ -442,9 +514,8 @@ class ModelAttemptPersistenceIT {
                 ModelBudgetPort.SettlementState.ACTUAL, "req-rollback", ModelUsagePort.Outcome.SUCCEEDED);
         var conflictingReceipt = new ModelCompletionReceipt(UUID.randomUUID(), rollbackTask.id(), rollbackCallId,
                 rollbackTask.executionEpoch(), 100L);
-        assertThatThrownBy(() -> attempts.finishSettled(rollbackCallId, ModelUsagePort.Outcome.SUCCEEDED,
-                BASE.plusSeconds(5), 5000L, 100L, 50L, 150L, 10L, "req-rollback", null, rollbackCost, budget,
-                rollbackSettlement, conflictingReceipt))
+        assertThatThrownBy(() -> attempts.finishSettled(rollbackSettlement, BASE.plusSeconds(5), 5000L,
+                null, budget, false, conflictingReceipt))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("MODEL_COMPLETION_RECEIPT_CONFLICT");
         assertThat(budget.settlements).hasSize(1);
@@ -521,12 +592,11 @@ class ModelAttemptPersistenceIT {
         assertThat(timeoutResult.costPoints()).isNull();
         assertThat(limiter.released).containsExactly(timeoutCallId.toString());
         assertThat(budget.authorizationRequests).hasSize(1);
-        assertThat(budget.settlements).isEmpty();
-        assertThat(budget.releases).singleElement().satisfies(release -> {
-            assertThat(release.attemptId()).isEqualTo(timeoutCallId);
-            assertThat(release.basis().kind()).isEqualTo(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE);
-            assertThat(release.basis().proofRef()).isEqualTo("NO_CREDIBLE_USAGE");
-            assertThat(release.basis().reason()).isEqualTo("PROVIDER_FAILURE_UNKNOWN_USAGE");
+        assertThat(budget.releases).isEmpty();
+        assertThat(budget.settlements).singleElement().satisfies(settlement -> {
+            assertThat(settlement.attemptId()).isEqualTo(timeoutCallId);
+            assertThat(settlement.state()).isEqualTo(ModelBudgetPort.SettlementState.UNKNOWN);
+            assertThat(settlement.costPoints()).isNull();
         });
         Map<String, Object> timedOut = attemptRow(timeoutCallId);
         assertThat(timedOut.get("outcome")).isEqualTo("UNKNOWN");
@@ -553,7 +623,7 @@ class ModelAttemptPersistenceIT {
         assertThat(provider.invocations).hasSize(1);
         assertThat(limiter.requests).hasSize(1);
         assertThat(budget.authorizationRequests).hasSize(1);
-        assertThat(budget.releases).hasSize(1);
+        assertThat(budget.settlements).hasSize(1);
         assertThat(count("SELECT count(*) FROM public.model_attempt WHERE task_id = ?", timeoutTaskId)).isOne();
 
         verifyUnsentRecovery(tasks, attempts, accountId, callRates, budget, calls, limiter, provider);
@@ -600,8 +670,8 @@ class ModelAttemptPersistenceIT {
         assertThat(budget.releases).singleElement().satisfies(release -> {
             assertThat(release.attemptId()).isEqualTo(callId);
             assertThat(release.basis().kind()).isEqualTo(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE);
-            assertThat(release.basis().proofRef()).isEqualTo("PRE_SEND_CANCELLED");
-            assertThat(release.basis().reason()).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");
+            assertThat(release.basis().proofRef()).isEqualTo("SEND_WINDOW_EXPIRED");
+            assertThat(release.basis().reason()).isEqualTo("PRE_SEND_CANCELLED");
         });
         assertThat(limiter.released).containsExactly(callId.toString());
         assertThat(attempts.confirmDispatch(callId, BASE.plusSeconds(32))).isFalse();
@@ -944,57 +1014,6 @@ class ModelAttemptPersistenceIT {
                 throw new IllegalStateException("release rollback");
             }
             releases.add(new ReleaseCall(attemptId, basis));
-        }
-    }
-
-    static final class RecordingLimiter implements ModelProviderLimiter {
-        private final Clock clock;
-        private final List<PermitRequest> requests = new ArrayList<>();
-        private final List<String> verified = new ArrayList<>();
-        private final List<String> released = new ArrayList<>();
-        private Instant sendBefore;
-        private Instant expiresAt;
-
-        RecordingLimiter(Clock clock) {
-            this.clock = clock;
-        }
-
-        void reset() {
-            requests.clear();
-            verified.clear();
-            released.clear();
-            sendBefore = null;
-            expiresAt = null;
-        }
-
-        void window(Instant sendBefore, Instant expiresAt) {
-            this.sendBefore = sendBefore;
-            this.expiresAt = expiresAt;
-        }
-
-        @Override
-        public Decision acquire(PermitRequest request) {
-            requests.add(request);
-            Instant grantedAt = clock.instant();
-            Instant send = sendBefore == null ? request.deadline() : sendBefore;
-            Instant expiry = expiresAt == null ? request.deadline().plusSeconds(1) : expiresAt;
-            return Permit.of(request.callId(), request.quotaGroup(), grantedAt, send, expiry);
-        }
-
-        @Override
-        public boolean verify(Permit permit, Instant now) {
-            verified.add(permit.permitRef());
-            return now.isBefore(permit.sendBefore()) && now.isBefore(permit.expiresAt());
-        }
-
-        @Override
-        public void release(Permit permit) {
-            release(permit.permitRef());
-        }
-
-        @Override
-        public void release(String permitRef) {
-            released.add(permitRef);
         }
     }
 

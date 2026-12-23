@@ -3,7 +3,6 @@ package io.github.iy88.project2.model;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
-import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -32,27 +31,10 @@ public interface ModelAttemptStore {
         return false;
     }
 
-    boolean finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.Settlement settlement);
-
-    boolean finishReleased(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.ReleaseBasis basis);
-
-    /** Finishes the attempt and records the immutable QA completion credential in one transaction. */
-    boolean finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.Settlement settlement, ModelCompletionReceipt completionReceipt);
-
-    /** Finishes the attempt and records the immutable QA completion credential in one transaction. */
-    boolean finishReleased(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.ReleaseBasis basis, ModelCompletionReceipt completionReceipt);
+    /** Returns the effective usage committed with the attempt, or empty if another writer finished it. */
+    Optional<ModelBudgetPort.Settlement> finishSettled(ModelBudgetPort.Settlement terminal,
+            Instant endedAt, Long latencyMs, String errorCode, ModelBudgetPort budget, boolean exempt,
+            ModelCompletionReceipt completionReceipt);
 
     /** Idempotently inserts an immutable receipt; conflicting values for one task are rejected. */
     boolean recordCompletionReceipt(ModelCompletionReceipt receipt);

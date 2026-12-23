@@ -201,13 +201,26 @@ public interface ModelBudgetPort {
 
     record UsageRecord(UUID attemptId, UUID reservationId, String reservationStatus, BigDecimal estimatedCost,
             BigDecimal settledCost, BigDecimal releasedCost, BudgetMode budgetMode, UUID accountId,
-            String pricingVersion) { }
+            String pricingVersion, Usage inFlightUsage) {
+        public UsageRecord(UUID attemptId, UUID reservationId, String reservationStatus, BigDecimal estimatedCost,
+                BigDecimal settledCost, BigDecimal releasedCost, BudgetMode budgetMode, UUID accountId,
+                String pricingVersion) {
+            this(attemptId, reservationId, reservationStatus, estimatedCost, settledCost, releasedCost,
+                    budgetMode, accountId, pricingVersion, null);
+        }
+    }
 
     Decision authorize(AuthorizationRequest request);
 
     UsageRecord settle(Settlement settlement);
 
     void release(UUID attemptId, ReleaseBasis basis);
+
+    /** Return the resulting ledger entry if recovery can settle credible progress instead of releasing. */
+    default UsageRecord releaseWithUsage(UUID attemptId, ReleaseBasis basis) {
+        release(attemptId, basis);
+        return null;
+    }
 
     /** Optional in-flight progress update; implementations that do not support it ignore it. */
     default void updateInFlightUsage(UUID attemptId, long progressSeq, Usage usage) {

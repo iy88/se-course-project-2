@@ -212,79 +212,46 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
 
     @Override
     @Transactional
-    public boolean finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.Settlement settlement) {
-        return finishSettledInternal(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
-                cacheHitInputTokens, providerRequestId, errorCode, actualCost, budget, settlement, null);
-    }
-
-    @Override
-    @Transactional
-    public boolean finishSettled(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.Settlement settlement, ModelCompletionReceipt completionReceipt) {
-        return finishSettledInternal(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
-                cacheHitInputTokens, providerRequestId, errorCode, actualCost, budget, settlement,
-                completionReceipt);
-    }
-
-    private boolean finishSettledInternal(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt,
-            Long latencyMs, Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.Settlement settlement, ModelCompletionReceipt completionReceipt) {
-        requireSuccessfulReceipt(outcome, completionReceipt);
-        boolean updated = finishRow(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
-                cacheHitInputTokens, providerRequestId, errorCode, actualCost);
+    public Optional<ModelBudgetPort.Settlement> finishSettled(ModelBudgetPort.Settlement terminal,
+            Instant endedAt, Long latencyMs, String errorCode, ModelBudgetPort budget, boolean exempt,
+            ModelCompletionReceipt completionReceipt) {
+        requireSuccessfulReceipt(terminal.outcome(), completionReceipt);
+        var usage = terminal.usage();
+        boolean updated = finishRow(terminal.attemptId(), terminal.outcome(), endedAt, latencyMs,
+                usage.tokensIn(), usage.tokensOut(), usage.totalTokens(), usage.cacheHitTokens(),
+                terminal.providerRequestId(), errorCode, terminal.costPoints());
         if (!updated) {
-            return false;
+            return Optional.empty();
         }
         if (completionReceipt != null) {
             insertCompletionReceipt(completionReceipt);
         }
-        if (settlement != null) {
-            budget.settle(settlement);
+        var record = exempt ? null : budget.settle(terminal);
+        if (terminal.costPoints() == null && persistProgress(record)) {
+            return Optional.of(new ModelBudgetPort.Settlement(terminal.attemptId(), record.settledCost(),
+                    record.inFlightUsage(), ModelBudgetPort.SettlementState.PARTIAL,
+                    terminal.providerRequestId(), terminal.outcome()));
         }
-        return true;
+        return Optional.of(terminal);
     }
 
-    @Override
-    @Transactional
-    public boolean finishReleased(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.ReleaseBasis basis) {
-        return finishReleasedInternal(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
-                cacheHitInputTokens, providerRequestId, errorCode, actualCost, budget, basis, null);
-    }
-
-    @Override
-    @Transactional
-    public boolean finishReleased(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.ReleaseBasis basis, ModelCompletionReceipt completionReceipt) {
-        return finishReleasedInternal(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
-                cacheHitInputTokens, providerRequestId, errorCode, actualCost, budget, basis, completionReceipt);
-    }
-
-    private boolean finishReleasedInternal(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt,
-            Long latencyMs, Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
-            String providerRequestId, String errorCode, BigDecimal actualCost, ModelBudgetPort budget,
-            ModelBudgetPort.ReleaseBasis basis, ModelCompletionReceipt completionReceipt) {
-        requireSuccessfulReceipt(outcome, completionReceipt);
-        boolean updated = finishRow(callId, outcome, endedAt, latencyMs, tokensIn, tokensOut, totalTokens,
-                cacheHitInputTokens, providerRequestId, errorCode, actualCost);
-        if (!updated) {
+    // The conditional terminal update above owns this row until the budget transaction commits.
+    private boolean persistProgress(ModelBudgetPort.UsageRecord record) {
+        if (record == null || record.inFlightUsage() == null || !"SETTLED".equals(record.reservationStatus())) {
             return false;
         }
-        if (completionReceipt != null) {
-            insertCompletionReceipt(completionReceipt);
-        }
-        if (basis != null) {
-            budget.release(callId, basis);
+        var usage = record.inFlightUsage();
+        int updated = entities.createNativeQuery("""
+                UPDATE public.model_attempt
+                SET tokens_in = :input, tokens_out = :output, total_tokens = :total,
+                    cache_hit_input_tokens = :cache, actual_cost = :cost
+                WHERE call_id = :id AND ended_at IS NOT NULL AND actual_cost IS NULL
+                """).setParameter("input", usage.tokensIn()).setParameter("output", usage.tokensOut())
+                .setParameter("total", usage.totalTokens()).setParameter("cache", usage.cacheHitTokens())
+                .setParameter("cost", record.settledCost()).setParameter("id", record.attemptId())
+                .executeUpdate();
+        if (updated != 1) {
+            throw new IllegalStateException("Could not persist settled model progress");
         }
         return true;
     }
@@ -450,10 +417,13 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
             if (updated > 0) {
                 finishTask(callId, now, "FAILED");
                 recovered++;
-                budget.release(callId, new ModelBudgetPort.ReleaseBasis(
+                var record = budget.releaseWithUsage(callId, new ModelBudgetPort.ReleaseBasis(
                         ModelBudgetPort.ReleaseKind.RECOVERY_FAILURE,
                         sent ? "EXPIRED_EXECUTION" : "EXPIRED_UNCONFIRMED_SEND",
                         sent ? "MODEL_RECOVERY_UNKNOWN" : "MODEL_RECOVERY_UNCONFIRMED"));
+                if (sent) {
+                    persistProgress(record);
+                }
             }
         }
         return recovered;
