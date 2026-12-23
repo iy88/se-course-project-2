@@ -8,7 +8,7 @@ export type VisitReport = { courseId: string; contentId: string; sectionId?: str
 export type VisitState =
   | { status: "idle" }
   | { status: "reporting" }
-  | { status: "reported" }
+  | { status: "reported"; target: VisitReport }
   | { status: "failed"; error: unknown };
 
 type OpenVisit = { key: string; visitId: string; reported: boolean };
@@ -37,12 +37,12 @@ export function useLearningVisit() {
           contentId: target.contentId,
           ...(target.sectionId === undefined ? {} : { sectionId: target.sectionId }),
         });
-        setState({ status: "reported" });
+        if (open.current === visit) setState({ status: "reported", target });
         void queryClient.invalidateQueries({ queryKey: recentCoursesQueryKey });
         void queryClient.invalidateQueries({ queryKey: recentBrowsingQueryKey });
       } catch (error) {
         visit.reported = false;
-        setState({ status: "failed", error });
+        if (open.current === visit) setState({ status: "failed", error });
       }
     },
     [queryClient],

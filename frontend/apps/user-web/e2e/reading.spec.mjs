@@ -1,3 +1,4 @@
+import { attachCourseWithoutSectionHistory } from "./support/fake-recent-learning.mjs";
 import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
@@ -23,6 +24,7 @@ async function startReading(page) {
   const reading = createReadingDouble();
   await account.attach(page);
   await reading.attach(page);
+  await attachCourseWithoutSectionHistory(page);
   await signIn(page);
   return { account, reading };
 }

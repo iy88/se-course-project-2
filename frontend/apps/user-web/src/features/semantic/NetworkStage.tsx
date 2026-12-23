@@ -1,10 +1,8 @@
 import type { NetworkNode } from "./use-category-colors";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import type { SemanticEdge, SemanticGraph } from "./api";
 import { NetworkBackLink } from "./NetworkBackLink";
 import type { Pick } from "./NetworkDetails";
-
-const Canvas = lazy(() => import("./NetworkCanvas"));
 
 type Props = {
   courseId?: string;
@@ -33,6 +31,7 @@ export function NetworkStage({
   pick,
   open,
 }: Props) {
+  const [Canvas] = useState(() => lazy(() => import("./NetworkCanvas")));
   return (
     <div className="semantic-stage" data-size={nodes.length <= 2 ? "small" : undefined}>
       {nodes.length ? (

@@ -1,3 +1,4 @@
+import { NetworkBoundary } from "./NetworkBoundary";
 import type { EmbeddedCourse } from "./SemanticNetworkPage";
 import { useMemo, useRef, useState } from "react";
 import type { Identity } from "../../identity";
@@ -74,19 +75,21 @@ export function NetworkWorkspace({ root, scope, identity, refresh, embedded }: P
         </p>
       ) : null}
       <div className="semantic-split">
-        <NetworkStage
-          courseId={scope.courseId}
-          availability={root.networkAvailability}
-          nodes={canvasNodes}
-          filtered={nodes.length > 0}
-          embedded={Boolean(embedded)}
-          edges={selection.edges}
-          selection={selection.selected?.nodeKey ?? null}
-          focusNode={selection.focusNode}
-          dismiss={dismiss}
-          pick={selection.pick}
-          open={selection.open}
-        />
+        <NetworkBoundary label="网络画布" className="semantic-stage semantic-stage-state">
+          <NetworkStage
+            courseId={scope.courseId}
+            availability={root.networkAvailability}
+            nodes={canvasNodes}
+            filtered={nodes.length > 0}
+            embedded={Boolean(embedded)}
+            edges={selection.edges}
+            selection={selection.selected?.nodeKey ?? null}
+            focusNode={selection.focusNode}
+            dismiss={dismiss}
+            pick={selection.pick}
+            open={selection.open}
+          />
+        </NetworkBoundary>
         {nodes.length && (selection.selected || listOpen) ? (
           <NetworkInspector
             scope={scope}

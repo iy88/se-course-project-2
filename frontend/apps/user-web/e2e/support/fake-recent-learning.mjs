@@ -26,6 +26,14 @@ export function recentCoursesFixture() {
   };
 }
 
+export async function attachCourseWithoutSectionHistory(page) {
+  const { items } = recentCoursesFixture();
+  const course = { ...items[0], resumeSection: null, visitedSectionIds: [] };
+  await page.route("**/api/v1/me/recent-courses", (route) =>
+    route.fulfill({ json: { items: [course] } }),
+  );
+}
+
 export function recentBrowsingFixture() {
   return {
     asOf: "2026-12-15T13:00:00Z",

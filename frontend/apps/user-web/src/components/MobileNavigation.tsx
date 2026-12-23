@@ -68,7 +68,7 @@ function MobileCourseToc({ signedIn, close }: { signedIn: boolean; close: () => 
   const detail = useCourseDetail(courseId ?? "", enabled);
 
   const currentSectionId = reading && "sectionId" in reading ? reading.sectionId : undefined;
-  const resume = useCoursePosition(courseId ?? "", currentSectionId ? undefined : outline.data);
+  const { resume } = useCoursePosition(courseId ?? "", currentSectionId ? undefined : outline.data);
   if (!courseId) return null;
 
   return (

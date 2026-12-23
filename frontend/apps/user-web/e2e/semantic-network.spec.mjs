@@ -5,7 +5,10 @@ import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 import { createReadingDouble, READING_IDS } from "./support/fake-reading-api.mjs";
-import { createRecentLearningDouble } from "./support/fake-recent-learning.mjs";
+import {
+  attachCourseWithoutSectionHistory,
+  createRecentLearningDouble,
+} from "./support/fake-recent-learning.mjs";
 import { courses, createSemanticDouble, sections } from "./support/fake-semantic-api.mjs";
 
 async function setup(page, signedIn = true) {
@@ -543,3 +546,173 @@ async function checkResetLayout(page) {
   await page.mouse.move(0, 0);
   await expect.poll(async () => before.equals(await canvas.screenshot())).toBe(true);
 }
+
+for (const [chunk, label] of [
+  ["SemanticNetworkPage", "章节网络"],
+  ["NetworkCanvas", "网络画布"],
+]) {
+  test(`course reading survives a rejected ${chunk} chunk and retries locally`, async ({
+    page,
+  }) => {
+    await setup(page);
+    const { courseId, sections } = READING_IDS;
+    await attachCourseWithoutSectionHistory(page);
+    const match = new RegExp(`/[^/]*${chunk}_tsx[.]js(?:[?].*)?$`, "u");
+    await page.route(match, (route) => route.abort("failed"));
+    await page.goto(`/courses/${courseId}`);
+    const retry = page.getByRole("button", { name: `重试加载${label}` });
+    await expect(retry).toBeVisible();
+    await expect(page.getByRole("heading", { name: "数据结构示例课", level: 1 })).toBeVisible();
+    await expect(page.locator(".reading-toc-link:visible")).toHaveCount(4);
+    await expect(page.getByRole("link", { name: "开始学习" })).toHaveAttribute(
+      "href",
+      `/courses/${courseId}/sections/${sections.start}`,
+    );
+    await capture(page, chunk === "NetworkCanvas" ? "canvas-failure" : "network-failure");
+    await page.unroute(match);
+    const reloads = [];
+    page.on("request", (req) => {
+      if (req.isNavigationRequest()) reloads.push(req.url());
+    });
+    await retry.click();
+    await expect(graph(page).locator("canvas").last()).toBeVisible();
+    expect(reloads).toEqual([]);
+  });
+}
+
+test("a course outside the recent four waits for the visit and the fresh position", async ({
+  page,
+}) => {
+  await setup(page);
+  const { courseId, sections } = READING_IDS;
+  const previous = courses.slice(1, 5).map((c) => ({
+    courseId: c.courseId,
+    title: c.title,
+    visitedAt: "2026-12-21T12:00:00Z",
+    visitedSectionIds: [],
+  }));
+  const visit = Promise.withResolvers();
+  const read = Promise.withResolvers();
+  let committed = false,
+    reads = 0;
+  await page.route("**/api/v1/learning/visits", async (route) => {
+    await visit.promise;
+    committed = true;
+    await route.fulfill({ status: 204 });
+  });
+  await page.route("**/api/v1/me/recent-courses", async (route) => {
+    reads++;
+    const items = committed
+      ? [{ courseId, resumeSection: { sectionId: sections.concept } }, ...previous.slice(0, 3)]
+      : previous;
+    if (committed) await read.promise;
+    await route.fulfill({ json: { items } });
+  });
+  await page.goto("/dashboard");
+  await expect(page.locator(".learning-course")).toHaveCount(4);
+  await page.getByRole("link", { name: "课程网络", exact: true }).click();
+  await openList(page);
+  await nodeList(page)
+    .getByRole("button", { name: /数据结构示例课/ })
+    .click();
+  const dashboardReads = reads;
+  expect(dashboardReads).toBeGreaterThan(0);
+  await inspector(page).getByRole("link", { name: "打开课程" }).click();
+  await expect(page.getByText("正在确认学习位置…")).toBeVisible();
+  await expect(graph(page)).toBeVisible();
+  expect(reads).toBe(dashboardReads);
+  await expect(page.getByRole("link", { name: /开始学习|继续学习/ })).toHaveCount(0);
+  visit.resolve();
+  await expect.poll(() => reads).toBe(dashboardReads + 1);
+  await expect(page.getByText("正在确认学习位置…")).toBeVisible();
+  await expect(page.getByRole("link", { name: /开始学习|继续学习/ })).toHaveCount(0);
+  await capture(page, "position-loading");
+  read.resolve();
+  await expect(page.getByRole("link", { name: "继续学习" })).toHaveAttribute(
+    "href",
+    `/courses/${courseId}/sections/${sections.concept}`,
+  );
+  await expect(page.locator(".reading-toc .is-current")).toHaveText("1.2 第一个概念");
+});
+
+test("failed or missing course position never implies a first visit", async ({ page }) => {
+  await setup(page);
+  const { courseId, sections } = READING_IDS;
+  let attempts = 0;
+  await page.route("**/api/v1/me/recent-courses", (route) => {
+    attempts++;
+    if (attempts === 1)
+      return route.fulfill({ status: 503, json: { code: "STATISTICS_UNAVAILABLE" } });
+    return route.fulfill({
+      json: {
+        items:
+          attempts === 2 ? [] : [{ courseId, resumeSection: { sectionId: sections.advanced } }],
+      },
+    });
+  });
+  await page.goto(`/courses/${courseId}`);
+  const retry = page.getByRole("button", { name: "重试读取", exact: true });
+  await expect(retry).toBeVisible();
+  await expect(graph(page)).toBeVisible();
+  await capture(page, "position-failure");
+  for (const attempt of [1, 2]) {
+    await expect.poll(() => attempts).toBe(attempt);
+    await expect(retry).toBeVisible();
+    await expect(page.getByRole("link", { name: /开始学习|继续学习/ })).toHaveCount(0);
+    await expect(page.locator(".reading-toc-link:visible")).toHaveCount(4);
+    await retry.click();
+  }
+  await expect(page.getByRole("link", { name: "继续学习" })).toHaveAttribute(
+    "href",
+    `/courses/${courseId}/sections/${sections.advanced}`,
+  );
+});
+
+test("a canvas initialization exception leaves reading and the accessible list available", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (...args) {
+      if (document.querySelector(".semantic-canvas"))
+        throw new Error("Canvas initialization failed");
+      return original.apply(this, args);
+    };
+  });
+  await page.goto(`/courses/${READING_IDS.courseId}`);
+  await expect(page.getByRole("button", { name: "重试加载网络画布" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "继续学习" })).toBeVisible();
+  await openList(page);
+  await nodeList(page).getByRole("button", { name: "1.2 第一个概念" }).click();
+  await inspector(page).getByRole("link", { name: "打开正文" }).click();
+  await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
+});
+
+test("failed visit keeps the outline usable until the same visit is confirmed", async ({
+  page,
+}) => {
+  await setup(page);
+  let reads = 0;
+  const ids = [];
+  await page.route("**/api/v1/learning/visits", (route) => {
+    ids.push(route.request().postDataJSON().visitId);
+    return ids.length === 1
+      ? route.fulfill({ status: 503, json: { code: "STATISTICS_UNAVAILABLE" } })
+      : route.fallback();
+  });
+  await page.route("**/api/v1/me/recent-courses", (route) => {
+    reads++;
+    return route.fallback();
+  });
+  await page.goto(`/courses/${READING_IDS.courseId}`);
+  const retry = page.getByRole("alert").getByRole("button", { name: "重试", exact: true });
+  await expect(retry).toBeVisible();
+  await expect(page.locator(".reading-toc-link:visible")).toHaveCount(4);
+  await expect(page.getByRole("link", { name: /开始学习|继续学习/ })).toHaveCount(0);
+  expect(reads).toBe(0);
+  await retry.click();
+  await expect(page.getByRole("link", { name: "继续学习" })).toBeVisible();
+  expect(ids).toEqual([ids[0], ids[0]]);
+  expect(reads).toBe(1);
+});

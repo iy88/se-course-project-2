@@ -507,3 +507,22 @@
   color: var(--brand-strong);
   font-weight: 650;
 }
+
+.reading-entry-state,
+.reading-network-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.reading-entry-state {
+  min-height: 2.6rem;
+}
+.reading-network-error {
+  background: var(--brand-50);
+  padding: 1rem;
+  border-radius: 0.5rem;
+  justify-content: space-between;
+}
