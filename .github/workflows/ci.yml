@@ -1,4 +1,8 @@
 name: Project2 CI
+# GitHub delivers every label event. Only the changed label can request a new plan.
+run-name: >-
+  ${{ github.event.label.name && github.event.label.name != 'full-ci' && 'Ignored PR label' ||
+      github.event.pull_request && format('PR #{0} · {1}', github.event.number, github.event.pull_request.title) || '' }}
 
 on:
   pull_request:
@@ -11,12 +15,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A shared group would evict a pending run even with cancellation disabled.
+  group: >-
+    ${{ github.workflow }}-${{ github.event.label.name && github.event.label.name != 'full-ci' &&
+      format('label-{0}', github.run_id) || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (!github.event.label.name || github.event.label.name == 'full-ci') }}
 
 jobs:
   changes:
     name: Detect changed areas
+    if: ${{ !github.event.label.name || github.event.label.name == 'full-ci' }}
     permissions:
       contents: read
       actions: read
@@ -368,10 +376,12 @@ jobs:
     defaults: *frontend-defaults
     steps: *e2e-steps
 
-  source-metrics:
+  quality-tools:
     needs: changes
-    if: fromJSON(needs.changes.outputs.scope).metrics
-    name: Java and TypeScript source metrics
+    if: fromJSON(needs.changes.outputs.scope).tooling
+    name: Quality and deployment checks
+    outputs:
+      metrics: ${{ steps.metrics.outcome }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -385,16 +395,20 @@ jobs:
           cache-dependency-path: quality/requirements.txt
       - run: python3 -m pip install -r quality/requirements.txt
       - run: python3 -m unittest discover -s quality -p 'test_*.py'
-      - run: python3 quality/check_metrics.py
+      - name: Java and TypeScript source metrics
+        id: metrics
+        if: fromJSON(needs.changes.outputs.scope).metrics
+        run: python3 quality/check_metrics.py
       - name: Verify deployment tooling
         run: |
           for script in scripts/deploy/*.sh; do bash -n "$script" || exit; done
           python3 -m unittest discover -s scripts/deploy/tests -v
 
   quality-gate:
-    name: Quality Gate
+    # Never emit a skipped required check for an unrelated label.
+    name: ${{ github.event.label.name && github.event.label.name != 'full-ci' && 'Ignored PR label' || 'Quality Gate' }}
     runs-on: ubuntu-latest
-    if: always()
+    if: always() && (!github.event.label.name || github.event.label.name == 'full-ci')
     needs:
       - changes
       - backend-build
@@ -409,7 +423,7 @@ jobs:
       - frontend
       - frontend-e2e-user
       - frontend-e2e-admin
-      - source-metrics
+      - quality-tools
     steps:
       - *checkout
       - name: Verify plan ${{ needs.changes.outputs.candidate }}

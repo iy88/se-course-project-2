@@ -22,7 +22,7 @@ def job_areas():
         "frontend": "frontend",
         "frontend-e2e-user": "user",
         "frontend-e2e-admin": "admin",
-        "source-metrics": "metrics",
+        "quality-tools": "tooling",
     }
 
 
@@ -76,8 +76,10 @@ def reconcile(needs):
         raise ValueError("invalid CI scope")
     if (scope["user"] or scope["admin"]) and not scope["frontend"]:
         raise ValueError("an E2E selection requires frontend checks")
-    if (scope["backend"] or scope["frontend"]) and not scope["metrics"]:
-        raise ValueError("source checks require metrics")
+    if (scope["backend"] or scope["frontend"]) and not scope["tooling"]:
+        raise ValueError("application checks require tooling checks")
+    if scope["metrics"] and not (scope["backend"] or scope["frontend"]):
+        raise ValueError("source metrics require an application check")
     errors, lines = [], []
     if not scope["backend"]:
         lines.append("- Backend coverage — not measured (no backend impact, no previous report reused)")
@@ -87,6 +89,12 @@ def reconcile(needs):
         lines.append(f"- {job} — {result} (expected {expected})")
         if result != expected:
             errors.append(job)
+    if scope["tooling"]:
+        result = needs["quality-tools"].get("outputs", {}).get("metrics")
+        expected = "success" if scope["metrics"] else "skipped"
+        lines.append(f"- Source metrics — {result} (expected {expected})")
+        if result != expected and "quality-tools" not in errors:
+            errors.append("quality-tools")
     return lines, errors
 
 
