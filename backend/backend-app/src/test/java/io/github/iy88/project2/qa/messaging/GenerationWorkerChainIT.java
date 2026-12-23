@@ -38,6 +38,7 @@ import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.async.QaModelStageWorker;
 import io.github.iy88.project2.qa.async.QaStageConfiguration;
+import io.github.iy88.project2.qa.bridge.QaTitleWorker;
 import io.github.iy88.project2.qa.call.QaCallConfiguration;
 import io.github.iy88.project2.qa.call.QaLlmTrace;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
@@ -620,8 +621,7 @@ class GenerationWorkerChainIT {
                 () -> mock(QaGenerationModelStageRepository.class));
         context.register(QaGenerationConfiguration.class);
         context.refresh();
-        assertThat(context.getBean(QaGenerationTopology.class).shardCount())
-                .isEqualTo(topology.shardCount());
+        assertThat(context.getBean(QaGenerationTopology.class).shardCount()).isEqualTo(topology.shardCount());
         return new SchedulerInstance(context, observed.get(),
                 context.getBean(SchedulerOutboxPublisher.class));
     }
@@ -658,8 +658,7 @@ class GenerationWorkerChainIT {
         context.registerBean(EntityManager.class, () -> entities);
         context.registerBean(PlatformTransactionManager.class, () -> transactions);
         context.registerBean(RuntimeStateStore.class, () -> new JpaRuntimeStateStore(entities));
-        context.registerBean(TransactionRunner.class,
-                () -> new SpringTransactionRunner(transactions));
+        context.registerBean(TransactionRunner.class, () -> new SpringTransactionRunner(transactions));
         context.registerBean(OutboxStore.class, () -> new JpaOutboxStore(entities,
                 new PostgresOutboxNotification(entities), transactions));
         context.registerBean(StatefulRedisConnection.class, () -> redisConnection);
@@ -673,6 +672,7 @@ class GenerationWorkerChainIT {
         context.registerBean(EvidenceSearchPort.class, fixture::search);
         context.registerBean(RagPipeline.class, fixture::ragPipeline);
         context.registerBean(QaModelCalls.class, () -> tracedCalls(jdbc, fixture.modelCalls()));
+        context.registerBean(QaTitleWorker.class, () -> mock(QaTitleWorker.class));
         context.registerBean(GenerationProvider.class, () -> tracedProvider(fixture.provider()));
         context.registerBean(EmbeddingService.class, fixture::embedding);
         context.register(io.github.iy88.project2.qa.projection.QaProjectionConfiguration.class);
@@ -682,8 +682,7 @@ class GenerationWorkerChainIT {
                 StreamConfiguration.class, GenerationMessagingConfiguration.class,
                 QaCallConfiguration.class);
         context.refresh();
-        assertThat(context.getBean(QaGenerationTopology.class).shardCount())
-                .isEqualTo(topology.shardCount());
+        assertThat(context.getBean(QaGenerationTopology.class).shardCount()).isEqualTo(topology.shardCount());
         assertThat(context.getBean(ModelStageHandler.class)).isInstanceOf(QaModelStageWorker.class);
         assertThat(context.getBean(QaLlmTrace.class)).isNotNull();
         var messaging = context.getBean(GenerationMessaging.class);

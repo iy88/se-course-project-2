@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.context.ApplicationEventPublisher;
 
 /**
  * Exposes QA session state mutations and reads to the model generation slice. The mutation
@@ -22,7 +21,7 @@ import org.springframework.context.ApplicationEventPublisher;
  */
 @Service
 public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPort {
-    private final ApplicationEventPublisher events;
+    private final QaTitleTasks titleTasks;
     private final QaRepository repo;
     private final QaSnapshotAssembler snapshots;
     private final QaPorts.ContentReader contentReader;
@@ -31,8 +30,8 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
 
     public QaSessionPorts(QaRepository repo, QaSnapshotAssembler snapshots,
             QaPorts.ContentReader contentReader, QaPorts.Attachments attachments,
-            QaPorts.FrozenGenerationReader frozenGenerationReader, ApplicationEventPublisher events) {
-        this.events = events;
+            QaPorts.FrozenGenerationReader frozenGenerationReader, QaTitleTasks titleTasks) {
+        this.titleTasks = titleTasks;
         this.repo = repo;
         this.snapshots = snapshots;
         this.contentReader = contentReader;
@@ -106,10 +105,15 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
         answer.failureCode = "FAILED".equals(terminalState) ? failureCode : null;
         answer.endedAt = now;
         session.advanceHistory(now);
-        if ("COMPLETED".equals(terminalState) && session.generatedTitle == null
-                && answer.versionNo == 1) {
-            events.publishEvent(new QaSessionTitles.Request(session.id, generationId, answerVersionId));
+        if (needsTitle(session, answer)) {
+            titleTasks.enqueue(generationId, now);
         }
+    }
+
+    private boolean needsTitle(QaSessionEntity session, QaAnswerVersionEntity answer) {
+        return "COMPLETED".equals(answer.state) && session.generatedTitle == null
+                && session.archivedAt == null && answer.versionNo == 1 && repo.firstQuestion(session.id)
+                        .filter(q -> q.parentAnswerId == null && q.id.equals(answer.questionVersionId)).isPresent();
     }
 
     @Override

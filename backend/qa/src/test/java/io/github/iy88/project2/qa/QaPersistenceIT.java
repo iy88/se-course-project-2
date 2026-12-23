@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
+import io.github.iy88.project2.qa.generation.GenerationOutbox;
+import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.qa.QaSessionService.CreateSessionCommand;
@@ -817,6 +819,9 @@ class QaPersistenceIT {
                     "spring.flyway.enabled", "false",
                     "spring.jpa.hibernate.ddl-auto", "none",
                     "spring.jpa.open-in-view", "false")));
+            context.registerBean(QaGenerationTopology.class, () -> new QaGenerationTopology(1));
+            context.register(GenerationOutbox.class, QaTitleTasks.class);
+            context.registerBean(java.time.Clock.class, java.time.Clock::systemUTC);
             context.registerBean(PGSimpleDataSource.class, () -> source);
             context.registerBean(QaPorts.SourceAccess.class, () -> sourceAccess);
             context.registerBean(QaPorts.Attachments.class, () -> attachments);
@@ -894,6 +899,7 @@ class QaPersistenceIT {
                     .filter(item -> item.answerVersionId().equals(answerVersionId))
                     .findFirst().orElseThrow();
             var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            persistGenerationForAnswer(answerVersionId);
             tx.executeWithoutResult(status -> ports.completeInTx(handle.generationId(),
                     answerVersionId, state, failureCode, Instant.now()));
             intake.finish(sessionId);

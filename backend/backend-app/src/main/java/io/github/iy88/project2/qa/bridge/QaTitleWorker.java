@@ -1,58 +1,64 @@
 package io.github.iy88.project2.qa.bridge;
 
-import io.github.iy88.project2.qa.QaSessionTitles;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-
+import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.QaTitleTasks;
+import io.github.iy88.project2.qa.call.QaLlmTrace;
+import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.event.TransactionalEventListener;
 
-/** Best effort after commit. Never queue private answer text or slow down delivery of the answer. */
+/** MQ delivery is acknowledged only after the result or retry intent commits. */
 @Component
 @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
-public final class QaTitleWorker implements AutoCloseable {
+public final class QaTitleWorker {
     private static final Logger LOG = LoggerFactory.getLogger(QaTitleWorker.class);
     private final QaModelCallGateway gateway;
-    private final QaSessionTitles titles;
-    private final ThreadPoolExecutor executor = new ThreadPoolExecutor(0, 2, 30, TimeUnit.SECONDS,
-            new SynchronousQueue<>(), Thread.ofVirtual().name("qa-title-", 0).factory());
+    private final QaTitleTasks tasks;
+    private final QaLlmTrace trace;
 
-    public QaTitleWorker(QaModelCallGateway gateway, QaSessionTitles titles) {
+    public QaTitleWorker(QaModelCallGateway gateway, QaTitleTasks tasks, QaLlmTrace trace) {
         this.gateway = gateway;
-        this.titles = titles;
+        this.tasks = tasks;
+        this.trace = trace;
     }
 
-    @TransactionalEventListener
-    public void completed(QaSessionTitles.Request request) {
-        try {
-            executor.execute(() -> generate(request));
-        } catch (RejectedExecutionException busy) {
-            LOG.debug("Title slots full, retaining first-question summary");
+    public DeliveryDisposition process(UUID taskId, int dispatchNo) {
+        var claimed = tasks.claim(taskId, dispatchNo);
+        if (claimed.isEmpty()) {
+            return DeliveryDisposition.DUPLICATE;
         }
-    }
-
-    void generate(QaSessionTitles.Request request) {
+        var claim = claimed.get();
+        String title;
         try {
-            titles.load(request).ifPresent(input -> {
-                String title = gateway.title(input, () -> {
-                    if (!titles.current(input)) {
-                        throw new IllegalStateException("First turn no longer current");
-                    }
-                });
-                titles.save(input, title);
-            });
+            title = gateway.title(claim.input(), claim.callId(), () -> tasks.beforeSend(claim));
         } catch (RuntimeException failure) {
-            LOG.warn("Retaining first-question summary after title failure ({})", failure.getClass().getSimpleName());
+            tasks.fail(claim, failure instanceof GenerationWorkFailure work && work.retryable());
+            LOG.warn("Title generation failed ({})", failure.getClass().getSimpleName());
+            return DeliveryDisposition.PROCESSED;
         }
+        tasks.finish(claim, title);
+        return DeliveryDisposition.PROCESSED;
     }
 
-    @Override
-    public void close() {
-        executor.shutdownNow();
+    public int recover(int limit) {
+        int count = 0;
+        for (var due : tasks.due(limit)) {
+            if (tasks.recover(due, due.sending() ? completedOutput(due.callId()) : null)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private String completedOutput(UUID callId) {
+        return trace.readCall(callId)
+                .filter(call -> "TITLE".equals(call.stage()) && call.status() == QaPorts.CallStatus.SUCCEEDED
+                        && call.outputStatus() == QaPorts.OutputStatus.COMPLETE)
+                .flatMap(call -> trace.readOutputMessage(callId))
+                .map(QaPorts.LlmMessage::content).orElse(null);
     }
 }

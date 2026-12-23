@@ -24,6 +24,7 @@ import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.qa.QaGenerationOptions;
+import io.github.iy88.project2.qa.bridge.QaTitleWorker;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
 import java.time.Instant;
@@ -46,6 +47,7 @@ class GenerationMessagingTest {
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final GenerationWorker worker = mock(GenerationWorker.class);
     private final ModelStageHandler modelHandler = mock(ModelStageHandler.class);
+    private final QaTitleWorker titleWorker = mock(QaTitleWorker.class);
     private final QaGenerationTopology topology = new QaGenerationTopology(2);
     private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
     private final GenerationPayloadCodec payloads = new GenerationPayloadCodec();
@@ -155,6 +157,45 @@ class GenerationMessagingTest {
     }
 
     @Test
+    void consumesTitleTasksThroughModelGenerateAndPreservesWorkerDispositions() {
+        UUID taskId = UUID.randomUUID();
+        String route = QaGenerationTopology.MODEL_GENERATE;
+        var message = received(titleEnvelope(taskId, 2, taskId.toString()));
+        var messaging = new GenerationMessaging(runtime, topology, mock(CachingConnectionFactory.class),
+                new GenerationMessaging.Limits(1, 1), worker, modelHandler, titleWorker);
+        when(titleWorker.process(taskId, 2)).thenReturn(
+                DeliveryDisposition.PROCESSED, DeliveryDisposition.DUPLICATE, DeliveryDisposition.DEFERRED);
+
+        assertThat(messaging.processModel(route, message)).isEqualTo(DeliveryDisposition.PROCESSED);
+        assertThat(messaging.processModel(route, message)).isEqualTo(DeliveryDisposition.DUPLICATE);
+        assertThat(messaging.processModel(route, message)).isEqualTo(DeliveryDisposition.DEFERRED);
+        when(titleWorker.process(taskId, 2)).thenThrow(new IllegalStateException("transaction failed"));
+        assertThat(messaging.processModel(route, message)).isEqualTo(DeliveryDisposition.DEFERRED);
+        verifyNoInteractions(worker, modelHandler);
+    }
+
+    @Test
+    void rejectsWrongTitleRoutePayloadAndEpochBeforeCallingTheWorker() {
+        UUID taskId = UUID.randomUUID();
+        String route = QaGenerationTopology.MODEL_GENERATE;
+        var valid = received(titleEnvelope(taskId, 2, taskId.toString()));
+        var messaging = new GenerationMessaging(runtime, topology, mock(CachingConnectionFactory.class),
+                new GenerationMessaging.Limits(1, 1), worker, modelHandler, titleWorker);
+
+        assertThat(messaging.processModel(QaGenerationTopology.MODEL_RERANK, valid))
+                .isEqualTo(DeliveryDisposition.STALE);
+        assertThat(messaging.processModel(route, received(titleEnvelope(taskId, 2, UUID.randomUUID().toString()))))
+                .isEqualTo(DeliveryDisposition.STALE);
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.FENCED, EPOCH, "v1")));
+        assertThat(messaging.processModel(route, valid)).isEqualTo(DeliveryDisposition.DEFERRED);
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, UUID.randomUUID(), "v1")));
+        assertThat(messaging.processModel(route, valid)).isEqualTo(DeliveryDisposition.STALE);
+        verifyNoInteractions(worker, modelHandler, titleWorker);
+    }
+
+    @Test
     void consumesCompletedReceiptAndDeliversDuplicateReceiptsWithoutAckFailure() {
         GenerationPayloads.ModelCompleted completed = new GenerationPayloads.ModelCompleted(
                 UUID.randomUUID(), UUID.randomUUID(), "SUCCEEDED", "result-1");
@@ -253,45 +294,51 @@ class GenerationMessagingTest {
     }
 
     @Test
-    void recoversOverdueGenerationsFromWorkerRecoveryHint() {
+    void recoversOverdueGenerationsAndTitlesIndependentlyFromWorkerRecoveryHint() {
         GenerationTimeoutScanner scanner = mock(GenerationTimeoutScanner.class);
         when(scanner.scan(10)).thenReturn(2);
-        QaGenerationRecovery recovery = new QaGenerationRecovery(scanner, 10);
+        QaGenerationRecovery recovery = new QaGenerationRecovery(scanner, titleWorker, 10);
 
         recovery.recoveryRequested(new RecoveryRequested());
         verify(scanner).scan(10);
+        verify(titleWorker).recover(10);
 
         when(scanner.scan(10)).thenThrow(new IllegalStateException("recovery unavailable"));
-        assertThat(recovery.recover()).isZero();
+        recovery.recoveryRequested(new RecoveryRequested());
+        verify(titleWorker, times(2)).recover(10);
     }
 
     @Test
     void configurationRequiresRabbitBrokerConfiguration() {
         var configuration = new GenerationMessagingConfiguration();
         assertThatThrownBy(() -> configuration.generationMessaging(runtime, topology,
-                new MockEnvironment(), provider(worker), provider(null)))
+                new MockEnvironment(), provider(worker), provider(null), provider(titleWorker)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("RABBITMQ_HOST");
     }
 
     @Test
-    void configurationRequiresWorkerAndModelHandlerBeans() {
+    void configurationRequiresGenerationModelAndTitleWorkerBeans() {
         var configuration = new GenerationMessagingConfiguration();
         var environment = rabbitEnvironment();
         GenerationMessaging messaging = configuration.generationMessaging(runtime, topology,
-                environment, provider(worker), provider(modelHandler));
+                environment, provider(worker), provider(modelHandler), provider(titleWorker));
         assertThat(messaging.consumerEnabled()).isTrue();
         messaging.close();
 
         assertThatThrownBy(() -> configuration.generationMessaging(runtime, topology,
-                environment, provider(null), provider(modelHandler)))
+                environment, provider(null), provider(modelHandler), provider(titleWorker)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("GenerationWorker");
         assertThatThrownBy(() -> configuration.generationMessaging(runtime, topology,
-                environment, provider(worker), provider(null)))
+                environment, provider(worker), provider(null), provider(titleWorker)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("ModelStageHandler");
-        assertThatThrownBy(() -> configuration.qaGenerationRecovery(provider(null), environment))
+        assertThatThrownBy(() -> configuration.generationMessaging(runtime, topology,
+                environment, provider(worker), provider(modelHandler), provider(null)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("QaTitleWorker");
+        assertThatThrownBy(() -> configuration.qaGenerationRecovery(provider(null), titleWorker, environment))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("GenerationTimeoutScanner");
     }
@@ -313,6 +360,7 @@ class GenerationMessagingTest {
                 .withBean(QaGenerationTopology.class, () -> topology)
                 .withBean(GenerationWorker.class, () -> this.worker)
                 .withBean(ModelStageHandler.class, () -> modelHandler)
+                .withBean(QaTitleWorker.class, () -> titleWorker)
                 .withBean(GenerationTimeoutScanner.class, () -> mock(GenerationTimeoutScanner.class))
                 .withPropertyValues("APP_ROLE=worker",
                         "RABBITMQ_HOST=127.0.0.1", "RABBITMQ_PORT=5672",
@@ -343,7 +391,7 @@ class GenerationMessagingTest {
 
     private GenerationMessaging messaging(GenerationWorker generationWorker, ModelStageHandler handler) {
         return new GenerationMessaging(runtime, topology, mock(CachingConnectionFactory.class),
-                new GenerationMessaging.Limits(1, 1), generationWorker, handler);
+                new GenerationMessaging.Limits(1, 1), generationWorker, handler, null);
     }
 
     @SuppressWarnings("unchecked")
@@ -381,6 +429,15 @@ class GenerationMessagingTest {
                 QaGenerationTopology.MODEL_TASK_TYPE, task.taskId(), task.dispatchNo(), task.taskId(),
                 QaGenerationTopology.TASK_EXCHANGE, topology.taskRoutingKey(route, task.taskId()),
                 task.dispatchNo(), payload, null, null);
+    }
+
+    private MessageEnvelope titleEnvelope(UUID taskId, int dispatchNo, String payloadRef) {
+        return new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK,
+                QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
+                QaGenerationTopology.QA_TITLE_TYPE, taskId, dispatchNo, taskId,
+                QaGenerationTopology.TASK_EXCHANGE,
+                topology.taskRoutingKey(QaGenerationTopology.MODEL_GENERATE, taskId),
+                dispatchNo, payloadRef, null, null);
     }
 
     private MessageEnvelope completedEnvelope(GenerationPayloads.ModelCompleted completed) {

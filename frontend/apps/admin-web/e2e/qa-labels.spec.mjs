@@ -18,6 +18,18 @@ test("问答模型用途与反馈对象显示中文名称", async ({ page }) => 
     await expect(calls).toContainText(label);
   if (process.env.QA_EVIDENCE_DIR)
     await page.screenshot({ path: process.env.QA_EVIDENCE_DIR + "/usage.png", fullPage: true });
+  await page.getByLabel("用途").selectOption("QA_TITLE");
+  await page.getByRole("button", { name: "查询" }).click();
+  const titleCalls = server.state.modelCalls.filter((call) => call.purpose === "QA_TITLE");
+  await expect(calls.locator("tbody tr")).toHaveCount(titleCalls.length);
+  await expect(calls.getByRole("cell", { name: "会话标题", exact: true })).toHaveCount(
+    titleCalls.length,
+  );
+  if (process.env.QA_EVIDENCE_DIR)
+    await page.screenshot({
+      path: process.env.QA_EVIDENCE_DIR + "/usage-title.png",
+      fullPage: true,
+    });
   const rows = server.state.feedback;
   Object.assign(rows[0], {
     targetType: "answer",

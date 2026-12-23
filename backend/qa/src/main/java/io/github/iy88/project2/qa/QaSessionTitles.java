@@ -45,17 +45,19 @@ public class QaSessionTitles {
     }
 
     @Transactional
-    public void save(Input input, String generated) {
+    public boolean save(Input input, String generated) {
         String title = clean(generated);
         if (title.isEmpty()) {
-            return;
+            return false;
         }
         var session = repo.findSessionForUpdate(input.request().sessionId()).orElse(null);
         var first = eligible(session, input.request());
         if (first != null && first.id.equals(input.questionId())) {
             session.generatedTitle = title;
             session.titleQuestionId = first.id;
+            return true;
         }
+        return false;
     }
 
     private QaQuestionVersionEntity eligible(QaSessionEntity session, Request request) {

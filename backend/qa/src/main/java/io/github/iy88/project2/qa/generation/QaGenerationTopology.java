@@ -35,6 +35,7 @@ public final class QaGenerationTopology {
 
     public static final String QA_GENERATION_TYPE = "qa_generation";
     public static final String QA_DEADLINE_TYPE = "qa_deadline";
+    public static final String QA_TITLE_TYPE = "qa_title";
     public static final String MODEL_TASK_TYPE = "qa_model_task";
     public static final String MODEL_COMPLETED_TYPE = "qa_model_completed";
     public static final String QUESTION_ACCEPTED_TYPE = "qa.question-accepted";

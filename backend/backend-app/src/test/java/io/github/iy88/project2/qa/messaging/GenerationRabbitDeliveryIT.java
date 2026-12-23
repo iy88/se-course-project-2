@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
+import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageIntent;
@@ -15,6 +16,7 @@ import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.qa.QaGenerationOptions;
+import io.github.iy88.project2.qa.bridge.QaTitleWorker;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
@@ -47,7 +49,7 @@ class GenerationRabbitDeliveryIT {
             QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     @Test
-    void publishesAndConsumesAllModelRoutesAndDuplicateCompletionReceipts() throws Exception {
+    void publishesAndConsumesModelTasksTitleTasksAndDuplicateCompletionReceipts() throws Exception {
         int port = Integer.getInteger("it.testRabbitPort");
         QaGenerationTopology topology = new QaGenerationTopology(1);
         try (Connection topologyConnection = connection(port).newConnection();
@@ -66,6 +68,13 @@ class GenerationRabbitDeliveryIT {
             GenerationOutbox outbox = new GenerationOutbox(runtime, outboxStore, topology);
             LinkedBlockingQueue<ModelDelivery> modelDeliveries = new LinkedBlockingQueue<>();
             LinkedBlockingQueue<GenerationPayloads.ModelCompleted> completions = new LinkedBlockingQueue<>();
+            LinkedBlockingQueue<UUID> titleDeliveries = new LinkedBlockingQueue<>();
+            UUID titleTaskId = UUID.randomUUID();
+            QaTitleWorker titleWorker = mock(QaTitleWorker.class);
+            when(titleWorker.process(titleTaskId, 2)).thenAnswer(invocation -> {
+                titleDeliveries.add(titleTaskId);
+                return DeliveryDisposition.PROCESSED;
+            });
             Map<UUID, AtomicInteger> attempts = new ConcurrentHashMap<>();
             UUID flakyTaskId = UUID.randomUUID();
             ModelStageHandler handler = new ModelStageHandler() {
@@ -87,7 +96,7 @@ class GenerationRabbitDeliveryIT {
             CachingConnectionFactory publishConnection = connectionFactory(port, true);
             CachingConnectionFactory consumeConnection = connectionFactory(port, false);
             GenerationMessaging messaging = new GenerationMessaging(runtime, topology, consumeConnection,
-                    new GenerationMessaging.Limits(1, 1), null, handler);
+                    new GenerationMessaging.Limits(1, 1), null, handler, titleWorker);
             try {
                 messaging.startConsumer();
                 awaitConsumers(channel, topology);
@@ -103,6 +112,7 @@ class GenerationRabbitDeliveryIT {
                         flakyTaskId, UUID.randomUUID(), 1, FROZEN);
                 tasks.add(retryTask);
                 outbox.dispatchModelInTx(QaGenerationTopology.MODEL_RERANK, retryTask, NOW);
+                outbox.dispatchTitleInTx(titleTaskId, 2, NOW);
 
                 UUID businessRef = UUID.randomUUID();
                 UUID completedTaskId = UUID.randomUUID();
@@ -133,6 +143,7 @@ class GenerationRabbitDeliveryIT {
                         QaGenerationTopology.MODEL_RERANK);
                 assertThat(received).extracting(ModelDelivery::task).containsExactlyInAnyOrderElementsOf(tasks);
                 assertThat(attempts.get(flakyTaskId).get()).isEqualTo(2);
+                assertThat(titleDeliveries.poll(10, TimeUnit.SECONDS)).isEqualTo(titleTaskId);
                 assertThat(completions.poll(10, TimeUnit.SECONDS)).isEqualTo(completed);
                 assertThat(completions.poll(10, TimeUnit.SECONDS)).isEqualTo(completed);
             } finally {

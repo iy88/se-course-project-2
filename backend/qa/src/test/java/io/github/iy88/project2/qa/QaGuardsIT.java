@@ -329,7 +329,8 @@ class QaGuardsIT {
         assertThatThrownBy(() -> tx5.executeWithoutResult(status -> ports.completeInTx(
                 UUID.randomUUID(), answer5, "FAILED", null, Instant.now())))
                 .isInstanceOf(IllegalArgumentException.class);
-        tx5.executeWithoutResult(status -> ports.completeInTx(UUID.randomUUID(), answer5,
+        UUID generation5 = fixture.persistGenerationForAnswer(answer5);
+        tx5.executeWithoutResult(status -> ports.completeInTx(generation5, answer5,
                 "COMPLETED", null, Instant.now()));
         tx5.executeWithoutResult(status -> ports.completeInTx(UUID.randomUUID(), answer5,
                 "FAILED", "LATE_FAILURE", Instant.now()));

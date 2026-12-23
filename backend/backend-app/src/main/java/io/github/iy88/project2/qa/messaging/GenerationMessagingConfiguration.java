@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.messaging;
 
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.qa.bridge.QaTitleWorker;
 import io.github.iy88.project2.qa.generation.GenerationTimeoutScanner;
 import io.github.iy88.project2.qa.generation.GenerationWorker;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
@@ -20,28 +21,29 @@ class GenerationMessagingConfiguration {
     @Bean(destroyMethod = "close")
     GenerationMessaging generationMessaging(RuntimeStateStore runtime, QaGenerationTopology topology,
             Environment environment, ObjectProvider<GenerationWorker> workers,
-            ObjectProvider<ModelStageHandler> modelHandlers) {
+            ObjectProvider<ModelStageHandler> modelHandlers, ObjectProvider<QaTitleWorker> titleWorkers) {
         var consume = rabbit(environment);
         var limits = new GenerationMessaging.Limits(
                 positive(environment, "QA_GENERATION_MQ_CONSUMER_CONCURRENCY", 1),
                 positive(environment, "QA_GENERATION_MQ_CONSUMER_PREFETCH", 1));
         GenerationWorker worker = workers.getIfAvailable();
         ModelStageHandler modelHandler = modelHandlers.getIfAvailable();
-        if (worker == null || modelHandler == null) {
+        QaTitleWorker titleWorker = titleWorkers.getIfAvailable();
+        if (worker == null || modelHandler == null || titleWorker == null) {
             throw new IllegalStateException(
-                    "QA worker role requires GenerationWorker and ModelStageHandler");
+                    "QA worker role requires GenerationWorker, ModelStageHandler and QaTitleWorker");
         }
-        return new GenerationMessaging(runtime, topology, consume, limits, worker, modelHandler);
+        return new GenerationMessaging(runtime, topology, consume, limits, worker, modelHandler, titleWorker);
     }
 
     @Bean
     QaGenerationRecovery qaGenerationRecovery(ObjectProvider<GenerationTimeoutScanner> scanners,
-            Environment environment) {
+            QaTitleWorker titleWorker, Environment environment) {
         GenerationTimeoutScanner scanner = scanners.getIfAvailable();
         if (scanner == null) {
             throw new IllegalStateException("QA worker role requires GenerationTimeoutScanner");
         }
-        return new QaGenerationRecovery(scanner,
+        return new QaGenerationRecovery(scanner, titleWorker,
                 bounded(environment, "QA_GENERATION_RECOVERY_SCAN_LIMIT", 100, 1000));
     }
 

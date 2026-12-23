@@ -73,6 +73,33 @@ class GenerationOutboxTest {
     }
 
     @Test
+    void dispatchesOnlyTitleTaskIdentityOnTheExistingGenerateRoute() {
+        UUID taskId = UUID.randomUUID();
+
+        outbox.dispatchTitleInTx(taskId, 1, NOW);
+        outbox.dispatchTitleInTx(taskId, 1, NOW);
+        outbox.dispatchTitleInTx(taskId, 2, NOW.plusSeconds(1));
+
+        MessageIntent first = persisted.getFirst();
+        MessageEnvelope envelope = first.envelope();
+        assertThat(envelope.kind()).isEqualTo(MessageKind.TASK);
+        assertThat(envelope.sourceType()).isEqualTo(QaGenerationTopology.QA_TITLE_TYPE);
+        assertThat(envelope.destination()).isEqualTo(QaGenerationTopology.TASK_EXCHANGE);
+        assertThat(envelope.routingKey()).isEqualTo(
+                topology.taskRoutingKey(QaGenerationTopology.MODEL_GENERATE, taskId));
+        assertThat(envelope.sourceId()).isEqualTo(taskId);
+        assertThat(envelope.eventOrTaskId()).isEqualTo(taskId);
+        assertThat(envelope.sourceVersion()).isEqualTo(1);
+        assertThat(envelope.dispatchNo()).isEqualTo(1);
+        assertThat(envelope.payloadRef()).isEqualTo(taskId.toString());
+        assertThat(persisted.get(1).dedupeDigest()).isEqualTo(first.dedupeDigest());
+        MessageIntent replacement = persisted.getLast();
+        assertThat(replacement.envelope().dispatchNo()).isEqualTo(2);
+        assertThat(replacement.dedupeDigest()).isNotEqualTo(first.dedupeDigest());
+        assertThat(replacement.availableAt()).isEqualTo(NOW.plusSeconds(1));
+    }
+
+    @Test
     void rejectsUnknownModelTaskRoutesAndInvalidArguments() {
         GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 1, FROZEN);
 

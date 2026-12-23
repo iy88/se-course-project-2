@@ -9,6 +9,8 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
+import io.github.iy88.project2.qa.generation.GenerationOutbox;
+import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
@@ -94,6 +96,9 @@ class QaSessionAttachmentConcurrencyIT {
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("qa-session-attachment-it",
                 Map.of("spring.flyway.enabled", "false", "spring.jpa.hibernate.ddl-auto", "none",
                         "spring.jpa.open-in-view", "false")));
+        context.registerBean(QaGenerationTopology.class, () -> new QaGenerationTopology(1));
+        context.register(GenerationOutbox.class, QaTitleTasks.class);
+        context.register(QaSessionTitles.class);
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(Clock.class, () -> Clock.fixed(now, ZoneOffset.UTC));
         context.registerBean(QaAttachmentStorage.class, () -> storage);

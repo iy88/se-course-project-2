@@ -23,6 +23,7 @@ import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
+import io.github.iy88.project2.qa.bridge.QaTitleWorker;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
@@ -398,6 +399,7 @@ class GenerationEventChainIT {
         context.registerBean(QaPorts.QaMutationPort.class, () -> mutation);
         context.registerBean(StatefulRedisConnection.class, () -> redisConnection);
         context.registerBean(ModelStageHandler.class, () -> handler);
+        context.registerBean(QaTitleWorker.class, () -> mock(QaTitleWorker.class));
         context.registerBean(io.github.iy88.project2.qa.generation.GenerationWorker.class,
                 () -> mock(io.github.iy88.project2.qa.generation.GenerationWorker.class));
         context.registerBean(io.github.iy88.project2.qa.generation.GenerationTimeoutScanner.class,

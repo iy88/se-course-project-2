@@ -6,6 +6,7 @@ import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageKind;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.qa.bridge.QaTitleWorker;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloadCodec;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
@@ -29,7 +30,7 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 
 /**
- * Consumes committed QA generation, deadline, model task and completion routes on the worker role.
+ * Consumes committed QA generation, deadline, title, model task and completion routes on the worker role.
  * Publication and delivery recovery belong to the single scheduler outbox publisher.
  */
 public final class GenerationMessaging implements QueueSubscriptionSource, AutoCloseable {
@@ -50,6 +51,7 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
     private final RabbitPushConsumer pushConsumer;
     private final GenerationWorker worker;
     private final ModelStageHandler modelHandler;
+    private final QaTitleWorker titleWorker;
     private final GenerationPayloadCodec payloadCodec = new GenerationPayloadCodec();
     private final MessageEnvelopeCodec envelopeCodec = new MessageEnvelopeCodec();
     private final List<SimpleMessageListenerContainer> containers = new ArrayList<>();
@@ -58,13 +60,14 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
 
     public GenerationMessaging(RuntimeStateStore runtime, QaGenerationTopology topology,
             CachingConnectionFactory consumeConnection, Limits limits, GenerationWorker worker,
-            ModelStageHandler modelHandler) {
+            ModelStageHandler modelHandler, QaTitleWorker titleWorker) {
         this.runtime = Objects.requireNonNull(runtime);
         this.topology = Objects.requireNonNull(topology);
         this.consumeConnection = Objects.requireNonNull(consumeConnection);
         this.limits = Objects.requireNonNull(limits);
         this.worker = worker;
         this.modelHandler = modelHandler;
+        this.titleWorker = titleWorker;
         this.pushConsumer = new RabbitPushConsumer(consumeConnection);
     }
 
@@ -181,9 +184,17 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
             return DeliveryDisposition.STALE;
         }
         MessageEnvelope envelope = decode(message);
+        if (envelope != null && QaGenerationTopology.MODEL_GENERATE.equals(route)
+                && QaGenerationTopology.QA_TITLE_TYPE.equals(envelope.sourceType())) {
+            return processTitle(envelope);
+        }
         if (envelope == null || !commonEnvelope(envelope, route, QaGenerationTopology.MODEL_TASK_TYPE)) {
             return DeliveryDisposition.STALE;
         }
+        return processModelStage(route, envelope);
+    }
+
+    private DeliveryDisposition processModelStage(String route, MessageEnvelope envelope) {
         GenerationPayloads.ModelTask task;
         try {
             task = payloadCodec.decodeModelTask(envelope.payloadRef());
@@ -208,6 +219,28 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
             return DeliveryDisposition.PROCESSED;
         } catch (RuntimeException failure) {
             LOG.warn("Model task delivery will retry ({})", failure.getClass().getSimpleName());
+            return DeliveryDisposition.DEFERRED;
+        }
+    }
+
+    private DeliveryDisposition processTitle(MessageEnvelope envelope) {
+        if (!commonEnvelope(envelope, QaGenerationTopology.MODEL_GENERATE,
+                QaGenerationTopology.QA_TITLE_TYPE)
+                || envelope.sourceVersion() != envelope.dispatchNo()
+                || !envelope.sourceId().toString().equals(envelope.payloadRef())) {
+            return DeliveryDisposition.STALE;
+        }
+        Optional<DeliveryDisposition> gate = deliveryGate(envelope);
+        if (gate.isPresent()) {
+            return gate.get();
+        }
+        if (titleWorker == null) {
+            return DeliveryDisposition.DEFERRED;
+        }
+        try {
+            return titleWorker.process(envelope.sourceId(), envelope.dispatchNo());
+        } catch (RuntimeException failure) {
+            LOG.warn("Title delivery will retry ({})", failure.getClass().getSimpleName());
             return DeliveryDisposition.DEFERRED;
         }
     }

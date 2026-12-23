@@ -66,6 +66,7 @@ class QaKContractMigrationTest {
     void titleAndLifecycleBelongToExistingBaselines() throws IOException {
         assertThat(stripComments(sql("db/migration/" + MODEL))).contains("'QA_TITLE'");
         assertThat(stripComments(sql("db/migration/" + QA)))
+                .contains("CREATE TABLE public.qa_title_task", "qa_title_task_due")
                 .contains("generated_title varchar(32)", "qa_session_title_question_fk", "'TITLE_OUTPUT'")
                 .containsIgnoringCase("expires_at timestamptz,")
                 .contains("revoked boolean NOT NULL DEFAULT false");

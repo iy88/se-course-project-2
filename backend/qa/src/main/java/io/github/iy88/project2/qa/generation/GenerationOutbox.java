@@ -55,6 +55,14 @@ public final class GenerationOutbox {
                 generationId, 1, deadlineId(generationId, deadline.toEpochMilli()), 1, payloadRef, deadline);
     }
 
+    public void dispatchTitleInTx(UUID taskId, int dispatchNo, Instant availableAt) {
+        Objects.requireNonNull(taskId, "taskId");
+        Objects.requireNonNull(availableAt, "availableAt");
+        // Titles share generation capacity and carry only a reference to their own task row.
+        persist(QaGenerationTopology.QA_TITLE_TYPE, QaGenerationTopology.MODEL_GENERATE, taskId, dispatchNo,
+                taskId, dispatchNo, taskId.toString(), availableAt);
+    }
+
     public void dispatchModelInTx(String route, GenerationPayloads.ModelTask task, Instant availableAt) {
         Objects.requireNonNull(task, "task");
         Objects.requireNonNull(availableAt, "availableAt");

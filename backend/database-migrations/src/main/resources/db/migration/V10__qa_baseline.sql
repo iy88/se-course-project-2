@@ -216,6 +216,28 @@ CREATE INDEX qa_generation_deadline_due
     ON public.qa_generation (generation_deadline, id)
     WHERE state IN ('QUEUED', 'RUNNING');
 
+-- Only the generation identity is durable. Workers re-read the live first turn.
+CREATE TABLE public.qa_title_task (
+    id uuid PRIMARY KEY,
+    generation_id uuid NOT NULL UNIQUE REFERENCES public.qa_generation (id),
+    dispatch_no integer NOT NULL CHECK (dispatch_no > 0),
+    task_state text NOT NULL CHECK (task_state IN (
+        'PENDING', 'CLAIMED', 'SENDING', 'SUCCEEDED', 'SKIPPED', 'FAILED')),
+    call_id uuid UNIQUE,
+    recover_at timestamptz,
+    ended_at timestamptz,
+    failure_code text,
+    CONSTRAINT qa_title_task_terminal CHECK (
+        (task_state IN ('SUCCEEDED', 'SKIPPED', 'FAILED')) = (ended_at IS NOT NULL)
+        AND (ended_at IS NULL) = (recover_at IS NOT NULL)),
+    CONSTRAINT qa_title_task_failure CHECK ((task_state = 'FAILED') = (failure_code IS NOT NULL)),
+    CONSTRAINT qa_title_task_call CHECK (
+        (task_state <> 'PENDING' OR call_id IS NULL)
+        AND (task_state NOT IN ('CLAIMED', 'SENDING', 'SUCCEEDED') OR call_id IS NOT NULL))
+);
+
+CREATE INDEX qa_title_task_due ON public.qa_title_task (recover_at, id) WHERE recover_at IS NOT NULL;
+
 CREATE TABLE public.qa_generation_context (
     session_id uuid NOT NULL,
     generation_id uuid NOT NULL,

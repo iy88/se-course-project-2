@@ -88,6 +88,110 @@ class QaFlowIT {
     }
 
     @Test
+    void rollingBackCompletedAnswerAlsoRollsBackTitleAndItsOutboxIntent() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        var generation = fixture.persistGenerationForAnswer(first.answerVersionId());
+        var tx = new org.springframework.transaction.support.TransactionTemplate(
+                fixture.context.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+        tx.executeWithoutResult(status -> {
+            fixture.ports.completeInTx(generation, first.answerVersionId(), "COMPLETED", null, Instant.now());
+            status.setRollbackOnly();
+        });
+        assertThat(fixture.count("qa_title_task")).isZero();
+        assertThat(fixture.jdbc.queryForObject("SELECT count(*) FROM async_outbox WHERE source_type = 'qa_title'",
+                Integer.class)).isZero();
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        assertThat(fixture.count("qa_title_task")).isOne();
+    }
+
+    @Test
+    void changingFirstQuestionBeforeSendFencesTheOldClaim() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), null, "定期记录信号。", List.of());
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var id = fixture.jdbc.queryForObject("SELECT id FROM qa_title_task", UUID.class);
+        var claim = tasks.claim(id, 1).orElseThrow();
+        fixture.service.deleteMessage(OWNER, session.sessionId(), first.questionVersionId(), "2");
+        assertThatThrownBy(() -> tasks.beforeSend(claim)).isInstanceOf(IllegalStateException.class);
+        tasks.fail(claim, true);
+        assertThat(fixture.jdbc.queryForObject("SELECT task_state FROM qa_title_task", String.class))
+                .isEqualTo("SKIPPED");
+    }
+
+    @Test
+    void redeliversAbandonedTitleOnceAndReplaysOnlyCommittedOutputAfterSend() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), null, "采样是定期记录信号。", List.of());
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var id = fixture.jdbc.queryForObject("SELECT id FROM qa_title_task", UUID.class);
+        assertThat(fixture.jdbc.queryForObject("""
+                SELECT event_or_task_id FROM async_outbox WHERE source_type = 'qa_title'
+                """, UUID.class)).isEqualTo(id);
+        var abandoned = tasks.claim(id, 1).orElseThrow();
+        assertThat(tasks.claim(id, 1)).isEmpty();
+        var due = expireTitle(tasks);
+        assertThat(tasks.recover(due, null)).isTrue();
+        assertThat(tasks.recover(due, null)).isFalse();
+        assertThatThrownBy(() -> tasks.beforeSend(abandoned)).isInstanceOf(IllegalStateException.class);
+        assertThat(tasks.claim(id, 1)).isEmpty();
+        var current = tasks.claim(id, 2).orElseThrow();
+        tasks.beforeSend(current);
+        assertThat(tasks.recover(expireTitle(tasks), "信号采样原理")).isTrue();
+        tasks.finish(current, "迟到结果");
+        assertThat(tasks.claim(id, 2)).isEmpty();
+        assertThat(fixture.jdbc.queryForObject("SELECT task_state FROM qa_title_task", String.class))
+                .isEqualTo("SUCCEEDED");
+        assertThat(fixture.jdbc.queryForObject("SELECT generated_title FROM qa_session", String.class))
+                .isEqualTo("信号采样原理");
+        assertThat(fixture.jdbc.queryForObject("SELECT count(*) FROM async_outbox WHERE source_type = 'qa_title'",
+                Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void missingReceiptCannotTriggerAnotherBillableSend() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), null, "定期记录信号。", List.of());
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var id = fixture.jdbc.queryForObject("SELECT id FROM qa_title_task", UUID.class);
+        var claim = tasks.claim(id, 1).orElseThrow();
+        tasks.beforeSend(claim);
+        assertThat(tasks.recover(expireTitle(tasks), null)).isTrue();
+        assertThat(tasks.claim(id, 1)).isEmpty();
+        assertThat(fixture.jdbc.queryForObject("SELECT failure_code FROM qa_title_task", String.class))
+                .isEqualTo("TITLE_RESULT_UNKNOWN");
+        assertThat(fixture.jdbc.queryForObject("SELECT generated_title FROM qa_session", String.class)).isNull();
+    }
+
+    @Test
+    void deletionAfterDispatchPreventsTitlePublication() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), null, "定期记录信号。", List.of());
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var id = fixture.jdbc.queryForObject("SELECT id FROM qa_title_task", UUID.class);
+        var claim = tasks.claim(id, 1).orElseThrow();
+        tasks.beforeSend(claim);
+        fixture.service.deleteSession(OWNER, session.sessionId());
+        tasks.finish(claim, "信号采样原理");
+        assertThat(fixture.jdbc.queryForObject("SELECT task_state FROM qa_title_task", String.class))
+                .isEqualTo("SKIPPED");
+        assertThat(fixture.jdbc.queryForObject("SELECT generated_title FROM qa_session", String.class)).isNull();
+    }
+
+    private QaTitleTasks.Due expireTitle(QaTitleTasks tasks) {
+        fixture.jdbc.update("UPDATE qa_title_task SET recover_at = now() - interval '1 second'");
+        return tasks.due(10).getFirst();
+    }
+
+    @Test
     void createsSessionsAndValidatesOriginsAndOwnership() {
         QaSessionService service = fixture.service;
         QaViews.SessionSnapshot empty = createDirect(service);
