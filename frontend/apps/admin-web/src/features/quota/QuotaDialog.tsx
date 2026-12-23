@@ -37,9 +37,7 @@ function PolicySummary({ policy, baseline }: { policy: Policy; baseline?: Select
         <strong>5 小时 · {amount(policy.fiveHourCostLimit)}</strong>
         <strong>7 天 · {amount(policy.sevenDayCostLimit)}</strong>
       </div>
-      <p>
-        单位 {policy.costUnit} · 计价版本 {policy.pricingVersion}
-      </p>
+      <p>单位 额度点 · 计价版本 {policy.pricingVersion}</p>
       {baseline ? (
         <p>
           选择基线：策略版本 {baseline.expectedPolicyRevision} · 全局重置代次{" "}
