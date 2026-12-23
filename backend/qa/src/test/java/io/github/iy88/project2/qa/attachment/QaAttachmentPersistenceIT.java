@@ -181,8 +181,20 @@ class QaAttachmentPersistenceIT {
         var ticket = begin("lost.txt", "text/plain", content);
         storage.put("text/plain", content);
         UUID id = service.confirmUpload(ACTOR, SESSION, ticket.uploadId()).attachmentId();
-        jdbc.update("UPDATE qa_attachment SET object_missing_at = ? WHERE id = ?",
-                java.sql.Timestamp.from(NOW), id);
+        storage.delete(storage.lastKey);
+        var access = new QaDependencyAccess(mock(QaPorts.ContentReader.class), mock(MaterialSourcePorts.class),
+                context.getBean(QaAttachmentRepository.class), context.getBean(QaAttachmentObjectRepository.class),
+                context.getBean(QaAttachmentLifecycle.class), clock);
+        var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        var set = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of(id), Set.of(id));
+        tx.executeWithoutResult(status -> {
+            assertThat(access.probe(set).newAttachmentStorageMissing()).isTrue();
+            status.setRollbackOnly();
+        });
+        var history = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of(id));
+        var stamp = access.probe(history);
+        var check = tx.execute(status -> access.validateLockedDependenciesInTx(history, stamp));
+        assertThat(check.state()).isEqualTo(QaPorts.DependencyState.INVALID);
         var ports = context.getBean(QaAttachmentPorts.class);
         var ref = ports.readForSnapshot(ACTOR, SESSION, List.of(id)).getFirst();
         assertThat(ref.availabilityAt(NOW)).isEqualTo("MISSING");

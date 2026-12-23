@@ -202,9 +202,14 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         }
         QaAttachmentObjectEntity object = row.objectId() == null ? null
                 : objects.findById(row.objectId()).orElse(null);
-        if (object == null || object.objectState() != QaAttachmentObjectState.CONFIRMED
-                || object.checksum() == null) {
-            return new AttachmentProbe(false, false, null, binding + ":object:missing");
+        if (object == null || object.objectState() != QaAttachmentObjectState.CONFIRMED) {
+            if (probeStorage) {
+                lifecycle.confirmMissing(row, object, clock.instant());
+            }
+            return new AttachmentProbe(false, probeStorage, null, binding + ":object:missing");
+        }
+        if (object.checksum() == null) {
+            throw QaAttachmentFailure.storageUnavailable();
         }
         if (!probeStorage) {
             return new AttachmentProbe(row.availableAt(clock.instant()), false, object.checksum(),
@@ -212,6 +217,7 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         }
         QaAttachmentStorage.ObjectMeta meta = lifecycle.probe(object).orElse(null);
         if (meta == null) {
+            lifecycle.confirmMissing(row, object, clock.instant());
             return new AttachmentProbe(false, true, object.checksum(), boundObject(object, row.expiresAt()));
         }
         Instant cutoff = lifecycle.synchronizeExpiry(row, meta.expiresAt());

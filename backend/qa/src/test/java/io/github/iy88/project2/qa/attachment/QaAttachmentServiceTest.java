@@ -486,7 +486,7 @@ class QaAttachmentServiceTest {
     }
 
     private QaAttachmentService customService(long ttlSeconds, long maxBytes, long uploadTtl, long readTtl) {
-        var lifecycle = new QaAttachmentLifecycle(attachments, storage, tasks, transactionManager);
+        var lifecycle = new QaAttachmentLifecycle(attachments, storage, tasks, transactionManager, objects);
         return new QaAttachmentService(uploads, objects, attachments, storage, lifecycle, tasks, readPorts,
                 transactionManager, Clock.fixed(NOW, ZoneOffset.UTC), ttlSeconds, maxBytes, uploadTtl,
                 readTtl, guard, null, QaAttachmentLimits.defaults());

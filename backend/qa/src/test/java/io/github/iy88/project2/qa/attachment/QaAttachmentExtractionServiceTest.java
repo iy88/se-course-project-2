@@ -578,7 +578,7 @@ class QaAttachmentExtractionServiceTest {
     }
 
     private QaAttachmentExtractionService service(ContentImageExtractor imageExtractor, Clock clock) {
-        var lifecycle = new QaAttachmentLifecycle(attachments, storage, tasks, transactionManager);
+        var lifecycle = new QaAttachmentLifecycle(attachments, storage, tasks, transactionManager, objects);
         return new QaAttachmentExtractionService(attachments, objects, extractions, segments, images, storage,
                 lifecycle, tasks, cleanup, extractor, imageExtractor, transactionManager, clock);
     }

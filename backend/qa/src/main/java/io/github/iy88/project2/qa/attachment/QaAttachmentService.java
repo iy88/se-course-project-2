@@ -185,14 +185,14 @@ public class QaAttachmentService {
                 .orElseThrow(QaAttachmentFailure::notFound);
         Instant now = clock.instant();
         requireAvailable(attachment, now);
-        QaAttachmentObjectEntity object = objects.findById(attachment.objectId())
-                .orElseThrow(QaAttachmentFailure::attachmentMissing);
-        if (object.objectState() != QaAttachmentObjectState.CONFIRMED) {
+        QaAttachmentObjectEntity object = objects.findById(attachment.objectId()).orElse(null);
+        if (object == null || object.objectState() != QaAttachmentObjectState.CONFIRMED) {
+            lifecycle.confirmMissing(attachment, object, now);
             throw QaAttachmentFailure.attachmentMissing();
         }
         QaAttachmentStorage.ObjectMeta meta = lifecycle.probe(object).orElse(null);
         if (meta == null || !storedObjectMatches(attachment, meta)) {
-            markMissing(sessionId, attachmentId, clock.instant());
+            lifecycle.confirmMissing(attachment, object, clock.instant());
             throw QaAttachmentFailure.attachmentMissing();
         }
         QaAttachmentEntity current = lifecycle.synchronizeLocked(attachment, meta.expiresAt());
@@ -360,25 +360,6 @@ public class QaAttachmentService {
                 .filter(found -> found.sessionId().equals(ticket.sessionId()))
                 .orElseThrow(QaAttachmentFailure::uploadNotFound);
         return view(attachment, now);
-    }
-
-    private void markMissing(UUID sessionId, UUID attachmentId, Instant now) {
-        transactions.executeWithoutResult(status -> {
-            QaAttachmentEntity attachment = attachments.findLocked(attachmentId, sessionId).orElse(null);
-            if (attachment == null) {
-                return;
-            }
-            boolean changed = attachment.objectMissingAt() == null;
-            attachment.markObjectMissing(now);
-            QaAttachmentObjectEntity object = objects.findLocked(attachment.objectId()).orElse(null);
-            if (object != null && object.objectState() == QaAttachmentObjectState.CONFIRMED) {
-                object.deleted();
-                objects.save(object);
-            }
-            if (changed && tasks != null) {
-                tasks.cleanupAttachment(attachmentId, now);
-            }
-        });
     }
 
     private QaViews.SessionSnapshot ownedSession(UUID actorId, UUID sessionId) {
