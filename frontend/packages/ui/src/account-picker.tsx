@@ -15,6 +15,12 @@ type PickerProps = Source & {
   disabled: boolean;
 };
 
+function directoryQueryHint(query: string) {
+  if (query && Array.from(query).length < 2) return "请至少输入 2 个字符。";
+  if (query.length > 254) return "搜索内容过长，请缩短至 254 个字符以内。";
+  return undefined;
+}
+
 function useAccountSearch(lookup: AccountSearch | undefined, query: string, page: number) {
   const [attempt, setAttempt] = useState(0);
   const [response, setResponse] = useState<{
@@ -105,7 +111,8 @@ export function AccountPicker({
   const query = text.trim().toLowerCase();
   const lookup = admins && searchAdmins ? searchAdmins : search;
 
-  const { result, retry } = useAccountSearch(lookup, query, page);
+  const hint = lookup && directoryQueryHint(query);
+  const { result, retry } = useAccountSearch(hint ? undefined : lookup, query, page);
   function reset(nextPage = 1) {
     onChange("");
     setPage(nextPage);
@@ -151,7 +158,11 @@ export function AccountPicker({
           }}
         />
       </label>
-      {items ? (
+      {hint ? (
+        <p role="status" className="panel-hint">
+          {hint}
+        </p>
+      ) : items ? (
         <label className="field">
           <span>{label}</span>
           <select

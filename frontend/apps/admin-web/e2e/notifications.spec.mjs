@@ -117,6 +117,37 @@ test.describe("管理端通知来源", () => {
   });
 });
 
+test("账号目录只发送符合长度规则的搜索词", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  const requests = [];
+  page.on("request", (req) => {
+    const url = new URL(req.url());
+    if (url.pathname.endsWith("/admin/accounts")) requests.push(url.searchParams.get("query"));
+  });
+  await page.goto(`/maintenance/${server.maintenanceIds.fallback}`);
+  const choices = page.getByLabel("指派教师");
+  await choices.selectOption(server.accountIds.teacher);
+  const search = page.getByLabel("按邮箱或昵称搜索");
+  for (const text of [" 李 ", "a", "𠮷", "a".repeat(255)]) {
+    await search.fill(text);
+    await expect(
+      page.getByRole("status").filter({ hasText: /至少输入|搜索内容过长/ }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "指派教师" })).toBeDisabled();
+    await page.waitForTimeout(300);
+  }
+  expect(requests).toEqual([null]);
+  for (const text of ["𠮷田", "a".repeat(254)]) {
+    await search.fill(text);
+    await expect(choices).toContainText("没有匹配的账号");
+    expect(requests.at(-1)).toBe(text);
+  }
+  await search.clear();
+  await expect(choices).toHaveValue("");
+  await expect(choices).toBeEnabled();
+});
+
 test("兜底指派区分加载失败、暂无教师和邮箱无匹配，重试保留搜索词", async ({ page }) => {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
