@@ -1,0 +1,385 @@
+use crate::Options;
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::json;
+use std::{
+  fs::File,
+  io::{Read, Write},
+  net::{Ipv4Addr, TcpListener, TcpStream},
+  os::unix::process::CommandExt,
+  path::Path,
+  process::{Child, Command, Stdio},
+  sync::atomic::{AtomicBool, Ordering},
+  thread,
+  time::{Duration, Instant},
+};
+static INTERRUPT: AtomicBool = AtomicBool::new(false);
+extern "C" fn stop(_: libc::c_int) {
+  INTERRUPT.store(true, Ordering::Relaxed);
+}
+pub fn signals() {
+  // Only set an atomic flag in the handler. Keep cleanup outside signal context.
+  unsafe {
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+      libc::signal(sig, stop as *const () as libc::sighandler_t);
+    }
+  }
+}
+pub fn interrupt_point() -> Result<()> {
+  ensure!(!INTERRUPT.load(Ordering::Relaxed), "interrupted");
+  Ok(())
+}
+fn isolated(program: &str) -> Command {
+  let mut cmd = Command::new(program);
+  cmd.env_clear().process_group(0);
+  for name in ["PATH", "HOME", "LANG", "JAVA_HOME", "TMPDIR", "TZ"] {
+    if let Some(value) = std::env::var_os(name) {
+      cmd.env(name, value);
+    }
+  }
+  cmd
+}
+pub fn java(class: &str) -> Command {
+  let mut cmd = isolated("java");
+  let app = "target/backend-app/BOOT-INF/classes:target/backend-app/BOOT-INF/lib/*";
+  let maintenance = "target/maintenance/BOOT-INF/classes:target/maintenance/BOOT-INF/lib/*";
+  let cp = if class.starts_with("loadtest.env.") || class.ends_with(".LoadSeed") {
+    format!("target/classes:{maintenance}")
+  } else {
+    format!("target/classes:resources:{app}")
+  };
+  cmd.args([
+    "--enable-native-access=ALL-UNNAMED",
+    "-Dfile.encoding=UTF-8",
+    "-cp",
+    &cp,
+    class,
+  ]);
+  cmd
+}
+pub fn wait(cmd: &mut Command, task: &str, interruptible: bool) -> Result<()> {
+  println!("[{task}]");
+  let mut child = cmd.spawn().with_context(|| format!("starting {task}"))?;
+  loop {
+    if let Some(status) = child.try_wait()? {
+      ensure!(status.success(), "{task} exited with {status}");
+      return Ok(());
+    }
+    if interruptible && interrupt_point().is_err() {
+      let _ = child.kill();
+      let _ = child.wait();
+      bail!("interrupted {task}");
+    }
+    thread::sleep(Duration::from_millis(100));
+  }
+}
+struct Service {
+  name: String,
+  port: u16,
+  child: Child,
+}
+pub struct Cluster {
+  services: Vec<Service>,
+  samples: File,
+  start: Instant,
+  last: Option<Instant>,
+}
+impl Cluster {
+  pub fn start(opts: &Options, dir: &Path) -> Result<Self> {
+    let mut cluster = Self {
+      services: vec![],
+      samples: File::create(dir.join("processes.jsonl"))?,
+      start: Instant::now(),
+      last: None,
+    };
+    let ports = (0..u32::from(opts.apis) + u32::from(opts.workers) + 1)
+      .map(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
+      .collect::<std::io::Result<Vec<_>>>()?;
+    let mut ports = ports.into_iter();
+    for (role, count) in [
+      ("api", opts.apis),
+      ("worker", opts.workers),
+      ("scheduler", 1),
+    ] {
+      for index in 1..=count {
+        interrupt_point()?;
+        let socket = ports.next().unwrap();
+        let port = socket.local_addr()?.port();
+        let name = format!("{role}-{index}");
+        let mut cmd = java("io.github.iy88.project2.LoadTestApplication");
+        cmd
+          .env("APP_BACKEND_PORT", port.to_string())
+          .env("APP_ROLE", role)
+          .arg(format!(
+            "--env-file={}",
+            dir.join(".env.loadtest").display()
+          ))
+          .arg("--server.address=127.0.0.1")
+          .arg(format!("--server.port={port}"))
+          .arg(format!("--project2.instance={name}"))
+          .arg("--loadtest.watch-stdin=true")
+          .arg("--spring.main.banner-mode=off")
+          .arg("--logging.level.root=OFF")
+          .arg(format!("--loadtest.replay-speed={}", opts.replay_speed))
+          .arg(format!("--loadtest.replay-fault={}", opts.fault.label()))
+          .arg(format!(
+            "--loadtest.replay-fault-every={}",
+            opts.fault_every
+          ))
+          .stdin(Stdio::piped())
+          .stdout(Stdio::null());
+        drop(socket);
+        cluster.services.push(Service {
+          name,
+          port,
+          child: cmd.spawn()?,
+        });
+      }
+    }
+    println!(
+      "[readiness] {} APIs, {} workers, 1 scheduler",
+      opts.apis, opts.workers
+    );
+    loop {
+      interrupt_point()?;
+      cluster.healthy()?;
+      if cluster.services.iter().all(|service| ready(service.port)) {
+        break;
+      }
+      ensure!(
+        cluster.start.elapsed().as_secs() < u64::from(opts.ready_secs),
+        "roles did not become ready"
+      );
+      thread::sleep(Duration::from_millis(300));
+    }
+    println!("[ready] {} ms", cluster.start.elapsed().as_millis());
+    Ok(cluster)
+  }
+  pub fn observe(&mut self, cmd: &mut Command, task: &str) -> Result<()> {
+    println!("[{task}]");
+    let mut child = cmd.spawn()?;
+    loop {
+      if let Some(status) = child.try_wait()? {
+        ensure!(status.success(), "{task} failed; check {task}.json");
+        return Ok(());
+      }
+      if let Err(err) = interrupt_point().and_then(|_| self.healthy()) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(err);
+      }
+      thread::sleep(Duration::from_millis(200));
+    }
+  }
+  pub fn healthy(&mut self) -> Result<()> {
+    for service in &mut self.services {
+      if let Some(status) = service.child.try_wait()? {
+        bail!("{} stopped early: {status}", service.name);
+      }
+    }
+    if self
+      .last
+      .is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
+    {
+      self.last = Some(Instant::now());
+      let arg = self
+        .services
+        .iter()
+        .map(|s| s.child.id().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+      if let Ok(output) = Command::new("ps")
+        .args(["-p", &arg, "-o", "pid=,rss=,%cpu="])
+        .output()
+      {
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+          let fields = line.split_whitespace().collect::<Vec<_>>();
+          if let [pid, rss, cpu] = fields.as_slice()
+            && let (Ok(pid), Ok(rss), Ok(cpu)) =
+              (pid.parse::<u32>(), rss.parse::<u64>(), cpu.parse::<f64>())
+            && let Some(service) = self.services.iter().find(|s| s.child.id() == pid)
+          {
+            writeln!(
+              self.samples,
+              "{}",
+              json!({"elapsed_ms":self.start.elapsed().as_millis(),"service":service.name,"rss_kib":rss,"cpu_percent":cpu})
+            )?;
+          }
+        }
+      }
+    }
+    Ok(())
+  }
+}
+impl Drop for Cluster {
+  fn drop(&mut self) {
+    for service in &mut self.services {
+      drop(service.child.stdin.take());
+    }
+    let start = Instant::now();
+    for service in &mut self.services {
+      while matches!(service.child.try_wait(), Ok(None))
+        && start.elapsed() < Duration::from_secs(40)
+      {
+        thread::sleep(Duration::from_millis(100));
+      }
+      if !matches!(service.child.try_wait(), Ok(Some(_))) {
+        eprintln!("{} exceeded graceful shutdown deadline", service.name);
+        let _ = service.child.kill();
+        let _ = service.child.wait();
+      }
+    }
+  }
+}
+fn ready(port: u16) -> bool {
+  let timeout = Duration::from_millis(800);
+  let Ok(mut stream) = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, port).into(), timeout)
+  else {
+    return false;
+  };
+  let _ = stream.set_read_timeout(Some(timeout));
+  let mut response = String::new();
+  write!(
+    stream,
+    "GET /readyz HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+  )
+  .is_ok()
+    && stream.take(16384).read_to_string(&mut response).is_ok()
+    && response.starts_with("HTTP/1.1 200 ")
+    && response.contains("\"UP\"")
+}
+const VERIFY_STAGES: [&str; 6] = ["smoke", "race", "resilience", "mixed", "capacity", "sse"];
+
+// An SSE disconnect is observed on the next write. Reusing accounts across
+// stages would charge earlier streams to the next stage's connection limit.
+pub fn account_count(opts: &Options) -> Result<u32> {
+  let total = if opts.suite == "verify" {
+    opts.users * VERIFY_STAGES.len() as u32
+  } else {
+    opts.users
+  };
+  ensure!(
+    total <= 10000,
+    "more than 10000 fixture accounts across all stages"
+  );
+  Ok(total)
+}
+
+pub fn launch_driver(opts: &Options, dir: &Path, cluster: &mut Cluster) -> Result<()> {
+  if opts.suite != "verify" {
+    return run_stage(opts, dir, cluster, 0, "report.json");
+  }
+  let mut failures = Vec::new();
+  for (index, suite) in VERIFY_STAGES.into_iter().enumerate() {
+    interrupt_point()?;
+    let mut stage = opts.clone();
+    stage.suite = suite.into();
+    stage.iterations = if suite == "capacity" { None } else { Some(1) };
+    stage.duration_secs = Some(if suite == "sse" { 20 } else { 2 });
+    stage.target_rps = Some(2.);
+    stage.operation = Some("ordinary".to_string());
+    if !matches!(suite, "smoke" | "mixed" | "capacity") {
+      stage.ordinary_p95_ms = None;
+    }
+    if !matches!(suite, "smoke" | "mixed" | "race") {
+      stage.qa_first_content_p95_ms = None;
+    }
+    if let Err(e) = run_stage(
+      &stage,
+      dir,
+      cluster,
+      index as u32 * opts.users,
+      &format!("report-{suite}.json"),
+    ) {
+      eprintln!("{suite}: {e:#}");
+      failures.push(suite);
+    }
+  }
+  ensure!(
+    failures.is_empty(),
+    "failed suites: {}",
+    failures.join(", ")
+  );
+  Ok(())
+}
+fn run_stage(
+  opts: &Options,
+  dir: &Path,
+  cluster: &mut Cluster,
+  offset: u32,
+  output: &str,
+) -> Result<()> {
+  interrupt_point()?;
+  cluster.healthy()?;
+  let urls = cluster
+    .services
+    .iter()
+    .filter(|s| s.name.starts_with("api-"))
+    .map(|s| format!("http://127.0.0.1:{}", s.port))
+    .collect::<Vec<_>>()
+    .join(",");
+  let mut cmd = isolated("driver/target/release/p2-driver");
+  cmd
+    .args([
+      "--base-url",
+      &urls,
+      "--suite",
+      &opts.suite,
+      "--account-offset",
+      &offset.to_string(),
+      "--users",
+      &opts.users.to_string(),
+    ])
+    .arg("--manifest")
+    .arg(dir.join("accounts.json"))
+    .arg("--output")
+    .arg(dir.join(output));
+  for (key, value) in [
+    ("--qa-timeout-secs", opts.qa_timeout_secs),
+    (
+      "--min-samples-per-operation",
+      opts.min_samples_per_operation,
+    ),
+    ("--sse-min-heartbeats", opts.sse_min_heartbeats),
+    ("--warmup-secs", opts.warmup_secs),
+    ("--duration-secs", opts.duration_secs),
+    ("--min-samples", opts.min_samples),
+    ("--iterations", opts.iterations),
+    ("--timeout-secs", opts.timeout_secs),
+  ] {
+    if let Some(v) = value {
+      cmd.arg(key).arg(v.to_string());
+    }
+  }
+  for (key, value) in [
+    ("--ordinary-p95-ms", opts.ordinary_p95_ms),
+    ("--qa-first-content-p95-ms", opts.qa_first_content_p95_ms),
+    ("--max-error-rate", opts.max_error_rate),
+  ] {
+    if let Some(v) = value {
+      cmd.arg(key).arg(v.to_string());
+    }
+  }
+  if let Some(code) = &opts.expected_qa_failure_code {
+    cmd.arg("--expected-qa-failure-code").arg(code);
+  }
+  if let Some(op) = &opts.operation {
+    cmd.arg("--operation").arg(op);
+  }
+  if let Some(rps) = opts.target_rps {
+    cmd.arg("--target-rps").arg(rps.to_string());
+  }
+  println!("[driver] {}", opts.suite);
+  let mut child = cmd.spawn()?;
+  loop {
+    if let Some(status) = child.try_wait()? {
+      ensure!(status.success(), "driver returned {status}, check {output}");
+      return Ok(());
+    }
+    if let Err(e) = interrupt_point().and_then(|_| cluster.healthy()) {
+      let _ = child.kill();
+      let _ = child.wait();
+      return Err(e);
+    }
+    thread::sleep(Duration::from_millis(100));
+  }
+}

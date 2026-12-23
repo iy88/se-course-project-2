@@ -1,0 +1,110 @@
+<!--
+Version: 0.1.0
+Version-Datetime: 2026-12-24T00:13:00+08:00
+-->
+
+# Project2 接口与异步链路压测
+
+从仓库根进入 `loadtest/`。Rust 控制器管理环境、进程和清理，独立的 Rust 驱动只拿本轮学生账号，通过 HTTP、Session、CSRF 和 SSE 访问 API。测试专用 Java 入口复用已有的 maintenance 初始化、教学 seed 和 Spring 应用。所有测试类与模型资源都在此目录，生产构建不包含这些文件。
+
+## 首次运行
+
+使用本机 JDK 27、Maven、Rust 1.95 或更高版本及 Cargo。需要已启动的 PostgreSQL（含 vector）、Redis（noeviction）、RabbitMQ（启用 Management）和 Elasticsearch，以及可用的两个开发 OSS 桶。服务地址与 OSS 授权取自开发配置。数据库、Redis、MQ 和 ES 使用回环地址，OSS 使用真实的阿里云 HTTPS 服务。运行会消耗机器资源和 OSS 流量。
+
+```sh
+cd loadtest
+cp -n .env.admin.example .env.admin
+chmod 600 .env.admin
+```
+
+在本机填写 `.env.admin` 的六个值，按 Java properties 语法保存。PostgreSQL 需要可创建数据库、角色和扩展的超级用户，RabbitMQ 需要 Management 管理员，ES 需要管理角色、用户与索引的权限。已有文件可直接沿用。保留开发配置同目录的 `.env.dev.example` 作为配置键清单。
+
+```sh
+./cli test
+./cli build
+./cli preflight
+./cli run --suite smoke --users 2
+./cli run --suite verify --users 2 --apis 2 --workers 2
+```
+
+`test` 执行两套 Rust 测试和 Java 环境、回放测试。`build` 构建发布版。两者均通过 Maven 打包后端依赖并跳过后端业务测试。应用代码、压测代码更新后重新构建，运行过程中不要替换构建产物。
+
+`cli` 的相对路径以本目录为准，默认读取 `../backend/.env.dev` 和 `.env.admin`。在单独的 Git worktree 中可以直接指定主工作区配置，无需复制文件。
+
+```sh
+./cli --dev ../../project2/backend/.env.dev preflight
+./cli --dev ../../project2/backend/.env.dev run --suite verify --users 2 --apis 2 --workers 2
+```
+
+## 场景与判定
+
+每轮创建独立资源并执行 seed，启动指定数量的 API、worker 和一个 scheduler，检查各进程的 `/readyz`。默认最多各等 240 秒完成启动和发布。发布就绪要求主课程发布、至少 35 门已发布课程、9 份可用资料、44 次核验且索引零失败。若教学 seed 变化，同步调整 LoadSeed 的就绪判据。压测前串行登录和定位课程，准备耗时不计入压测分位数。账号按顺序分配到不同 API，同一学生保持在同一 API。
+
+| 套件 | 负载和断言 |
+| --- | --- |
+| `smoke` | 每人一次 QA，再执行课程搜索、阅读、历史、通知、学习统计。阅读校验课程详情、目录和小节的一致性。 |
+| `steady` | 闭环并发，默认循环上述五项普通操作。可用 `--operation` 选择单项。 |
+| `mixed` | 按序号在 QA 和五种普通操作之间交替。各类操作耗时不同，实际完成比例见报告。 |
+| `capacity` | 以固定速率启动场景。用户忙或错过调度时记录丢弃，不补发突发流量。每轮验证一个档位。 |
+| `race` | 并发提交相同 requestId，要求两次接受指向同一答案。换问题复用 ID 必须返回 409，最终只有一个回答。 |
+| `resilience` | 默认断开 SSE，携带上次序号重连，核对快照或增量与最终历史。指定预期错误码时改验失败终态。 |
+| `sse` | 每人保持一个空闲流，默认 20 秒内至少收到一次心跳。 |
+| `materials` | 观测教学 seed 触发的资料处理、课程发布与索引核验，不启动 HTTP 发压。数据量由 seed 决定。 |
+| `verify` | 在一套环境内依次短跑 smoke、race、resilience、mixed、capacity、sse。每组使用独立学生，避免上一组断开的连接占用下一组租约。 |
+
+```sh
+./cli run --suite steady --operation browse --users 8 --warmup-secs 5 --duration-secs 30
+./cli run --suite capacity --operation search --users 12 --target-rps 8 --duration-secs 30 --ordinary-p95-ms 500
+./cli run --suite mixed --users 10 --duration-secs 30 --workers 2 --qa-first-content-p95-ms 5000
+./cli run --suite race --users 4
+./cli run --suite sse --users 20 --duration-secs 35 --sse-min-heartbeats 2
+./cli run --suite materials --workers 2
+./cli run --help
+```
+
+需要在后台索引期间开始压测时，可对不依赖已发布课程的场景使用 `--overlap`，例如 `--suite steady --operation qa --overlap`。
+
+以上阈值仅为命令示例。默认要求无失败、无丢弃且至少一个成功场景。`--max-error-rate` 使用 0 到 1 的比例，分子为失败与丢弃之和。`--min-samples` 和 `--min-samples-per-operation` 分别控制总数和每项成功数。普通操作 P95 逐项判断，QA 首内容延迟从提交计至第一段正文，不以思考事件代替正文。分位数只统计成功样本。预热与测量分开记录。闭环指定 `--iterations` 时按每人次数结束，固定速率的单位是每秒场景启动数，一个场景可能包含多次 HTTP 请求。
+
+`verify` 用于连通性和断言检查，不能用于推断容量上限。持续压测仍会触发真实的登录限流、SSE 连接上限和额度约束。出现丢弃时先检查发压机调度和用户池。两次对比应保持拓扑、回放文件、时间倍率、数据和负载一致。
+
+## 回放与故障
+
+`run` 只读取 [固定回放](resources/replay/profile.json)。测试入口替换 embedding、生成与重排所用的 Bean，也拦截邮件投递。运行配置中的模型地址指向回环，密钥使用占位值。缺少资源、Bean 名称不匹配或发现受检成功调用缺少回放回执时，本轮失败。
+
+[采集记录](resources/replay/provenance.json) 来自六次固定公开输入的模型调用，覆盖回答、规划、标题、重排、文档向量与查询向量。`--replay-speed` 是延时乘数，1 沿用采集节奏，0 跳过等待，0.5 将等待减半。回放会按当前请求适配向量、候选排序和引用，思考片段为合成数据。第 2 版回放按 SDK 数据块保存供应商的累计用量，输入、输出、缓存命中和思考计数以实收字段为准。向量与重排用量按测试请求模拟。它可用于测量应用的调度、存储和流式处理开销，无法评估模型质量、供应商网络延迟或真实计费。
+
+故障可选 `--fault rate-limit|generation-timeout|mid-stream|embedding-unavailable|rerank-unavailable`。每个进程按对应调用计数，`--fault-every N` 每 N 次触发一次，默认每次。向量故障可能在索引准备期间触发。`--suite resilience --expected-qa-failure-code` 需要填写应用返回的最终错误码，驱动同时核对 SSE 与历史。以下两条命令分别验证首段正文后中断和首包前超时。
+
+```sh
+./cli run --suite resilience --users 2 --workers 2 --fault mid-stream --expected-qa-failure-code GENERATION_IDLE_TIMEOUT
+./cli run --suite resilience --users 2 --workers 2 --fault generation-timeout --expected-qa-failure-code GENERATION_FIRST_RESPONSE_TIMEOUT
+```
+
+启用故障后，各个 JVM 退出时分别写出触发次数。缺少任一进程的计数，或总触发次数为零时，整轮失败。`audit.json` 记录注入总数和观测结束时仍处于 PREPARED 的模型调用数。排空开始 5 秒后若仍有这类记录或残留额度预留，整轮失败。两种超时都要核对触发次数、调用结果和预留余额。流中断按首个非空正文块的已知用量结算，首包超时应无回执、无扣费并释放预留。接口判定单独保存在驱动报告，较晚的后台恢复不计入本轮结果。
+
+只有主动执行 `./cli record` 才会使用开发模型配置发起真实采集。结果写到新的 `var/<id>/`，不会覆盖正式资源。更新时先审核内容和来源，再一并替换两个 JSON 文件并运行 `./cli test`。
+
+## 隔离、报告与恢复
+
+每轮使用随机 16 位十六进制 ID。管理凭据仅由环境工具使用，不注入应用。控制器在权限为 0700 的 `var/<id>/` 下生成独立的 `.env.loadtest` 与测试账号清单。开发配置保持不变。
+
+| 服务 | 本轮范围 |
+| --- | --- |
+| PostgreSQL | 独立的 `p2lt_<id>` 库、owner 和 app 角色 |
+| RabbitMQ | 独立的 `/p2lt_<id>` vhost、发布者和消费者账号，沿用现有拓扑初始化 |
+| Elasticsearch | 独立角色、用户及 `rag-chunks-glt-<id>-` 索引前缀 |
+| Redis | `p2lt_<id>:` 命名空间，按归属标记核对后删除 |
+| OSS | 两个桶内的 `project2-loadtest/<id>/` 前缀 |
+
+`run.json` 记录拓扑和回放摘要。`publication.json` 与 `drain.json` 记录课程、资料、索引、待发消息与 QA 任务。对已终态回答尚未到期的超时检查单独计数，其他待发消息和未结束的回答、标题仍须排空。`processes.jsonl` 在系统允许时记录各服务进程的 CPU 和 RSS。`model-attempts.json` 汇总受检调用及回放回执。`report.json` 或 `report-<suite>.json` 给出准备、预热、测量、错误分类和延迟。`status.json` 分别记录本次运行和清理结果。
+
+正常退出、门禁失败和可处理的中断都会尝试停止进程并回收资源。回收后删除本轮环境和账号文件，写入 `cleanup.ok`。强制杀进程、服务断连或归属不匹配时，保留现场并使用相同的开发及管理配置恢复。不要手工删掉未完成清理的目录，也不要分享整个运行目录或归属文件。
+
+```sh
+./cli gc
+./cli cleanup "$RUN_ID"
+./cli gc --apply
+```
+
+将 `RUN_ID` 设为要恢复的轮次 ID。`gc` 默认只列出有归属记录、未完成且未被占用的轮次。`cleanup` 重试指定 ID，`gc --apply` 逐个重试。若曾指定 `--dev` 或 `--admin`，恢复时沿用相同参数。

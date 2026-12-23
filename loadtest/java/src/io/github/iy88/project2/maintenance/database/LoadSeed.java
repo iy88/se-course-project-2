@@ -1,0 +1,167 @@
+package io.github.iy88.project2.maintenance.database;
+
+import io.github.iy88.project2.maintenance.config.DatabaseSettings;
+import io.github.iy88.project2.maintenance.config.ExternalSettings;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.UUID;
+import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Standalone fixture writer. AccountSetup is the same insertion path as db seed. */
+public final class LoadSeed {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private final Path directory;
+    private final DatabaseSettings database;
+    private final ExternalSettings external;
+    private final JdbcTemplate jdbc;
+
+    private LoadSeed(Path dir) throws Exception {
+        directory = dir;
+        String id = dir.getFileName().toString();
+        Properties manifest = new Properties();
+        try (var reader = Files.newBufferedReader(dir.resolve("ownership.properties"))) {
+            manifest.load(reader);
+        }
+        Path file = dir.resolve(".env.loadtest");
+        database = DatabaseSettings.load(file, Map.of());
+        database.requireLocalDevelopmentDatabase();
+        external = ExternalSettings.load(file, Map.of());
+        var source = database.dataSource();
+        if (!id.matches("[a-f0-9]{16}") || !id.equals(manifest.getProperty("run.id"))
+                || !"ready".equals(manifest.getProperty("run.state"))
+                || !("p2lt_" + id).equals(source.getDatabaseName())
+                || !("project2-loadtest/" + id).equals(external.required("OSS_PREFIX"))) {
+            throw new IllegalStateException("Unexpected seed target");
+        }
+        jdbc = new JdbcTemplate(source);
+    }
+
+    private void seed(int count) throws Exception {
+        if (count < 1 || count > 10_000) {
+            throw new IllegalArgumentException("Invalid number of students");
+        }
+        var demo = directory.resolve("demo");
+        Files.createDirectory(demo, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        try {
+            DemoSeed.seed(database, external, demo);
+        } finally {
+            try (var files = Files.newDirectoryStream(demo, "demo-accounts-*.json")) {
+                for (Path path : files) Files.delete(path);
+            }
+            Files.delete(demo);
+        }
+        var students = new ArrayList<Map<String, String>>();
+        for (int index = 1; index <= count; index++) {
+            var credentials = new ArrayList<DemoAccountManifest.Credential>();
+            String email = "load-" + index + "@example.test";
+            AccountSetup.insertDemo(jdbc, credentials, email, "测试学生" + index, "STUDENT", "NONE");
+            UUID id = jdbc.queryForObject("SELECT id FROM public.account WHERE email_normalized = ?", UUID.class, email);
+            students.add(Map.of("id", id.toString(), "email", email, "password", credentials.getFirst().password()));
+        }
+        var path = Files.createFile(directory.resolve("accounts.json"),
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
+        Files.writeString(path, JSON.writeValueAsString(Map.of("version", 1, "accounts", students,
+                "search_terms", List.of("城市热岛", "日照与阴影", "气压", "地表", "水量"))));
+    }
+
+    private void observe(boolean drain, int seconds) throws Exception {
+        long start = System.nanoTime();
+        var samples = new ArrayList<Map<String, Object>>();
+        var target = directory.resolve(drain ? "drain.json" : "publication.json");
+        try (var connection = database.dataSource().getConnection(); var statement = connection.createStatement()) {
+            statement.setQueryTimeout(5);
+            while (true) {
+                long elapsed = Duration.ofNanos(System.nanoTime() - start).toMillis();
+                try (var rows = statement.executeQuery("""
+                        SELECT (SELECT count(*) FROM public.course WHERE publication_status='PUBLISHED'),
+                          (SELECT count(*) FROM public.material_version WHERE version_status='AVAILABLE'),
+                          (SELECT count(*) FROM public.search_index_attempt WHERE status='VERIFIED'),
+                          (SELECT count(*) FROM public.search_index_attempt WHERE status='FAILED'),
+                          (SELECT count(*) FROM public.async_outbox WHERE publish_state='PENDING'),
+                          (SELECT count(*) FROM public.qa_generation WHERE state IN ('QUEUED','RUNNING')),
+                          (SELECT count(*) FROM public.course WHERE name LIKE '城市热岛%' AND publication_status='PUBLISHED'),
+                          (SELECT coalesce(sum(actual_document_count),0) FROM public.search_index_attempt WHERE status='VERIFIED'),
+                          (SELECT count(*) FROM public.async_outbox o JOIN public.qa_generation g ON g.id=o.source_id
+                           WHERE o.publish_state='PENDING' AND o.source_type='qa_deadline'
+                             AND o.available_at > now() AND g.state IN ('COMPLETED','FAILED')),
+                          (SELECT count(*) FROM public.qa_title_task WHERE ended_at IS NULL),
+                          (SELECT count(*) FROM public.model_attempt a JOIN public.account u ON u.id=a.account_id
+                           WHERE a.outcome='PREPARED' AND u.email_normalized LIKE 'load-%@example.test')
+                        """)) {
+                    rows.next();
+                    var sample = new java.util.LinkedHashMap<String, Object>(Map.of("elapsed_ms", elapsed, "published_courses", rows.getLong(1),
+                            "available_materials", rows.getLong(2), "verified_indexes", rows.getLong(3),
+                            "deferred_terminal_deadlines", rows.getLong(9), "inflight_titles", rows.getLong(10),
+                            "failed_indexes", rows.getLong(4), "pending_outbox", rows.getLong(5),
+                            "inflight_qa", rows.getLong(6), "verified_documents", rows.getLong(8)));
+                    sample.put("prepared_model_attempts", rows.getLong(11));
+                    samples.add(sample);
+                    if (samples.size() % 10 == 1) {
+                        Files.writeString(target, JSON.writeValueAsString(samples));
+                    }
+                    // The scheduled deadline survives completion and is a no-op for terminal answers.
+                    if (drain ? rows.getLong(5) == rows.getLong(9) && rows.getLong(6) == 0 && rows.getLong(10) == 0
+                                    && (rows.getLong(11) == 0 || elapsed >= 5_000)
+                            : rows.getLong(7) > 0 && rows.getLong(1) >= 35 && rows.getLong(2) >= 9
+                                    && rows.getLong(3) >= 44 && rows.getLong(4) == 0) return;
+                }
+                if (elapsed >= seconds * 1000L) throw new IllegalStateException("Readiness timeout");
+                Thread.sleep(500);
+            }
+        } finally {
+            Files.writeString(target, JSON.writeValueAsString(samples));
+            if (drain) {
+                var attempts = jdbc.queryForList("""
+                        SELECT a.purpose, a.outcome, a.error_code, b.reservation_status, b.usage_state, count(*) AS calls,
+                            count(a.total_tokens) AS usage_receipts, sum(a.tokens_in) AS tokens_in,
+                            sum(a.tokens_out) AS tokens_out, sum(b.reserved_cost) AS reserved_cost,
+                            sum(b.settled_cost) AS settled_cost,
+                            count(*) FILTER (WHERE a.provider_request_id LIKE 'replay-%') AS replay_receipts,
+                            coalesce(sum(a.total_tokens),0) AS simulated_tokens,
+                            percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_ms
+                        FROM public.model_attempt a
+                        LEFT JOIN public.account_llm_budget_reservation b ON b.attempt_id=a.call_id
+                        WHERE a.account_id IN
+                            (SELECT id FROM public.account WHERE email_normalized LIKE 'load-%@example.test')
+                            OR a.purpose IN ('COURSE_INDEX','MATERIAL_INDEX')
+                        GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5
+                        """);
+                Files.writeString(directory.resolve("model-attempts.json"), JSON.writeValueAsString(attempts));
+                if (attempts.isEmpty()) throw new IllegalStateException("Missing replay evidence");
+                for (var row : attempts) {
+                    if ("SUCCEEDED".equals(row.get("outcome")) && !row.get("calls").equals(row.get("replay_receipts"))) {
+                        throw new IllegalStateException("Successful call without replay receipt");
+                    }
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        var report = System.err;
+        var discard = new java.io.PrintStream(java.io.OutputStream.nullOutputStream());
+        System.setOut(discard);
+        System.setErr(discard);
+        try {
+            LoadSeed seed = new LoadSeed(Path.of(args[1]));
+            int n = Integer.parseInt(args[2]);
+            switch (args[0]) {
+                case "seed" -> seed.seed(n);
+                case "publish", "drain" -> seed.observe(args[0].equals("drain"), n);
+                default -> throw new IllegalArgumentException();
+            }
+        } catch (Exception error) {
+            for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+                report.println("Fixture operation failed: " + cause.getClass().getSimpleName());
+            }
+            System.exit(1);
+        }
+    }
+}

@@ -1,5 +1,5 @@
-# Version: 0.1.0
-# Version-Datetime: 2026-10-15T22:59:21+08:00
+# Version: 0.1.1
+# Version-Datetime: 2026-12-24T00:13:00+08:00
 
 .DS_Store
 
@@ -12,6 +12,10 @@ __pycache__/
 !/backend/.env.dev.example
 !/backend/.env.maintenance.example
 !/backend/.env.prod.example
+/loadtest/.env*
+!/loadtest/.env.admin.example
+/loadtest/var/
+/loadtest/**/target/
 .project2/
 /backend/**/target/
 /frontend/**/node_modules/
