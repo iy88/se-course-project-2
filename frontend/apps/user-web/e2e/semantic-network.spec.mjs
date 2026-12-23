@@ -45,6 +45,7 @@ const inspector = (page) => page.getByRole("complementary", { name: "节点与�
 const scope = (courseId, sectionId) =>
   `/semantic-network?courseId=${courseId}${sectionId ? `&sectionId=${sectionId}` : ""}`;
 
+const openList = (page) => page.getByRole("button", { name: "打开节点列表" }).click();
 const nodeList = (page) => inspector(page).locator(".semantic-node-groups");
 
 test("recommendations hide when empty and fail independently, then recover with updating results", async ({
@@ -97,6 +98,7 @@ test("desktop opens the course network, expands and collapses chapters, and sear
   await expect(graph(page).locator("canvas").last()).toBeAttached();
   await expect(page.getByRole("heading", { name: "课程网络", level: 1 })).toBeVisible();
   await capture(page, "network-desktop-courses");
+  await openList(page);
   const list = nodeList(page);
   const pick = list.getByRole("button", { name: "数据结构示例课" });
   await pick.focus();
@@ -163,6 +165,7 @@ test("projection changes reload the first page and clear an expansion; paginatio
   await page.goto("/semantic-network");
   await expect(graph(page)).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "后台更新中" })).toBeVisible();
+  await openList(page);
   const list = nodeList(page);
   await page.getByRole("button", { name: "加载更多节点" }).click();
   await expect(list.getByRole("button", { name: "并行计算" })).toBeVisible();
@@ -205,6 +208,7 @@ test("mobile supports title focus, a collapsible filter panel and bottom details
   await expect(page.getByLabel("关联强度")).toBeVisible();
   await capture(page, "network-mobile-filters");
   await page.getByText("图谱筛选").click();
+  await openList(page);
   const list = nodeList(page);
   await list.getByRole("button", { name: "1.2 第一个概念" }).click();
   await expect(inspector(page).getByRole("heading", { name: "1.2 第一个概念" })).toBeVisible();
@@ -383,8 +387,11 @@ test("course overview shows every computed pair at the server minimum and restor
   await page.goto("/semantic-network");
   await expect(graph(page).locator("canvas").last()).toBeAttached();
   await expect(page.getByText(`43 门课程 · ${snapshot.edges.length} 条关联`)).toBeVisible();
-  await expect(inspector(page).getByRole("button")).toHaveCount(43);
-  const reset = page.getByRole("button", { name: "重置布局" });
+  await expect(inspector(page)).toHaveCount(0);
+  await capture(page, "courses-many");
+  await checkResetLayout(page);
+  await openList(page);
+  await expect(nodeList(page).getByRole("button")).toHaveCount(43);
   await expect(inspector(page).getByText("关联课程数")).toBeVisible();
   await expect(
     inspector(page)
@@ -396,19 +403,14 @@ test("course overview shows every computed pair at the server minimum and restor
     .locator("i")
     .evaluateAll((items) => items.map((item) => getComputedStyle(item).backgroundColor));
   expect(new Set(swatches).size).toBeGreaterThan(1);
-  const before = await graph(page).screenshot();
-  await capture(page, "courses-many");
+  await capture(page, "courses-list");
   const listWidth = await inspector(page).evaluate((el) => el.clientWidth);
-  await inspector(page).getByRole("button").first().click();
+  await nodeList(page).getByRole("button").first().click();
   await expect(inspector(page).getByText("相似度")).toBeVisible();
   await expect(nodeList(page)).toHaveCount(0);
   expect(await inspector(page).evaluate((el) => el.clientWidth)).toBe(listWidth);
   await capture(page, "courses-detail");
   await inspector(page).getByRole("button", { name: "返回课程列表" }).click();
-  await page.getByRole("button", { name: "放大" }).click();
-  await reset.click();
-  await page.mouse.move(0, 0);
-  await expect.poll(async () => before.equals(await graph(page).screenshot())).toBe(true);
   await page.getByText("图谱筛选").click();
   await expect(page.getByRole("slider")).toHaveValue("0.65");
   await page.getByRole("slider").fill("1");
@@ -427,7 +429,7 @@ test("course overview shows every computed pair at the server minimum and restor
   await inspector(page).getByRole("button", { name: "返回课程列表" }).click();
   await expect(last).toBeFocused();
   expect(await inspector(page).evaluate((el) => el.scrollTop)).toBe(scroll);
-  await inspector(page).evaluate((el) => (el.scrollTop = 0));
+  await inspector(page).getByRole("button", { name: "关闭面板" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await capture(page, "courses-mobile");
 });
@@ -440,7 +442,12 @@ test("course reading survives a graph failure and the embedded network can recov
   await page.goto(`/courses/${READING_IDS.courseId}`);
   const network = page.getByRole("region", { name: "章节网络" });
   await expect(network.getByRole("alert")).toBeVisible();
-  await expect(page.getByRole("link", { name: "开始学习" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "继续学习" })).toHaveAttribute(
+    "href",
+    `/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.concept}`,
+  );
+  await expect(page.locator(".reading-position")).toContainText("1.2 第一个概念");
+  await expect(page.locator('.reading-toc [aria-current="location"]')).toHaveText("1.2 第一个概念");
   await expect(network.getByRole("link")).toHaveCount(0);
   state.failGraph = 0;
   await network.getByRole("button", { name: "重试知识网络" }).click();
@@ -450,9 +457,89 @@ test("course reading survives a graph failure and the embedded network can recov
   await expect(network.getByRole("list", { name: "课程分类" })).toHaveText("算法与数据结构");
   await page.setViewportSize({ width: 390, height: 844 });
   await capture(page, "reading-mobile-chapters");
+  await openList(page);
   await nodeList(page).getByRole("button", { name: "1.2 第一个概念" }).click();
   await expect(network.getByRole("link", { name: "打开正文" })).toHaveAttribute(
     "href",
     `/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.concept}`,
   );
 });
+
+test("course home fits the graph, opens a node on demand and restores the full canvas", async ({
+  page,
+}) => {
+  await setup(page);
+  await page.goto(`/courses/${READING_IDS.courseId}`);
+  const canvas = graph(page);
+  await expect(canvas.locator("canvas").last()).toBeVisible();
+  await expect(inspector(page)).toHaveCount(0);
+  const height = (await page.locator(".semantic-stage").boundingBox()).height;
+  expect(height).toBeGreaterThanOrEqual(420);
+  expect(height).toBeLessThanOrEqual(480);
+  const width = (await canvas.boundingBox()).width;
+  expect(width).toBe((await page.locator(".reading-main").boundingBox()).width);
+  await canvas.hover();
+  await capture(page, "reading-hover");
+  await canvas.click();
+  await expect(inspector(page)).toBeVisible();
+  await expect(inspector(page).getByRole("link", { name: "进入学习" })).toHaveAttribute(
+    "href",
+    `/courses/${READING_IDS.courseId}/sections/${READING_IDS.sections.concept}`,
+  );
+  await capture(page, "reading-detail");
+  await page.keyboard.press("Escape");
+  await expect(inspector(page)).toHaveCount(0);
+  expect((await canvas.boundingBox()).width).toBe(width);
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.locator("body").evaluate((el) => el.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
+test("a stale resume position falls back to the first published section", async ({ page }) => {
+  await setup(page);
+  const { courseId, sections } = READING_IDS;
+  await page.route("**/api/v1/me/recent-courses", (route) =>
+    route.fulfill({
+      json: { items: [{ courseId, resumeSection: { sectionId: "deleted", title: "已删除" } }] },
+    }),
+  );
+  await page.goto(`/courses/${courseId}`);
+  await expect(graph(page)).toBeVisible();
+  await expect(page.getByRole("link", { name: "开始学习" })).toHaveAttribute(
+    "href",
+    `/courses/${courseId}/sections/${sections.start}`,
+  );
+  await expect(page.locator(".reading-position")).toHaveCount(0);
+});
+
+test.describe("touch chapter navigation", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("tap a node, dismiss details and resume from the mobile outline", async ({ page }) => {
+    await setup(page);
+    await page.goto(`/courses/${READING_IDS.courseId}`);
+    const canvas = graph(page);
+    await expect(canvas.locator("canvas").last()).toBeVisible();
+    await canvas.tap();
+    await expect(inspector(page).getByRole("link", { name: "进入学习" })).toBeVisible();
+    await inspector(page).getByRole("button", { name: "关闭面板" }).tap();
+    await expect(inspector(page)).toHaveCount(0);
+    await page.getByRole("button", { name: "放大" }).tap();
+    await page.getByRole("button", { name: "适应画布" }).tap();
+    await page.getByRole("button", { name: "打开导航" }).tap();
+    const active = page.locator('.mobile-course-toc [aria-current="location"]');
+    await expect(active).toBeInViewport();
+    await active.tap();
+    await expect(page.getByRole("heading", { level: 1, name: "1.2 第一个概念" })).toBeVisible();
+    await capture(page, "reading-mobile-section");
+  });
+});
+
+async function checkResetLayout(page) {
+  const canvas = graph(page);
+  const before = await canvas.screenshot();
+  await page.getByRole("button", { name: "放大" }).click();
+  await expect.poll(async () => before.equals(await canvas.screenshot())).toBe(false);
+  await page.getByRole("button", { name: "重置布局" }).click();
+  await page.mouse.move(0, 0);
+  await expect.poll(async () => before.equals(await canvas.screenshot())).toBe(true);
+}

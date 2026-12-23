@@ -15,6 +15,7 @@ type Props = {
   focusNode: { key: string } | null;
   embedded: boolean;
   filtered: boolean;
+  dismiss: () => void;
   pick: Pick;
   open: Pick;
 };
@@ -28,11 +29,12 @@ export function NetworkStage({
   focusNode,
   embedded,
   filtered,
+  dismiss,
   pick,
   open,
 }: Props) {
   return (
-    <div className="semantic-stage">
+    <div className="semantic-stage" data-size={nodes.length <= 2 ? "small" : undefined}>
       {nodes.length ? (
         <Suspense
           fallback={
@@ -47,6 +49,7 @@ export function NetworkStage({
             selected={selection}
             focusNode={focusNode}
             onSelect={pick}
+            onDismiss={dismiss}
             onOpen={open}
           />
         </Suspense>

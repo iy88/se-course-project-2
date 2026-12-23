@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import type { EmbeddedCourse } from "./SemanticNetworkPage";
+import { useMemo, useRef, useState } from "react";
 import type { Identity } from "../../identity";
 import type { GraphScope, SemanticGraph } from "./api";
 import type { Filters } from "./model";
@@ -11,7 +12,7 @@ import { useNetworkSelection } from "./use-network-selection";
 
 type Props = {
   root: SemanticGraph;
-  embedded: boolean;
+  embedded?: EmbeddedCourse;
   scope: GraphScope;
   identity: Identity;
   refresh: (changed: boolean) => void;
@@ -24,31 +25,24 @@ export function NetworkWorkspace({ root, scope, identity, refresh, embedded }: P
     strength: root.minimumSimilarity,
     isolated: false,
   });
+  const [listOpen, setListOpen] = useState(false);
+  const listButton = useRef<HTMLButtonElement>(null);
   const expansions = useExpansions(identity, root, refresh);
-  const selection = useNetworkSelection(root, scope, filters, expansions.groups, embedded);
+  const selection = useNetworkSelection(root, scope, filters, expansions.groups, Boolean(embedded));
+  function dismiss() {
+    if (!selection.selected && !listOpen) return;
+    selection.close();
+    setListOpen(false);
+    listButton.current?.focus({ preventScroll: true });
+  }
   const pageGroup = expansions.groups.get("root");
   const more = pageGroup ? pageGroup.pages.at(-1)?.nextCursor : root.nextCursor;
-  const nodes = selection.visibleNodes;
-  const connected = useMemo(
-    () => new Set(selection.edges.flatMap((edge) => [edge.source, edge.target])),
-    [selection.edges],
-  );
-  const selectedKey = selection.selected?.nodeKey;
-  const canvasNodes = useMemo(
-    () =>
-      filters.isolated || nodes.length === 1
-        ? nodes
-        : nodes.filter((node) => connected.has(node.nodeKey) || node.nodeKey === selectedKey),
-    [filters.isolated, nodes, connected, selectedKey],
-  );
-  const associations = selection.edges.filter(
-    (edge) => edge.edgeType !== "COURSE_MEMBERSHIP",
-  ).length;
+  const { nodes, connected, canvasNodes, associations } = useCanvasNodes(selection, filters);
   return (
     <div
       className="semantic-workspace"
       onKeyDown={(event) => {
-        if (event.key === "Escape") selection.close();
+        if (event.key === "Escape" && (selection.selected || listOpen)) dismiss();
       }}
     >
       {nodes.length > 0 && (
@@ -59,6 +53,12 @@ export function NetworkWorkspace({ root, scope, identity, refresh, embedded }: P
           isolated={nodes.length - connected.size}
           filters={filters}
           minimum={root.minimumSimilarity}
+          listButton={listButton}
+          listOpen={listOpen && !selection.selected}
+          onList={() => {
+            setListOpen(Boolean(selection.selected) || !listOpen);
+            selection.close();
+          }}
           onFilter={setFilters}
           onResult={embedded ? undefined : selection.searchPick}
         />
@@ -79,14 +79,15 @@ export function NetworkWorkspace({ root, scope, identity, refresh, embedded }: P
           availability={root.networkAvailability}
           nodes={canvasNodes}
           filtered={nodes.length > 0}
-          embedded={embedded}
+          embedded={Boolean(embedded)}
           edges={selection.edges}
           selection={selection.selected?.nodeKey ?? null}
           focusNode={selection.focusNode}
+          dismiss={dismiss}
           pick={selection.pick}
           open={selection.open}
         />
-        {nodes.length ? (
+        {nodes.length && (selection.selected || listOpen) ? (
           <NetworkInspector
             scope={scope}
             embedded={embedded}
@@ -96,7 +97,8 @@ export function NetworkWorkspace({ root, scope, identity, refresh, embedded }: P
             hasProjection={Boolean(root.projectionId)}
             expansions={expansions}
             locate={selection.locate}
-            onClose={selection.close}
+            onClose={dismiss}
+            onBack={listOpen ? selection.close : undefined}
           />
         ) : null}
       </div>
@@ -111,4 +113,24 @@ export function NetworkWorkspace({ root, scope, identity, refresh, embedded }: P
       />
     </div>
   );
+}
+
+function useCanvasNodes(selection: ReturnType<typeof useNetworkSelection>, filters: Filters) {
+  const nodes = selection.visibleNodes;
+  const connected = useMemo(
+    () => new Set(selection.edges.flatMap((edge) => [edge.source, edge.target])),
+    [selection.edges],
+  );
+  const selectedKey = selection.selected?.nodeKey;
+  const canvasNodes = useMemo(
+    () =>
+      filters.isolated || nodes.length === 1
+        ? nodes
+        : nodes.filter((node) => connected.has(node.nodeKey) || node.nodeKey === selectedKey),
+    [filters.isolated, nodes, connected, selectedKey],
+  );
+  const associations = selection.edges.filter(
+    (edge) => edge.edgeType !== "COURSE_MEMBERSHIP",
+  ).length;
+  return { nodes, connected, canvasNodes, associations };
 }

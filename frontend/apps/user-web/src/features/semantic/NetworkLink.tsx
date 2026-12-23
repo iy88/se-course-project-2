@@ -16,6 +16,7 @@ export function NetworkLink({ courseId, sectionId }: { courseId: string; section
         <circle cx="12" cy="13" r="2.5" />
         <circle cx="12" cy="21" r="2" />
       </svg>
+      章节网络
     </Link>
   );
 }

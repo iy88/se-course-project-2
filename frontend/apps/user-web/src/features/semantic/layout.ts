@@ -92,28 +92,34 @@ function components(graph: Core) {
 
 function orbit(index: number, total: number): Position {
   if (index === 0) return { x: 0, y: 0 };
+  if (total === 2) return { x: 316, y: 0 };
   let ring = 1,
     start = 1;
   while (index >= start + 7 * ring) start += 7 * ring++;
   const count = Math.min(total - start, 7 * ring);
   const angle =
     ((index - start) * 2 * Math.PI) / count + (count === 4 ? Math.PI / 4 : -Math.PI / 2);
-  return { x: Math.cos(angle) * ring * 302, y: Math.sin(angle) * ring * 130 };
+  return {
+    x: Math.cos(angle) * ring * (total < 7 ? 284 : 308),
+    y: Math.sin(angle) * ring * 134,
+  };
 }
 
 function compactPosition(index: number, total: number): Position {
   if (index === 0) return { x: 0, y: 0 };
+  // Keep the first pair of neighbors together so their edge clears the central course.
+  if (total === 4) return index === 3 ? { x: 0, y: 110 } : { x: index === 1 ? -104 : 104, y: -110 };
   const rows = Math.ceil((total - 1) / 2);
   const row = Math.min(index - 1, total - 1 - index);
   const single = index * 2 === total;
   return {
     x: single ? 0 : index * 2 < total ? 104 : -104,
-    y: (row - Math.ceil(rows / 2) + (row >= Math.ceil(rows / 2) ? 1 : 0)) * 98,
+    y: (row - Math.ceil(rows / 2) + (row >= Math.ceil(rows / 2) ? 1 : 0)) * (total <= 5 ? 110 : 98),
   };
 }
 
 function groupLayout(keys: string[], compact: boolean) {
-  const position = compact && keys.length > 2 && keys.length <= 10 ? compactPosition : orbit;
+  const position = compact && keys.length >= 2 && keys.length <= 10 ? compactPosition : orbit;
   const points = keys.map((_, i) => position(i, keys.length));
   const xs = points.map((p) => p.x),
     ys = points.map((p) => p.y);
@@ -162,8 +168,9 @@ export function layoutGraph(graph: Core) {
 
 export function fitGraph(graph: Core) {
   if (graph.nodes().empty()) return;
-  graph.fit(graph.elements(), graph.width() < 560 ? 12 : 34);
-  if (graph.zoom() > 1.15) graph.zoom(1.15);
+  graph.fit(graph.elements(), graph.width() < 560 ? 10 : 22);
+  const limit = graph.nodes().length <= 5 ? 1.13 : 1.28;
+  if (graph.zoom() > limit) graph.zoom(limit);
   graph.center();
 }
 
@@ -216,13 +223,16 @@ export function syncElements(
   } else if (removed.nodes().length) fitGraph(graph);
 }
 
-export function markSelection(graph: Core, selection: string | null) {
+export function markSelection(graph: Core, selection: string | null, hovered?: string) {
   graph.batch(() => {
-    const selected = selection ? graph.getElementById(selection) : null;
-    graph.elements().removeClass("faded chosen emphasis");
-    if (!selected?.nonempty()) return;
-    graph.elements().difference(selected.closedNeighborhood()).addClass("faded");
-    selected.addClass("chosen");
-    selected.connectedEdges().addClass("emphasis");
+    const active = hovered || selection;
+    graph.elements().removeClass("faded chosen emphasis hovered");
+    if (!active) return;
+    const focus = graph.getElementById(active);
+    if (focus.empty()) return;
+    graph.elements().difference(focus.closedNeighborhood()).addClass("faded");
+    focus.connectedEdges().addClass("emphasis");
+    if (hovered) focus.addClass("hovered");
+    if (selection) graph.getElementById(selection).removeClass("faded").addClass("chosen");
   });
 }

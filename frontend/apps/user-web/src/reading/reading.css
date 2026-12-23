@@ -2,11 +2,11 @@
 
 .reading-page {
   display: grid;
-  width: min(calc(100% - 2rem), 1200px);
+  width: min(calc(100% - 2rem), 1240px);
   margin: clamp(1.25rem, 3vw, 2rem) auto 0;
-  gap: 2rem;
+  gap: 1.5rem clamp(1.25rem, 2.2vw, 2rem);
   align-items: start;
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: clamp(14.5rem, 19vw, 16.5rem) minmax(0, 1fr);
 }
 
 .reading-main {
@@ -19,13 +19,16 @@
 .reading-toc {
   align-self: stretch;
   min-width: 0;
-  padding-inline-end: 1.25rem;
+  padding-inline-end: 1rem;
   border-inline-end: 1px solid var(--line);
 }
 
 .reading-toc-sticky {
   position: sticky;
   top: calc(4rem + 1.25rem);
+  max-height: calc(100dvh - 6.5rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .reading-toc-status {
@@ -34,6 +37,14 @@
   gap: 0.5rem;
 }
 
+.reading-toc-heading {
+  display: flex;
+  align-items: center;
+  min-height: 2.45rem;
+  margin: 0 0 0.8rem;
+  font-size: 1.2rem;
+  line-height: 1.4;
+}
 .reading-toc-course {
   margin-block-end: 1rem;
   font-size: 1.05rem;
@@ -67,7 +78,7 @@
   position: absolute;
   inset-block: 0.3rem;
   inset-inline-start: 0;
-  border-inline-start: 2px dashed var(--line-strong);
+  border-inline-start: 1px solid var(--line);
 }
 
 .reading-toc-chapters > li {
@@ -87,6 +98,7 @@
 .reading-toc-chapter {
   position: relative;
   padding-inline-start: 0.5rem;
+  overflow-wrap: anywhere;
   color: var(--ink-soft);
   font-size: 0.82rem;
   font-weight: 650;
@@ -132,30 +144,75 @@
 
 .reading-section-body {
   min-width: 0;
-  padding: 1.5rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.reading-hero {
-  overflow: hidden;
-  border-radius: 12px;
-  background: var(--brand-50);
-}
-
-.reading-hero-image {
-  display: block;
-  width: 100%;
-  aspect-ratio: 3 / 1;
-  max-block-size: 15rem;
-  object-fit: cover;
 }
 
 .reading-section-head {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: clamp(1rem, 3vw, 2.5rem);
+  overflow-wrap: anywhere;
+}
+
+.reading-section-head > :not(.reading-hero) {
+  grid-column: 1;
+}
+.reading-section-head h1 {
+  font-size: clamp(1.75rem, 2.4vw, 2rem);
+  line-height: 1.3;
+  text-wrap: balance;
+  margin: 0;
+}
+.reading-section-head .lead,
+.reading-position {
+  margin: 0.55rem 0 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.65;
+}
+.reading-position {
+  font-size: 0.85rem;
+}
+.reading-section-chapter {
+  margin-bottom: 0.25rem;
+}
+.reading-hero {
+  grid-area: 1/2/5/3;
+  width: clamp(11rem, 19vw, 15rem);
+  border-radius: 0.65rem;
+  overflow: hidden;
+}
+.reading-hero-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+}
+@media (max-width: 650px) {
+  .reading-section-head {
+    column-gap: 0.75rem;
+  }
+  .reading-hero {
+    grid-row: 1/3;
+    width: clamp(4.75rem, 22vw, 8rem);
+    align-self: start;
+  }
+  .reading-hero-image {
+    aspect-ratio: 4/3;
+  }
+  .reading-section-head h1 {
+    font-size: 1.5rem;
+  }
+  .reading-section-head > :is(.reading-actions, .reading-position, .lead) {
+    grid-column: 1/-1;
+  }
+  .reading-section-head:not(:has(.reading-section-chapter)) .reading-hero {
+    grid-row: 1;
+  }
+  .reading-section-head .lead {
+    font-size: 0.9rem;
+  }
 }
 
 .reading-markdown {

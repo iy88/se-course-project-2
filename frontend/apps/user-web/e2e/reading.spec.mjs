@@ -56,6 +56,7 @@ test("the published outline numbers unnumbered titles on desktop and mobile", as
             sections: [
               { sectionId: READING_IDS.sections.start, title: "准备开始", seq: 1 },
               { sectionId: READING_IDS.sections.concept, title: "1.2 第一个概念", seq: 2 },
+              { sectionId: READING_IDS.sections.advanced, title: "最后一个名额由谁决定", seq: 3 },
             ],
           },
         ],
@@ -66,6 +67,12 @@ test("the published outline numbers unnumbered titles on desktop and mobile", as
   await expect(toc(page).getByText("1 基础", { exact: true })).toBeVisible();
   await expect(toc(page).getByRole("link", { name: "1.1 准备开始", exact: true })).toBeVisible();
   await expect(toc(page).getByRole("link", { name: "1.2 第一个概念", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1001, height: 740 });
+  const heights = await toc(page)
+    .locator(".reading-toc-link")
+    .evaluateAll((links) => links.map((link) => link.clientHeight));
+  expect(heights).toHaveLength(3);
+  expect(new Set(heights).size).toBe(1);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "打开导航" }).click();
@@ -84,16 +91,20 @@ test("course home renders the outline and intro, and the narrow outline is a dra
   await expect(page.getByText("本课程用于验证课程阅读、预取与纠错入口。")).toBeVisible();
   await expect(toc(page).getByRole("link", { name: "1.1 准备开始" })).toBeVisible();
   await expect(toc(page).getByRole("link", { name: "2.2 附录" })).toBeVisible();
-  await expect(toc(page).getByRole("link", { name: "数据结构示例课" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  await expect(page.locator(".reading-main > .reading-hero img")).toHaveAttribute(
+  await expect(toc(page).getByRole("heading", { name: "课程目录" })).toBeVisible();
+  await expect(page.locator(".reading-section-head .reading-hero img")).toHaveAttribute(
     "src",
     `/api/v1/public/course-covers/${READING_IDS.courseId}`,
   );
   await expect(page.getByRole("link", { name: "开始学习" })).toBeVisible();
-  await expect(page.getByText("从「1.1 准备开始」开始。")).toBeVisible();
+  await expect(page.getByRole("link", { name: "开始学习" })).toHaveAttribute(
+    "href",
+    sectionPath(READING_IDS.sections.start),
+  );
+  const cover = await page.locator(".reading-hero").boundingBox();
+  const title = await page.getByRole("heading", { level: 1 }).boundingBox();
+  expect(cover.width).toBeLessThanOrEqual(240);
+  expect(cover.x).toBeGreaterThan(title.x + title.width);
   await expect(page.getByRole("link", { name: "返回课程目录" })).toHaveCount(0);
   expect(
     await page.evaluate(() => {
@@ -199,25 +210,22 @@ test("a section opens directly and moves to the next and previous section", asyn
     `/api/v1/public/course-covers/${READING_IDS.courseId}`,
   );
   await expect(page.getByRole("button", { name: "刷新版本" })).toHaveCount(0);
-  await expect(page.locator(".reading-section .reading-hero")).toHaveCount(0);
-  await expect(page.locator(".reading-main > .reading-hero")).toBeVisible();
+  await expect(page.locator(".reading-section-head .reading-hero")).toBeVisible();
   await expect(toc(page).getByRole("link", { name: "数据结构示例课" })).toHaveAttribute(
     "href",
     coursePath,
   );
   await expect(page.locator(".reading-toc-sticky")).toHaveCSS("position", "sticky");
-  await expect(page.locator(".reading-section > .reading-section-head h1")).toHaveText(
-    "1.2 第一个概念",
-  );
+  await expect(page.locator(".reading-section-head h1")).toHaveText("1.2 第一个概念");
   await expect(
     page.locator(".reading-section > .reading-section-body .reading-markdown"),
   ).toBeVisible();
   expect(
     await page.evaluate(() => {
       const tocTop = document.querySelector(".reading-toc")?.getBoundingClientRect().top ?? NaN;
-      const heroTop =
-        document.querySelector(".reading-main > .reading-hero")?.getBoundingClientRect().top ?? NaN;
-      return Math.round(tocTop) === Math.round(heroTop);
+      const bodyTop =
+        document.querySelector(".reading-section-body")?.getBoundingClientRect().top ?? NaN;
+      return Math.round(tocTop) === Math.round(bodyTop);
     }),
   ).toBe(true);
   await expect(toc(page).getByRole("link", { name: "1.2 第一个概念" })).toHaveAttribute(
@@ -488,7 +496,7 @@ test("material feedback follows the current version and stays hidden without one
 test("课程和小节标题旁的提问入口保留范围，章反馈独立提交", async ({ page }) => {
   const { reading } = await startReading(page);
   await page.goto(coursePath);
-  const row = page.locator(".reading-title-row");
+  const row = page.locator(".reading-section-head .reading-actions");
   const courseAsk = row.getByRole("link", { name: "就本课程提问" });
   await expect(courseAsk).toHaveAttribute("href", `/qa?courseId=${READING_IDS.courseId}`);
   await expect(courseAsk.locator("svg")).toBeVisible();

@@ -1,6 +1,6 @@
 import type { NetworkNode } from "./use-category-colors";
 import cytoscape, { type Core, type EventObject } from "cytoscape";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 import type { SemanticEdge } from "./api";
 import { graphStyle } from "./canvas-style";
 import { fitGraph, layoutGraph, markSelection, syncElements } from "./layout";
@@ -11,6 +11,7 @@ type Props = {
   selected: string | null;
   focusNode: { key: string } | null;
   onSelect: (key: string) => void;
+  onDismiss: () => void;
   onOpen: (key: string) => void;
 };
 
@@ -20,14 +21,15 @@ export default function NetworkCanvas({
   selected,
   focusNode,
   onSelect,
+  onDismiss,
   onOpen,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<Core | null>(null);
-  const listeners = useRef({ onSelect, onOpen });
+  const listeners = useRef({ onSelect, onOpen, onDismiss, selected });
   useEffect(() => {
-    listeners.current = { onSelect, onOpen };
-  }, [onSelect, onOpen]);
+    listeners.current = { onSelect, onOpen, onDismiss, selected };
+  }, [onSelect, onOpen, onDismiss, selected]);
 
   useEffect(() => {
     const element = container.current;
@@ -45,12 +47,20 @@ export default function NetworkCanvas({
     const selectable = "node.course, node.section";
     const select = ({ target }: EventObject) => listeners.current.onSelect(target.id());
     const open = ({ target }: EventObject) => listeners.current.onOpen(target.id());
-    core.on("tap", selectable, select);
+    // Wait for single tap confirmation before the drawer resizes a double-tap target.
+    core.on("onetap", selectable, select);
     core.on("dbltap", selectable, open);
+    core.on("tap", (event) => {
+      if (event.target === core) listeners.current.onDismiss();
+    });
+    core.on("mouseover", selectable, ({ target }) => {
+      markSelection(core, listeners.current.selected, target.id());
+    });
+    core.on("mouseout", selectable, () => markSelection(core, listeners.current.selected));
     const observer = observeCanvas(core, element);
     return () => {
       observer.disconnect();
-      core.removeListener("tap", selectable, select);
+      core.removeListener("onetap", selectable, select);
       core.removeListener("dbltap", selectable, open);
       core.destroy();
       graph.current = null;
@@ -77,44 +87,10 @@ export default function NetworkCanvas({
     }
   }, [focusNode]);
 
-  function zoom(factor: number) {
-    const core = graph.current;
-    if (core) {
-      const level = Math.max(core.minZoom(), Math.min(core.maxZoom(), core.zoom() * factor));
-      core.zoom({
-        level,
-        renderedPosition: { x: core.width() / 2, y: core.height() / 2 },
-      });
-    }
-  }
-
   return (
     <>
       <div className="semantic-canvas" ref={container} role="img" aria-label="课程和章节关系图" />
-      <div className="semantic-zoom" role="group" aria-label="画布控制">
-        <button type="button" aria-label="缩小" onClick={() => zoom(1 / 1.25)}>
-          −
-        </button>
-        <button type="button" aria-label="放大" onClick={() => zoom(1.25)}>
-          +
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (graph.current) fitGraph(graph.current);
-          }}
-        >
-          适应画布
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (graph.current) layoutGraph(graph.current);
-          }}
-        >
-          重置布局
-        </button>
-      </div>
+      <CanvasZoom graph={graph} />
     </>
   );
 }
@@ -131,4 +107,44 @@ function observeCanvas(core: Core, element: HTMLDivElement) {
   });
   observer.observe(element);
   return observer;
+}
+
+function CanvasZoom({ graph }: { graph: RefObject<Core | null> }) {
+  function zoom(factor: number) {
+    const core = graph.current;
+    if (core) {
+      const level = Math.max(core.minZoom(), Math.min(core.maxZoom(), core.zoom() * factor));
+      core.zoom({
+        level,
+        renderedPosition: { x: core.width() / 2, y: core.height() / 2 },
+      });
+    }
+  }
+
+  return (
+    <div className="semantic-zoom" role="group" aria-label="画布控制">
+      <button type="button" aria-label="缩小" onClick={() => zoom(1 / 1.25)}>
+        −
+      </button>
+      <button type="button" aria-label="放大" onClick={() => zoom(1.25)}>
+        +
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          if (graph.current) fitGraph(graph.current);
+        }}
+      >
+        适应画布
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          if (graph.current) layoutGraph(graph.current);
+        }}
+      >
+        重置布局
+      </button>
+    </div>
+  );
 }

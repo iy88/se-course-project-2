@@ -1,3 +1,4 @@
+import type { EmbeddedCourse } from "./SemanticNetworkPage";
 import type { NetworkNode } from "./use-category-colors";
 import { ReadingLink } from "../../components/reading/ReadingLink";
 import type { SemanticEdge } from "./api";
@@ -7,7 +8,7 @@ export type Pick = (key: string) => void;
 
 type DetailsProps = {
   node: NetworkNode;
-  currentCourse: boolean;
+  currentCourse?: EmbeddedCourse;
   coursesOnly: boolean;
   nodes: Map<string, NetworkNode>;
   edges: SemanticEdge[];
@@ -16,7 +17,6 @@ type DetailsProps = {
   busy: boolean;
   onPick: Pick;
   onExpand: () => void;
-  onClose: () => void;
 };
 
 export function NodeDetails({
@@ -30,7 +30,6 @@ export function NodeDetails({
   busy,
   onPick,
   onExpand,
-  onClose,
 }: DetailsProps) {
   const related = edges
     .filter((edge) => edge.source === node.nodeKey || edge.target === node.nodeKey)
@@ -38,8 +37,17 @@ export function NodeDetails({
 
   return (
     <div className="semantic-node-details">
-      <InspectorHeader node={node} coursesOnly={coursesOnly} onClose={onClose} />
+      <InspectorHeader node={node} />
       <div className="semantic-detail-actions">
+        {currentCourse?.entrySectionId && (
+          <ReadingLink
+            className="button"
+            courseId={node.courseId}
+            sectionId={currentCourse.entrySectionId}
+          >
+            进入学习
+          </ReadingLink>
+        )}
         {!currentCourse && (
           <ReadingLink
             courseId={node.courseId}
@@ -101,44 +109,20 @@ export function NodeDetails({
   );
 }
 
-function InspectorHeader({
-  node,
-  coursesOnly,
-  onClose,
-}: {
-  node: NetworkNode;
-  coursesOnly: boolean;
-  onClose: () => void;
-}) {
+function InspectorHeader({ node }: { node: NetworkNode }) {
   return (
-    <>
-      <button type="button" className="semantic-close" onClick={onClose}>
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <path d="M15 5l-7 7 7 7" />
-        </svg>
-        {coursesOnly ? "返回课程列表" : "返回节点列表"}
-      </button>
-      <header>
-        <p>
-          <i
-            className="semantic-swatch"
-            style={{ backgroundColor: node.fill, borderColor: node.stroke }}
-          />
-          {node.nodeType === "COURSE"
-            ? (node.category?.name ?? "未分类")
-            : [node.courseTitle, node.chapterTitle].filter(Boolean).join(" / ")}
-        </p>
-        <h2>{node.title}</h2>
-      </header>
-    </>
+    <header>
+      <p>
+        <i
+          className="semantic-swatch"
+          style={{ backgroundColor: node.fill, borderColor: node.stroke }}
+        />
+        {node.nodeType === "COURSE"
+          ? `课程 · ${node.category?.name ?? "未分类"}`
+          : `节 · ${[node.courseTitle, node.chapterTitle].filter(Boolean).join(" / ")}`}
+      </p>
+      <h2>{node.title}</h2>
+    </header>
   );
 }
 
@@ -181,7 +165,6 @@ export function NodeList({
     nodes.sort((a, b) => (degree.get(b.nodeKey) ?? 0) - (degree.get(a.nodeKey) ?? 0));
   return (
     <div className="semantic-node-list">
-      <h2>{coursesOnly ? `课程列表（${nodes.length} 门）` : `节点列表（${nodes.length} 个）`}</h2>
       <div className="semantic-node-groups">
         {nodeGroups(nodes).map(([key, group]) => (
           <section key={key} aria-label={group.label}>

@@ -6,11 +6,10 @@ import { readingErrorMessage } from "../../messages";
 import type { SectionMaterialReference } from "../../reading/api";
 import type { OutlineEntry } from "../../reading/prefetch-budget";
 import type { FeedbackTarget, MarkdownRenderer } from "../../reading/types";
-import { CourseCoverBanner } from "./CourseCoverBanner";
 import { FeedbackForm } from "./FeedbackForm";
 import { MaterialReference } from "./MaterialReference";
 import { ReadingLink } from "./ReadingLink";
-import { SectionArticle } from "./SectionArticle";
+import { SectionArticle, SectionHeading } from "./SectionArticle";
 import { VisitNotice } from "./VisitNotice";
 import { LoadingScreen, RetryPanel } from "../StatusPanel";
 
@@ -75,6 +74,7 @@ function displayedBodyOf(state: SectionReadingState) {
 }
 
 type Props = {
+  toc: ReactNode;
   courseId: string;
   sectionId: string;
   chapter: OutlineEntry | undefined;
@@ -108,36 +108,6 @@ function SectionStatusView({
   return null;
 }
 
-function ActiveSectionArticle({
-  courseId,
-  chapter,
-  state,
-  MarkdownDisplay,
-  renderReference,
-  onFeedback,
-}: {
-  courseId: string;
-  chapter: OutlineEntry | undefined;
-  state: SectionReadingState;
-  MarkdownDisplay: MarkdownRenderer;
-  renderReference: (reference: SectionMaterialReference) => ReactNode;
-  onFeedback: (selection: FeedbackSelection) => void;
-}) {
-  if (state.status !== "optimistic" && state.status !== "ready") return null;
-  const readyBody = state.status === "ready" ? state.body : undefined;
-  return (
-    <SectionArticle
-      courseId={courseId}
-      body={state.body}
-      mode={state.status === "optimistic" ? "optimistic" : state.source}
-      MarkdownDisplay={MarkdownDisplay}
-      renderReference={renderReference}
-      onFeedbackSection={readyBody ? () => onFeedback({ kind: "section" }) : undefined}
-      onFeedbackChapter={readyBody && chapter ? () => onFeedback({ kind: "chapter" }) : undefined}
-    />
-  );
-}
-
 function FeedbackPanel({
   feedback,
   target,
@@ -163,8 +133,9 @@ function FeedbackPanel({
   );
 }
 
-/** Right column of the section route: cover banner, body, neighbour entries and notices. */
+/** The header and the reading pane share the same feedback and validation state. */
 export function SectionReadingPane({
+  toc,
   courseId,
   sectionId,
   chapter,
@@ -206,25 +177,40 @@ export function SectionReadingPane({
     />
   );
 
+  const mode = state.status === "ready" ? state.source : "optimistic";
   return (
-    <div className="reading-main">
-      <CourseCoverBanner key={courseId} courseId={courseId} />
-      <SectionStatusView courseId={courseId} state={state} onRetry={onRetry} />
-      <ActiveSectionArticle
-        courseId={courseId}
-        chapter={chapter}
-        state={state}
-        MarkdownDisplay={MarkdownDisplay}
-        renderReference={renderReference}
-        onFeedback={setFeedback}
-      />
-      <FeedbackPanel feedback={feedback} target={target} onDismiss={() => setFeedback(null)} />
-      <VisitNotice
-        state={visitState}
-        onRetry={() => {
-          if (readyBody) onRetryVisit(readyBody.contentId);
-        }}
-      />
+    <div className="reading-page">
+      {displayedBody && (
+        <SectionHeading
+          courseId={courseId}
+          body={displayedBody}
+          mode={mode}
+          onFeedbackSection={readyBody ? () => setFeedback({ kind: "section" }) : undefined}
+          onFeedbackChapter={
+            readyBody && chapter ? () => setFeedback({ kind: "chapter" }) : undefined
+          }
+        />
+      )}
+      {toc}
+      <div className="reading-main">
+        <SectionStatusView courseId={courseId} state={state} onRetry={onRetry} />
+        {displayedBody && (
+          <SectionArticle
+            courseId={courseId}
+            body={displayedBody}
+            mode={mode}
+            MarkdownDisplay={MarkdownDisplay}
+            renderReference={renderReference}
+          />
+        )}
+        <FeedbackPanel feedback={feedback} target={target} onDismiss={() => setFeedback(null)} />
+        <VisitNotice
+          state={visitState}
+          onRetry={() => {
+            if (readyBody) onRetryVisit(readyBody.contentId);
+          }}
+        />
+      </div>
     </div>
   );
 }

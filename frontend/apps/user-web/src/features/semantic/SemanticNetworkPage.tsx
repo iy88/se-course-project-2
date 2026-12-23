@@ -28,7 +28,12 @@ export default function SemanticNetworkPage() {
   ) : null;
 }
 
-export function ChapterNetwork({ courseId }: { courseId: string }) {
+export type EmbeddedCourse = { entrySectionId?: string };
+
+export function ChapterNetwork({
+  courseId,
+  entrySectionId,
+}: { courseId: string } & EmbeddedCourse) {
   const identity = sessionIdentity(useSessionState());
   return identity ? (
     <section className="semantic-page semantic-inline" aria-label="章节网络">
@@ -39,7 +44,7 @@ export function ChapterNetwork({ courseId }: { courseId: string }) {
         key={`${identity.accountId}:${identity.session.issuedAt}:${courseId}`}
         identity={identity}
         scope={{ courseId, includeCrossCourse: false }}
-        embedded
+        embedded={{ entrySectionId }}
       />
     </section>
   ) : null;
@@ -48,11 +53,11 @@ export function ChapterNetwork({ courseId }: { courseId: string }) {
 function NetworkReader({
   scope,
   identity,
-  embedded = false,
+  embedded,
 }: {
   scope: GraphScope;
   identity: Identity;
-  embedded?: boolean;
+  embedded?: EmbeddedCourse;
 }) {
   const [notice, setNotice] = useState("");
   const [reloading, setReloading] = useState(false);

@@ -14,38 +14,48 @@ type Props = {
   mode: Mode;
   MarkdownDisplay: MarkdownRenderer;
   renderReference: (reference: SectionMaterialReference) => ReactNode;
+};
+
+type HeadingProps = Pick<Props, "courseId" | "body" | "mode"> & {
   onFeedbackSection?: () => void;
   onFeedbackChapter?: () => void;
 };
 
-/** Current section body plus its neighbour entries and correction entries. */
-export function SectionArticle({
+export function SectionHeading({
   courseId,
   body,
   mode,
-  MarkdownDisplay,
-  renderReference,
   onFeedbackSection,
   onFeedbackChapter,
-}: Props) {
+}: HeadingProps) {
+  return (
+    <ReadingHeader
+      courseId={courseId}
+      eyebrow={body.chapterTitle || undefined}
+      title={body.title}
+      onFeedbackChapter={onFeedbackChapter}
+      actions={
+        mode !== "optimistic" ? (
+          <>
+            <QaEntryLink courseId={courseId} sectionId={body.sectionId} />
+            <NetworkLink courseId={courseId} sectionId={body.sectionId} />
+            {onFeedbackSection ? (
+              <ReadingFeedbackButton
+                label="反馈本节内容"
+                caption="纠错"
+                onClick={onFeedbackSection}
+              />
+            ) : null}
+          </>
+        ) : undefined
+      }
+    />
+  );
+}
+
+export function SectionArticle({ courseId, body, mode, MarkdownDisplay, renderReference }: Props) {
   return (
     <article className="reading-section" data-reading-state={mode}>
-      <ReadingHeader
-        eyebrow={body.chapterTitle || undefined}
-        title={body.title}
-        onFeedbackChapter={onFeedbackChapter}
-        actions={
-          mode !== "optimistic" ? (
-            <>
-              <QaEntryLink courseId={courseId} sectionId={body.sectionId} />
-              <NetworkLink courseId={courseId} sectionId={body.sectionId} />
-              {onFeedbackSection ? (
-                <ReadingFeedbackButton label="反馈本节内容" onClick={onFeedbackSection} />
-              ) : null}
-            </>
-          ) : undefined
-        }
-      />
       {mode === "optimistic" ? (
         <p className="notice" role="status">
           正在校验内容版本，资料暂不可用。

@@ -8,7 +8,7 @@ type Props = Pick<ComponentPropsWithoutRef<"a">, "aria-label" | "title"> & {
   courseId: string;
   sectionId?: string;
   className?: string;
-  ariaCurrent?: "page";
+  ariaCurrent?: "page" | "location";
   onNavigate?: () => void;
   children: ReactNode;
 };
