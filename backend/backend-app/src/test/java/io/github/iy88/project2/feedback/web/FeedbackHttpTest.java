@@ -140,11 +140,16 @@ class FeedbackHttpTest {
 
     @Test
     void inboxReadsAndRejectsInvalidStage() throws Exception {
+        var row = new FeedbackViews.FeedbackInboxItem(FEEDBACK, "section_content", "pending", "第一节",
+                true, "ADMIN_QUEUE", null, 2L, Instant.now(), Instant.now());
         when(queries.inbox(any(), any(), any(), eq(1), eq(20))).thenReturn(
-                new FeedbackViews.FeedbackInboxPage(List.of(), 0, 1, 20));
+                new FeedbackViews.FeedbackInboxPage(List.of(row), 1, 1, 20));
 
         mvc.perform(get("/api/v1/feedback-inbox").cookie(session("admin")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].hasAssignee").value(true))
+                .andExpect(jsonPath("$.items[0].transferReason").value("ADMIN_QUEUE"))
+                .andExpect(jsonPath("$.items[0].assignee").doesNotExist());
         mvc.perform(get("/api/v1/feedback-inbox").cookie(session("admin")).param("stage", "replied"))
                 .andExpect(status().isBadRequest());
     }

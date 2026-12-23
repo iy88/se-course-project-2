@@ -12888,6 +12888,10 @@
           "targetLabel": {
             "type": "string"
           },
+          "hasAssignee": {
+            "type": "boolean",
+            "description": "Whether this item has a current assignee. A non-null transferReason is a verbatim assignment note when assigned, or a system routing reason when unassigned."
+          },
           "transferReason": {
             "anyOf": [
               {
@@ -12926,6 +12930,7 @@
           "type",
           "stage",
           "targetLabel",
+          "hasAssignee",
           "transferReason",
           "revision",
           "submittedAt",

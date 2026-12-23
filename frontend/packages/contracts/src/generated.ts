@@ -2834,6 +2834,8 @@ export interface components {
             /** @enum {string} */
             stage: "pending" | "in_progress";
             targetLabel: string;
+            /** @description Whether this item has a current assignee. A non-null transferReason is a verbatim assignment note when assigned, or a system routing reason when unassigned. */
+            hasAssignee: boolean;
             transferReason: string | null;
             pendingTransferRequest?: components["schemas"]["FeedbackPendingTransfer"] | null;
             revision: number;

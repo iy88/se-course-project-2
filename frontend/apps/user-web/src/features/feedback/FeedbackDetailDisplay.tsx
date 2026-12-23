@@ -168,7 +168,9 @@ export function FeedbackFacts({ detail }: { detail: FeedbackDetail }) {
             {assignee ? `${assignee.name}（${feedbackHandlerRoleLabel(assignee.role)}）` : "未分派"}
           </DetailRow>
           {detail.transferReason ? (
-            <DetailRow label="转派原因">{feedbackTransferReason(detail.transferReason)}</DetailRow>
+            <DetailRow label="转派原因">
+              {feedbackTransferReason(detail.transferReason, Boolean(assignee))}
+            </DetailRow>
           ) : null}
           <DetailRow label="反馈编号">{detail.feedbackId}</DetailRow>
           {version ? <DetailRow label="目标版本">{version}</DetailRow> : null}

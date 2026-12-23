@@ -76,11 +76,14 @@ test("按邮箱重新分派，提交处理人 UUID", async ({ page }) => {
   await page.getByLabel("分派操作").selectOption("reassign");
   await page.getByLabel("按邮箱或昵称搜索").fill("teacher@example.test");
   await page.getByLabel("新处理人").selectOption({ label: "示例教师（teacher@example.test）" });
-  await page.getByLabel("分派原因").fill("由课程维护人跟进");
+  await page.getByLabel("分派原因").fill("ADMIN_QUEUE");
   const assigned = page.waitForRequest("**/feedbacks/*/assignment");
   await page.getByRole("button", { name: "提交分派" }).click();
   expect((await assigned).postDataJSON().assigneeId).toBe(server.accountIds.teacher);
   await expect(page.getByText("已更新处理人。")).toBeVisible();
+  await expect(facts(page)).toContainText("ADMIN_QUEUE");
+  await page.getByRole("link", { name: "返回反馈列表" }).click();
+  await expect(rowWithCell(page, "示例课程 A")).toContainText("ADMIN_QUEUE");
 });
 
 test.describe("反馈列表与详情", () => {
@@ -133,10 +136,11 @@ test.describe("反馈列表与详情", () => {
     await page.getByRole("button", { name: "提交分派" }).click();
     await expect(page.getByText("请填写分派原因。")).toBeVisible();
 
-    await page.getByLabel("分派原因").fill("由管理员处理");
+    await page.getByLabel("分派原因").fill("PDF_RENDER");
     await page.getByRole("button", { name: "提交分派" }).click();
     await expect(page.getByText("已更新处理人。")).toBeVisible();
     await expect(facts(page)).toContainText("示例管理员（管理员）");
+    await expect(facts(page)).toContainText("PDF_RENDER");
     await expect(facts(page)).toContainText("待处理");
     await expect(conclude).toHaveCount(0);
     await page.getByRole("button", { name: "受理反馈" }).click();
@@ -144,6 +148,7 @@ test.describe("反馈列表与详情", () => {
     await expect(conclude).toBeVisible();
     await page.getByRole("link", { name: "返回反馈列表" }).click();
     await expect(rowWithCell(page, "示例课程 A")).toContainText("处理中");
+    await expect(rowWithCell(page, "示例课程 A")).toContainText("PDF_RENDER");
   });
 
   test("记录结论后进入已回复并刷新列表", async ({ page }) => {
@@ -193,6 +198,7 @@ test("普通待办同时展示兜底原因和待转派标记", async ({ page }) 
   const [, , disputed, queued, assigned, future] = server.state.feedback;
   disputed.transferReason = "DISPUTE_ESCALATED";
   queued.transferReason = "ADMIN_QUEUE";
+  assigned.assignee = { id: server.accountIds.teacher, name: "示例教师", role: "teacher" };
   assigned.transferReason = "请复查 PDF_RENDER 的图例。";
   future.transferReason = "UNKNOWN_ROUTING_REASON";
   item.updatedAt = "2026-12-05T02:00:00Z";
@@ -205,7 +211,7 @@ test("普通待办同时展示兜底原因和待转派标记", async ({ page }) 
   );
   await expect(rowWithCell(page, queued.targetLabel)).toContainText("等待管理员处理");
   await expect(rowWithCell(page, assigned.targetLabel)).toContainText(assigned.transferReason);
-  await expect(rowWithCell(page, future.targetLabel)).toContainText("系统已调整分派");
+  await expect(rowWithCell(page, future.targetLabel)).toContainText("等待分派");
   await expect(page.locator("tbody")).not.toContainText(
     /ADMIN_QUEUE|DISPUTE_ESCALATED|NO_ELIGIBLE_MAINTAINER|UNKNOWN_ROUTING_REASON/,
   );

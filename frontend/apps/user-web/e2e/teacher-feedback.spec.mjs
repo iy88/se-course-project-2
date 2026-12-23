@@ -62,7 +62,7 @@ async function setup(page, email = "teacher@example.test", own = false) {
     const stage = query.get("stage");
     const visible = detail.stage !== "replied" && (!stage || stage === detail.stage);
     const items = visible
-      ? [{ ...detail, targetLabel: label, updatedAt: "2026-12-01T09:00:00Z" }]
+      ? [{ ...detail, hasAssignee: true, targetLabel: label, updatedAt: "2026-12-01T09:00:00Z" }]
       : [];
     return route.fulfill({ json: { items, total: items.length, page: 1, size: 20 } });
   });

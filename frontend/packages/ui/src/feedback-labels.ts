@@ -4,14 +4,11 @@ const routingReasons = new Map([
   ["NO_ELIGIBLE_MAINTAINER", "暂无合格维护人，已转交管理员处理"],
 ]);
 
-// The API uses the same field for system routing codes and free-form assignment notes.
-export function feedbackTransferReason(reason: string | null): string {
+// A person may type a note identical to a system code. Only unassigned items use routing codes.
+export function feedbackTransferReason(reason: string | null, hasAssignee: boolean): string {
   if (!reason?.trim()) return "无";
-  const key = reason.trim();
-  return (
-    routingReasons.get(key.toUpperCase()) ??
-    (/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/u.test(key) ? "系统已调整分派" : reason)
-  );
+  if (hasAssignee) return reason;
+  return routingReasons.get(reason.trim().toUpperCase()) ?? "等待分派";
 }
 
 export function feedbackAuditOutcome(outcome: string): string {

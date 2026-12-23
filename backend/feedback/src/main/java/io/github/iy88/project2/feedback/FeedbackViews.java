@@ -89,8 +89,8 @@ public final class FeedbackViews {
             String reason) { }
 
     public record FeedbackInboxItem(UUID feedbackId, String type, String stage, String targetLabel,
-            String transferReason, FeedbackPendingTransfer pendingTransferRequest, long revision, Instant submittedAt,
-            Instant updatedAt) { }
+            boolean hasAssignee, String transferReason, FeedbackPendingTransfer pendingTransferRequest,
+            long revision, Instant submittedAt, Instant updatedAt) { }
 
     public record FeedbackInboxPage(List<FeedbackInboxItem> items, long total, int page, int size) { }
 
@@ -111,8 +111,8 @@ public final class FeedbackViews {
 
     static FeedbackInboxItem inboxItem(FeedbackEntity feedback, FeedbackPendingTransfer pendingTransfer) {
         return new FeedbackInboxItem(feedback.id(), feedback.type().wireValue(), feedback.stage().wireValue(),
-                feedback.targetLabel(), feedback.transferReason(), pendingTransfer, feedback.revision(),
-                feedback.submittedAt(), feedback.updatedAt());
+                feedback.targetLabel(), feedback.assigneeId() != null, feedback.transferReason(), pendingTransfer,
+                feedback.revision(), feedback.submittedAt(), feedback.updatedAt());
     }
 
     static List<FeedbackDispute> disputes(List<FeedbackEventEntity> events) {

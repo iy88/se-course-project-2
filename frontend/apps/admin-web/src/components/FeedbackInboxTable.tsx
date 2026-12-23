@@ -52,7 +52,7 @@ export function FeedbackInboxTable({
                   {stageCell(item)}
                   {!item.pendingTransferRequest && item.transferReason && (
                     <div className="muted feedback-transfer-reason">
-                      {feedbackTransferReason(item.transferReason)}
+                      {feedbackTransferReason(item.transferReason, item.hasAssignee)}
                     </div>
                   )}
                 </td>

@@ -149,7 +149,7 @@ export function FeedbackFacts({
       )}
       {targetVersionOf(detail) ? row("目标版本", targetVersionOf(detail)) : null}
       {descriptionOf(detail) ? row("提交说明", descriptionOf(detail)) : null}
-      {row("转派原因", feedbackTransferReason(detail.transferReason))}
+      {row("转派原因", feedbackTransferReason(detail.transferReason, Boolean(assignee)))}
       {row(
         "待处理转派申请",
         pendingTransferRequest === undefined

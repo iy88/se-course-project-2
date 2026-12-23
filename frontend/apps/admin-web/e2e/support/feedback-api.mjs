@@ -116,6 +116,7 @@ function inboxView(entry) {
     type: entry.type,
     stage: entry.stage,
     targetLabel: entry.targetLabel,
+    hasAssignee: Boolean(entry.assignee),
     transferReason: entry.transferReason,
     pendingTransferRequest: entry.pendingTransferRequest,
     revision: entry.revision,
@@ -213,7 +214,7 @@ export function assignment(state, request, params) {
   } else {
     entry.assignee = { id: admin.accountId, name: admin.displayName, role: admin.role };
     entry.pendingTransferRequest = null;
-    entry.transferReason = null;
+    entry.transferReason = reason;
   }
   entry.revision += 1;
   entry.updatedAt = now();

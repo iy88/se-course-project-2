@@ -157,6 +157,15 @@ class FeedbackQaBridgeIT {
         return feedbackId;
     }
 
+    private static void verifyInboxReason(Fixture f, UUID admin, UUID feedbackId, boolean assigned) {
+        assertThat(f.queries().inbox(admin, AccessLevel.ADMIN, null, 1, 20).items())
+                .filteredOn(item -> item.feedbackId().equals(feedbackId))
+                .singleElement().satisfies(item -> {
+                    assertThat(item.hasAssignee()).isEqualTo(assigned);
+                    assertThat(item.transferReason()).isEqualTo("ADMIN_QUEUE");
+                });
+    }
+
     private static void verifyEvidenceKeys(JsonNode handlerJson, QaSeed seed) {
         for (JsonNode item : handlerJson.get("evidence")) {
             if ("citation".equals(item.path("targetType").asText())) {
@@ -212,8 +221,10 @@ class FeedbackQaBridgeIT {
                 });
         assertThat(f.qaPort().readFeedbackEvidence(feedbackId, admin1).contentAuthorized()).isFalse();
 
+        verifyInboxReason(f, admin1, feedbackId, false);
         var takeover = f.handling().assign(admin1, AccessLevel.ADMIN, feedbackId,
-                new FeedbackCommands.Assignment("take_over", "管理员接手", 1L, null));
+                new FeedbackCommands.Assignment("take_over", "ADMIN_QUEUE", 1L, null));
+        verifyInboxReason(f, admin1, feedbackId, true);
         assertThat(takeover.assignee().id()).isEqualTo(admin1);
         assertThat(f.authorizer().canReadEvidence(feedbackId, admin1)).isTrue();
         var detail = (FeedbackViews.HandlerFeedbackDetail) f.queries().detail(admin1,

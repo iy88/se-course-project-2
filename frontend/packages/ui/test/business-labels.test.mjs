@@ -5,17 +5,19 @@ import { maintenanceEventActionLabel, maintenanceEventReason } from "../src/main
 
 test("反馈的系统分派原因、人工说明和空值分别处理", () => {
   assert.equal(
-    feedbackTransferReason("no_eligible_maintainer"),
+    feedbackTransferReason("no_eligible_maintainer", false),
     "暂无合格维护人，已转交管理员处理",
   );
-  assert.equal(feedbackTransferReason("ADMIN_QUEUE"), "等待管理员处理");
-  assert.equal(feedbackTransferReason("DISPUTE_ESCALATED"), "提交人提出异议，已转交管理员复核");
+  assert.equal(feedbackTransferReason("ADMIN_QUEUE", false), "等待管理员处理");
   assert.equal(
-    feedbackTransferReason("请教研组核对 ADMIN_QUEUE 的说明。"),
-    "请教研组核对 ADMIN_QUEUE 的说明。",
+    feedbackTransferReason("DISPUTE_ESCALATED", false),
+    "提交人提出异议，已转交管理员复核",
   );
-  assert.equal(feedbackTransferReason("PENDING_NEW_ROUTE"), "系统已调整分派");
-  assert.equal(feedbackTransferReason(null), "无");
+  assert.equal(feedbackTransferReason("PENDING_NEW_ROUTE", false), "等待分派");
+  for (const note of ["ADMIN_QUEUE", "PDF_RENDER", "请教研组核对 ADMIN_QUEUE 的说明。"]) {
+    assert.equal(feedbackTransferReason(note, true), note);
+  }
+  assert.equal(feedbackTransferReason(null, false), "无");
 });
 
 test("资料审核结果不回显未知枚举", () => {
