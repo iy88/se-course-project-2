@@ -187,13 +187,13 @@ test("未验证模型能力时不展示档位，提交由服务端校验", async
   });
 });
 
-test("编辑和重新生成应用当前选项，供应商默认的历史回答仍可读", async ({ page }) => {
+test("编辑和重新生成使用当前选项，历史回答可切回", async ({ page }) => {
   const { qa } = await setup(page);
   const historical = completedSnapshot();
   historical.messages[1].generationOptions = {
     requested: { queryRewriteEnabled: false, thinkingLevel: null },
-    effective: { queryRewriteEnabled: false, thinkingLevel: "PROVIDER_DEFAULT" },
-    version: "qa-generation-options-v1",
+    effective: { queryRewriteEnabled: false, thinkingLevel: "MEDIUM" },
+    version: "qa-generation-options-v2",
   };
   qa.seedSession(historical);
   await page.goto(`/qa/${QA_IDS.session}`);

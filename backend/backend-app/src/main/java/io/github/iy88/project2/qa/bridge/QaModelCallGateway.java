@@ -42,19 +42,15 @@ public final class QaModelCallGateway {
     private final GenerationProvider provider;
     private final QaModelCalls calls;
     private final QaGenerationBridgeSettings settings;
-    private final GenerationProvider.ThinkingOptions requestedThinking;
     private final QaModelCallTrace trace;
 
     /** Trace transactions commit separately before outbound I/O when a trace is configured. */
     public QaModelCallGateway(GenerationProvider provider, QaModelCalls calls,
-            QaGenerationBridgeSettings settings,
-            GenerationProvider.ThinkingOptions requestedThinking, QaLlmTrace trace,
+            QaGenerationBridgeSettings settings, QaLlmTrace trace,
             TransactionRunner transactions, Clock clock) {
         this.provider = Objects.requireNonNull(provider, "provider");
         this.calls = Objects.requireNonNull(calls, "calls");
         this.settings = Objects.requireNonNull(settings, "settings");
-        this.requestedThinking = requestedThinking == null
-                ? GenerationProvider.ThinkingOptions.NONE : requestedThinking;
         this.trace = new QaModelCallTrace(trace, transactions, clock, settings.pricingVersion());
     }
 
@@ -255,22 +251,20 @@ public final class QaModelCallGateway {
 
     private GenerationProvider.GenerationOptions frozenOptions(GenerationWorkContext context,
             RagPipeline.ModelLimits limits, long input) {
-        var effective = context.generationOptions().effective();
-        GenerationProvider.ThinkingOptions thinking = QaGenerationOptions.PROVIDER_DEFAULT
-                .equals(effective.thinkingLevel()) ? requestedThinking
-                : new GenerationProvider.ThinkingOptions(effective.providerEnableThinking(),
-                        switch (QaGenerationOptions.ThinkingLevel.valueOf(effective.thinkingLevel())) {
-                            case OFF -> null;
-                            case LOW -> GenerationProvider.ReasoningEffort.LOW;
-                            case MEDIUM -> GenerationProvider.ReasoningEffort.MEDIUM;
-                            case HIGH -> GenerationProvider.ReasoningEffort.HIGH;
-                        });
+        var level = QaGenerationOptions.ThinkingLevel.valueOf(context.generationOptions().effective().thinkingLevel());
+        var effort = switch (level) {
+            case OFF -> null;
+            case LOW -> GenerationProvider.ReasoningEffort.LOW;
+            case MEDIUM -> GenerationProvider.ReasoningEffort.MEDIUM;
+            case HIGH -> GenerationProvider.ReasoningEffort.HIGH;
+        };
+        var thinking = new GenerationProvider.ThinkingOptions(level.providerEnableThinking(), effort);
         String model = settings.generationModel();
         GenerationProvider.ProviderCapabilities capabilities = provider.capabilities();
         if (capabilities == null) {
             capabilities = GenerationProvider.ProviderCapabilities.none();
         }
-        if (thinking.enableThinking() != null && !capabilities.supportsEnableThinking(model)) {
+        if (!capabilities.supportsEnableThinking(model)) {
             throw new GenerationWorkFailure("MODEL_THINKING_UNSUPPORTED", false);
         }
         if (thinking.reasoningEffort() != null && !capabilities.supportsReasoningEffort(model)) {

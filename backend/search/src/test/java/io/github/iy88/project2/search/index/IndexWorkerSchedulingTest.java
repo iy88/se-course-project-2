@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -16,6 +17,7 @@ import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.search.SearchProjection;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
@@ -170,6 +172,66 @@ class IndexWorkerSchedulingTest {
             assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - firstTime.get()))
                     .isGreaterThanOrEqualTo(200);
             verifyNoInteractions(executor);
+        }
+    }
+
+    @Test
+    void oneWorkerKeepsDrainingWithOneStalledJobAndBoundsDetachedWork() throws Exception {
+        var store = mock(IndexExecutionStore.class);
+        var executor = mock(IndexExecutor.class);
+        var generations = mock(IndexGenerationStore.class);
+        var projection = mock(SearchProjection.class);
+        var first = claim(1);
+        var quick = claim(2);
+        var second = claim(3);
+        var last = claim(4);
+        var interrupted = new CountDownLatch(2);
+        var releaseFirst = new CountDownLatch(1);
+        var releaseSecond = new CountDownLatch(1);
+        var finishedQuick = new CountDownLatch(1);
+        var finishedLast = new CountDownLatch(1);
+        when(store.claimDue()).thenReturn(Optional.of(first), Optional.of(quick),
+                Optional.of(second), Optional.of(last), Optional.empty());
+        doAnswer(invocation -> {
+            stallUntilReleased(releaseFirst, interrupted);
+            return null;
+        }).when(executor).execute(first);
+        doAnswer(invocation -> {
+            finishedQuick.countDown();
+            return null;
+        }).when(executor).execute(quick);
+        doAnswer(invocation -> {
+            stallUntilReleased(releaseSecond, interrupted);
+            return null;
+        }).when(executor).execute(second);
+        doAnswer(invocation -> {
+            finishedLast.countDown();
+            return null;
+        }).when(executor).execute(last);
+
+        var clock = Clock.systemUTC();
+        try (var scheduler = new IndexWorkScheduler(clock)) {
+            new IndexWorker(store, executor, projection, generations, scheduler, clock, Duration.ofMillis(350)).wake();
+            assertThat(finishedQuick.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(finishedLast.await(500, TimeUnit.MILLISECONDS)).isFalse();
+            verify(store, times(3)).claimDue();
+            releaseSecond.countDown();
+            assertThat(finishedLast.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            releaseFirst.countDown();
+            releaseSecond.countDown();
+        }
+    }
+
+    static void stallUntilReleased(CountDownLatch release, CountDownLatch interrupted) {
+        while (true) {
+            try {
+                release.await();
+                return;
+            } catch (InterruptedException abandoned) {
+                interrupted.countDown();
+            }
         }
     }
 

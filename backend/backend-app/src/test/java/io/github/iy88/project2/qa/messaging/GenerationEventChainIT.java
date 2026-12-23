@@ -99,7 +99,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class GenerationEventChainIT {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final QaGenerationOptions.Frozen DEFAULT_FROZEN = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     @Test
     void productionSchedulerDeliversCommittedQaTasksToTwoWorkersAndSecondApiResumesAnswer()
@@ -176,7 +176,7 @@ class GenerationEventChainIT {
                      effective_thinking_level, options_version, options_fingerprint)
                 VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'qa-role-chain', 'COMPLETED',
                      'TERMINAL', 0, ?, ?, ?, 1, 0,
-                     false, false, 'PROVIDER_DEFAULT', ?, ?)
+                     false, false, 'MEDIUM', ?, ?)
                 """, generationId, sessionId, questionId, answerId, actorId,
                 UUID.randomUUID(), Timestamp.from(now.plusSeconds(120)),
                 Timestamp.from(now), Timestamp.from(now),

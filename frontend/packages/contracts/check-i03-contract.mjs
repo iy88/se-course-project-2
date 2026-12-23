@@ -355,10 +355,7 @@ assert.deepEqual(schemas.QaGenerationOptionsRequest.default, {
   thinkingLevel: "MEDIUM",
 });
 assert.equal(designCase("QA-OPTIONS-DEFAULT").expect.effective.thinkingLevel, "MEDIUM");
-assert.equal(
-  designCase("QA-OPTIONS-HISTORY").generationOptions.effective.thinkingLevel,
-  "PROVIDER_DEFAULT",
-);
+assert.equal(designCase("QA-OPTIONS-HISTORY").generationOptions.effective.thinkingLevel, "MEDIUM");
 for (const id of ["QA-OPTIONS-ASK", "QA-OPTIONS-DEFAULT"]) {
   const item = designCase(id);
   assertMatches("design " + id + " request", schemas.GenerationRequest, item.request);
@@ -744,6 +741,38 @@ assertRejects("QA-05 invalid effective thinking level", schemas.QaGenerationOpti
   ...fx.generationOptions,
   effective: { queryRewriteEnabled: true, thinkingLevel: "DEFAULT" },
 });
+assertRejects("QA-02 rejects provider-default thinking", schemas.GenerationRequest, {
+  ...fx.askRequestWithOptions,
+  options: { ...fx.askRequestWithOptions.options, thinkingLevel: "PROVIDER_DEFAULT" },
+});
+assertRejects("QA-05 rejects provider-default thinking", schemas.QaGenerationOptionsView, {
+  ...fx.generationOptionsDefault,
+  effective: { queryRewriteEnabled: false, thinkingLevel: "PROVIDER_DEFAULT" },
+});
+assertRejects(
+  "QA capabilities reject provider-default thinking",
+  schemas.QaGenerationCapabilities,
+  {
+    ...fx.generationCapabilities,
+    defaultThinkingLevel: "PROVIDER_DEFAULT",
+  },
+);
+assertRejects("QA-05 rejects v1 generation options", schemas.QaGenerationOptionsView, {
+  ...fx.generationOptions,
+  version: "qa-generation-options-v1",
+});
+assertRejects("QA capabilities reject v1 policy versions", schemas.QaGenerationCapabilities, {
+  ...fx.generationCapabilities,
+  optionsVersion: "qa-generation-options-v1:example-model:prompt-1:example-profile",
+});
+assertMatches(
+  "QA options accept a model-qualified v2 policy version",
+  schemas.QaGenerationOptionsView,
+  {
+    ...fx.generationOptions,
+    version: "qa-generation-options-v2:example-model:prompt-1:example-profile",
+  },
+);
 assertRejects("QA-05 options missing version", schemas.QaGenerationOptionsView, {
   requested: fx.generationOptions.requested,
   effective: fx.generationOptions.effective,
@@ -1914,13 +1943,11 @@ assert.deepEqual(schemas.QaSseEventName.enum, [
 ]);
 assert.deepEqual(schemas.QaOriginType.enum, ["DIRECT", "COURSE", "SECTION", "MATERIAL"]);
 assert.deepEqual(schemas.QaThinkingLevel.enum, ["OFF", "LOW", "MEDIUM", "HIGH"]);
-assert.deepEqual(schemas.QaEffectiveThinkingLevel.enum, [
-  "PROVIDER_DEFAULT",
-  "OFF",
-  "LOW",
-  "MEDIUM",
-  "HIGH",
-]);
+assert.equal(schemas.QaEffectiveThinkingLevel, undefined);
+assert.equal(
+  schemas.QaEffectiveGenerationOptions.properties.thinkingLevel.$ref,
+  "#/components/schemas/QaThinkingLevel",
+);
 assert.deepEqual(schemas.QaAssistantStatus.enum, ["QUEUED", "RUNNING", "COMPLETED", "FAILED"]);
 assert.deepEqual(schemas.AttachmentView.properties.availability.enum, ["AVAILABLE", "EXPIRED"]);
 assert.deepEqual(schemas.CitationView.properties.availability.enum, [

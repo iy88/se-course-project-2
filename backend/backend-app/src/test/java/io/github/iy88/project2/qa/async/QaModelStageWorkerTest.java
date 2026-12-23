@@ -77,7 +77,7 @@ public class QaModelStageWorkerTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaGenerationContextRepository contexts = mock(QaGenerationContextRepository.class);
     private final QaGenerationModelStageRepository stageStore =

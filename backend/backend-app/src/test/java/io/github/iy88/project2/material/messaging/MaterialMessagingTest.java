@@ -68,11 +68,25 @@ class MaterialMessagingTest {
                 MaterialTasks.PRODUCER, MaterialTasks.EXTRACTION_TYPE, versionId, 1, versionId,
                 MaterialTasks.EXCHANGE, MaterialTasks.EXTRACT_ROUTING_KEY, 2, versionId + ":1", null, null);
 
+        when(extractions.run(versionId, 1, EPOCH, NOW)).thenReturn(true);
+
         DeliveryDisposition disposition = messaging.processExtraction(received(envelope));
 
         assertEquals(DeliveryDisposition.PROCESSED, disposition);
-        verify(extractions).run(versionId, 1, NOW);
+        verify(extractions).run(versionId, 1, EPOCH, NOW);
         verify(receipts).complete(any());
+    }
+
+    @Test
+    void aRunningAttemptDefersDeliveryWithoutCompletingItsReceipt() {
+        UUID versionId = UUID.randomUUID();
+        MessageEnvelope envelope = new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK, "1",
+                MaterialTasks.PRODUCER, MaterialTasks.EXTRACTION_TYPE, versionId, 1, versionId,
+                MaterialTasks.EXCHANGE, MaterialTasks.EXTRACT_ROUTING_KEY, 1, versionId + ":0", null, null);
+
+        assertEquals(DeliveryDisposition.DEFERRED, messaging.processExtraction(received(envelope)));
+        verify(extractions).run(versionId, 0, EPOCH, NOW);
+        verify(receipts, never()).claim(any(), any());
     }
 
     @Test
@@ -86,7 +100,7 @@ class MaterialMessagingTest {
         DeliveryDisposition disposition = messaging.processExtraction(received(envelope));
 
         assertEquals(DeliveryDisposition.DUPLICATE, disposition);
-        verify(extractions, never()).run(any(), anyInt(), any());
+        verify(extractions, never()).run(any(), anyInt(), any(), any());
     }
 
     @Test
@@ -102,7 +116,7 @@ class MaterialMessagingTest {
                 MaterialTasks.EXCHANGE, MaterialTasks.EXTRACT_ROUTING_KEY, 1, versionId + ":0", null, null);
         ReceivedMessage wrongId = new ReceivedMessage(UUID.randomUUID(), false, codec.encode(valid));
         assertEquals(DeliveryDisposition.STALE, messaging.processExtraction(wrongId));
-        verify(extractions, never()).run(any(), anyInt(), any());
+        verify(extractions, never()).run(any(), anyInt(), any(), any());
     }
 
     @Test

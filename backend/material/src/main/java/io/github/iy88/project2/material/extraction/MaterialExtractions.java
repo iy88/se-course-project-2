@@ -1,5 +1,8 @@
 package io.github.iy88.project2.material.extraction;
 
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.GuardedWork;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.runtime.WorkLease;
 import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
@@ -26,6 +29,7 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -53,9 +57,10 @@ public class MaterialExtractions {
     private final MaterialTextExtractor extractor;
     private final MaterialImageExtractor imageExtractor;
     private static final Duration DERIVED_CLEANUP_GRACE = Duration.ofMinutes(30);
-    private static final Duration NO_PROGRESS_TIMEOUT = Duration.ofMinutes(5);
+    public static final Duration NO_PROGRESS_TIMEOUT = Duration.ofMinutes(5);
 
     private final MaterialTasks tasks;
+    private final RuntimeStateStore runtime;
     private final MaterialExtractionLimits limits;
     private final Clock clock;
     private final Duration claimTimeout;
@@ -67,7 +72,7 @@ public class MaterialExtractions {
             MaterialExtractionImageRepository images, MaterialExtractionBlockImageRepository blockImages,
             MaterialFileRepository files, MaterialVersionRepository versions, MaterialObjectRepository objects,
             MaterialObjectStorage storage, MaterialTextExtractor extractor, MaterialImageExtractor imageExtractor,
-            MaterialTasks tasks, MaterialExtractionLimits limits,
+            MaterialTasks tasks, MaterialExtractionLimits limits, RuntimeStateStore runtime,
             org.springframework.transaction.PlatformTransactionManager transactionManager, Clock clock,
             @Value("${MATERIAL_EXTRACTION_CLAIM_TIMEOUT_MS:120000}") long claimTimeoutMs) {
         this.extractions = extractions;
@@ -81,6 +86,7 @@ public class MaterialExtractions {
         this.extractor = extractor;
         this.imageExtractor = imageExtractor;
         this.tasks = tasks;
+        this.runtime = Objects.requireNonNull(runtime, "runtime");
         this.limits = limits;
         this.clock = clock;
         if (claimTimeoutMs < 1) {
@@ -97,9 +103,9 @@ public class MaterialExtractions {
             MaterialExtractionImageRepository images, MaterialExtractionBlockImageRepository blockImages,
             MaterialFileRepository files, MaterialVersionRepository versions, MaterialObjectRepository objects,
             MaterialObjectStorage storage, MaterialTextExtractor extractor, MaterialImageExtractor imageExtractor,
-            MaterialTasks tasks, MaterialExtractionLimits limits) {
+            MaterialTasks tasks, MaterialExtractionLimits limits, RuntimeStateStore runtime) {
         this(extractions, blocks, images, blockImages, files, versions, objects, storage, extractor, imageExtractor,
-                tasks, limits, null, null, 120_000);
+                tasks, limits, runtime, null, null, 120_000);
     }
 
     private static org.springframework.transaction.support.TransactionTemplate newTemplate(
@@ -233,42 +239,62 @@ public class MaterialExtractions {
     }
 
     /**
-     * The attempt row is the durable claim. A worker exit leaves RUNNING state for reconciliation
-     * and external reads and parsing run without a database transaction.
+     * The attempt row is the durable claim. Return false while another delivery owns a live claim.
+     * External reads and parsing run without a database transaction.
      */
-    public void run(UUID versionId, int attempt, Instant now) {
-        runWithoutTx(() -> {
-            Claim claim = runNewTx(() -> claim(versionId, attempt, now));
-            if (claim != null) {
-                execute(claim, now);
+    public boolean run(UUID versionId, int attempt, UUID recoveryEpoch, Instant now) {
+        Objects.requireNonNull(recoveryEpoch, "recoveryEpoch");
+        return Boolean.TRUE.equals(runWithoutTx(() -> {
+            ClaimResult result = runNewTx(() -> claim(versionId, attempt, recoveryEpoch, now));
+            if (result.claim() != null) {
+                execute(result.claim(), now);
             }
-            return null;
-        });
+            return result.settled();
+        }));
     }
 
-    private Claim claim(UUID versionId, int attempt, Instant now) {
+    private ClaimResult claim(UUID versionId, int attempt, UUID recoveryEpoch, Instant now) {
+        if (!currentRecovery(recoveryEpoch)) {
+            return ClaimResult.SKIPPED;
+        }
         MaterialExtractionEntity extraction = extractions.attempt(versionId, attempt).orElse(null);
-        if (extraction == null || extraction.status() != MaterialExtractionState.WAITING) {
-            return null;
+        if (extraction == null) {
+            return ClaimResult.SKIPPED;
+        }
+        if (extraction.status() == MaterialExtractionState.RUNNING) {
+            return settleRunningClaim(extraction, currentTime(now));
+        }
+        if (extraction.status() != MaterialExtractionState.WAITING) {
+            return ClaimResult.SKIPPED;
         }
         if (!isLatest(extraction)) {
             extraction.failed("The extraction attempt was superseded.", now);
-            return null;
+            return ClaimResult.SKIPPED;
         }
         MaterialVersionEntity version = versions.find(versionId, false).orElse(null);
         MaterialFileEntity file = files.active(versionId, true).orElse(null);
         if (version == null || file == null || file.objectId() == null) {
             extraction.failed("The confirmed original is missing.", now);
-            return null;
+            return ClaimResult.SKIPPED;
         }
         if (!matchesSource(version, file, extraction.sourceFileSetFingerprint())) {
-            return null;
+            return ClaimResult.SKIPPED;
         }
         var object = objects.find(file.objectId(), false).orElse(null);
         Instant startedAt = currentTime(now);
         extraction.start(startedAt, "project2-material-text", "1");
         file.extraction(MaterialExtractionState.RUNNING);
-        return new Claim(versionId, attempt, extraction.id(), file, object == null ? null : object.objectKey());
+        Claim claim = new Claim(versionId, attempt, extraction.id(), recoveryEpoch, file,
+                object == null ? null : object.objectKey());
+        return new ClaimResult(claim, true);
+    }
+
+    private ClaimResult settleRunningClaim(MaterialExtractionEntity extraction, Instant now) {
+        if (extraction.leaseLiveAt(now.minus(claimTimeout))) {
+            return ClaimResult.DEFERRED;
+        }
+        recoverExpiredClaim(extraction.materialVersionId(), extraction.attempt(), now, claimTimeout);
+        return ClaimResult.SKIPPED;
     }
 
     private void execute(Claim claim, Instant fallbackTime) {
@@ -298,6 +324,9 @@ public class MaterialExtractions {
 
     private boolean renew(Claim claim, Instant fallbackTime) {
         return Boolean.TRUE.equals(runNewTx(() -> {
+            if (!currentRecovery(claim.recoveryEpoch())) {
+                return false;
+            }
             MaterialExtractionEntity extraction = extractions.attempt(claim.versionId(), claim.attempt()).orElse(null);
             Instant now = currentTime(fallbackTime);
             if (!owns(extraction, claim, now) || !isLatest(extraction)) {
@@ -311,6 +340,9 @@ public class MaterialExtractions {
     private void finish(Claim claim, Instant fallbackTime, PreparedExtraction prepared,
             String failure, boolean permanent) {
         runNewTx(() -> {
+            if (!currentRecovery(claim.recoveryEpoch())) {
+                return null;
+            }
             MaterialExtractionEntity extraction = extractions.attempt(claim.versionId(), claim.attempt()).orElse(null);
             if (!owns(extraction, claim, currentTime(fallbackTime))) {
                 return null;
@@ -343,6 +375,11 @@ public class MaterialExtractions {
             persistExtraction(extraction, file, prepared.units(), locked, now);
             return null;
         });
+    }
+
+    private boolean currentRecovery(UUID recoveryEpoch) {
+        return runtime.lockCurrent().filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN)
+                .map(state -> state.recoveryEpoch().equals(recoveryEpoch)).orElse(false);
     }
 
     private boolean owns(MaterialExtractionEntity extraction, Claim claim, Instant now) {
@@ -508,16 +545,23 @@ public class MaterialExtractions {
                 return null;
             });
         } catch (RuntimeException failure) {
-            deleteUploadedQuietly(staged);
+            deleteUploadedQuietly(claim, staged);
             throw failure;
         }
         return staged;
     }
 
     private void requireStagingClaim(Claim claim, Instant fallbackTime) {
+        requireCurrentRecovery(claim);
         MaterialExtractionEntity extraction = extractions.attempt(claim.versionId(), claim.attempt()).orElse(null);
         if (!owns(extraction, claim, currentTime(fallbackTime)) || !isLatest(extraction)) {
             throw new IllegalStateException("Material extraction claim is stale.");
+        }
+    }
+
+    private void requireCurrentRecovery(Claim claim) {
+        if (!currentRecovery(claim.recoveryEpoch())) {
+            throw new IllegalStateException("Material extraction recovery epoch is no longer open.");
         }
     }
 
@@ -528,8 +572,11 @@ public class MaterialExtractions {
             objects.find(item.objectId(), true).orElseThrow().startDerivedPut(extractionId, item.epoch());
             return null;
         });
+        GuardedWork.checkCurrent();
         storage.put(item.objectKey(), item.image().mediaType(), item.image().content());
         runNewTx(() -> {
+            // An uncertain PUT remains eligible for durable cleanup if recovery began during the call.
+            requireCurrentRecovery(claim);
             var object = objects.find(item.objectId(), true).orElseThrow();
             object.finishDerivedPut(extractionId, item.epoch());
             if (!object.stagedFor(extractionId, item.epoch())) {
@@ -541,14 +588,18 @@ public class MaterialExtractions {
         });
     }
 
-    private void deleteUploadedQuietly(List<StagedDerivedImage> staged) {
+    private void deleteUploadedQuietly(Claim claim, List<StagedDerivedImage> staged) {
         if (staged.isEmpty()) {
             return;
         }
         try {
             runWithoutTx(() -> {
                 for (StagedDerivedImage item : staged) {
+                    if (!Boolean.TRUE.equals(runNewTx(() -> currentRecovery(claim.recoveryEpoch())))) {
+                        return null;
+                    }
                     try {
+                        GuardedWork.checkCurrent();
                         storage.delete(item.objectKey());
                     } catch (IOException | RuntimeException failure) {
                         LOG.debug("Derived object cleanup deferred to scheduled task ({})",
@@ -563,14 +614,27 @@ public class MaterialExtractions {
     }
 
     private <T> T runNewTx(java.util.function.Supplier<T> work) {
-        return requiresNewTx == null ? work.get() : requiresNewTx.execute(status -> work.get());
+        if (requiresNewTx == null) {
+            return work.get();
+        }
+        return requiresNewTx.execute(status -> {
+            GuardedWork.checkCurrent();
+            T result = work.get();
+            GuardedWork.checkCurrent();
+            return result;
+        });
     }
 
     private <T> T runWithoutTx(java.util.function.Supplier<T> work) {
         return notSupportedTx == null ? work.get() : notSupportedTx.execute(status -> work.get());
     }
 
-    private record Claim(UUID versionId, int attempt, UUID extractionId, MaterialFileEntity file,
+    private record ClaimResult(Claim claim, boolean settled) {
+        private static final ClaimResult SKIPPED = new ClaimResult(null, true);
+        private static final ClaimResult DEFERRED = new ClaimResult(null, false);
+    }
+
+    private record Claim(UUID versionId, int attempt, UUID extractionId, UUID recoveryEpoch, MaterialFileEntity file,
             String objectKey) { }
 
     private record StagedDerivedImage(UUID objectId, String objectKey, UUID epoch,

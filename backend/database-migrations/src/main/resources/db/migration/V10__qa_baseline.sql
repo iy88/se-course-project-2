@@ -171,6 +171,7 @@ CREATE TABLE public.qa_generation (
     committed_batch_no bigint NOT NULL DEFAULT 0 CHECK (committed_batch_no >= 0),
     generation_deadline timestamptz NOT NULL,
     intake_deadline timestamptz,
+    scheduled_deadline timestamptz,
     accepted_at timestamptz NOT NULL,
     ended_at timestamptz,
     dispatch_no integer NOT NULL DEFAULT 1 CHECK (dispatch_no > 0),
@@ -196,8 +197,8 @@ CREATE TABLE public.qa_generation (
         requested_thinking_level IS NULL
         OR requested_thinking_level IN ('OFF', 'LOW', 'MEDIUM', 'HIGH')),
     CONSTRAINT qa_generation_effective_thinking_level_check CHECK (
-        effective_thinking_level IN ('PROVIDER_DEFAULT', 'OFF', 'LOW', 'MEDIUM', 'HIGH')),
-    CONSTRAINT qa_generation_options_version_check CHECK (btrim(options_version) <> ''),
+        effective_thinking_level IN ('OFF', 'LOW', 'MEDIUM', 'HIGH')),
+    CONSTRAINT qa_generation_options_version_check CHECK ((options_version = 'qa-generation-options-v2' OR options_version LIKE 'qa-generation-options-v2:_%')),
     CONSTRAINT qa_generation_options_fingerprint_check CHECK (btrim(options_fingerprint) <> '')
 );
 

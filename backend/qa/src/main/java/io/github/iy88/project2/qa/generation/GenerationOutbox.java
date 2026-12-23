@@ -52,7 +52,7 @@ public final class GenerationOutbox {
         String payloadRef = codec.encodeDeadline(new GenerationPayloads.Deadline(
                 generationId, deadline.toEpochMilli()));
         persist(QaGenerationTopology.QA_DEADLINE_TYPE, QaGenerationTopology.QA_DEADLINE,
-                generationId, 1, deadlineId(generationId), 1, payloadRef, deadline);
+                generationId, 1, deadlineId(generationId, deadline.toEpochMilli()), 1, payloadRef, deadline);
     }
 
     public void dispatchModelInTx(String route, GenerationPayloads.ModelTask task, Instant availableAt) {
@@ -76,8 +76,9 @@ public final class GenerationOutbox {
 
     // Each task and its follow-up share an exchange and dispatch number. The outbox
     // unique key excludes routingKey, so their identifiers must be distinct and stable.
-    public static UUID deadlineId(UUID generationId) {
-        return UUID.nameUUIDFromBytes(("qa.deadline:" + generationId).getBytes(StandardCharsets.UTF_8));
+    public static UUID deadlineId(UUID generationId, long deadlineEpochMs) {
+        String identity = "qa.deadline:" + generationId + ":" + deadlineEpochMs;
+        return UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8));
     }
 
     public static UUID completionId(UUID taskId) {

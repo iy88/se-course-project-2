@@ -94,9 +94,9 @@ export const generationOptionsDefault = {
   },
   effective: {
     queryRewriteEnabled: false,
-    thinkingLevel: "PROVIDER_DEFAULT",
+    thinkingLevel: "MEDIUM",
   },
-  version: "qa-generation-options-v1",
+  version: "qa-generation-options-v2",
 };
 
 export const generationCapabilities = {

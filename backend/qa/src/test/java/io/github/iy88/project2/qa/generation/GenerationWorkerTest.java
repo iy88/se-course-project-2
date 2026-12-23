@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class GenerationWorkerTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaGenerationContextRepository contexts = mock(QaGenerationContextRepository.class);
     private final QaGenerationModelStageRepository modelStages =
@@ -130,6 +130,27 @@ class GenerationWorkerTest {
         assertThat(entity.state()).isEqualTo(GenerationState.FAILED);
         verify(modelStages, never()).saveAndFlush(any());
         verify(outbox, never()).dispatchModelInTx(any(), any(), any());
+    }
+
+    @Test
+    void onlyTheDueAppointmentCanScheduleTheNextDeadline() {
+        Instant deadline = NOW.minusSeconds(1);
+        entity = QaGenerationEntity.queued(entity.id(), sessionId, entity.questionVersionId(), answerId,
+                entity.actorId(), entity.accessLevel(), entity.requestId(), "hash", deadline, NOW.minusSeconds(30),
+                DEFAULT_OPTIONS);
+        when(generations.findById(entity.id())).thenReturn(Optional.of(entity));
+        when(generations.findLocked(entity.id(), sessionId)).thenReturn(Optional.of(entity));
+        assertThat(entity.startExecution(0, 1, NOW.minusSeconds(25), deadline)).isTrue();
+        entity.progress(NOW.minusSeconds(5));
+        entity.progress(NOW);
+        GenerationWorker worker = worker();
+        var first = new GenerationPayloads.Deadline(entity.id(), deadline.toEpochMilli());
+
+        assertThat(worker.processDeadline(first)).isEqualTo(GenerationWorker.ProcessingOutcome.PROCESSED);
+        assertThat(worker.processDeadline(first)).isEqualTo(GenerationWorker.ProcessingOutcome.STALE);
+        verify(outbox).scheduleDeadlineInTx(entity.id(), NOW.plusSeconds(29));
+        assertThat(entity.intakeDeadline()).isEqualTo(deadline);
+        assertThat(entity.state()).isEqualTo(GenerationState.RUNNING);
     }
 
     @Test

@@ -12,6 +12,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.material.upload.MaterialObjectEntity;
@@ -41,9 +43,11 @@ class MaterialExtractionsEpochTest {
     private static final UUID VERSION = UUID.fromString("00000000-0000-4000-8000-000000000202");
     private static final UUID FILE = UUID.fromString("00000000-0000-4000-8000-000000000203");
     private static final UUID OBJECT = UUID.fromString("00000000-0000-4000-8000-000000000204");
+    private static final UUID EPOCH = UUID.randomUUID();
     private static final Instant NOW = Instant.parse("2026-12-22T06:00:00Z");
     private static final byte[] PDF = "%PDF-1.4 staged".getBytes(StandardCharsets.UTF_8);
 
+    private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final MaterialExtractionRepository extractions = mock(MaterialExtractionRepository.class);
     private final MaterialExtractionBlockRepository blocks = mock(MaterialExtractionBlockRepository.class);
     private final MaterialExtractionImageRepository images = mock(MaterialExtractionImageRepository.class);
@@ -61,10 +65,12 @@ class MaterialExtractionsEpochTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        when(runtime.lockCurrent()).thenReturn(
+                Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "test")));
         service = new MaterialExtractions(extractions, blocks, images, blockImages, files, versions, objects,
                 storage, textExtractor, imageExtractor, tasks,
                 new MaterialExtractionLimits(32 * 1024, 64 * 1024,
-                        List.of(Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(120))));
+                        List.of(Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofSeconds(120))), runtime);
         doAnswer(invocation -> {
             MaterialObjectEntity entity = invocation.getArgument(0);
             storedObjects.put(entity.id(), entity);
@@ -100,7 +106,7 @@ class MaterialExtractionsEpochTest {
         when(extractions.attempt(VERSION, 0)).thenReturn(Optional.of(old));
         when(extractions.latest(VERSION)).thenReturn(Optional.of(current));
 
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
         assertThat(old.status()).isEqualTo(MaterialExtractionState.FAILED);
         assertThat(old.failureReason()).contains("superseded");
         assertThat(current.status()).isEqualTo(MaterialExtractionState.WAITING);
@@ -138,7 +144,7 @@ class MaterialExtractionsEpochTest {
             return null;
         }).when(storage).put(anyString(), anyString(), any());
 
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         assertThat(puts).hasSize(2);
         assertThat(attempt.status()).isNotEqualTo(MaterialExtractionState.READY);

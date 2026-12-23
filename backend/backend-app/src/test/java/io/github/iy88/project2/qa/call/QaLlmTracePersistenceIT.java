@@ -33,6 +33,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.flywaydb.core.Flyway;
@@ -62,7 +63,7 @@ class QaLlmTracePersistenceIT {
     private static final byte[] SYNTHETIC = "SYNTHETIC_RAW_BYTES_MARKER_9f3a"
             .getBytes(StandardCharsets.UTF_8);
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
 
     private JdbcTemplate adminJdbc;
     private String database;
@@ -127,7 +128,7 @@ class QaLlmTracePersistenceIT {
 
         var calls = new JdbcCalls(jdbc);
         var provider = new TestProvider();
-        var gateway = new QaModelCallGateway(provider, calls, settings(), GenerationProvider.ThinkingOptions.NONE, trace, transactions, CLOCK);
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
         UUID qHistory = seeded.historyQuestionId();
         UUID aHistory = seeded.historyAnswerId();
         UUID qCurrent = seeded.currentQuestionId();
@@ -254,7 +255,7 @@ class QaLlmTracePersistenceIT {
         provider.deltas = List.of(GenerationProvider.GenerationDelta.content("retry ok"));
         provider.generationReply = new GenerationProvider.GenerationResult("gen-r", "stop",
                 GenerationProvider.Usage.EMPTY, "retry ok", "");
-        var gateway = new QaModelCallGateway(provider, calls, settings(), GenerationProvider.ThinkingOptions.NONE, trace, transactions, CLOCK);
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
         var context = new GenerationWorkContext(retryGeneration, seeded.sessionId(), UUID.randomUUID(),
                 AccessLevel.STUDENT, retryQuestion, retryAnswer, UUID.randomUUID(),
                 List.of(QaPorts.MessageRef.user(retryQuestion)), GenerationStage.ACCEPTED, 0, 1, 1,
@@ -364,7 +365,7 @@ class QaLlmTracePersistenceIT {
                      requested_query_rewrite_enabled, effective_query_rewrite_enabled,
                      effective_thinking_level, options_version, options_fingerprint)
                 VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'hash', 'COMPLETED', 'TERMINAL', ?, ?, ?,
-                     false, false, 'PROVIDER_DEFAULT', ?, ?)
+                     false, false, 'MEDIUM', ?, ?)
                 """, generationId, sessionId, questionId, answerId, UUID.randomUUID(),
                 UUID.randomUUID(), Timestamp.from(NOW.plusSeconds(300)), Timestamp.from(NOW),
                 Timestamp.from(NOW),
@@ -557,6 +558,11 @@ class QaLlmTracePersistenceIT {
         @Override
         public String provider() {
             return "dashscope";
+        }
+
+        @Override
+        public ProviderCapabilities capabilities() {
+            return new ProviderCapabilities(Set.of("general-model"), Set.of("general-model"));
         }
 
         @Override

@@ -30,16 +30,27 @@ public final class QaViews {
         }
     }
 
-    public record RequestedGenerationOptionsView(boolean queryRewriteEnabled, String thinkingLevel) { }
+    public record RequestedGenerationOptionsView(boolean queryRewriteEnabled, String thinkingLevel) {
+        public RequestedGenerationOptionsView {
+            if (thinkingLevel != null) {
+                QaGenerationOptions.ThinkingLevel.valueOf(thinkingLevel);
+            }
+        }
+    }
 
-    public record EffectiveGenerationOptionsView(boolean queryRewriteEnabled, String thinkingLevel) { }
+    public record EffectiveGenerationOptionsView(boolean queryRewriteEnabled, String thinkingLevel) {
+        public EffectiveGenerationOptionsView {
+            QaGenerationOptions.ThinkingLevel.valueOf(Objects.requireNonNull(thinkingLevel, "thinkingLevel"));
+        }
+    }
 
     public record GenerationOptionsView(RequestedGenerationOptionsView requested,
             EffectiveGenerationOptionsView effective, String version) {
         public GenerationOptionsView {
-            if (requested == null || effective == null || version == null || version.isBlank()) {
+            if (requested == null || effective == null) {
                 throw new IllegalArgumentException("generation options view is incomplete");
             }
+            QaGenerationOptions.requireCurrentVersion(version);
         }
     }
 
@@ -49,10 +60,10 @@ public final class QaViews {
         public GenerationCapabilitiesView {
             supportedThinkingLevels = supportedThinkingLevels == null ? List.of()
                     : List.copyOf(supportedThinkingLevels);
-            if (defaultThinkingLevel == null || defaultThinkingLevel.isBlank()
-                    || optionsVersion == null || optionsVersion.isBlank()) {
-                throw new IllegalArgumentException("generation option capabilities are incomplete");
-            }
+            supportedThinkingLevels.forEach(QaGenerationOptions.ThinkingLevel::valueOf);
+            QaGenerationOptions.ThinkingLevel.valueOf(Objects.requireNonNull(defaultThinkingLevel,
+                    "defaultThinkingLevel"));
+            QaGenerationOptions.requireCurrentVersion(optionsVersion);
         }
     }
 

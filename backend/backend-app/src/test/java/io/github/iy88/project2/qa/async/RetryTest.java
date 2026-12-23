@@ -45,7 +45,7 @@ import org.junit.jupiter.api.Test;
 class RetryTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
     private final AtomicReference<Instant> current = new AtomicReference<>(NOW);
     private final Clock clock = new Clock() {
         @Override

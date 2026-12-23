@@ -32,7 +32,6 @@ public class QaCallConfiguration {
         TransactionRunner runner = new SpringTransactionRunner(transactionManager);
         Clock clock = clocks.getIfAvailable(() -> Clock.systemUTC());
         return new QaModelCallGateway(provider, modelCalls,
-                QaGenerationBridgeSettings.fromEnvironment(environment),
-                GenerationProvider.ThinkingOptions.NONE, trace, runner, clock);
+                QaGenerationBridgeSettings.fromEnvironment(environment), trace, runner, clock);
     }
 }

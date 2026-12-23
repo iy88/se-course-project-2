@@ -16,8 +16,7 @@ import java.util.Set;
  */
 public final class QaGenerationOptions {
     public static final String OPTIONS_VERSION = "qa-generation-options-v2";
-    public static final String LEGACY_OPTIONS_VERSION = "qa-generation-options-v1";
-    public static final String PROVIDER_DEFAULT = "PROVIDER_DEFAULT";
+    private static final ThinkingLevel DEFAULT_THINKING_LEVEL = ThinkingLevel.MEDIUM;
     public static final String UNSUPPORTED_CODE = "QA_MODEL_OPTION_UNSUPPORTED";
     public static final String CONFLICT_CODE = "REQUEST_ID_REUSED";
 
@@ -31,8 +30,7 @@ public final class QaGenerationOptions {
         MEDIUM,
         HIGH;
 
-        /** Maps a verified level to the provider's existing boolean switch; null means omitted. */
-        public Boolean providerEnableThinking() {
+        public boolean providerEnableThinking() {
             return this != OFF;
         }
     }
@@ -54,15 +52,11 @@ public final class QaGenerationOptions {
             if (thinkingLevel == null || thinkingLevel.isBlank()) {
                 throw new IllegalArgumentException("effective thinkingLevel is required");
             }
-            if (!PROVIDER_DEFAULT.equals(thinkingLevel)) {
-                ThinkingLevel.valueOf(thinkingLevel);
-            }
+            ThinkingLevel.valueOf(thinkingLevel);
         }
 
-        /** The provider parameter derived from this frozen value; null preserves provider default. */
-        public Boolean providerEnableThinking() {
-            return PROVIDER_DEFAULT.equals(thinkingLevel)
-                    ? null : ThinkingLevel.valueOf(thinkingLevel).providerEnableThinking();
+        public boolean providerEnableThinking() {
+            return ThinkingLevel.valueOf(thinkingLevel).providerEnableThinking();
         }
     }
 
@@ -70,18 +64,11 @@ public final class QaGenerationOptions {
     public record Policy(String version, boolean queryRewriteSupported,
             Set<ThinkingLevel> supportedThinkingLevels) {
         public Policy {
-            if (version == null || version.isBlank()) {
-                throw new IllegalArgumentException("options policy version must not be blank");
-            }
+            requireCurrentVersion(version);
             if (supportedThinkingLevels == null) {
                 supportedThinkingLevels = Set.of();
             }
             supportedThinkingLevels = Set.copyOf(supportedThinkingLevels);
-        }
-
-        /** The v1 policy used to reconstruct legacy provider-default snapshots. */
-        public static Policy providerDefaultOnly() {
-            return new Policy(LEGACY_OPTIONS_VERSION, true, Set.of());
         }
 
         /** No thinking level has been verified for this model. */
@@ -104,10 +91,6 @@ public final class QaGenerationOptions {
             return List.copyOf(names);
         }
 
-        private ThinkingLevel defaultThinkingLevel() {
-            return LEGACY_OPTIONS_VERSION.equals(version) || version.startsWith(LEGACY_OPTIONS_VERSION + ":")
-                    ? null : ThinkingLevel.MEDIUM;
-        }
     }
 
     /** Full resolved and frozen configuration persisted on one accepted generation. */
@@ -115,9 +98,7 @@ public final class QaGenerationOptions {
         public Resolved {
             Objects.requireNonNull(requested, "requested");
             Objects.requireNonNull(effective, "effective");
-            if (version == null || version.isBlank()) {
-                throw new IllegalArgumentException("options version must not be blank");
-            }
+            requireCurrentVersion(version);
             if (fingerprint == null || fingerprint.isBlank()) {
                 throw new IllegalArgumentException("options fingerprint must not be blank");
             }
@@ -137,21 +118,13 @@ public final class QaGenerationOptions {
             if (thinkingLevel == null || thinkingLevel.isBlank()) {
                 throw new IllegalArgumentException("frozen thinkingLevel is required");
             }
-            if (!PROVIDER_DEFAULT.equals(thinkingLevel)) {
-                ThinkingLevel.valueOf(thinkingLevel);
-            }
-            if (version == null || version.isBlank()) {
-                throw new IllegalArgumentException("frozen options version must not be blank");
-            }
+            ThinkingLevel.valueOf(thinkingLevel);
+            requireCurrentVersion(version);
             if (fingerprint == null || fingerprint.isBlank()) {
                 throw new IllegalArgumentException("frozen options fingerprint must not be blank");
             }
         }
 
-        public Boolean providerEnableThinking() {
-            return PROVIDER_DEFAULT.equals(thinkingLevel)
-                    ? null : ThinkingLevel.valueOf(thinkingLevel).providerEnableThinking();
-        }
     }
 
     /** Thrown when a syntactically valid option is not verified for the configured model. */
@@ -198,13 +171,12 @@ public final class QaGenerationOptions {
                     "Query rewrite is not supported by the configured model");
         }
         ThinkingLevel level = normalized.thinkingLevel() == null
-                ? policy.defaultThinkingLevel() : normalized.thinkingLevel();
-        if (level != null && !policy.supportedThinkingLevels().contains(level)) {
+                ? DEFAULT_THINKING_LEVEL : normalized.thinkingLevel();
+        if (!policy.supportedThinkingLevels().contains(level)) {
             throw new UnsupportedOptionException("options.thinkingLevel",
                     "Thinking level " + level.name() + " is not supported by the configured model");
         }
-        Effective effective = new Effective(normalized.queryRewriteEnabled(),
-                level == null ? PROVIDER_DEFAULT : level.name());
+        Effective effective = new Effective(normalized.queryRewriteEnabled(), level.name());
         String fingerprint = fingerprint(normalized, effective, policy.version());
         return new Resolved(normalized, effective, policy.version(), fingerprint);
     }
@@ -212,9 +184,7 @@ public final class QaGenerationOptions {
     public static String fingerprint(Request requested, Effective effective, String version) {
         Objects.requireNonNull(requested, "requested");
         Objects.requireNonNull(effective, "effective");
-        if (version == null || version.isBlank()) {
-            throw new IllegalArgumentException("options version must not be blank");
-        }
+        requireCurrentVersion(version);
         String requestedLevel = requested.thinkingLevel() == null
                 ? "-" : requested.thinkingLevel().name();
         String canonical = "options\n" + lengthPrefixed(version)
@@ -252,10 +222,8 @@ public final class QaGenerationOptions {
 
     public static QaViews.GenerationCapabilitiesView capabilities(Policy policy) {
         Objects.requireNonNull(policy, "policy");
-        ThinkingLevel defaultLevel = policy.defaultThinkingLevel();
         return new QaViews.GenerationCapabilitiesView(policy.queryRewriteSupported(), false,
-                policy.supportedThinkingLevelNames(), defaultLevel == null ? PROVIDER_DEFAULT : defaultLevel.name(),
-                policy.version());
+                policy.supportedThinkingLevelNames(), DEFAULT_THINKING_LEVEL.name(), policy.version());
     }
 
     public static Resolved fromView(QaViews.GenerationOptionsView view, Policy policy) {
@@ -269,9 +237,16 @@ public final class QaGenerationOptions {
                 fingerprint(requested, effective, view.version()));
     }
 
-    public static String versionFor(String optionsVersion, String generationModel, int promptVersion,
-            String profile) {
-        return optionsVersion + ":" + generationModel + ":prompt-" + promptVersion + ":" + digest(profile);
+    public static String versionFor(String generationModel, int promptVersion, String profile) {
+        return OPTIONS_VERSION + ":" + generationModel + ":prompt-" + promptVersion + ":" + digest(profile);
+    }
+
+    static void requireCurrentVersion(String version) {
+        String prefix = OPTIONS_VERSION + ":";
+        if (!OPTIONS_VERSION.equals(version)
+                && (version == null || !version.startsWith(prefix) || version.length() == prefix.length())) {
+            throw new IllegalArgumentException("generation options version is unsupported");
+        }
     }
 
     private static String digest(String value) {

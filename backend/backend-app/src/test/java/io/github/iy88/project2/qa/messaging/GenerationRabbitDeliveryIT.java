@@ -44,7 +44,7 @@ import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 class GenerationRabbitDeliveryIT {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     @Test
     void publishesAndConsumesAllModelRoutesAndDuplicateCompletionReceipts() throws Exception {

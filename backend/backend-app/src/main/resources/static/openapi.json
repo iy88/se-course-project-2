@@ -19805,17 +19805,6 @@
         ],
         "description": "New requests default to MEDIUM when omitted. Only levels advertised by the configured model are accepted. Unsupported levels return QA_MODEL_OPTION_UNSUPPORTED."
       },
-      "QaEffectiveThinkingLevel": {
-        "description": "Frozen applied level. PROVIDER_DEFAULT preserves historical provider behavior and cannot be requested.",
-        "type": "string",
-        "enum": [
-          "PROVIDER_DEFAULT",
-          "OFF",
-          "LOW",
-          "MEDIUM",
-          "HIGH"
-        ]
-      },
       "QaGenerationOptionsRequest": {
         "type": "object",
         "default": {
@@ -19868,10 +19857,16 @@
             "type": "boolean"
           },
           "thinkingLevel": {
-            "$ref": "#/components/schemas/QaEffectiveThinkingLevel"
+            "description": "Thinking level frozen when this generation was accepted.",
+            "$ref": "#/components/schemas/QaThinkingLevel"
           }
         },
         "additionalProperties": false
+      },
+      "QaGenerationOptionsVersion": {
+        "type": "string",
+        "pattern": "^qa-generation-options-v2(?::.+)?$",
+        "description": "Version of the active generation options policy, optionally qualified by the model and runtime configuration."
       },
       "QaGenerationOptionsView": {
         "type": "object",
@@ -19888,8 +19883,7 @@
             "$ref": "#/components/schemas/QaEffectiveGenerationOptions"
           },
           "version": {
-            "type": "string",
-            "minLength": 1
+            "$ref": "#/components/schemas/QaGenerationOptionsVersion"
           }
         },
         "additionalProperties": false
@@ -19955,8 +19949,7 @@
             "$ref": "#/components/schemas/QaThinkingLevel"
           },
           "optionsVersion": {
-            "type": "string",
-            "minLength": 1
+            "$ref": "#/components/schemas/QaGenerationOptionsVersion"
           }
         },
         "additionalProperties": false

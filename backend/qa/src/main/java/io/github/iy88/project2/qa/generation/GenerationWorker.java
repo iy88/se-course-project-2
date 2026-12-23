@@ -21,6 +21,7 @@ public final class GenerationWorker {
         PROCESSED,
         RETRY_SCHEDULED,
         TIMED_OUT,
+        NOT_DUE,
         SKIPPED,
         STALE
     }
@@ -157,23 +158,33 @@ public final class GenerationWorker {
 
     public ProcessingOutcome processDeadline(GenerationPayloads.Deadline deadline) {
         Objects.requireNonNull(deadline, "deadline");
+        // Resolve immutable lock coordinates outside the mutation transaction. A managed probe
+        // would mask progress committed by a stream writer while waiting for the session lock.
+        QaGenerationEntity probe = generations.findById(deadline.generationId()).orElse(null);
+        if (probe == null) {
+            return ProcessingOutcome.SKIPPED;
+        }
         return transactions.inTransaction(() -> {
-            QaGenerationEntity probe = generations.findById(deadline.generationId()).orElse(null);
-            if (probe == null) {
-                return ProcessingOutcome.SKIPPED;
-            }
             QaPorts.LockedQa locked = mutations.lockForGeneration(probe.sessionId(), probe.id(),
                     probe.answerVersionId());
             QaGenerationEntity generation = generations.findLocked(probe.id(), probe.sessionId()).orElse(null);
             if (locked == null || generation == null || generation.terminal()) {
                 return ProcessingOutcome.SKIPPED;
             }
-            if (generation.generationDeadline().toEpochMilli() != deadline.deadlineEpochMs()) {
+            if (generation.scheduledDeadline().toEpochMilli() != deadline.deadlineEpochMs()) {
                 return ProcessingOutcome.STALE;
             }
             Instant now = clock.instant();
+            if (now.isBefore(generation.scheduledDeadline())) {
+                return ProcessingOutcome.NOT_DUE;
+            }
             if (now.isBefore(generation.generationDeadline())) {
-                return ProcessingOutcome.SKIPPED;
+                if (generation.generationDeadline().toEpochMilli() == deadline.deadlineEpochMs()) {
+                    return ProcessingOutcome.NOT_DUE;
+                }
+                generation.rescheduleDeadline();
+                outbox.scheduleDeadlineInTx(generation.id(), generation.generationDeadline());
+                return ProcessingOutcome.PROCESSED;
             }
             failTimeoutInTx(generation, now);
             return ProcessingOutcome.TIMED_OUT;
@@ -189,7 +200,11 @@ public final class GenerationWorker {
                 PageRequest.of(0, limit));
         int handled = 0;
         for (QaGenerationEntity candidate : overdue) {
-            Boolean changed = transactions.inTransaction(() -> expireOne(candidate.id(), now));
+            QaGenerationEntity probe = generations.findById(candidate.id()).orElse(null);
+            if (probe == null) {
+                continue;
+            }
+            Boolean changed = transactions.inTransaction(() -> expireOne(probe, now));
             if (Boolean.TRUE.equals(changed)) {
                 handled++;
             }
@@ -197,11 +212,7 @@ public final class GenerationWorker {
         return handled;
     }
 
-    private boolean expireOne(UUID generationId, Instant now) {
-        QaGenerationEntity probe = generations.findById(generationId).orElse(null);
-        if (probe == null) {
-            return false;
-        }
+    private boolean expireOne(QaGenerationEntity probe, Instant now) {
         QaPorts.LockedQa locked = mutations.lockForGeneration(probe.sessionId(), probe.id(),
                 probe.answerVersionId());
         QaGenerationEntity generation = generations.findLocked(probe.id(), probe.sessionId()).orElse(null);

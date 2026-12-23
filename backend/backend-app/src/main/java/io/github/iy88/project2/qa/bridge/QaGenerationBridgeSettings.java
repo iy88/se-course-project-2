@@ -21,9 +21,6 @@ public record QaGenerationBridgeSettings(
         RetrievalOptions retrievalOptions,
         PlanSettings planSettings,
         int thinkingInputLimitTokens) {
-    private static final RagPipeline.ModelLimits PREVIOUS_LIMITS =
-            new RagPipeline.ModelLimits(32768, 28672, 4096);
-
     public QaGenerationBridgeSettings(String generationModel, String rerankerModel,
             RagPipeline.ModelLimits limits, RagPipeline.Budget budget, String pricingVersion,
             long imageTokenUpperBound, RetrievalOptions retrievalOptions, PlanSettings planSettings) {
@@ -38,10 +35,7 @@ public record QaGenerationBridgeSettings(
     }
 
     public RagPipeline.ModelLimits limitsFor(QaGenerationOptions.Resolved options) {
-        if (options.version().startsWith(QaGenerationOptions.LEGACY_OPTIONS_VERSION + ":")) {
-            return usesPreviousLimits(options.version()) ? PREVIOUS_LIMITS : limits;
-        }
-        if (Boolean.FALSE.equals(options.effective().providerEnableThinking())) {
+        if (!options.effective().providerEnableThinking()) {
             return limits;
         }
         return new RagPipeline.ModelLimits(limits.contextLimitTokens(), thinkingInputLimitTokens,
@@ -93,38 +87,12 @@ public record QaGenerationBridgeSettings(
     }
 
     public String optionsVersion() {
-        return QaGenerationOptions.versionFor(QaGenerationOptions.OPTIONS_VERSION, generationModel,
-                PromptAssembler.PROMPT_VERSION, toString());
+        return QaGenerationOptions.versionFor(generationModel, PromptAssembler.PROMPT_VERSION, toString());
     }
 
     public boolean supportsOptions(QaGenerationOptions.Resolved options) {
         String version = options.version();
-        if (QaGenerationOptions.OPTIONS_VERSION.equals(version) || optionsVersion().equals(version)) {
-            return true;
-        }
-        // The v1 enabled levels used token budgets and have no equivalent v2 snapshot.
-        String legacy = QaGenerationOptions.LEGACY_OPTIONS_VERSION;
-        return !Boolean.TRUE.equals(options.effective().providerEnableThinking())
-                && (legacy.equals(version) || legacyOptionsVersion(limits).equals(version)
-                        || usesPreviousLimits(version));
-    }
-
-    private boolean usesPreviousLimits(String version) {
-        return DashScopeGenerationProvider.VERIFIED_VISION_MODEL.equals(generationModel)
-                && limits.contextLimitTokens() >= PREVIOUS_LIMITS.contextLimitTokens()
-                && thinkingInputLimitTokens >= PREVIOUS_LIMITS.inputLimitTokens()
-                && limits.maxOutputTokens() >= PREVIOUS_LIMITS.maxOutputTokens()
-                && legacyOptionsVersion(PREVIOUS_LIMITS).equals(version);
-    }
-
-    // Preserve the original record representation used in persisted v1 hashes.
-    private String legacyOptionsVersion(RagPipeline.ModelLimits previous) {
-        String profile = "QaGenerationBridgeSettings[generationModel=" + generationModel
-                + ", rerankerModel=" + rerankerModel + ", limits=" + previous + ", budget=" + budget
-                + ", pricingVersion=" + pricingVersion + ", imageTokenUpperBound=" + imageTokenUpperBound
-                + ", retrievalOptions=" + retrievalOptions + ", planSettings=" + planSettings + "]";
-        return QaGenerationOptions.versionFor(QaGenerationOptions.LEGACY_OPTIONS_VERSION, generationModel,
-                PromptAssembler.PROMPT_VERSION, profile);
+        return QaGenerationOptions.OPTIONS_VERSION.equals(version) || optionsVersion().equals(version);
     }
 
     public String planProfile() {

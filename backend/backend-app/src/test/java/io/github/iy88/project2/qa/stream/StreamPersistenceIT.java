@@ -311,7 +311,7 @@ class StreamPersistenceIT {
             UUID generation, UUID streamAttempt, int producerExecutionEpoch) {
         Instant now = Instant.parse("2026-12-19T00:00:00Z");
         var options = QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
-                QaGenerationOptions.Policy.providerDefaultOnly());
+                QaGenerationOptions.Policy.dashScopeVerified());
         entityManager.createNativeQuery("""
                 INSERT INTO public.qa_generation (id, session_id, question_version_id,
                   answer_version_id, actor_id, access_level, request_id, payload_hash, state,
@@ -320,7 +320,7 @@ class StreamPersistenceIT {
                      requested_query_rewrite_enabled, effective_query_rewrite_enabled,
                      effective_thinking_level, options_version, options_fingerprint)
                 VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'hash', 'RUNNING', 'GENERATE', ?, ?, ?, ?,
-                     false, false, 'PROVIDER_DEFAULT', ?, ?)
+                     false, false, 'MEDIUM', ?, ?)
                 """).setParameter(1, generation).setParameter(2, session)
                 .setParameter(3, question).setParameter(4, answer)
                 .setParameter(5, UUID.randomUUID()).setParameter(6, UUID.randomUUID())

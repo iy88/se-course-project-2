@@ -25,7 +25,7 @@ class GenerationOutboxTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final UUID EPOCH = UUID.fromString("00000000-0000-4000-8000-000000000119");
     private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     private final OutboxStore store = mock(OutboxStore.class);
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);

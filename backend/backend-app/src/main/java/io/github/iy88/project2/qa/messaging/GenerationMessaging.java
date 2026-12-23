@@ -156,7 +156,9 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
         } catch (IllegalArgumentException invalid) {
             return DeliveryDisposition.STALE;
         }
-        if (!deadline.generationId().equals(envelope.sourceId())) {
+        if (!deadline.generationId().equals(envelope.sourceId())
+                || !GenerationOutbox.deadlineId(envelope.sourceId(), deadline.deadlineEpochMs())
+                        .equals(envelope.eventOrTaskId())) {
             return DeliveryDisposition.STALE;
         }
         Optional<DeliveryDisposition> gate = deliveryGate(envelope);
@@ -269,8 +271,7 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
     }
 
     private boolean isDeadlineEnvelope(MessageEnvelope envelope) {
-        return GenerationOutbox.deadlineId(envelope.sourceId()).equals(envelope.eventOrTaskId())
-                && baseTaskEnvelope(envelope, QaGenerationTopology.QA_DEADLINE,
+        return baseTaskEnvelope(envelope, QaGenerationTopology.QA_DEADLINE,
                 QaGenerationTopology.QA_DEADLINE_TYPE)
                 && envelope.sourceVersion() == 1 && envelope.dispatchNo() == 1;
     }
@@ -305,6 +306,7 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
         }
         return switch (outcome) {
             case PROCESSED, RETRY_SCHEDULED, TIMED_OUT -> DeliveryDisposition.PROCESSED;
+            case NOT_DUE -> DeliveryDisposition.DEFERRED;
             case SKIPPED, STALE -> DeliveryDisposition.STALE;
         };
     }

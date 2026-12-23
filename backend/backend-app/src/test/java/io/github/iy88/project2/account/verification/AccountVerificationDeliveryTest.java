@@ -10,6 +10,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.account.testsupport.LoopbackSmtpServer;
+import io.github.iy88.project2.account.testsupport.LoopbackSmtpServer.FinalReply;
 import io.github.iy88.project2.account.verification.AccountEmailCodes.Purpose;
 import io.github.iy88.project2.account.verification.AccountEmailVerificationEntity.DeliveryOutcome;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
@@ -34,6 +36,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 class AccountVerificationDeliveryTest {
     private static final UUID ID = UUID.randomUUID();
     private static final Instant NOW = Instant.parse("2026-01-01T12:00:00Z");
+    private static final String RECIPIENT = "recipient@example.test";
     private static final AccountInvitationLinks LINKS = AccountInvitationLinks.configured(
             "https://learn.example.test", "https://admin.example.test");
     private final AccountVerificationStore store = mock(AccountVerificationStore.class);
@@ -47,6 +50,32 @@ class AccountVerificationDeliveryTest {
         when(store.mayDeliver(eq(ID), any(), eq(NOW))).thenReturn(true);
         when(store.beginDelivery(eq(ID), any(), eq(NOW))).thenReturn(true);
         when(crypto.unprotect(ID, "protected-code-fixture")).thenReturn("123456");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "DISCONNECT, UNKNOWN, false",
+        "TEMPORARY_REJECTION, REJECTED, true",
+        "PERMANENT_REJECTION, REJECTED, false"
+    })
+    void classifiesFinalSmtpReplyOverALoopbackSocket(FinalReply reply, DeliveryOutcome outcome, boolean retry)
+            throws Exception {
+        claim(1, 600);
+        Instant retryAt = retry ? NOW.plusSeconds(30) : null;
+        when(store.finishDelivery(eq(ID), any(), eq(outcome), eq(retryAt), eq(NOW))).thenReturn(true);
+        try (var smtp = new LoopbackSmtpServer(RECIPIENT, reply)) {
+            assertThat(delivery(smtp.delivery(), Duration.ofSeconds(15)).deliver(ID))
+                    .isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(smtp.receivedMessage()).contains("Content-Type: text/html");
+        }
+
+        verify(store).beginDelivery(eq(ID), any(), eq(NOW));
+        verify(store).finishDelivery(eq(ID), any(), eq(outcome), eq(retryAt), eq(NOW));
+        if (retry) {
+            verify(outbox).record(ID, 2, retryAt);
+        } else {
+            verifyNoInteractions(outbox);
+        }
     }
 
     @ParameterizedTest
@@ -106,7 +135,7 @@ class AccountVerificationDeliveryTest {
 
     private void claim(int attempts, long ttlSeconds) {
         when(store.claimDelivery(eq(ID), eq(NOW), any())).thenReturn(Optional.of(
-                new AccountVerificationStore.Delivery(ID, "recipient@example.test", Purpose.REGISTER, null,
+                new AccountVerificationStore.Delivery(ID, RECIPIENT, Purpose.REGISTER, null,
                         "protected-code-fixture", attempts, NOW.plusSeconds(ttlSeconds))));
     }
 

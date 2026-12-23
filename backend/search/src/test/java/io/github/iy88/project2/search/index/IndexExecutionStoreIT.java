@@ -3,6 +3,10 @@ package io.github.iy88.project2.search.index;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.Mockito.after;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.contracts.course.PublicationPort.Candidate;
@@ -10,6 +14,7 @@ import io.github.iy88.project2.contracts.course.PublicationPort.ExecutionKey;
 import io.github.iy88.project2.contracts.course.PublicationPort.Verification;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.search.SearchProjection;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -255,6 +260,49 @@ class IndexExecutionStoreIT {
         assertThat(context.getBean(JdbcTemplate.class).queryForObject(
                 "SELECT status FROM search_index_cleanup WHERE index_scope = ?",
                 String.class, "scope-cleanup")).isEqualTo("DONE");
+    }
+
+    @Test
+    void aSecondWorkerFinishesAStalledCleanupAndTheOldWorkerCannotDeleteAfterReturning() throws Exception {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = course("sha256:guarded-cleanup");
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        var claim = store.claimDue().orElseThrow();
+        store.markExhausted(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
+        String scope = "gtest:guarded-cleanup";
+        store.enqueueCleanup(claim.attempt(), scope);
+
+        var executor = mock(IndexExecutor.class);
+        var generations = mock(IndexGenerationStore.class);
+        when(generations.indexName("gtest")).thenReturn(Optional.of("index"));
+        var oldProjection = mock(SearchProjection.class);
+        var replacementProjection = mock(SearchProjection.class);
+        var oldRelease = new CountDownLatch(1);
+        var oldInterrupted = new CountDownLatch(1);
+        var oldReturning = new CountDownLatch(1);
+        when(oldProjection.exists("index")).thenAnswer(invocation -> {
+            IndexWorkerSchedulingTest.stallUntilReleased(oldRelease, oldInterrupted);
+            oldReturning.countDown();
+            return true;
+        });
+        when(replacementProjection.exists("index")).thenReturn(true);
+        try {
+            new IndexWorker(store, executor, oldProjection, generations, mock(IndexWorkScheduler.class),
+                    clock, Duration.ofSeconds(1)).runDue();
+            assertThat(oldInterrupted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(cleanupStatus(scope)).isEqualTo("RUNNING");
+            clock.advance(IndexExecutionStore.STALE_CLEANUP_AFTER);
+
+            new IndexWorker(store, executor, replacementProjection, generations, mock(IndexWorkScheduler.class),
+                    clock).runDue();
+            assertThat(cleanupStatus(scope)).isEqualTo("DONE");
+            verify(replacementProjection).deleteScope("index", scope);
+        } finally {
+            oldRelease.countDown();
+        }
+        assertThat(oldReturning.await(5, TimeUnit.SECONDS)).isTrue();
+        verify(oldProjection, after(200).never()).deleteScope("index", scope);
+        assertThat(cleanupStatus(scope)).isEqualTo("DONE");
     }
 
     @Test

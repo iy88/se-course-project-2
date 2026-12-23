@@ -61,7 +61,7 @@ public class QaModelStageElasticsearchIT {
     private static final long PUBLICATION_EPOCH = 2L;
     private static final long SOURCE_REVISION = 3L;
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
 
     @Test
     void realElasticsearchRecallRunsOnceAndGenerationRestoresPersistedCandidates()

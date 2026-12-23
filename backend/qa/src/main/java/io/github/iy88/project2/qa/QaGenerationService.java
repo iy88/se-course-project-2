@@ -489,7 +489,7 @@ class QaGenerationService {
                 || usage.effectiveInputLimitTokens() == null) {
             throw QaFailure.contextCountUnavailable();
         }
-        Long limit = Boolean.FALSE.equals(options.providerEnableThinking())
+        Long limit = !options.providerEnableThinking()
                 && usage.nonThinkingInputLimitTokens() != null
                 ? usage.nonThinkingInputLimitTokens() : usage.effectiveInputLimitTokens();
         if (usage.usedInputTokens() > limit) {

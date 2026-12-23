@@ -38,7 +38,7 @@ import org.springframework.data.domain.Pageable;
 class GenerationRecoveryTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
     private static final QaGenerationOptions.Frozen DEFAULT_FROZEN = DEFAULT_OPTIONS.frozen();
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaGenerationContextRepository contexts = mock(QaGenerationContextRepository.class);
@@ -254,7 +254,7 @@ class GenerationRecoveryTest {
         QaGenerationEntity early = queued(NOW.plusSeconds(30), NOW.minusSeconds(30));
         bind(early);
         assertThat(worker.processDeadline(new GenerationPayloads.Deadline(early.id(), early.generationDeadline().toEpochMilli())))
-                .isEqualTo(GenerationWorker.ProcessingOutcome.SKIPPED);
+                .isEqualTo(GenerationWorker.ProcessingOutcome.NOT_DUE);
 
         QaGenerationEntity terminal = queued(NOW.minusSeconds(1), NOW.minusSeconds(30));
         assertThat(terminal.markTerminalFromStream("FAILED", "QA_FAILED", NOW.minusSeconds(1)))

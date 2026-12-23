@@ -15,7 +15,7 @@
 | `V7__statistics_baseline.sql` | 学习访问、资料打开投影/检查点、`student_question_projection` |
 | `V8__feedback_baseline.sql` | 反馈主表（含 QA 引用数组与 `feedback_qa_scope` CHECK）、相关材料、事件、转办请求 |
 | `V9__notification_baseline.sql` | 通知 Outbox 与通知 |
-| `V10__qa_baseline.sql` | QA 会话/问题/回答/活动、反馈证据、生成与上下文、受理期限 `intake_deadline`、附件及提取心跳 `lease_heartbeat_at` 和活跃代次索引、现行引用 `qa_citation` 与依据 `qa_answer_basis`、流事件/批次、模型阶段、`qa_llm_message`/`qa_llm_call`/输入与对象引用、跨切片守卫 |
+| `V10__qa_baseline.sql` | QA 会话/问题/回答/活动、反馈证据、生成与上下文、受理期限 `intake_deadline`、到期预约 `scheduled_deadline`、附件及提取心跳 `lease_heartbeat_at` 和活跃代次索引、现行引用 `qa_citation` 与依据 `qa_answer_basis`、流事件/批次、模型阶段、`qa_llm_message`/`qa_llm_call`/输入与对象引用、跨切片守卫 |
 
 ## 现行存储契约（以 V1—V10 源码为准）
 

@@ -4488,11 +4488,6 @@ export interface components {
          */
         QaThinkingLevel: "OFF" | "LOW" | "MEDIUM" | "HIGH";
         /**
-         * @description Frozen applied level. PROVIDER_DEFAULT preserves historical provider behavior and cannot be requested.
-         * @enum {string}
-         */
-        QaEffectiveThinkingLevel: "PROVIDER_DEFAULT" | "OFF" | "LOW" | "MEDIUM" | "HIGH";
-        /**
          * @default {
          *       "queryRewriteEnabled": false,
          *       "thinkingLevel": "MEDIUM"
@@ -4512,12 +4507,15 @@ export interface components {
         };
         QaEffectiveGenerationOptions: {
             queryRewriteEnabled: boolean;
-            thinkingLevel: components["schemas"]["QaEffectiveThinkingLevel"];
+            /** @description Thinking level frozen when this generation was accepted. */
+            thinkingLevel: components["schemas"]["QaThinkingLevel"];
         };
+        /** @description Version of the active generation options policy, optionally qualified by the model and runtime configuration. */
+        QaGenerationOptionsVersion: string;
         QaGenerationOptionsView: {
             requested: components["schemas"]["QaRequestedGenerationOptions"];
             effective: components["schemas"]["QaEffectiveGenerationOptions"];
-            version: string;
+            version: components["schemas"]["QaGenerationOptionsVersion"];
         };
         QaCapabilities: {
             generationOptionsCapabilities: components["schemas"]["QaGenerationCapabilities"];
@@ -4533,7 +4531,7 @@ export interface components {
             supportedThinkingLevels: components["schemas"]["QaThinkingLevel"][];
             /** @description Default for new requests. Selectable levels are restricted to supportedThinkingLevels. */
             defaultThinkingLevel: components["schemas"]["QaThinkingLevel"];
-            optionsVersion: string;
+            optionsVersion: components["schemas"]["QaGenerationOptionsVersion"];
         };
         GenerationRequest: ({
             /** Format: uuid */

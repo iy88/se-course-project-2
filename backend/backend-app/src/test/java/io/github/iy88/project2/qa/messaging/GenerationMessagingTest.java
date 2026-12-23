@@ -41,7 +41,7 @@ class GenerationMessagingTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final UUID EPOCH = UUID.fromString("00000000-0000-4000-8000-000000000119");
     private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final GenerationWorker worker = mock(GenerationWorker.class);
@@ -368,7 +368,7 @@ class GenerationMessagingTest {
         String payload = payloads.encodeDeadline(new GenerationPayloads.Deadline(generationId, deadlineEpochMs));
         return new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK,
                 QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
-                QaGenerationTopology.QA_DEADLINE_TYPE, generationId, 1, GenerationOutbox.deadlineId(generationId),
+                QaGenerationTopology.QA_DEADLINE_TYPE, generationId, 1, GenerationOutbox.deadlineId(generationId, deadlineEpochMs),
                 QaGenerationTopology.TASK_EXCHANGE,
                 topology.taskRoutingKey(QaGenerationTopology.QA_DEADLINE, generationId),
                 1, payload, null, null);

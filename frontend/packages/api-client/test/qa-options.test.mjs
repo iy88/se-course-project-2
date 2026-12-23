@@ -7,6 +7,7 @@ import {
   generationOptionsRequest,
   isGenerationOptionSupported,
   normalizeOptionsForCapabilities,
+  QA_THINKING_LEVELS,
   qaMethods,
   supportedThinkingLevels,
   thinkingLevelLabel,
@@ -104,9 +105,8 @@ test("unverified thinking capability omits the request level", () => {
   }
 });
 
-test("thinking labels distinguish provider default from explicit levels", () => {
-  assert.equal(thinkingLevelLabel("PROVIDER_DEFAULT"), "供应商默认");
-  assert.equal(thinkingLevelLabel("OFF"), "关闭思考");
+test("thinking labels cover each available level", () => {
+  assert.deepEqual(QA_THINKING_LEVELS.map(thinkingLevelLabel), ["关闭思考", "低", "中", "高"]);
 });
 
 test("QA-02 and QA-05 client methods use owned paths and preserve option payloads", async (t) => {

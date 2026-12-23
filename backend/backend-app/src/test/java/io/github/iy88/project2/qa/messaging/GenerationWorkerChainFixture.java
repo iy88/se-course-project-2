@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.messaging;
 
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -33,6 +34,7 @@ import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.Utf8UpperBoundTokenCounter;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
+import jakarta.persistence.EntityManager;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -51,6 +53,9 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
+import org.springframework.data.jpa.repository.support.JpaRepositoryFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+
 /** Business-port fixture for the real QA stage worker role-chain regression. */
 final class GenerationWorkerChainFixture {
     static final String PREFIX = "Prefix before failover.";
@@ -58,7 +63,7 @@ final class GenerationWorkerChainFixture {
     private static final String SUFFIX_END = "This line is generated after reconnect.";
     static final String SUFFIX = SUFFIX_START + "\n" + SUFFIX_END;
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
 
     private final Instant now = Instant.now();
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
@@ -82,6 +87,7 @@ final class GenerationWorkerChainFixture {
     private final RecordingCalls calls = new RecordingCalls(receipts);
     private final StubProvider provider = new StubProvider(prefixEmitted, releaseGeneration);
 
+    private final JdbcTemplate database;
     private final UUID sessionId;
     private final UUID actorId;
     private final UUID questionId;
@@ -90,7 +96,8 @@ final class GenerationWorkerChainFixture {
     private final QaGenerationModelStageEntity initialStage;
     private final RagPipeline ragPipeline;
 
-    GenerationWorkerChainFixture() {
+    GenerationWorkerChainFixture(JdbcTemplate database) {
+        this.database = database;
         sessionId = UUID.randomUUID();
         actorId = UUID.randomUUID();
         questionId = UUID.randomUUID();
@@ -148,6 +155,10 @@ final class GenerationWorkerChainFixture {
         when(mutations.nextStreamSeqInTx(any(UUID.class)))
                 .thenAnswer(ignored -> streamSequence.incrementAndGet());
         when(mutations.lockForGeneration(any(), any(), any())).thenAnswer(ignored -> {
+            if (database != null) {
+                database.queryForObject("SELECT id FROM public.qa_session WHERE id = ? FOR UPDATE",
+                        UUID.class, sessionId);
+            }
             lockCalls.incrementAndGet();
             return new QaPorts.LockedQa(1, 0, null);
         });
@@ -191,8 +202,12 @@ final class GenerationWorkerChainFixture {
                 EmbeddingSettings.derive("qa-worker-chain-embedding", 2, 1000, "rag-chunks-gworker-chain-"));
     }
 
-    QaGenerationRepository generations() {
-        return generations;
+    QaGenerationRepository generations(EntityManager entities) {
+        if (database == null) {
+            return generations;
+        }
+        var durable = new JpaRepositoryFactory(entities).getRepository(QaGenerationRepository.class);
+        return mock(QaGenerationRepository.class, delegatesTo(durable));
     }
 
     QaGenerationContextRepository contexts() {
@@ -407,6 +422,11 @@ final class GenerationWorkerChainFixture {
         @Override
         public String provider() {
             return "qa-worker-chain-stub";
+        }
+
+        @Override
+        public ProviderCapabilities capabilities() {
+            return new ProviderCapabilities(Set.of("general-model"), Set.of("general-model"));
         }
 
         @Override

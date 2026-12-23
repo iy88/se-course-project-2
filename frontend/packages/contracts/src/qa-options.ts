@@ -3,7 +3,6 @@ import type { components } from "./generated";
 type Schemas = components["schemas"];
 
 export type QaThinkingLevel = Schemas["QaThinkingLevel"];
-export type QaEffectiveThinkingLevel = Schemas["QaEffectiveThinkingLevel"];
 export type QaGenerationOptionsRequest = Schemas["QaGenerationOptionsRequest"];
 export type QaRequestedGenerationOptions = Schemas["QaRequestedGenerationOptions"];
 export type QaEffectiveGenerationOptions = Schemas["QaEffectiveGenerationOptions"];
@@ -11,7 +10,6 @@ export type QaGenerationOptionsView = Schemas["QaGenerationOptionsView"];
 export type QaGenerationCapabilities = Schemas["QaGenerationCapabilities"];
 
 export const QA_THINKING_LEVELS = ["OFF", "LOW", "MEDIUM", "HIGH"] as const;
-export const QA_PROVIDER_DEFAULT = "PROVIDER_DEFAULT" as const;
 
 export const QA_THINKING_LEVEL_LABELS: Record<QaThinkingLevel, string> = {
   OFF: "关闭思考",
@@ -79,9 +77,6 @@ export function isGenerationOptionSupported(
   return level !== undefined && supportedThinkingLevels(capabilities).includes(level);
 }
 
-export function thinkingLevelLabel(
-  level: QaThinkingLevel | QaEffectiveThinkingLevel | null,
-): string {
-  if (level === null || level === QA_PROVIDER_DEFAULT) return "供应商默认";
+export function thinkingLevelLabel(level: QaThinkingLevel): string {
   return QA_THINKING_LEVEL_LABELS[level];
 }

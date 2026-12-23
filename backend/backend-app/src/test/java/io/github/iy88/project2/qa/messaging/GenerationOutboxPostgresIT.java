@@ -28,7 +28,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 class GenerationOutboxPostgresIT {
     private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     static PGSimpleDataSource isolatedDataSource() {
         String url = System.getenv("I02_PG_TEST_URL");
@@ -67,11 +67,12 @@ class GenerationOutboxPostgresIT {
                 for (int attempt = 0; attempt < 2; attempt++) {
                     outbox.dispatchGenerationInTx(generation, 0, 1, now, FROZEN);
                     outbox.scheduleDeadlineInTx(generation, now.plusSeconds(30));
+                    outbox.scheduleDeadlineInTx(generation, now.plusSeconds(45));
                     outbox.dispatchModelInTx(QaGenerationTopology.MODEL_QUERY_EMBEDDING, task, now);
                     outbox.completeModelInTx(receipt, now);
                 }
                 assertThat(em.createQuery("select count(o) from AsyncOutboxEntity o where o.recoveryEpoch = :epoch",
-                        Long.class).setParameter("epoch", epoch).getSingleResult()).isEqualTo(4L);
+                        Long.class).setParameter("epoch", epoch).getSingleResult()).isEqualTo(5L);
                 tx.setRollbackOnly();
             });
         }

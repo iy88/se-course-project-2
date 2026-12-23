@@ -2,6 +2,8 @@ package io.github.iy88.project2.account.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.iy88.project2.account.testsupport.LoopbackSmtpServer;
+import io.github.iy88.project2.account.testsupport.LoopbackSmtpServer.FinalReply;
 import io.github.iy88.project2.account.testsupport.SessionTestFixture;
 import io.github.iy88.project2.account.verification.AccountEmailCodes.Purpose;
 import io.github.iy88.project2.account.verification.AccountInvitationLinks;
@@ -27,6 +29,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
@@ -36,6 +40,41 @@ class AccountDeliveryLeaseIT {
     private static final String IP = "127.0.0.10";
     private static final AccountInvitationLinks LINKS = AccountInvitationLinks.configured(
             "https://learn.example.test", "https://admin.example.test");
+
+    @ParameterizedTest
+    @CsvSource({
+        "DISCONNECT, UNKNOWN, false",
+        "TEMPORARY_REJECTION, REJECTED, true",
+        "PERMANENT_REJECTION, REJECTED, false"
+    })
+    void persistsRealSmtpOutcomeAndDoesNotResubmitTerminalDeliveries(FinalReply reply, String outcome, boolean retry)
+            throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle();
+                var smtp = new LoopbackSmtpServer(EMAIL, reply)) {
+            UUID verification = issue(fixture, EMAIL, NONCE);
+            var mailer = delivery(fixture, smtp.delivery());
+
+            assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.PROCESSED);
+            assertThat(smtp.receivedMessage()).contains("Content-Type: text/html");
+            var settled = delivery(fixture, verification);
+            assertThat(settled.deliveryOutcome()).isEqualTo(outcome);
+            assertThat(settled.attempts()).isEqualTo(1);
+            assertThat(settled.claim()).isNull();
+            assertThat(settled.lease()).isNull();
+            assertThat(settled.deliveredAt()).isNull();
+            if (retry) {
+                assertThat(settled.protectedCode()).isNotNull();
+                assertThat(settled.nextDeliveryAt()).isEqualTo(fixture.clock.instant().plusSeconds(30));
+                assertThat(retries(fixture, verification)).isEqualTo(1);
+            } else {
+                assertThat(settled.protectedCode()).isNull();
+                fixture.clock.tick(Duration.ofSeconds(61));
+                assertThat(mailer.deliver(verification)).isEqualTo(DeliveryDisposition.DUPLICATE);
+                assertThat(delivery(fixture, verification)).isEqualTo(settled);
+                assertThat(retries(fixture, verification)).isZero();
+            }
+        }
+    }
 
     @Test
     void failedSendRetriesTheSameRoundAfterLeaseBoundaries() throws Exception {
