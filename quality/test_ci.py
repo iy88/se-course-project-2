@@ -31,7 +31,8 @@ class WorkflowTest(unittest.TestCase):
         plan = self.jobs["changes"]["steps"][-1]
         self.assertEqual(plan["env"]["FULL_CI"], "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}")
         base, head = "b" * 40, "a" * 40
-        with patch("ci_scope.run_git", side_effect=[head.encode(), base.encode(), b"README.md\0"] * 2):
+        with (patch("ci_scope.run_git", side_effect=[head.encode(), b"README.md\0"] * 2),
+              patch("ci_scope.pr_baseline", return_value=(base, "whole PR"))):
             for forced, expected in ((False, set()), (True, AREAS), (False, set())):
                 self.assertEqual(select("pull_request", base, head, force=forced)[0], expected)
 
@@ -82,6 +83,24 @@ class WorkflowTest(unittest.TestCase):
         download = next(step for step in self.coverage["steps"] if "download-artifact" in step.get("uses", ""))
         self.assertEqual(download["with"]["pattern"], "{unit,it-*}")
 
+    def test_cleanup_runs_after_any_conclusion_without_checking_out_pr_code(self):
+        path = QUALITY.parent / ".github/workflows/cleanup-ci-artifacts.yml"
+        cleanup = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        self.assertEqual(cleanup["on"], {"workflow_run": {
+            "workflows": [self.workflow["name"]], "types": ["completed"]}})
+        self.assertEqual(cleanup["permissions"], {"actions": "write"})
+        job = cleanup["jobs"]["cleanup"]
+        self.assertNotIn("if", job)
+        step, = job["steps"]
+        self.assertNotIn("if", step)
+        self.assertNotIn("uses", step)
+        self.assertEqual(step["env"]["RUN_ID"], "${{ github.event.workflow_run.id }}")
+        self.assertEqual(step["env"]["ATTEMPT"], "${{ github.event.workflow_run.run_attempt }}")
+        for shard in self.shards:
+            steps = self.jobs[f"backend-{shard}"]["steps"]
+            upload = next(s for s in steps if "upload-artifact" in s.get("uses", ""))
+            self.assertEqual(upload["with"]["retention-days"], "1")
+
     def test_gate_accepts_only_planned_skips_and_rejects_missing_results(self):
         for selected in (AREAS, {"backend", "metrics"}, {"frontend", "user", "metrics"}, set()):
             scope = {area: area in selected for area in AREAS}
@@ -112,21 +131,24 @@ class WorkflowTest(unittest.TestCase):
                     reconcile(planned)
 
     @patch("ci_scope.run_git")
-    def test_pr_diff_covers_both_sides_of_moves_and_embedded_newlines(self, git):
+    @patch("ci_scope.pr_baseline")
+    def test_pr_diff_covers_both_sides_of_moves_and_embedded_newlines(self, baseline, git):
         base, head = "b" * 40, "a" * 40
         paths = b"backend/service/Foo.java\0frontend/apps/admin-web/src/new\nfile.ts\0"
-        git.side_effect = [head.encode(), base.encode(), paths]
+        baseline.return_value = base, "whole PR"
+        git.side_effect = [head.encode(), paths]
         self.assertEqual(select("pull_request", base, head)[0], {"backend", "frontend", "admin", "metrics"})
         git.assert_called_with("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--")
 
     @patch("ci_scope.run_git")
-    def test_manual_and_unknown_changes_fall_back_to_all_checks(self, git):
+    @patch("ci_scope.pr_baseline", side_effect=ValueError("unverified"))
+    def test_manual_and_unknown_changes_fall_back_to_all_checks(self, baseline, git):
         base, head = "b" * 40, "a" * 40
         for event, revision, force in (("workflow_dispatch", "", False), ("push", "0" * 40, False),
                                        ("pull_request", base, True)):
             self.assertEqual(select(event, revision, head, force)[0], AREAS)
         git.assert_not_called()
-        git.side_effect = [head.encode(), b"not-the-base", head.encode(), b"", head.encode(),
+        git.side_effect = [head.encode(), head.encode(), b"", head.encode(),
                            subprocess.CalledProcessError(1, "git diff")]
         for event in ("pull_request", "push", "push"):
             self.assertEqual(select(event, base, head)[0], AREAS)
