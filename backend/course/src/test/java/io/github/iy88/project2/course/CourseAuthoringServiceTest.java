@@ -88,11 +88,42 @@ class CourseAuthoringServiceTest {
         when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
         when(repo.sections(draft.id)).thenReturn(List.of(section));
         when(repo.bindings(draft.id)).thenReturn(List.of(binding));
-        when(repo.hasSectionReferences(draft.id, sectionId)).thenReturn(true);
+        CourseSectionReferenceEntity reference = new CourseSectionReferenceEntity();
+        reference.materialId = binding.materialId;
+        when(repo.references(draft.id, sectionId)).thenReturn(List.of(reference));
         assertThatThrownBy(() -> service.saveBindings(teacher, courseId,
                 new CourseAuthoringService.BindingsRequest(1, List.of())))
                 .isInstanceOfSatisfying(CourseFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("BINDING_STILL_REFERENCED"));
+    }
+
+    @Test
+    void removingOneOfTwoBindingsPreservesTheReferencedMaterial() {
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 1);
+        var draft = new CourseContentEntity();
+        draft.id = UUID.randomUUID();
+        draft.courseId = courseId;
+        var section = new CourseSectionEntity();
+        section.sectionId = UUID.randomUUID();
+        var kept = new CourseBindingEntity();
+        var removed = new CourseBindingEntity();
+        for (var binding : List.of(kept, removed)) {
+            binding.targetType = "SECTION";
+            binding.targetId = section.sectionId;
+            binding.materialId = UUID.randomUUID();
+        }
+        var reference = new CourseSectionReferenceEntity();
+        reference.materialId = kept.materialId;
+        when(repo.bumpDraftRevision(eq(courseId), eq(1L), any())).thenReturn(1);
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.sections(draft.id)).thenReturn(List.of(section));
+        when(repo.bindings(draft.id)).thenReturn(List.of(kept, removed));
+        when(repo.references(draft.id, section.sectionId)).thenReturn(List.of(reference));
+        var input = new CourseAuthoringService.BindingInput("SECTION", section.sectionId, kept.materialId);
+        service.saveBindings(teacher, courseId, new CourseAuthoringService.BindingsRequest(1, List.of(input)));
+        verify(repo).remove(removed);
+        verify(repo, org.mockito.Mockito.never()).remove(kept);
     }
 
     @Test
