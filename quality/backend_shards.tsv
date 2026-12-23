@@ -249,6 +249,7 @@ qa	surefire	io.github.iy88.project2.qa.rag.RagBoundaryTest	unit	-	0.155	15	0
 qa	surefire	io.github.iy88.project2.qa.rag.RagContractsTest	unit	-	0.013	3	0
 qa	surefire	io.github.iy88.project2.qa.rag.RagMultiturnRetrievalTest	unit	-	0.075	5	0
 qa	surefire	io.github.iy88.project2.qa.rag.RagPipelineTest	unit	-	0.434	11	0
+qa	surefire	io.github.iy88.project2.qa.rag.RagPromptPrefixTest	unit	-	-	-	-
 qa	surefire	io.github.iy88.project2.qa.rag.RetrievalPlanParserTest	unit	-	0.066	5	0
 qa	surefire	io.github.iy88.project2.qa.stream.JpaContentReaderTest	unit	-	0.152	4	0
 qa	surefire	io.github.iy88.project2.qa.stream.JpaOutputMessageStoreTest	unit	-	0.054	3	0

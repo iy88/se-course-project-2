@@ -2,7 +2,6 @@ package io.github.iy88.project2.qa.call;
 
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationWorkContext;
-import io.github.iy88.project2.qa.rag.PromptAssembler;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -22,7 +21,7 @@ public final class QaLlmTraceMessages {
     }
 
     public static List<QaPorts.LlmMessage> build(GenerationWorkContext context,
-            List<RagMessage> messages, String stage) {
+            List<RagMessage> messages) {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(messages, "messages");
         if (messages.isEmpty()) {
@@ -31,9 +30,7 @@ public final class QaLlmTraceMessages {
         ParsedMessages parsed = parseMessages(messages);
         int currentQuestion = lastUserIndex(parsed.roles());
         List<QaPorts.MessageRef> historyRefs = historyReferences(context);
-        int contextIndex = applicationContextIndex(parsed.roles(), stage, currentQuestion);
-        TraceSlots slots = classifyMessages(parsed, stage, currentQuestion, contextIndex,
-                context.questionVersionId());
+        TraceSlots slots = classifyMessages(messages, parsed, currentQuestion, context.questionVersionId());
         mapHistory(slots.historyIndexes, historyRefs, parsed.roles(), parsed.contents(),
                 slots.sources, slots.versions, slots.messageIds);
         return toMessages(messages, parsed, slots);
@@ -81,23 +78,26 @@ public final class QaLlmTraceMessages {
         return historyRefs;
     }
 
-    private static int applicationContextIndex(List<String> roles, String stage,
-            int currentQuestion) {
-        if ("GENERATE".equalsIgnoreCase(stage) && currentQuestion > 0
-                && currentQuestion == roles.size() - 1
-                && "USER".equals(roles.get(currentQuestion - 1))) {
-            return currentQuestion - 1;
-        }
-        return -1;
-    }
-
-    private static TraceSlots classifyMessages(ParsedMessages parsed, String stage,
-            int currentQuestion, int contextIndex, UUID questionVersionId) {
-        int count = parsed.roles().size();
-        TraceSlots slots = new TraceSlots(count);
-        for (int index = 0; index < count; index++) {
-            slots.classify(index, parsed.roles().get(index), parsed.contents().get(index), stage,
-                    currentQuestion, contextIndex, questionVersionId);
+    private static TraceSlots classifyMessages(List<RagMessage> messages, ParsedMessages parsed,
+            int currentQuestion, UUID questionVersionId) {
+        TraceSlots slots = new TraceSlots(messages.size());
+        for (int index = 0; index < messages.size(); index++) {
+            String role = parsed.roles().get(index);
+            String content = parsed.contents().get(index);
+            if ("SYSTEM".equals(role)) {
+                slots.sources[index] = "SYSTEM_TEMPLATE";
+            } else if (messages.get(index).kind() == RagMessage.Kind.APPLICATION_CONTEXT) {
+                // Identical attachment descriptions can occur twice in the same call.
+                slots.sources[index] = "APPLICATION_CONTEXT";
+                slots.messageIds[index] = deterministicId(role, slots.sources[index], null,
+                        index + "|" + content);
+            } else if (index == currentQuestion) {
+                slots.sources[index] = "QUESTION_VERSION";
+                slots.versions[index] = questionVersionId;
+                slots.messageIds[index] = questionVersionId;
+            } else {
+                slots.historyIndexes.add(index);
+            }
         }
         return slots;
     }
@@ -119,8 +119,14 @@ public final class QaLlmTraceMessages {
         String content = contents.get(index);
         String source = slots.sources[index] == null ? "EFFECTIVE_INPUT" : slots.sources[index];
         UUID version = slots.versions[index];
-        UUID messageId = slots.messageIds[index] != null ? slots.messageIds[index]
-                : deterministicId(role, source, version, content);
+        UUID messageId = slots.messageIds[index];
+        if (message.kind() == RagMessage.Kind.ATTACHMENT_ONLY) {
+            source = "EFFECTIVE_INPUT";
+            messageId = null;
+        }
+        if (messageId == null) {
+            messageId = deterministicId(role, source, version, content);
+        }
         List<QaPorts.ObjectReference> references = references(message, messageId, index, content);
         return new QaPorts.LlmMessage(messageId, role, source, version, content, null, references);
     }
@@ -281,36 +287,6 @@ public final class QaLlmTraceMessages {
             sources = new String[count];
             versions = new UUID[count];
             messageIds = new UUID[count];
-        }
-
-        private void classify(int index, String role, String content, String stage,
-                int currentQuestion, int contextIndex, UUID questionVersionId) {
-            if ("SYSTEM".equals(role)) {
-                sources[index] = "SYSTEM_TEMPLATE";
-                messageIds[index] = deterministicId(role, sources[index], null, content);
-            } else if (index == currentQuestion) {
-                classifyQuestion(index, role, content, stage, questionVersionId);
-            } else if (index == contextIndex) {
-                sources[index] = "APPLICATION_CONTEXT";
-                messageIds[index] = deterministicId(role, sources[index], null, content);
-            } else {
-                historyIndexes.add(index);
-            }
-        }
-
-        private void classifyQuestion(int index, String role, String content, String stage,
-                UUID questionVersionId) {
-            if ("PLAN".equalsIgnoreCase(stage)
-                    || !PromptAssembler.EMPTY_QUESTION_PLACEHOLDER.equals(content)) {
-                sources[index] = "QUESTION_VERSION";
-                versions[index] = questionVersionId;
-                messageIds[index] = versions[index] != null ? versions[index]
-                        : deterministicId(role, sources[index], null, content);
-                return;
-            }
-            sources[index] = "EFFECTIVE_INPUT";
-            versions[index] = questionVersionId;
-            messageIds[index] = deterministicId(role, sources[index], versions[index], content);
         }
     }
 

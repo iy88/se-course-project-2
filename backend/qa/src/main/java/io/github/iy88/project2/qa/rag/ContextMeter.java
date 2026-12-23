@@ -59,9 +59,10 @@ public final class ContextMeter {
                 continue;
             }
             String role = message.role() == null ? "" : message.role().toLowerCase(Locale.ROOT);
-            if ("user".equals(role) || "assistant".equals(role)) {
-                messages.add(new RagMessage(role, List.of(new RagMessage.TextPart(
-                        message.text() == null ? "" : message.text()))));
+            if ("user".equals(role)) {
+                messages.add(PromptAssembler.questionMessage(message.text()));
+            } else if ("assistant".equals(role)) {
+                messages.add(RagMessage.assistant(message.text() == null ? "" : message.text()));
             }
         }
         try {

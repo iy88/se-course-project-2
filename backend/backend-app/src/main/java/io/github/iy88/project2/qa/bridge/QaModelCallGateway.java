@@ -99,7 +99,7 @@ public final class QaModelCallGateway {
                 ? Boolean.FALSE : null;
         GenerationProvider.GenerationRequest request = new GenerationProvider.GenerationRequest(
                 providerMessages(messages), settings.generationModel(), maxOutputTokens, null, null, thinking);
-        List<QaPorts.LlmMessage> traceInputs = trace.inputs(context, messages, "PLAN");
+        List<QaPorts.LlmMessage> traceInputs = trace.inputs(context, messages);
         return new QaPlanCall(provider, trace, context, request, traceInputs, beforeProvider)
                 .execute(calls, call);
     }
@@ -244,7 +244,7 @@ public final class QaModelCallGateway {
                 messages.size(), retryOfCallId, taskId, itemId);
         GenerationProvider.GenerationRequest request = new GenerationProvider.GenerationRequest(
                 providerMessages(messages), settings.generationModel(), options);
-        List<QaPorts.LlmMessage> traceInputs = trace.inputs(context, messages, "GENERATE");
+        List<QaPorts.LlmMessage> traceInputs = trace.inputs(context, messages);
         return new QaGenerationCall(provider, trace, context, call, request, traceInputs,
                 beforeProvider, onDelta, seal).execute(calls);
     }

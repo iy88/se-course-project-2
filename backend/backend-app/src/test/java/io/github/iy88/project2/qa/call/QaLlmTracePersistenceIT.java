@@ -16,6 +16,7 @@ import io.github.iy88.project2.qa.bridge.QaModelCallGateway;
 import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationWorkContext;
 import io.github.iy88.project2.qa.rag.PlanSettings;
+import io.github.iy88.project2.qa.rag.PromptAssembler;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalOptions;
@@ -147,7 +148,7 @@ class QaLlmTracePersistenceIT {
                 RagMessage.system("system template"),
                 RagMessage.user("历史问题\r\n", List.of()),
                 RagMessage.assistant("历史回答\r\n"),
-                RagMessage.user(contextText, List.of(attachmentImage, materialImage)),
+                RagMessage.context(contextText, List.of(attachmentImage, materialImage)),
                 RagMessage.user("当前问题", List.of()));
         UUID answerId = seeded.currentAnswerId();
         RWriter writer = new RWriter(jdbc, answerId);
@@ -231,6 +232,41 @@ class QaLlmTracePersistenceIT {
     }
 
     @Test
+    void persistsIdenticalAttachmentContextsAtDifferentTurnsAndKeepsPlaceholderSource() {
+        Seeded seeded = seed();
+        UUID previousQuestion = seeded.historyQuestionId();
+        UUID previousAnswer = seeded.historyAnswerId();
+        UUID question = seeded.currentQuestionId();
+        seedMessage(previousAnswer, "上一轮回答", null, previousAnswer);
+        var calls = new JdbcCalls(jdbc);
+        var provider = new TestProvider();
+        provider.deltas = List.of(GenerationProvider.GenerationDelta.content("追问正文"));
+        provider.generationReply = new GenerationProvider.GenerationResult("gen-2", "stop",
+                GenerationProvider.Usage.EMPTY, "追问正文", "");
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
+        var refs = List.of(QaPorts.MessageRef.user(previousQuestion),
+                QaPorts.MessageRef.assistant(previousAnswer), QaPorts.MessageRef.user(question));
+        var generation = new GenerationWorkContext(seeded.generationId(), seeded.sessionId(),
+                UUID.randomUUID(), AccessLevel.STUDENT, question, seeded.currentAnswerId(),
+                UUID.randomUUID(), refs, GenerationStage.ACCEPTED, 0, 1, 1, UUID.randomUUID(), 1L, 0L,
+                NOW, NOW.plusSeconds(120), NOW.plusSeconds(60), DEFAULT_OPTIONS);
+        var block = RagMessage.context("<context>同名附件和相同内容</context>", List.of());
+        var placeholder = new RagMessage("user", List.of(new RagMessage.TextPart(
+                PromptAssembler.EMPTY_QUESTION_PLACEHOLDER)), RagMessage.Kind.ATTACHMENT_ONLY);
+        var messages = List.of(RagMessage.system("system"), RagMessage.context("origin", List.of()),
+                block, placeholder, RagMessage.assistant("上一轮回答"), block, RagMessage.user("追问", List.of()));
+        generationGatewayCall(gateway, generation, messages, new RWriter(jdbc, seeded.currentAnswerId()));
+        var recorded = trace.readMessages(calls.lastCallId);
+        assertThat(recorded).extracting(QaPorts.LlmMessage::messageId).doesNotHaveDuplicates();
+        assertThat(recorded).extracting(QaPorts.LlmMessage::source).containsExactly("SYSTEM_TEMPLATE",
+                "APPLICATION_CONTEXT", "APPLICATION_CONTEXT", "EFFECTIVE_INPUT", "ASSISTANT_OUTPUT",
+                "APPLICATION_CONTEXT", "QUESTION_VERSION");
+        assertThat(recorded.get(3).sourceVersionId()).isEqualTo(previousQuestion);
+        assertThat(recorded.get(4).messageId()).isEqualTo(previousAnswer);
+        assertThat(recorded.getLast().messageId()).isEqualTo(question);
+    }
+
+    @Test
     void retryLinksPreviousActuallySentCallId() {
         Seeded seeded = seed();
         UUID retryQuestion = UUID.randomUUID();
@@ -299,7 +335,7 @@ class QaLlmTracePersistenceIT {
         RWriter followWriter = new RWriter(jdbc, followAnswer);
         var followMessages = List.of(RagMessage.system("system template"),
                 RagMessage.user("当前问题", List.of()), RagMessage.assistant("最终正文\r\n[cite:1]"),
-                RagMessage.user("<context>next</context>", List.of()),
+                RagMessage.context("<context>next</context>", List.of()),
                 RagMessage.user("追问", List.of()));
         generationGatewayCall(gateway, followContext, followMessages, followWriter);
         List<QaPorts.LlmMessage> follow = trace.readMessages(calls.lastCallId);

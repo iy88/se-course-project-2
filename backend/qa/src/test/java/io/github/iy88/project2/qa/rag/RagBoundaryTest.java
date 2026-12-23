@@ -251,7 +251,7 @@ class RagBoundaryTest {
         assertThat(sentRef.locator().unitRef()).isEqualTo("p=2");
         assertThat(media.attachmentCalls).isEqualTo(1);
         assertThat(outcome.missingMedia()).isEmpty();
-        assertThat(outcome.messages().get(outcome.messages().size() - 2).text())
+        assertThat(outcome.messages().get(2).text())
                 .contains("不应发送", "<attachment_context version=\"1\">");
     }
 

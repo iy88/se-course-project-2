@@ -18,6 +18,7 @@ import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationWorkContext;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import io.github.iy88.project2.qa.rag.PlanSettings;
+import io.github.iy88.project2.qa.rag.PromptAssembler;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalOptions;
@@ -214,7 +215,7 @@ class QaModelCallGatewayTraceTest {
                 RagMessage.system("gen system"),
                 RagMessage.user("history question", List.of()),
                 RagMessage.assistant("history answer"),
-                RagMessage.user(contextText, List.of(images.attachment(), images.material())),
+                RagMessage.context(contextText, List.of(images.attachment(), images.material())),
                 RagMessage.user("original question", List.of()));
         var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
         List<GenerationProvider.GenerationDelta> forwarded = new ArrayList<>();
@@ -306,6 +307,49 @@ class QaModelCallGatewayTraceTest {
     }
 
     @Test
+    void tracesRepeatedAttachmentBlocksAndPlaceholderWithoutStealingQuestionVersions() {
+        var trace = new FakeTrace();
+        var calls = new FakeCalls();
+        var provider = new FakeProvider(trace.events);
+        provider.generationReply = new GenerationProvider.GenerationResult("gen-1", "stop",
+                GenerationProvider.Usage.EMPTY, "answer", "");
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace,
+                new RecordingTransactions(trace), CLOCK);
+        var first = context("first");
+        var second = context("second");
+        var firstQuestion = QaPorts.MessageRef.user(first.questionVersionId());
+        var firstImage = generationImages().attachment();
+        var secondImage = generationImages().attachment();
+        var placeholder = new RagMessage("user", List.of(new RagMessage.TextPart(
+                PromptAssembler.EMPTY_QUESTION_PLACEHOLDER)), RagMessage.Kind.ATTACHMENT_ONLY);
+        var initial = List.of(RagMessage.system("system"), RagMessage.context("origin", List.of()),
+                RagMessage.context("notes.png", List.of(firstImage)), placeholder);
+        gateway.generate(withContext(first, List.of(firstQuestion)), initial, 10L, DEADLINE,
+                () -> { }, ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId);
+        var previous = trace.readMessages(calls.invocationCallId);
+        calls.invocationCallId = UUID.randomUUID();
+        var follow = new ArrayList<>(initial);
+        follow.add(RagMessage.assistant("answer"));
+        follow.add(RagMessage.context("notes.png", List.of(secondImage)));
+        follow.add(RagMessage.context("evidence", List.of()));
+        follow.add(RagMessage.user(PromptAssembler.EMPTY_QUESTION_PLACEHOLDER, List.of()));
+        var refs = List.of(firstQuestion, QaPorts.MessageRef.assistant(first.answerVersionId()),
+                QaPorts.MessageRef.user(second.questionVersionId()));
+        gateway.generate(withContext(second, refs), follow, 10L, DEADLINE,
+                () -> { }, ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId);
+        var recorded = trace.readMessages(calls.invocationCallId);
+        assertThat(recorded.subList(0, initial.size())).isEqualTo(previous);
+        assertThat(recorded).extracting(QaPorts.LlmMessage::messageId).doesNotHaveDuplicates();
+        assertThat(recorded).extracting(QaPorts.LlmMessage::source).containsExactly("SYSTEM_TEMPLATE",
+                "APPLICATION_CONTEXT", "APPLICATION_CONTEXT", "EFFECTIVE_INPUT", "ANSWER_VERSION",
+                "APPLICATION_CONTEXT", "APPLICATION_CONTEXT", "QUESTION_VERSION");
+        assertThat(recorded.get(3).sourceVersionId()).isEqualTo(first.questionVersionId());
+        assertThat(recorded.get(4).messageId()).isEqualTo(first.answerVersionId());
+        assertThat(recorded.getLast().messageId()).isEqualTo(second.questionVersionId());
+        assertThat(recorded.get(5).objectReferences().getFirst().objectId()).isEqualTo(secondImage.objectId());
+    }
+
+    @Test
     void repeatedCallsReuseHistoryMessageVersions() {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
@@ -323,7 +367,7 @@ class QaModelCallGatewayTraceTest {
                 QaPorts.MessageRef.user(firstQuestion)));
         List<RagMessage> firstMessages = List.of(RagMessage.system("system"),
                 RagMessage.user("q0", List.of()), RagMessage.assistant("a0"),
-                RagMessage.user("context", List.of()), RagMessage.user("first", List.of()));
+                RagMessage.context("context", List.of()), RagMessage.user("first", List.of()));
         UUID firstInvocation = UUID.randomUUID();
         calls.invocationCallId = firstInvocation;
         gateway.generate(firstContextWithRefs, firstMessages, 10L, DEADLINE, () -> { },
@@ -336,7 +380,7 @@ class QaModelCallGatewayTraceTest {
                 QaPorts.MessageRef.user(secondQuestion)));
         List<RagMessage> secondMessages = List.of(RagMessage.system("system"),
                 RagMessage.user("first", List.of()), RagMessage.assistant("first answer"),
-                RagMessage.user("context", List.of()), RagMessage.user("second", List.of()));
+                RagMessage.context("context", List.of()), RagMessage.user("second", List.of()));
         UUID secondInvocation = UUID.randomUUID();
         calls.invocationCallId = secondInvocation;
         gateway.generate(secondContextWithRefs, secondMessages, 10L, DEADLINE, () -> { },

@@ -51,9 +51,8 @@ final class QaModelCallTrace {
                 trace.findRetryOfCallId(context.generationId(), stage).orElse(null));
     }
 
-    List<QaPorts.LlmMessage> inputs(GenerationWorkContext context, List<RagMessage> messages,
-            String stage) {
-        return enabled() ? QaLlmTraceMessages.build(context, messages, stage) : List.of();
+    List<QaPorts.LlmMessage> inputs(GenerationWorkContext context, List<RagMessage> messages) {
+        return enabled() ? QaLlmTraceMessages.build(context, messages) : List.of();
     }
 
     void prepare(QaModelCalls.ProviderInvocation invocation, GenerationWorkContext context,
