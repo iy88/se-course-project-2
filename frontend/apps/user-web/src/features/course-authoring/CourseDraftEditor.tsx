@@ -43,11 +43,24 @@ function DraftHeader({
   return (
     <div className="panel-heading">
       <div>
-        <h2>{draft.name}</h2>
+        <div className="back-heading">
+          {onBack ? (
+            <button
+              type="button"
+              className="back-link"
+              onClick={onBack}
+              aria-label="返回课程列表"
+              title="返回课程列表"
+            >
+              <NavigationIcon name="back" />
+            </button>
+          ) : null}
+          <h2>{draft.name}</h2>
+        </div>
         <p className="muted">
           维护人：{draft.maintainers.map((item) => item.displayName).join("、") || "暂无"}
           {" · "}
-          {draft.published ? "已上线" : "尚未上线"}
+          {draft.published ? "已上线" : draft.previouslyPublished ? "已下线" : "尚未上线"}
           {" · 草稿版本 "}
           {currentRevision}
         </p>
@@ -70,17 +83,6 @@ function DraftHeader({
             小节正文
           </Link>
         )}
-        {onBack ? (
-          <button
-            type="button"
-            className="navigation-icon-link button button-secondary button-sm"
-            onClick={onBack}
-            aria-label="返回课程列表"
-            title="返回课程列表"
-          >
-            <NavigationIcon name="back" />
-          </button>
-        ) : null}
       </div>
     </div>
   );

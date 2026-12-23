@@ -103,6 +103,7 @@ export const modelCallOutcomeLabels: Record<ModelCallOutcome, string> = {
 };
 
 export const modelCallPurposeLabels: Record<ModelCallPurpose, string> = {
+  QA_TITLE: "会话标题",
   QA_PLAN: "检索规划",
   QA_QUERY: "问答检索",
   QA_RERANK: "证据重排",

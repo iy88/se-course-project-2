@@ -8,7 +8,7 @@ export function useFeedbackIdentity(): Identity | null {
   return sessionIdentity(useSessionState());
 }
 
-function feedbackKey(identity: Identity | null, ...parts: readonly unknown[]) {
+export function feedbackKey(identity: Identity | null, ...parts: readonly unknown[]) {
   return identity
     ? protectedQueryKey(identity, "feedback", ...parts)
     : ["protected", "anonymous", "feedback", ...parts];

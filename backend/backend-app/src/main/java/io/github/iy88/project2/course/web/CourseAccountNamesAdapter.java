@@ -2,13 +2,17 @@ package io.github.iy88.project2.course.web;
 
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity;
 import io.github.iy88.project2.core.security.access.AccessLevel;
-import io.github.iy88.project2.course.CourseAccountNames;
 import io.github.iy88.project2.course.CourseAccountEligibility;
+import io.github.iy88.project2.course.CourseAccountNames;
 import io.github.iy88.project2.course.CourseFailure;
+import io.github.iy88.project2.course.CourseViews;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -35,12 +39,32 @@ class CourseAccountNamesAdapter implements CourseAccountNames, CourseAccountElig
         return names;
     }
 
+    private static boolean eligible(AccountSessionIdentity.AccountIdentity account) {
+        return account.accountStatus() == AccountSessionIdentity.AccountStatus.ENABLED
+                && account.accessLevel().grants(AccessLevel.TEACHER);
+    }
+
+    @Override
+    public List<CourseViews.MaintenanceCandidate> transferCandidates(Collection<UUID> accountIds) {
+        try {
+            return accountIds.stream()
+                    .map(identities::findIdentity)
+                    .flatMap(Optional::stream)
+                    .filter(CourseAccountNamesAdapter::eligible)
+                    .map(account -> new CourseViews.MaintenanceCandidate(
+                            account.accountId(), account.displayName(), account.email()))
+                    .sorted(Comparator.comparing(CourseViews.MaintenanceCandidate::email))
+                    .toList();
+        } catch (AccountSessionIdentity.Unavailable failure) {
+            throw CourseFailure.unavailable();
+        }
+    }
+
     @Override
     public boolean eligibleMaintainer(UUID accountId) {
         try {
             return identities.findIdentity(accountId)
-                    .map(value -> value.accountStatus() == AccountSessionIdentity.AccountStatus.ENABLED
-                            && value.accessLevel().grants(AccessLevel.TEACHER))
+                    .map(CourseAccountNamesAdapter::eligible)
                     .orElse(false);
         } catch (AccountSessionIdentity.Unavailable failure) {
             throw CourseFailure.unavailable();

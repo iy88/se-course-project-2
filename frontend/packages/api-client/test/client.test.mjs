@@ -545,28 +545,20 @@ test("the published lifecycle contract covers I01 with only the read-only self q
     "CANCELLED",
     "EXPIRED",
   ]);
+  for (const operation of operations) {
+    assert.equal(operation["x-implementation-status"], "implemented", operation.operationId);
+  }
   assert.equal(
-    doc.paths["/account/invitations/status"].post["x-implementation-status"],
-    "implemented",
+    doc.paths["/admin/accounts/{accountId}/avatar"].get.operationId,
+    "getAdminAccountAvatar",
   );
-  assert.equal(
-    doc.paths["/account/invitations/resend"].post["x-implementation-status"],
-    "implemented",
-  );
-  assert.equal(
-    doc.paths["/admin/accounts/{accountId}/avatar"].get["x-implementation-status"],
-    "implemented",
-  );
-  assert.equal(doc.paths["/admin/accounts/teachers"].post["x-implementation-status"], "planned");
+  assert.equal(doc.paths["/admin/accounts/teachers"].post.operationId, "inviteTeacher");
   for (const number of [
     1, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
   ]) {
     const id = "A-" + String(number).padStart(2, "0") + " ";
     assert.ok(
-      operations.some(
-        (operation) =>
-          operation.summary?.startsWith(id) && operation["x-implementation-status"] === "planned",
-      ),
+      operations.some((operation) => operation.summary?.startsWith(id)),
       id,
     );
   }

@@ -124,7 +124,7 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
                 feedbackId)).isOne();
         reads++;
         var part = new Part("p", "MATERIAL", "示例回答", List.of(citation));
-        var source = new Citation(citation, material, version, file, "示例资料", List.of(new Locator("p1", 1, 4)));
+        var source = new Citation(citation, material, version, file, "示例资料", List.of(new Locator("p1", 1, 4)), 1);
         return new ReadOnlyEvidence(feedbackId, question, "示例问题", answer, List.of(part), List.of(source));
     }
 
@@ -239,7 +239,7 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
         var administrators = context.getBean(ActiveAdministratorReader.class);
         UUID nextAdmin = UUID.randomUUID();
         when(context.getBean(FeedbackActors.class).find(nextAdmin))
-                .thenReturn(Optional.of(new FeedbackActors.Actor(nextAdmin, "复核人", "admin")));
+                .thenReturn(Optional.of(new FeedbackActors.Actor(nextAdmin, "复核人", "admin", "review@example.test")));
         when(administrators.listActiveAdministratorIds()).thenReturn(Set.of(admin, nextAdmin));
         assertThat(access.canReadEvidence(feedbackId, nextAdmin)).isFalse();
         handling.assign(admin, AccessLevel.ADMIN, feedbackId,

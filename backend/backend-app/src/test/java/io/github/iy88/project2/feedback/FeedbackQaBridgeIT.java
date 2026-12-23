@@ -48,6 +48,12 @@ class FeedbackQaBridgeIT {
             "label", "fileId", "relatedMaterials", "questionVersionId", "answerVersionId",
             "citationId", "text");
 
+    private static Set<String> withCitationOrdinal() {
+        var keys = new java.util.HashSet<>(EVIDENCE_KEYS);
+        keys.add("ordinal");
+        return keys;
+    }
+
     private AdminSettings admin;
     private String database;
     private JdbcTemplate adminJdbc;
@@ -151,6 +157,28 @@ class FeedbackQaBridgeIT {
         return feedbackId;
     }
 
+    private static void verifyInboxReason(Fixture f, UUID admin, UUID feedbackId, boolean assigned) {
+        assertThat(f.queries().inbox(admin, AccessLevel.ADMIN, null, 1, 20).items())
+                .filteredOn(item -> item.feedbackId().equals(feedbackId))
+                .singleElement().satisfies(item -> {
+                    assertThat(item.hasAssignee()).isEqualTo(assigned);
+                    assertThat(item.transferReason()).isEqualTo("ADMIN_QUEUE");
+                });
+    }
+
+    private static void verifyEvidenceKeys(JsonNode handlerJson, QaSeed seed) {
+        for (JsonNode item : handlerJson.get("evidence")) {
+            if ("citation".equals(item.path("targetType").asText())) {
+                assertThat(keys(item)).isSubsetOf(withCitationOrdinal());
+                int expected = item.path("citationId").asText().equals(seed.citations().get(0).citationId().toString())
+                        ? 1 : 3;
+                assertThat(item.path("ordinal").asInt()).isEqualTo(expected);
+            } else {
+                assertThat(keys(item)).isSubsetOf(EVIDENCE_KEYS);
+            }
+        }
+    }
+
     private static void verifyHandlerEvidenceProjections(Fixture f, UUID student, QaSeed seed,
             UUID admin1, UUID admin2, UUID feedbackId) throws Exception {
         CitationSeed secondCitation = seed.citations().get(1);
@@ -193,8 +221,10 @@ class FeedbackQaBridgeIT {
                 });
         assertThat(f.qaPort().readFeedbackEvidence(feedbackId, admin1).contentAuthorized()).isFalse();
 
+        verifyInboxReason(f, admin1, feedbackId, false);
         var takeover = f.handling().assign(admin1, AccessLevel.ADMIN, feedbackId,
-                new FeedbackCommands.Assignment("take_over", "管理员接手", 1L, null));
+                new FeedbackCommands.Assignment("take_over", "ADMIN_QUEUE", 1L, null));
+        verifyInboxReason(f, admin1, feedbackId, true);
         assertThat(takeover.assignee().id()).isEqualTo(admin1);
         assertThat(f.authorizer().canReadEvidence(feedbackId, admin1)).isTrue();
         var detail = (FeedbackViews.HandlerFeedbackDetail) f.queries().detail(admin1,
@@ -221,9 +251,7 @@ class FeedbackQaBridgeIT {
         JsonNode handlerJson = mapper.valueToTree(detail);
         assertThat(mapper.writeValueAsString(detail)).doesNotContain("内部思考", "先核对定义",
                 "系统通知");
-        for (JsonNode item : handlerJson.get("evidence")) {
-            assertThat(keys(item)).isSubsetOf(EVIDENCE_KEYS);
-        }
+        verifyEvidenceKeys(handlerJson, seed);
         assertThat(keys(handlerJson)).doesNotContain("thinking", "planning", "attachments",
                 "objectKey", "putUrl", "sources", "context", "sessionId");
         var projection = f.qaPort().readFeedbackEvidence(feedbackId, admin1);

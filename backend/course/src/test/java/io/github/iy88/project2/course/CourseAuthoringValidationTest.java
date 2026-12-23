@@ -125,7 +125,6 @@ class CourseAuthoringValidationTest {
         CourseBindingEntity courseBinding = binding(contentId, "COURSE", null, UUID.randomUUID());
         CourseBindingEntity removed = binding(contentId, "COURSE", null, UUID.randomUUID());
         when(repo.bindings(contentId)).thenReturn(List.of(courseBinding, removed));
-        when(repo.hasSectionReferences(contentId, sectionId)).thenReturn(false);
         var result = service.saveBindings(teacher, courseId, new CourseAuthoringService.BindingsRequest(1,
                 List.of(input)));
         assertThat(result.draftRevision()).isEqualTo(2);

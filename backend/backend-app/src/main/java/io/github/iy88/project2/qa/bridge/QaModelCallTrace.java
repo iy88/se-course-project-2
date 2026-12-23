@@ -51,16 +51,15 @@ final class QaModelCallTrace {
                 trace.findRetryOfCallId(context.generationId(), stage).orElse(null));
     }
 
-    List<QaPorts.LlmMessage> inputs(GenerationWorkContext context, List<RagMessage> messages,
-            String stage) {
-        return enabled() ? QaLlmTraceMessages.build(context, messages, stage) : List.of();
+    List<QaPorts.LlmMessage> inputs(GenerationWorkContext context, List<RagMessage> messages) {
+        return enabled() ? QaLlmTraceMessages.build(context, messages) : List.of();
     }
 
-    void prepare(QaModelCalls.ProviderInvocation invocation, GenerationWorkContext context,
+    void prepare(QaModelCalls.ProviderInvocation invocation, UUID fallbackAnswerId,
             ModelUsagePort.Purpose purpose, String stage, List<QaPorts.LlmMessage> inputs) {
         UUID callId = invocation.callId();
         UUID answerVersionId = invocation.answerVersionId() != null
-                ? invocation.answerVersionId() : context.answerVersionId();
+                ? invocation.answerVersionId() : fallbackAnswerId;
         QaPorts.LlmCall traceCall = new QaPorts.LlmCall(callId, answerVersionId,
                 invocation.taskId(), invocation.itemId(), purpose.name(), stage,
                 invocation.provider(), invocation.model(), pricingVersion,
@@ -99,12 +98,12 @@ final class QaModelCallTrace {
         });
     }
 
-    UUID recordPlanOutput(UUID callId, String content, String thinking,
+    UUID recordAuxiliaryOutput(String stage, UUID callId, String content, String thinking,
             QaPorts.OutputStatus outputStatus) {
         UUID outputMessageId = UUID.randomUUID();
         Instant now = clock.instant();
         transactions.inTransaction(() -> {
-            trace.recordPlanOutputMessageInTx(outputMessageId, content, thinking, outputStatus, now);
+            trace.recordAuxiliaryOutputMessageInTx(stage, outputMessageId, content, thinking, outputStatus, now);
             trace.recordOutputInTx(new QaPorts.CallOutputBinding(callId, outputMessageId,
                     outputStatus, now));
             return null;
@@ -112,7 +111,7 @@ final class QaModelCallTrace {
         return outputMessageId;
     }
 
-    void partialPlanOutput(UUID callId, StringBuilder content, StringBuilder thinking,
+    void partialAuxiliaryOutput(String stage, UUID callId, StringBuilder content, StringBuilder thinking,
             AtomicReference<RuntimeException> traceFailureRef) {
         if (!enabled()) {
             return;
@@ -123,7 +122,7 @@ final class QaModelCallTrace {
             return;
         }
         try {
-            recordPlanOutput(callId, partial, thought, QaPorts.OutputStatus.PARTIAL);
+            recordAuxiliaryOutput(stage, callId, partial, thought, QaPorts.OutputStatus.PARTIAL);
         } catch (RuntimeException failure) {
             traceFailureRef.compareAndSet(null, failure);
         }

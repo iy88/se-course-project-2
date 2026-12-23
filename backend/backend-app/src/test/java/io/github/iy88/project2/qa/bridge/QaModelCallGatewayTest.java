@@ -39,7 +39,7 @@ class QaModelCallGatewayTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final Instant DEADLINE = NOW.plusSeconds(30);
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
 
     @Test
     void rerankUsesRerankPurposeAndMapsProviderScoresToEvidenceIds() {
@@ -306,8 +306,8 @@ class QaModelCallGatewayTest {
         assertThat(provider.generationRequest.messages().get(2).text()).isEqualTo("question");
         assertThat(provider.generationRequest.options()).isNotNull();
         assertThat(provider.generationRequest.options().maxOutputTokens()).isEqualTo(200);
-        assertThat(provider.generationRequest.options().enableThinking()).isNull();
-        assertThat(provider.generationRequest.options().reasoningEffort()).isNull();
+        assertThat(provider.generationRequest.options().enableThinking()).isTrue();
+        assertThat(provider.generationRequest.options().reasoningEffort()).isEqualTo(ReasoningEffort.MEDIUM);
     }
 
     @Test
@@ -318,8 +318,8 @@ class QaModelCallGatewayTest {
                 GenerationProvider.Usage.EMPTY, "ok", "");
         List<RagMessage> messages = List.of(RagMessage.user("question", List.of()));
 
-        QaModelCallGateway unsupported = newGateway(provider, calls, settings(),
-                new GenerationProvider.ThinkingOptions(true, null));
+        provider.capabilities = GenerationProvider.ProviderCapabilities.none();
+        QaModelCallGateway unsupported = newGateway(provider, calls, settings());
         assertThatThrownBy(() -> unsupported.generate(context(), messages, 20L, DEADLINE, () -> { },
                 ignored -> { }, ignored -> 1L, UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(GenerationWorkFailure.class)
@@ -339,11 +339,10 @@ class QaModelCallGatewayTest {
         assertThat(calls.calls).isEmpty();
         assertThat(provider.generationRequest).isNull();
 
-        QaModelCallGateway enabled = newGateway(provider, calls, settings(),
-                new GenerationProvider.ThinkingOptions(true, null));
-        enabled.generate(context(), messages, 20L, DEADLINE, () -> { }, ignored -> { },
+        QaModelCallGateway enabled = newGateway(provider, calls, settings());
+        enabled.generate(context(ThinkingLevel.OFF), messages, 20L, DEADLINE, () -> { }, ignored -> { },
                 ignored -> 1L, UUID.randomUUID(), UUID.randomUUID());
-        assertThat(provider.generationRequest.options().enableThinking()).isTrue();
+        assertThat(provider.generationRequest.options().enableThinking()).isFalse();
         assertThat(provider.generationRequest.options().reasoningEffort()).isNull();
         assertThat(calls.calls).hasSize(1);
     }
@@ -427,13 +426,7 @@ class QaModelCallGatewayTest {
 
     private static QaModelCallGateway newGateway(GenerationProvider provider, QaModelCalls calls,
             QaGenerationBridgeSettings settings) {
-        return newGateway(provider, calls, settings, GenerationProvider.ThinkingOptions.NONE);
-    }
-
-    private static QaModelCallGateway newGateway(GenerationProvider provider, QaModelCalls calls,
-            QaGenerationBridgeSettings settings, GenerationProvider.ThinkingOptions thinking) {
-        return new QaModelCallGateway(provider, calls, settings, thinking, null, null,
-                Clock.systemUTC());
+        return new QaModelCallGateway(provider, calls, settings, null, null, Clock.systemUTC());
     }
 
     private static QaGenerationBridgeSettings settings() {
@@ -514,7 +507,8 @@ class QaModelCallGatewayTest {
         private GenerationResult generationReply;
         private List<GenerationDelta> deltas = List.of();
         private Runnable beforeStreamCheck = () -> { };
-        private ProviderCapabilities capabilities = ProviderCapabilities.none();
+        private ProviderCapabilities capabilities = new ProviderCapabilities(
+                Set.of("general-model", "qwen3.8-flash"), Set.of("general-model", "qwen3.8-flash"));
         private long completionTolerance;
 
         @Override

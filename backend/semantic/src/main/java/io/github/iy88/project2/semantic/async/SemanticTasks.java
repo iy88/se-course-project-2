@@ -4,6 +4,7 @@ import io.github.iy88.project2.contracts.semantic.SemanticTopology;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.GuardedWork;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.semantic.SemanticSettings;
 import io.github.iy88.project2.semantic.async.SemanticBatch.BatchStatus;
@@ -211,6 +212,8 @@ public final class SemanticTasks implements SemanticDirty {
         PageResult result;
         try {
             result = Objects.requireNonNull(prepared.commit());
+        } catch (GuardedWork.Unavailable lost) {
+            throw lost;
         } catch (RuntimeException failure) {
             throw new PageWriteFailure(failure);
         }
@@ -272,6 +275,7 @@ public final class SemanticTasks implements SemanticDirty {
     }
 
     private void checkDeadline(Attempt attempt) {
+        GuardedWork.checkCurrent();
         if (!clock.instant().isBefore(attempt.deadline())) {
             throw new AttemptExpired();
         }

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.core.async.consumer.ConsumerReceiptStore;
@@ -70,7 +71,8 @@ class RecoveryDeliveryTest {
         assertThat(worker.consume(new ReceivedMessage(epoch, false, message.body()))).isEqualTo(DeliveryDisposition.STALE);
         assertThat(worker.consume(message)).isEqualTo(DeliveryDisposition.PROCESSED);
         assertThat(worker.consume(message)).isEqualTo(DeliveryDisposition.DUPLICATE);
-        verify(events).publishEvent(new RecoveryRequested());
+        verify(events).publishEvent(new RecoveryRequested(epoch));
+        verifyNoMoreInteractions(events);
         verify(receipts).complete(any());
     }
 
@@ -78,7 +80,7 @@ class RecoveryDeliveryTest {
     void handlerFailureRollsBackReceiptForBrokerRedelivery() {
         prepare(AsyncRuntimeState.GateState.OPEN);
         when(receipts.claim(any(), any())).thenReturn(true);
-        doThrow(new IllegalStateException("retry")).when(events).publishEvent(new RecoveryRequested());
+        doThrow(new IllegalStateException("retry")).when(events).publishEvent(new RecoveryRequested(epoch));
         assertThatThrownBy(() -> worker.consume(delivery(epoch))).hasMessage("retry");
         verify(receipts, never()).complete(any());
         verify(transactions, org.mockito.Mockito.times(2)).rollback(any());

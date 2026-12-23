@@ -1,5 +1,7 @@
 package io.github.iy88.project2.material;
 
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockEntity;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockImageRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
@@ -56,11 +58,13 @@ class MaterialExtractionsTest {
     private static final UUID VERSION = UUID.fromString("00000000-0000-4000-8000-000000000002");
     private static final UUID FILE = UUID.fromString("00000000-0000-4000-8000-000000000003");
     private static final UUID OBJECT = UUID.fromString("00000000-0000-4000-8000-000000000004");
+    private static final UUID EPOCH = UUID.randomUUID();
     private static final Instant NOW = Instant.parse("2026-12-11T04:25:00Z");
     private static final byte[] PDF_CONTENT = "%PDF-1.4".getBytes(StandardCharsets.UTF_8);
     private static final List<Duration> RETRY_DELAYS = List.of(Duration.ofSeconds(5), Duration.ofSeconds(30),
             Duration.ofSeconds(120));
 
+    private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final MaterialExtractionRepository extractions = mock(MaterialExtractionRepository.class);
     private final MaterialExtractionBlockRepository blocks = mock(MaterialExtractionBlockRepository.class);
     private final MaterialExtractionImageRepository images = mock(MaterialExtractionImageRepository.class);
@@ -77,6 +81,8 @@ class MaterialExtractionsTest {
 
     @BeforeEach
     void setup() {
+        when(runtime.lockCurrent()).thenReturn(
+                Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "test")));
         service = service(limits(RETRY_DELAYS));
     }
 
@@ -93,7 +99,7 @@ class MaterialExtractionsTest {
                 new MaterialTextExtractor.Result("project2-material-text", "1",
                         List.of(new MaterialTextExtractor.Unit("PAGE", "p=1", "hello"))));
 
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         assertEquals(MaterialExtractionState.READY, attempt.status());
         assertEquals(1, attempt.blockCount());
@@ -113,7 +119,7 @@ class MaterialExtractionsTest {
         when(extractor.extract(any(), any(), any())).thenThrow(
                 new PermanentExtractionException("Unsupported material format."));
 
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         assertEquals(MaterialExtractionState.FAILED, attempt.status());
         assertEquals(MaterialExtractionState.FAILED, file.extractionState());
@@ -132,7 +138,7 @@ class MaterialExtractionsTest {
         when(extractor.extract(any(), any(), any())).thenThrow(new IllegalStateException("disk hiccup"));
         when(extractions.byVersion(VERSION)).thenReturn(List.of(attempt));
 
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         assertEquals(MaterialExtractionState.WAITING, file.extractionState());
         org.mockito.ArgumentCaptor<MaterialExtractionEntity> next =
@@ -186,7 +192,7 @@ class MaterialExtractionsTest {
         when(versions.find(VERSION, false)).thenReturn(Optional.of(version));
         when(files.active(VERSION, true)).thenReturn(Optional.of(file));
 
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         assertEquals(MaterialExtractionState.WAITING, attempt.status());
         verify(storage, never()).read(any(), anyLong(), any());
@@ -205,8 +211,8 @@ class MaterialExtractionsTest {
                 new MaterialTextExtractor.Result("project2-material-text", "1",
                         List.of(new MaterialTextExtractor.Unit("PAGE", "p=1", "hello"))));
 
-        service.run(VERSION, 0, NOW);
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         assertEquals(MaterialExtractionState.READY, attempt.status());
         verify(storage).read(eq("project2/dev/material/original/object"), eq((long) PDF_CONTENT.length), any());
@@ -222,7 +228,7 @@ class MaterialExtractionsTest {
         when(versions.find(VERSION, false)).thenReturn(Optional.of(version()));
         when(files.active(VERSION, true)).thenReturn(Optional.of(file));
 
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         assertEquals(MaterialExtractionState.WAITING, attempt.status());
         verify(blocks, never()).persist(any());
@@ -273,7 +279,7 @@ class MaterialExtractionsTest {
         when(extractor.extract(any(), any(), any())).thenReturn(new MaterialTextExtractor.Result(
                 "project2-material-text", "1", List.of(new MaterialTextExtractor.Unit("PAGE", "p=1", longText))));
 
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         org.mockito.ArgumentCaptor<MaterialExtractionBlockEntity> block =
                 org.mockito.ArgumentCaptor.forClass(MaterialExtractionBlockEntity.class);
@@ -351,7 +357,7 @@ class MaterialExtractionsTest {
             }
             when(extractions.attempt(VERSION, attemptNo)).thenReturn(Optional.of(attempt));
 
-            service.run(VERSION, attemptNo, NOW);
+            service.run(VERSION, attemptNo, EPOCH, NOW);
 
             if (index < 3) {
                 assertEquals(MaterialExtractionState.WAITING, replacement.extractionState());
@@ -377,7 +383,7 @@ class MaterialExtractionsTest {
         when(extractor.extract(eq("notes.pdf"), eq("application/pdf"), any())).thenReturn(
                 new MaterialTextExtractor.Result("project2-material-text", "1",
                         List.of(new MaterialTextExtractor.Unit("PAGE", "p=1", "hello"))));
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         assertEquals(MaterialExtractionState.READY, attempt.status());
         verify(storage).read(eq("project2/dev/material/original/object"), eq((long) PDF_CONTENT.length), any());
@@ -397,7 +403,7 @@ class MaterialExtractionsTest {
             return null;
         }).when(storage).read(any(), anyLong(), any());
 
-        service.run(VERSION, 0, NOW);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         assertEquals(MaterialExtractionState.FAILED, attempt.status());
         assertEquals("The original object size does not match the confirmed size.", attempt.failureReason());
@@ -424,7 +430,7 @@ class MaterialExtractionsTest {
         doThrow(new IOException("storage hiccup")).when(storage).read(any(), anyLong(), any());
         MaterialExtractions configured = service(limits(List.of(Duration.ofSeconds(7))));
 
-        configured.run(VERSION, 0, NOW);
+        configured.run(VERSION, 0, EPOCH, NOW);
 
         assertEquals(MaterialExtractionState.WAITING, file.extractionState());
         verify(tasks).extraction(eq(VERSION), eq(1), eq(2), eq(NOW.plusSeconds(7)));
@@ -432,7 +438,7 @@ class MaterialExtractionsTest {
         MaterialExtractionEntity retry = history.getLast();
         when(extractions.attempt(VERSION, 1)).thenReturn(Optional.of(retry));
 
-        configured.run(VERSION, 1, NOW);
+        configured.run(VERSION, 1, EPOCH, NOW);
 
         assertEquals(MaterialExtractionState.FAILED, retry.status());
         assertEquals(MaterialExtractionState.FAILED, file.extractionState());
@@ -468,7 +474,7 @@ class MaterialExtractionsTest {
 
     private MaterialExtractions service(MaterialExtractionLimits limits) {
         return new MaterialExtractions(extractions, blocks, images, blockImages, files, versions, objects,
-                storage, extractor, imageExtractor, tasks, limits);
+                storage, extractor, imageExtractor, tasks, limits, runtime);
     }
 
     private static MaterialExtractionLimits limits(List<Duration> retryDelays) {

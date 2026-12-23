@@ -399,10 +399,14 @@ test("策略二次确认、空 updatedBy 可读及个人用量详情", async ({ 
   });
   await button(page, "额度策略").click();
   await expect(page.getByRole("dialog")).toContainText("系统初始化");
+  await expect(page.getByRole("dialog")).toContainText("计价版本 standard");
+  await expect(page.getByRole("dialog")).toContainText("单位 额度点");
+  await expect(page.locator('[name="pricingVersion"]')).toHaveCount(0);
   await page.getByLabel("5 小时额度").fill("12");
   await page.getByLabel("操作原因").fill("调整学生额度");
   await capture(page, "policy");
   await button(page, "下一步").click();
+  await expect(page.getByRole("dialog")).toContainText("新额度：5 小时 12，7 天 80");
   await expect(page.getByRole("dialog").getByText(/重置全部账号额度.*不可撤销/)).toBeVisible();
   expect(writes).toHaveLength(0);
   await button(page, "确认更新并重置").click();
@@ -413,8 +417,12 @@ test("策略二次确认、空 updatedBy 可读及个人用量详情", async ({ 
   await expect(page.getByRole("status").filter({ hasText: "策略版本 8" })).toContainText(
     "北京时间",
   );
-  expect(writes[0].body.fiveHourCostLimit).toBe(12);
-  expect(writes[0].body.expectedRevision).toBe(7);
+  expect(writes[0].body).toEqual({
+    fiveHourCostLimit: 12,
+    sevenDayCostLimit: 80,
+    expectedRevision: 7,
+    reason: "调整学生额度",
+  });
   const accountId = server.accountIds.student;
   await page.route("**/accounts/*/llm-quota", (route) =>
     route.fulfill({
@@ -440,7 +448,10 @@ test("策略二次确认、空 updatedBy 可读及个人用量详情", async ({ 
         },
         debtCost: 0,
         lastConsumedAt: "2026-12-19T01:30:00Z",
-        usageByStage: [],
+        usageByStage: [
+          { stage: "QA_GENERATION", attempts: 2, settledCost: 1, rawUsage: { attempts: 2 } },
+          { stage: "NEW_STAGE", attempts: 1, settledCost: 0, rawUsage: { attempts: 1 } },
+        ],
         usageByModel: [],
         recentResets: [],
       },
@@ -448,6 +459,9 @@ test("策略二次确认、空 updatedBy 可读及个人用量详情", async ({ 
   );
   await page.goto(`/accounts/${accountId}`);
   await expect(page.getByText("550")).toBeVisible();
+  await expect(page.locator(".budget-detail")).toContainText("回答生成 · 2 次");
+  await expect(page.locator(".budget-detail")).toContainText("其他调用 · 1 次");
+  await expect(page.locator(".budget-detail")).not.toContainText(/QA_GENERATION|NEW_STAGE/);
   await expect(page.locator(".budget-detail")).toContainText("策略版本 8");
   await expect(page.locator(".budget-detail")).toContainText("全局代次 4");
   await expect(page.locator(".budget-detail")).toContainText("账号代次 3");

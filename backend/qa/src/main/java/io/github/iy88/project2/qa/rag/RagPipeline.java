@@ -9,14 +9,11 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -334,26 +331,18 @@ public final class RagPipeline {
         List<RagEvidence> sentEvidence = binding.evidence();
         List<QaMediaPort.MissingMedia> missing = new ArrayList<>(media.missing());
         missing.addAll(binding.addedMissing());
-        List<QaMediaPort.InlineMedia> images = media.images();
+        PromptMedia promptMedia = new PromptMedia(attachments.owners(), attachments.valid(),
+                media.images(), media.textSegments(), missing);
+        List<QaMediaPort.InlineMedia> images = promptMedia.images();
         OriginContext origin = contextBuilder.origin(path.origin());
         RagContext rag = contextBuilder.rag(sentEvidence, RagMediaBinding.evidenceImageNumbers(sentEvidence, images));
-        AttachmentContext attachmentContext = contextBuilder.attachments(attachments.valid(),
-                media.textSegments(), ContextBuilder.imageNumbersByAttachment(images),
-                missing, attachments.filenames());
         EvidenceStatus status = sentEvidence.isEmpty()
                 ? (ranked.weakExcluded() > 0 ? EvidenceStatus.WEAK_RELEVANCE : EvidenceStatus.EMPTY)
                 : EvidenceStatus.STRONG;
         List<String> uncoveredFacts = EvidenceSelector.missingFacts(sentEvidence, plan);
-        String contextText = promptAssembler.renderContext(origin, rag, attachmentContext, status,
-                uncoveredFacts);
-        List<RagMessage.ImagePart> imageParts = images.stream()
-                .map(image -> new RagMessage.ImagePart(image.imageId(), image.objectId(),
-                        image.attachmentId(), image.materialId(), image.materialVersionId(),
-                        image.materialFileId(), image.mediaType(), image.locator(), image.content()))
-                .toList();
-        PromptAssembler.AssembledPrompt assembled = promptAssembler.assemble(split.history(),
-                contextText, question, imageParts);
-        List<RagMessage> messages = assembled.messages();
+        List<RagMessage> messages = promptAssembler.assemble(split.history(), question, origin,
+                promptMedia.attachments(contextBuilder, attachments.filenames()), rag, status,
+                uncoveredFacts, promptMedia.evidence(contextBuilder));
         QaViews.ContextUsage usage = meter.enforce(messages, request.limits());
         return new Outcome(List.copyOf(messages), sentEvidence, images, List.copyOf(missing),
                 usage, sentEvidence.isEmpty(), status, uncoveredFacts);
@@ -562,29 +551,43 @@ public final class RagPipeline {
         List<ContextBuilder.AttachmentInput> valid = new ArrayList<>();
         List<QaMediaPort.MissingMedia> missing = new ArrayList<>();
         Map<UUID, String> filenames = new LinkedHashMap<>();
-        Set<UUID> seen = new LinkedHashSet<>();
+        Map<UUID, Integer> owners = new LinkedHashMap<>();
         Instant now = clock.instant();
-        collectMessageAttachments(split.current(), AttachmentContext.Provenance.CURRENT_USER, seen,
-                valid, missing, filenames, now);
-        for (QaPorts.FrozenMessage message : split.history()) {
-            if (message != null && "USER".equalsIgnoreCase(message.role())) {
-                collectMessageAttachments(message, AttachmentContext.Provenance.HISTORY, seen, valid,
-                        missing, filenames, now);
+        for (int index = 0; index < split.history().size(); index++) {
+            QaPorts.FrozenMessage message = split.history().get(index);
+            if ("USER".equalsIgnoreCase(message.role())) {
+                collectMessageAttachments(message, index, AttachmentContext.Provenance.HISTORY,
+                        owners, valid, missing, filenames, now);
             }
         }
-        return new AttachmentCollection(List.copyOf(valid), List.copyOf(missing),
-                Map.copyOf(filenames));
+        collectMessageAttachments(split.current(), split.history().size(),
+                AttachmentContext.Provenance.CURRENT_USER, owners, valid, missing, filenames, now);
+        // Re-selecting an attachment gives it current-turn budget priority, but it stays
+        // at its first occurrence in the prompt and is read only once.
+        Map<UUID, Integer> priority = new LinkedHashMap<>();
+        if (split.current().attachments() != null) {
+            for (var ref : split.current().attachments()) {
+                if (ref != null && ref.attachmentId() != null) {
+                    priority.putIfAbsent(ref.attachmentId(), priority.size());
+                }
+            }
+        }
+        List<ContextBuilder.AttachmentInput> budgetOrder = valid.stream().sorted(Comparator.comparingInt(
+                item -> priority.getOrDefault(item.ref().attachmentId(), priority.size()))).toList();
+        return new AttachmentCollection(List.copyOf(valid), budgetOrder, List.copyOf(missing),
+                Map.copyOf(filenames), Map.copyOf(owners));
     }
 
-    private static void collectMessageAttachments(QaPorts.FrozenMessage message,
-            AttachmentContext.Provenance provenance, Set<UUID> seen,
+    private static void collectMessageAttachments(QaPorts.FrozenMessage message, int index,
+            AttachmentContext.Provenance provenance, Map<UUID, Integer> owners,
             List<ContextBuilder.AttachmentInput> valid, List<QaMediaPort.MissingMedia> missing,
             Map<UUID, String> filenames, Instant now) {
-        if (message == null || message.attachments() == null) {
+        if (message.attachments() == null) {
             return;
         }
         for (QaPorts.AttachmentRef ref : message.attachments()) {
-            if (ref == null || ref.attachmentId() == null || !seen.add(ref.attachmentId())) {
+            if (ref == null || ref.attachmentId() == null
+                    || owners.putIfAbsent(ref.attachmentId(), index) != null) {
                 continue;
             }
             if (ref.filename() != null && !ref.filename().isBlank()) {
@@ -595,7 +598,7 @@ public final class RagPipeline {
                         "ATTACHMENT_UNAVAILABLE"));
                 continue;
             }
-            if (ref.expiresAt() == null || !ref.expiresAt().isAfter(now)) {
+            if (ref.expiresAt() != null && !ref.expiresAt().isAfter(now)) {
                 missing.add(new QaMediaPort.MissingMedia(ref.attachmentId(), null, null,
                         "ATTACHMENT_EXPIRED"));
                 continue;
@@ -611,12 +614,12 @@ public final class RagPipeline {
                 budget.maxMediaItemBytes(), budget.maxMediaTotalBytes());
         MediaResult result = new MediaResult(List.of(), List.of(), attachments.missing());
         if (!attachments.valid().isEmpty()) {
-            List<QaPorts.AttachmentRef> refs = attachments.valid().stream()
+            List<QaPorts.AttachmentRef> refs = attachments.budgetOrder().stream()
                     .map(ContextBuilder.AttachmentInput::ref).toList();
             QaMediaPort.PreparedMedia prepared = callMedia(() ->
                     mediaPort.readForGeneration(path.ownerId(), request.sessionId(), refs,
                             fullBudget));
-            result = acceptMedia(orderAttachmentMedia(prepared, attachments.valid()), fullBudget,
+            result = acceptMedia(orderAttachmentMedia(prepared, attachments.budgetOrder()), fullBudget,
                     result);
         }
         if (selected.isEmpty()) {
@@ -821,7 +824,9 @@ public final class RagPipeline {
     private record SplitPath(QaPorts.FrozenMessage current, List<QaPorts.FrozenMessage> history) { }
 
     private record AttachmentCollection(List<ContextBuilder.AttachmentInput> valid,
-            List<QaMediaPort.MissingMedia> missing, Map<UUID, String> filenames) { }
+            List<ContextBuilder.AttachmentInput> budgetOrder,
+            List<QaMediaPort.MissingMedia> missing, Map<UUID, String> filenames,
+            Map<UUID, Integer> owners) { }
 
     private record MediaResult(List<QaMediaPort.InlineMedia> images,
             List<QaMediaPort.TextSegment> textSegments,

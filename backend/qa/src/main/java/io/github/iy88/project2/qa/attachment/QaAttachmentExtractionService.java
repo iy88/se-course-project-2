@@ -50,6 +50,7 @@ public class QaAttachmentExtractionService {
     private final QaAttachmentTextSegmentRepository segments;
     private final QaAttachmentImageRepository images;
     private final QaAttachmentStorage storage;
+    private final QaAttachmentLifecycle lifecycle;
     private final QaAttachmentTasks tasks;
     private final QaAttachmentCleanup cleanup;
     private final ContentTextExtractor extractor;
@@ -62,18 +63,20 @@ public class QaAttachmentExtractionService {
     public QaAttachmentExtractionService(QaAttachmentRepository attachments,
             QaAttachmentObjectRepository objects, QaAttachmentExtractionRepository extractions,
             QaAttachmentTextSegmentRepository segments, QaAttachmentImageRepository images,
-            QaAttachmentStorage storage, QaAttachmentTasks tasks, QaAttachmentCleanup cleanup,
+            QaAttachmentStorage storage, QaAttachmentLifecycle lifecycle, QaAttachmentTasks tasks,
+            QaAttachmentCleanup cleanup,
             ContentTextExtractor extractor,
             ObjectProvider<ContentImageExtractor> imageExtractors,
             PlatformTransactionManager transactionManager, Clock clock) {
-        this(attachments, objects, extractions, segments, images, storage, tasks, cleanup, extractor,
+        this(attachments, objects, extractions, segments, images, storage, lifecycle, tasks, cleanup, extractor,
                 imageExtractors.getIfAvailable(), transactionManager, clock);
     }
 
     QaAttachmentExtractionService(QaAttachmentRepository attachments,
             QaAttachmentObjectRepository objects, QaAttachmentExtractionRepository extractions,
             QaAttachmentTextSegmentRepository segments, QaAttachmentImageRepository images,
-            QaAttachmentStorage storage, QaAttachmentTasks tasks, QaAttachmentCleanup cleanup,
+            QaAttachmentStorage storage, QaAttachmentLifecycle lifecycle, QaAttachmentTasks tasks,
+            QaAttachmentCleanup cleanup,
             ContentTextExtractor extractor,
             ContentImageExtractor imageExtractor, PlatformTransactionManager transactionManager,
             Clock clock) {
@@ -83,6 +86,7 @@ public class QaAttachmentExtractionService {
         this.segments = segments;
         this.images = images;
         this.storage = storage;
+        this.lifecycle = lifecycle;
         this.tasks = tasks;
         this.cleanup = cleanup;
         this.extractor = extractor;
@@ -173,7 +177,9 @@ public class QaAttachmentExtractionService {
                     image.mediaType(), image.unitRef(), content));
             totalBytes += size;
         }
-        return new AttachmentMedia(images, texts, missing);
+        Instant now = clock.instant();
+        return expiredAt(source.expiresAt(), now) || expiredAt(ref.expiresAt(), now)
+                ? AttachmentMedia.expired(ref.attachmentId()) : new AttachmentMedia(images, texts, missing);
     }
 
     private static String imageBudgetReason(QaAttachmentObjectEntity imageObject, QaMediaPort.MediaBudget budget,
@@ -208,7 +214,7 @@ public class QaAttachmentExtractionService {
     }
 
     private AvailableSource availableSource(QaPorts.AttachmentRef ref, UUID sessionId, Instant now) {
-        if (ref.expiresAt() != null && !ref.expiresAt().isAfter(now)) {
+        if (expiredAt(ref.expiresAt(), now)) {
             return null;
         }
         QaAttachmentEntity attachment = attachments.findByIdAndSessionId(ref.attachmentId(), sessionId)
@@ -221,7 +227,16 @@ public class QaAttachmentExtractionService {
                 || object.checksum() == null) {
             return null;
         }
-        return new AvailableSource(attachment, object);
+        QaAttachmentStorage.ObjectMeta meta = lifecycle.probe(object).orElse(null);
+        if (meta == null) {
+            return null;
+        }
+        Instant expiresAt = lifecycle.synchronizeExpiry(attachment, meta.expiresAt());
+        return expiredAt(expiresAt, clock.instant()) ? null : new AvailableSource(attachment, object, expiresAt);
+    }
+
+    private static boolean expiredAt(Instant expiry, Instant now) {
+        return expiry != null && !expiry.isAfter(now);
     }
 
     private Extracted ensureReady(UUID sessionId, QaAttachmentEntity attachment,
@@ -377,7 +392,8 @@ public class QaAttachmentExtractionService {
         }
     }
 
-    private record AvailableSource(QaAttachmentEntity attachment, QaAttachmentObjectEntity object) { }
+    private record AvailableSource(QaAttachmentEntity attachment, QaAttachmentObjectEntity object,
+            Instant expiresAt) { }
 
     private record AttachmentMedia(List<QaMediaPort.InlineMedia> images,
             List<QaMediaPort.TextSegment> texts, List<QaMediaPort.MissingMedia> missing) {

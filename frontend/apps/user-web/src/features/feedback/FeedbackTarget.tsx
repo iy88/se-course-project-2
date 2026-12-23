@@ -70,7 +70,12 @@ function QuestionTarget({ question, targeted }: { question: Question; targeted: 
 export function FeedbackTarget({ detail, label }: { detail: FeedbackDetail; label: string }) {
   const isQa = detail.targetType === "answer" || detail.targetType === "citation";
   const question = "qaContext" in detail ? detail.qaContext : null;
-  const target = "targetLabel" in detail ? detail.targetLabel : null;
+  const target =
+    "targetLabel" in detail
+      ? detail.targetLabel
+      : "evidence" in detail
+        ? detail.evidence[0]?.label
+        : null;
   const path = "coursePath" in detail ? detail.coursePath : [];
   const materials = "relatedMaterialTitles" in detail ? detail.relatedMaterialTitles : [];
   if (question)

@@ -35,6 +35,16 @@ class DemoQaSeedTest {
     }
 
     @Test
+    void replaysOneTitlePerOriginalQuestionIncludingArchivedAndQuotaExhaustedSessions() throws Exception {
+        var samples = DemoQaAssets.readResponses();
+        assertThat(List.of(samples.section(), samples.guide(), samples.archived(), samples.field5(), samples.field0()))
+                .extracting(DemoQaAssets.Response::generatedTitle)
+                .doesNotHaveDuplicates().allSatisfy(title -> assertThat(title).isNotBlank());
+        assertThat(samples.regen().generatedTitle()).isNull();
+        assertThat(samples.edit().generatedTitle()).isNull();
+    }
+
+    @Test
     void preparesRealOpenableDemoAttachmentsAndSeparatesInvalidMetadata() throws Exception {
         var properties = new Properties();
         properties.setProperty("OSS_PREFIX", "test/demo");
@@ -58,9 +68,15 @@ class DemoQaSeedTest {
 
         assertThat(pdf.mediaType()).isEqualTo("application/pdf");
         assertThat(image.mediaType()).isEqualTo("image/png");
-        assertThat(pdf.expiresAt()).isAfter(ctx.now);
-        assertThat(image.expiresAt()).isAfter(ctx.now);
+        assertThat(pdf.expiresAt()).isNull();
+        assertThat(image.expiresAt()).isNull();
         assertThat(expired.expiresAt()).isBefore(ctx.now);
+        var ossExpiry = ctx.now.plus(Duration.ofDays(7));
+        assertThat(pdf.withExpiry(ossExpiry).expiresAt()).isEqualTo(ossExpiry);
+        assertThat(image.withExpiry(ossExpiry).expiresAt()).isEqualTo(ossExpiry);
+        assertThat(pdf.withExpiry(null)).isSameAs(pdf);
+        assertThat(expired.withExpiry(ossExpiry)).isSameAs(expired);
+        assertThat(missing.withExpiry(ossExpiry)).isSameAs(missing);
         assertThat(missing.missingObject()).isTrue();
         assertThat(missing.objectState()).isEqualTo("DELETED");
         assertThat(missing.uploaded()).isFalse();
@@ -74,7 +90,9 @@ class DemoQaSeedTest {
 
         for (DemoQaSeed.AttachmentSpec spec : prepared.attachments()) {
             assertThat(spec.objectKey()).isEqualTo("test/demo/qa/attachment/original/" + spec.objectId());
-            assertThat(spec.storedAt()).isBefore(spec.expiresAt());
+            if (spec.expiresAt() != null) {
+                assertThat(spec.storedAt()).isBefore(spec.expiresAt());
+            }
             assertThat(spec.checksum()).matches("[0-9a-f]{64}");
         }
         for (DemoQaSeed.UploadAsset upload : prepared.uploads()) {

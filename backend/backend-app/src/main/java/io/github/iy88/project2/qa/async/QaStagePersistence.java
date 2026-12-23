@@ -86,7 +86,7 @@ final class QaStagePersistence {
         }
         if (!stage.route().equals(route) || !stage.itemId().equals(task.itemId())
                 || stage.dispatchNo() != task.dispatchNo()
-                || task.options() != null && !task.options().equals(generation.generationOptions().frozen())) {
+                || !task.options().equals(generation.generationOptions().frozen())) {
             return null;
         }
         Instant now = clock.instant();

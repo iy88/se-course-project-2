@@ -363,7 +363,6 @@
   }
 }
 
-.qa-origin-link,
 .qa-source-tag {
   display: inline-flex;
   align-items: center;
@@ -373,24 +372,10 @@
   color: var(--brand-strong);
   font-size: 0.85rem;
   font-weight: 600;
-}
-
-.qa-source-tag {
   border-radius: 999px;
   background: var(--brand-50);
 }
 
-.qa-origin-link {
-  border-radius: 8px;
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.qa-origin-link:is(:hover, :focus-visible) {
-  background: var(--brand-50);
-}
-
-.qa-origin-link .navigation-icon,
 .qa-source-tag .navigation-icon {
   width: 1.05rem;
   height: 1.05rem;

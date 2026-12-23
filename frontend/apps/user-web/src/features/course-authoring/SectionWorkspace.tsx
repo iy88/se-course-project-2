@@ -186,7 +186,17 @@ export function SectionWorkspaceLayout({ courseId }: { courseId: string }) {
     <SectionWorkspaceContext.Provider value={contextValue}>
       <section className="page">
         <header className="page-head">
-          <h1>教师工作区</h1>
+          <div className="back-heading">
+            <Link
+              className="back-link"
+              to="/teacher"
+              aria-label="返回课程列表"
+              title="返回课程列表"
+            >
+              <NavigationIcon name="back" />
+            </Link>
+            <h1>教师工作区</h1>
+          </div>
           <p className="lead">
             {draft.name} · 草稿版本 {currentRevision}
           </p>
@@ -209,14 +219,6 @@ export function SectionWorkspaceLayout({ courseId }: { courseId: string }) {
               params={{ courseId }}
             >
               课程设置
-            </Link>
-            <Link
-              className="navigation-icon-link button button-secondary button-sm"
-              to="/teacher"
-              aria-label="返回课程列表"
-              title="返回课程列表"
-            >
-              <NavigationIcon name="back" />
             </Link>
           </div>
         </div>

@@ -223,10 +223,6 @@
   gap: 0.25rem 1rem;
 }
 
-.account-heading-row .back-link {
-  margin-inline-start: auto;
-}
-
 .login-password-heading {
   display: flex;
   flex-wrap: wrap;

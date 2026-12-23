@@ -73,7 +73,8 @@ final class NotificationAccountFixture implements CourseAccountNames, ActiveAdmi
         if (!roles.containsKey(accountId)) {
             return Optional.empty();
         }
-        return Optional.of(new Actor(accountId, names.get(accountId), roles.get(accountId)));
+        return Optional.of(new Actor(accountId, names.get(accountId), roles.get(accountId),
+                accountId + "@example.test"));
     }
 
     @Override

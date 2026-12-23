@@ -21,36 +21,43 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
                  AND error_code IS DISTINCT FROM 'MODEL_RECOVERY_UNCONFIRMED'
                  AND outbound_state <> 'AUTHORIZED'))
             """;
-    private static final int COLUMN_COUNT = 12;
+    private static final int COLUMN_COUNT = 14;
     private static final String AGGREGATE_SQL = """
+            WITH answer_attempts AS (
+                SELECT outcome, ended_at, tokens_in, tokens_out, cache_hit_input_tokens,
+                       %s AS generation_attempt, %s AS sent
+                FROM public.model_attempt
+                WHERE answer_version_id = :answerVersionId AND purpose <> 'QA_TITLE'
+            )
             SELECT
                 count(*) FILTER (WHERE outcome = 'PREPARED' AND ended_at IS NULL) AS inflight_all,
                 count(*) FILTER (WHERE outcome = 'PREPARED' AND ended_at IS NULL
-                    AND %s) AS inflight_output,
-                count(*) FILTER (WHERE outcome <> 'PREPARED' AND %s) AS measured_all,
-                count(*) FILTER (WHERE outcome <> 'PREPARED' AND %s AND tokens_in IS NOT NULL)
+                    AND generation_attempt) AS inflight_generation,
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND sent) AS measured_all,
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND sent AND tokens_in IS NOT NULL)
                     AS input_known,
                 COALESCE(SUM(tokens_in) FILTER (
-                    WHERE outcome <> 'PREPARED' AND %s AND tokens_in IS NOT NULL), 0)::bigint
+                    WHERE outcome <> 'PREPARED' AND sent AND tokens_in IS NOT NULL), 0)::bigint
                     AS input_sum,
-                count(*) FILTER (WHERE outcome <> 'PREPARED' AND %s
-                    AND %s) AS output_measured,
-                count(*) FILTER (WHERE outcome <> 'PREPARED' AND %s
-                    AND %s AND tokens_out IS NOT NULL) AS output_known,
-                COALESCE(SUM(tokens_out) FILTER (WHERE outcome <> 'PREPARED' AND %s
-                    AND %s AND tokens_out IS NOT NULL), 0)::bigint AS output_sum,
-                count(*) FILTER (WHERE outcome <> 'PREPARED' AND %s
-                    AND cache_hit_input_tokens IS NOT NULL) AS cache_known,
-                COALESCE(SUM(cache_hit_input_tokens) FILTER (WHERE outcome <> 'PREPARED' AND %s
-                    AND cache_hit_input_tokens IS NOT NULL), 0)::bigint AS cache_sum,
-                count(*) FILTER (WHERE outcome = 'PREPARED' AND ended_at IS NOT NULL AND NOT %s)
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND sent
+                    AND generation_attempt) AS measured_generation,
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND sent
+                    AND generation_attempt AND tokens_out IS NOT NULL) AS output_known,
+                COALESCE(SUM(tokens_out) FILTER (WHERE outcome <> 'PREPARED' AND sent
+                    AND generation_attempt AND tokens_out IS NOT NULL), 0)::bigint AS output_sum,
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND sent
+                    AND generation_attempt AND cache_hit_input_tokens IS NOT NULL) AS cache_known,
+                COALESCE(SUM(cache_hit_input_tokens) FILTER (WHERE outcome <> 'PREPARED' AND sent
+                    AND generation_attempt AND cache_hit_input_tokens IS NOT NULL), 0)::bigint AS cache_sum,
+                count(*) FILTER (WHERE outcome = 'PREPARED' AND ended_at IS NOT NULL AND NOT sent)
                     AS no_send_terminal,
-                count(*) FILTER (WHERE outcome <> 'PREPARED' AND NOT %s)
-                    AS uncertain_unsent
-            FROM public.model_attempt
-            WHERE answer_version_id = :answerVersionId
-            """.formatted(GENERATION_ATTEMPT, SENT, SENT, SENT, SENT, GENERATION_ATTEMPT, SENT,
-                    GENERATION_ATTEMPT, SENT, GENERATION_ATTEMPT, SENT, SENT, SENT, SENT);
+                count(*) FILTER (WHERE outcome <> 'PREPARED' AND NOT sent) AS uncertain_unsent,
+                count(*) FILTER (WHERE generation_attempt AND outcome = 'PREPARED'
+                    AND ended_at IS NOT NULL AND NOT sent) AS generation_no_send_terminal,
+                count(*) FILTER (WHERE generation_attempt AND outcome <> 'PREPARED' AND NOT sent)
+                    AS generation_uncertain_unsent
+            FROM answer_attempts
+            """.formatted(GENERATION_ATTEMPT, SENT);
 
     private final EntityManager entities;
 
@@ -75,27 +82,34 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
 
     private static AnswerUsage aggregate(Object[] columns) {
         long inflightAll = count(columns[0]);
-        long inflightOutput = count(columns[1]);
+        long inflightGeneration = count(columns[1]);
         long measuredAll = count(columns[2]);
         long inputKnown = count(columns[3]);
         long inputSum = count(columns[4]);
-        long outputMeasured = count(columns[5]);
+        long measuredGeneration = count(columns[5]);
         long outputKnown = count(columns[6]);
         long outputSum = count(columns[7]);
         long cacheKnown = count(columns[8]);
         long cacheSum = count(columns[9]);
         long noSendTerminal = count(columns[10]);
         long uncertainUnsent = count(columns[11]);
+        long generationNoSendTerminal = count(columns[12]);
+        long generationUncertainUnsent = count(columns[13]);
 
         AnswerUsage.FieldStatus inputStatus = status(measuredAll, inputKnown, inflightAll,
                 noSendTerminal, uncertainUnsent);
-        AnswerUsage.FieldStatus cacheStatus = status(measuredAll, cacheKnown, inflightAll,
-                noSendTerminal, uncertainUnsent);
+        boolean hasGenerationAttempts = measuredGeneration > 0 || inflightGeneration > 0
+                || generationNoSendTerminal > 0 || generationUncertainUnsent > 0;
+        // Before a generation attempt exists, retain the unanswered/no-send usage states.
+        AnswerUsage.FieldStatus cacheStatus = hasGenerationAttempts
+                ? status(measuredGeneration, cacheKnown, inflightGeneration, generationNoSendTerminal,
+                        generationUncertainUnsent)
+                : status(measuredAll, 0, inflightAll, noSendTerminal, uncertainUnsent);
         AnswerUsage.FieldStatus outputStatus;
-        if (outputMeasured > 0) {
-            outputStatus = status(outputMeasured, outputKnown, inflightOutput, noSendTerminal,
+        if (measuredGeneration > 0) {
+            outputStatus = status(measuredGeneration, outputKnown, inflightGeneration, noSendTerminal,
                     uncertainUnsent);
-        } else if (inflightOutput > 0 || inflightAll > 0) {
+        } else if (inflightGeneration > 0 || inflightAll > 0) {
             outputStatus = AnswerUsage.FieldStatus.PENDING;
         } else if (uncertainUnsent > 0) {
             outputStatus = AnswerUsage.FieldStatus.UNKNOWN;

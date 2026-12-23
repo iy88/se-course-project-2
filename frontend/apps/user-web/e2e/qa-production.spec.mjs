@@ -12,12 +12,15 @@ import {
   unknownUsage,
 } from "./support/fake-qa-api.mjs";
 
-async function setupProductionQa(page, snapshot = completedSnapshot()) {
+const observationChartPath =
+  "../../../backend/maintenance/src/main/resources/demo/qa/observation-chart.png";
+
+async function setupProductionQa(page, snapshot = completedSnapshot(), title = "解释低通滤波") {
   const account = createAccountDouble();
   account.signInAs("student@example.test");
   const discovery = createDiscoveryDouble({ empty: true });
   const qa = createQaDouble();
-  qa.seedSession(snapshot, { title: "解释低通滤波" });
+  qa.seedSession(snapshot, { title });
   await account.attach(page);
   await discovery.attach(page);
   await qa.attach(page);
@@ -343,7 +346,81 @@ test("attachment retry reuses logical request and replays confirmation before an
   expect(qa.state.putRequests.length).toBe(3);
 });
 
-test("attachment expires locally while open and hides its open action", async ({ page }) => {
+const attachmentFileTypes = [
+  ["pdf", "application/pdf"],
+  ["docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  ["pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  ["xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ["txt", "text/plain"],
+  ["md", "text/markdown"],
+  ["csv", "text/csv"],
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+];
+
+test("all attachment cards use confirmation and history expiry independently of the upload ticket", async ({
+  page,
+}) => {
+  const { qa } = await setupProductionQa(page);
+  const oneDay = new Date(Date.now() + 86_400_000).toISOString();
+  const oneWeek = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  const files = attachmentFileTypes.flatMap(([extension, mimeType]) =>
+    [
+      { name: `dated.${extension}`, expiresAt: extension === "pdf" ? oneDay : oneWeek },
+      { name: `undated.${extension}`, expiresAt: null },
+    ].map(({ name, expiresAt }) => ({ name, mimeType, expiresAt })),
+  );
+  for (const { name, expiresAt } of files) {
+    qa.state.attachmentExpiryByFilename.set(name, expiresAt);
+  }
+  await page.route("**/attachments/*/open", (route) =>
+    route.fulfill({
+      contentType: "image/png",
+      path: observationChartPath,
+    }),
+  );
+  await page.goto("/qa");
+  await page.getByRole("textbox", { name: "输入问题" }).fill("比较附件内容");
+  const uploads = files.map(({ name, mimeType }) => ({
+    name,
+    mimeType,
+    buffer: Buffer.from(`example ${name}`),
+  }));
+  await page.locator("input[type=file]").setInputFiles(uploads);
+
+  async function expectExpiry(container, name, expiresAt) {
+    const card = container.getByRole("article", { name: `附件 ${name}` });
+    await expect(card.getByRole("link", { name: `打开附件 ${name}` })).toBeVisible();
+    if (expiresAt) {
+      await expect(card.getByText(/有效期至/)).toHaveAttribute("title", expiresAt);
+    } else {
+      await expect(card.getByText(/有效期至|文件已过期/)).toHaveCount(0);
+    }
+  }
+
+  const selected = page.locator(".qa-selected-attachments");
+  for (const { name, expiresAt } of files) {
+    await expectExpiry(selected, name, expiresAt);
+  }
+  await page.getByRole("button", { name: "发送" }).click();
+  await expect(selected.locator(".qa-attachment-card")).toHaveCount(0);
+  for (const { name, expiresAt } of files) {
+    await expectExpiry(page, name, expiresAt);
+  }
+
+  // Simulate reopening a session after the storage metadata no longer supplies a date.
+  for (const attachment of qa.state.attachments.values()) attachment.expiresAt = null;
+  const sessionId = [...qa.state.uploads.values()][0].sessionId;
+  await page.goto(`/qa/${sessionId}`);
+  for (const { name } of files) {
+    await expectExpiry(page, name, null);
+  }
+});
+
+test("image attachment expires locally and hides its thumbnail and open action", async ({
+  page,
+}) => {
   const start = new Date("2026-12-22T08:00:00Z");
   await page.clock.install({ time: start });
   await page.clock.pauseAt(new Date(start.getTime() + 1000));
@@ -353,28 +430,38 @@ test("attachment expires locally while open and hides its open action", async ({
     origin: { type: "DIRECT" },
     messages: [
       userMessage({
+        text: "图里的气温有什么变化？",
         attachments: [
           {
             attachmentId: QA_IDS.attachment,
-            filename: "soon.pdf",
-            mediaType: "application/pdf",
-            sizeBytes: 1024,
+            filename: "观测记录.png",
+            mediaType: "image/png",
+            sizeBytes: 2275,
             expiresAt: soon,
             availability: "AVAILABLE",
           },
         ],
       }),
-      assistantMessage({ content: "回答" }),
+      assistantMessage({ content: "午后气温最高，傍晚开始回落。" }),
     ],
     sourceSummaries: [],
   });
-  await setupProductionQa(page, snapshot);
+  await setupProductionQa(page, snapshot, "日间气温变化");
+  await page.route("**/attachments/*/open", (route) =>
+    route.fulfill({ contentType: "image/png", path: observationChartPath }),
+  );
   await page.goto(`/qa/${QA_IDS.yesterdaySession}`);
-  const card = page.locator(".qa-attachment-card");
-  await expect(card.getByRole("link", { name: /打开附件 soon.pdf/ })).toBeVisible();
+  const card = page.getByRole("article", { name: "附件 观测记录.png" });
+  await expect(card.getByRole("link", { name: "打开附件 观测记录.png" })).toBeVisible();
+  await expect
+    .poll(() => card.locator("img").evaluate((node) => node.naturalWidth))
+    .toBeGreaterThan(0);
   await page.clock.fastForward(1000);
+  await expect(card).toHaveAttribute("data-attachment-available", "false");
   await expect(card).toContainText("文件已过期");
-  await expect(card.getByRole("link", { name: /打开附件 soon.pdf/ })).toHaveCount(0);
+  await expect(card.locator("img, a")).toHaveCount(0);
+  if (process.env.QA_EVIDENCE_DIR)
+    await page.screenshot({ path: process.env.QA_EVIDENCE_DIR + "/preview-expired.png" });
 });
 
 test("four QA entries freeze origin payloads and anonymous entry preserves the login target", async ({
@@ -480,4 +567,177 @@ test("shared renderer blocks active HTML and unsafe links while extensions fall 
   await expect(page.locator(".qa-code-fallback")).toContainText("```text");
   await expect(page.locator(".qa-code-fallback")).toContainText("未闭合");
   await expect(page.getByRole("button", { name: /查看引用/ })).toHaveCount(0);
+});
+
+for (const width of [1280, 390]) {
+  test(`image thumbnail opens through the private attachment endpoint at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const image = {
+      attachmentId: QA_IDS.attachment,
+      filename: "观测记录.png",
+      mediaType: "image/png",
+      sizeBytes: 2275,
+      expiresAt: null,
+      availability: "AVAILABLE",
+    };
+    const snapshot = completedSnapshot({
+      sessionId: QA_IDS.yesterdaySession,
+      origin: { type: "DIRECT" },
+      messages: [
+        userMessage({ text: "图里的气温有什么变化？", attachments: [image] }),
+        assistantMessage({ content: "午后气温最高，傍晚开始回落。" }),
+      ],
+      sourceSummaries: [],
+    });
+    const { qa } = await setupProductionQa(page, snapshot);
+    const path = `/api/v1/qa/sessions/${snapshot.sessionId}/attachments/${image.attachmentId}/open`;
+    await page.route("**" + path, (route) =>
+      route.fulfill({
+        contentType: "image/png",
+        path: observationChartPath,
+      }),
+    );
+    await page.goto("/qa/" + snapshot.sessionId);
+    const card = page.locator(".qa-attachment-card");
+    const thumb = card.locator("img");
+    await expect(thumb).toBeVisible();
+    await expect.poll(() => thumb.evaluate((node) => node.naturalWidth)).toBeGreaterThan(0);
+    await expect(thumb).toHaveAttribute("src", path);
+    await expect(card).not.toContainText("有效期至");
+    await expect(card.getByRole("link")).toHaveAttribute("href", path);
+    expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    qa.state.sessions.get(snapshot.sessionId).title = "日间气温变化";
+    await expect(page.locator(".qa-topbar h1")).toHaveText("日间气温变化", { timeout: 8000 });
+    await expect(page.locator(".qa-history-item.is-active")).toContainText("日间气温变化");
+    if (process.env.QA_EVIDENCE_DIR)
+      await page.screenshot({ path: process.env.QA_EVIDENCE_DIR + `/preview-${width}.png` });
+  });
+}
+
+for (const [failure, rejectPreview] of [
+  ["offline", (route) => route.abort("internetdisconnected")],
+  ["503", (route) => route.fulfill({ status: 503, json: { code: "STORAGE_UNAVAILABLE" } })],
+  ["expired signature", (route) => route.fulfill({ status: 403, body: "Request has expired" })],
+]) {
+  test(`failed image preview falls back to a file icon and can be opened again (${failure})`, async ({
+    page,
+    context,
+  }) => {
+    const image = {
+      attachmentId: QA_IDS.attachment,
+      filename: "观测记录.png",
+      mediaType: "image/png",
+      sizeBytes: 2275,
+      expiresAt: null,
+      availability: "AVAILABLE",
+    };
+    const pdf = {
+      ...image,
+      attachmentId: "bbbbbbbb-bbbb-4bbb-8bbb-000000000003",
+      filename: "课堂笔记.pdf",
+      mediaType: "application/pdf",
+    };
+    const snapshot = completedSnapshot({
+      sessionId: QA_IDS.yesterdaySession,
+      origin: { type: "DIRECT" },
+      messages: [
+        userMessage({ text: "图里的气温有什么变化？", attachments: [image, pdf] }),
+        assistantMessage({ content: "午后气温最高，傍晚开始回落。" }),
+      ],
+      sourceSummaries: [],
+    });
+    await setupProductionQa(page, snapshot, "日间气温变化");
+    const path = `/api/v1/qa/sessions/${snapshot.sessionId}/attachments/${image.attachmentId}/open`;
+    let recovered = false;
+    await context.route(`**${path}`, (route) =>
+      recovered
+        ? route.fulfill({ contentType: "image/png", path: observationChartPath })
+        : rejectPreview(route),
+    );
+
+    await page.goto(`/qa/${snapshot.sessionId}`);
+    const card = page.getByRole("article", { name: "附件 观测记录.png" });
+    const open = card.getByRole("link", { name: "打开附件 观测记录.png" });
+    await expect(card.locator(".qa-attachment-card-icon")).toHaveText("图片");
+    await expect(card.locator("img")).toHaveCount(0);
+    await expect(card).toHaveAttribute("data-attachment-available", "true");
+    await expect(card).not.toContainText("文件已过期");
+    await expect(open).toBeVisible();
+    await expect(open).toHaveAttribute("href", path);
+    await expect(page.getByRole("link", { name: "打开附件 课堂笔记.pdf" })).toBeVisible();
+    const evidenceDir = failure === "503" && process.env.QA_EVIDENCE_DIR;
+    if (evidenceDir) await page.screenshot({ path: evidenceDir + "/preview-fallback.png" });
+
+    recovered = true;
+    const [popup, response] = await Promise.all([
+      page.waitForEvent("popup"),
+      context.waitForEvent("response", {
+        predicate: (item) =>
+          item.request().isNavigationRequest() && new URL(item.url()).pathname === path,
+      }),
+      open.click(),
+    ]);
+    expect(response.status()).toBe(200);
+    await expect
+      .poll(() => popup.locator("img").evaluate((node) => node.naturalWidth))
+      .toBeGreaterThan(0);
+    if (evidenceDir) await popup.screenshot({ path: evidenceDir + "/preview-reopened.png" });
+    await popup.close();
+  });
+}
+
+test("回答句尾连续编号按当前版本显示两条可点击引用", async ({ page }) => {
+  const snapshot = completedSnapshot({
+    messages: [
+      userMessage(),
+      assistantMessage({
+        content: "14时广场与林下温差为 4.8℃（广场36.4℃ − 林下31.6℃）。[cite:1,2]",
+      }),
+    ],
+    sourceSummaries: [
+      citation(QA_IDS.citation, QA_IDS.answer, { ordinal: 1 }),
+      citation(QA_IDS.citation2, QA_IDS.answer, { ordinal: 2 }),
+    ],
+  });
+  await setupProductionQa(page, snapshot);
+  await page.goto(`/qa/${QA_IDS.session}`);
+  const body = page.locator(".qa-answer-body");
+  await expect(body).toContainText("4.8℃");
+  await expect(body).toHaveAttribute("data-answer-scope", "material");
+  await expect(body).not.toContainText("[cite:");
+  await expect(body.getByRole("button", { name: "查看引用 1" })).toBeVisible();
+  await body.getByRole("button", { name: "查看引用 2" }).click();
+  await expect(page.locator("aside.qa-citation-panel")).toBeVisible();
+});
+
+test("引用块、代码、公式和转义示例不得触发回答引用", async ({ page }) => {
+  const content =
+    "> 示例。[cite:1]\n\n~~~\n代码。[cite:1]\n~~~\n\n$$\nx=1。[cite:1]\n$$\n\n转义。\\[cite:1]\n\n未绑定。[cite:9]";
+  const snapshot = completedSnapshot({
+    messages: [userMessage(), assistantMessage({ content })],
+    sourceSummaries: [citation(QA_IDS.citation, QA_IDS.answer, { ordinal: 1 })],
+  });
+  await setupProductionQa(page, snapshot);
+  await page.goto("/qa/" + QA_IDS.session);
+  const body = page.locator(".qa-answer-body");
+  await expect(body).toHaveAttribute("data-answer-scope", "general");
+  await expect(body.getByRole("button", { name: "查看引用 1" })).toHaveCount(0);
+  await expect(body.locator("blockquote")).toContainText("示例。[cite:1]");
+  await expect(body).toContainText("未绑定。[cite:9]");
+});
+
+test("引用按所在行校验，前置标记和含零的编号组保持原文", async ({ page }) => {
+  const content = "[cite:1]\n正文。\n[cite:0,1]\n说明。[cite:1]";
+  const snapshot = completedSnapshot({
+    messages: [userMessage(), assistantMessage({ content })],
+    sourceSummaries: [citation(QA_IDS.citation, QA_IDS.answer, { ordinal: 1 })],
+  });
+  await setupProductionQa(page, snapshot);
+  await page.goto("/qa/" + QA_IDS.session);
+  const body = page.locator(".qa-answer-body");
+  await expect(body.getByRole("button", { name: "查看引用 1" })).toHaveCount(1);
+  await expect(body).toContainText("[cite:1]");
+  await expect(body).toContainText("[cite:0,1]");
 });

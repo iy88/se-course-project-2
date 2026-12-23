@@ -281,7 +281,7 @@ class ModelAttemptPersistenceIT {
         UUID sessionId = UUID.randomUUID();
         UUID questionId = UUID.randomUUID();
         var options = QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
-                QaGenerationOptions.Policy.providerDefaultOnly());
+                QaGenerationOptions.Policy.dashScopeVerified());
         jdbc.update("""
                 INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot)
                 VALUES (?, ?, 'DIRECT', '{"type":"DIRECT","titleSnapshots":{}}')
@@ -302,7 +302,7 @@ class ModelAttemptPersistenceIT {
                     accepted_at, execution_deadline, requested_query_rewrite_enabled, effective_query_rewrite_enabled,
                     effective_thinking_level, options_version, options_fingerprint)
                 VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'qa-streaming-fixture', 'RUNNING', 'GENERATE', 4, ?, ?, ?, ?,
-                    ?, ?, ?, false, false, 'PROVIDER_DEFAULT', ?, ?)
+                    ?, ?, ?, false, false, 'MEDIUM', ?, ?)
                 """, stage.generationId(), sessionId, questionId, stage.answerId(), stage.actorId(), stage.requestId(),
                 stage.taskId(), stage.streamAttemptId(), stage.executionEpoch(), stage.executionEpoch(),
                 Timestamp.from(BASE.plusSeconds(120)), Timestamp.from(BASE), Timestamp.from(BASE.plusSeconds(45)),

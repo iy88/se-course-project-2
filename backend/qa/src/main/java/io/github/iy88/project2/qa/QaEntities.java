@@ -24,6 +24,10 @@ final class QaEntities {
 class QaSessionEntity {
     @Id
     UUID id;
+    @Column(name = "generated_title")
+    String generatedTitle;
+    @Column(name = "title_question_id")
+    UUID titleQuestionId;
     @Column(name = "owner_id")
     UUID ownerId;
     @Column(name = "origin_type")

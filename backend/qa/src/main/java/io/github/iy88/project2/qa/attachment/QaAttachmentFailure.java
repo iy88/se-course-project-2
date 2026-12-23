@@ -43,6 +43,10 @@ public final class QaAttachmentFailure extends RuntimeException {
         return new QaAttachmentFailure(409, "UPLOAD_MISMATCH", message);
     }
 
+    public static QaAttachmentFailure attachmentMissing() {
+        return new QaAttachmentFailure(410, "ATTACHMENT_MISSING", "The original attachment is missing.");
+    }
+
     public static QaAttachmentFailure attachmentExpired() {
         return new QaAttachmentFailure(410, "ATTACHMENT_EXPIRED", "The attachment has expired.");
     }

@@ -55,13 +55,17 @@ public final class IndexExecutor {
         IndexAttempt attempt = claim.attempt();
         String projectionScope = null;
         try {
+            progress(lease);
             EmbeddingService embedding = embeddings;
             IndexGeneration generation = generations.ensure(embedding.settings());
+            progress(lease);
             embedding = embedding.forActiveGeneration(generation);
             var settings = embedding.settings();
             if (generations.hasVerifiedScopes()) {
+                progress(lease);
                 writer.requireExisting(settings.indexName());
             }
+            progress(lease);
             List<IndexDocument> source = frozenDocuments(attempt);
             progress(lease);
             if (!store.isCurrentRecovery(claim.recoveryEpoch())) {

@@ -3,23 +3,10 @@ import {
   formatMaintenanceDateTime,
   maintenanceDispositionLabel,
   maintenanceEventActionLabel,
+  maintenanceEventReason,
   maintenanceQueueStateLabel,
 } from "./maintenance-labels";
-import type { MaintenanceAccount, MaintenanceEvent, MaintenanceItem } from "./maintenance-types";
-
-export function maintenanceAccountNames(
-  accounts: readonly MaintenanceAccount[],
-  assignee?: MaintenanceAccount | null,
-): Record<string, string> {
-  const names: Record<string, string> = {};
-  for (const entry of accounts) {
-    names[entry.accountId] = entry.displayName;
-  }
-  if (assignee) {
-    names[assignee.accountId] = assignee.displayName;
-  }
-  return names;
-}
+import type { MaintenanceEvent, MaintenanceItem } from "./maintenance-types";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -30,17 +17,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function MaintenanceItemFacts({
-  item,
-  accountNames,
-}: {
-  item: MaintenanceItem;
-  accountNames?: Readonly<Record<string, string>>;
-}) {
+export function MaintenanceItemFacts({ item }: { item: MaintenanceItem }) {
   const transfer = item.pendingTransfer;
-  const targetName = transfer
-    ? (accountNames?.[transfer.targetAccountId] ?? transfer.targetAccountId)
-    : undefined;
+  const targetName = transfer?.targetDisplayName ?? "目标维护人";
   return (
     <dl className="detail maintenance-detail">
       <Row label="课程">{item.courseName}</Row>
@@ -66,6 +45,7 @@ export function MaintenanceItemFacts({
 }
 
 function EventItem({ event }: { event: MaintenanceEvent }) {
+  const reason = maintenanceEventReason(event);
   const actor = event.actor?.displayName ?? (event.actorType === "SYSTEM" ? "系统" : "未知账号");
   return (
     <li className="history-timeline-entry">
@@ -86,7 +66,7 @@ function EventItem({ event }: { event: MaintenanceEvent }) {
         </p>
       ) : null}
       {event.targetUser ? <p>目标账号：{event.targetUser.displayName}</p> : null}
-      {event.reason ? <p>原因：{event.reason}</p> : null}
+      {reason ? <p>原因：{reason}</p> : null}
       {event.progress ? <p>进展：{event.progress}</p> : null}
       {event.conclusion ? <p>结论：{event.conclusion}</p> : null}
       {event.transferId ? (

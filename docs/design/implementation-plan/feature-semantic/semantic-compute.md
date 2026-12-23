@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-12-20T23:00:00+08:00
+Version: 0.1.2
+Version-Datetime: 2026-12-23T19:52:00+08:00
 -->
 
 # 统一语义计算与异步投影
@@ -100,7 +100,9 @@ Query 指后台向量近邻检索，不是用户搜索词或 LLM rewrite。Key =
 
 窗口是正常情况下最迟开始派发的目标，非故障下完成 SLA；依赖未就绪/队列拥塞/退避另计并观测。先完成课程聚合向量的可用代次再派生 graph/recommend dirty，不在业务发布链路等待。初次部署和模型切换按后台全量任务有界分页；无定期轮询常规任务，不引入定时服务。现有 Outbox available_at 到期唤醒，采用 RabbitMQ 手动 ACK、稳定任务 ID、重复投递回执、模块专用执行适配；现有低频对账仅恢复遗漏/异常，不作为正常计算触发。当前 API/Worker/Scheduler 角色按既有部署装配，不以 #111 为依赖。
 
-任务按 [持久执行协议](contracts.md#31-持久执行协议) 分 scope 合并行和独立 batch 执行行；冻结 captured revision、稳定 batchId、executionAttemptId、dispatchNo、executionEpoch、attemptDeadlineAt/taskDeadlineAt，pending 窗口单独持久。行锁领用、计算事务外，原 SAC channel 持未 ACK 投递；watchdog 到期关闭 channel，经 broker 重投才可接手。锁后 fencing 校验覆盖每页 checkpoint、结果与终态。成功提交结果、推进捕获水位、回执与下一窗口 Outbox 同事务后 ACK；重试不重置 pending 首次/末次时间或硬期限，耗尽失败不伪推进水位。网络失败按 5/30/120s 有界重试（初始值）；失败耗尽登记脱敏错误与现有死信，保留仍合法的上一结果；恢复按既有维护入口补投。禁止无界重试。设置计算并发、批次、查询超时、内存/DB 负载上限和队列背压，不能占满 API 连接池或阻断 I03 问答。
+语义任务各分片共享 SEMANTIC_WORKER_CONCURRENCY 个活动名额。计算在独立线程运行，执行线程数最多为活动名额的两倍。到期后监听线程释放活动名额，未退出的计算仍占一个执行名额，迟到结果不能写回。全部执行名额占满时，未领取的投递延迟一秒再退回队列。恢复事件在事务内锁定运行状态，只有闸门开放且事件代次等于当前恢复代次才登记补扫。Worker 启动仍独立核对停用期间的变化。
+
+任务按 [持久执行协议](contracts.md#31-持久执行协议) 分 scope 合并行和独立 batch 执行行；冻结 captured revision、稳定 batchId、executionAttemptId、dispatchNo、executionEpoch、attemptDeadlineAt/taskDeadlineAt，pending 窗口单独持久。行锁领用、计算事务外，原 SAC channel 持未 ACK 投递；GuardedWork 到期后由监听线程关闭 channel，经 broker 重投才可接手。锁后 fencing 校验覆盖每页 checkpoint、结果与终态。成功提交结果、推进捕获水位、回执与下一窗口 Outbox 同事务后 ACK；重试不重置 pending 首次/末次时间或硬期限，耗尽失败不伪推进水位。网络失败按 5/30/120s 有界重试（初始值）；失败耗尽登记脱敏错误与现有死信，保留仍合法的上一结果；恢复按既有维护入口补投。禁止无界重试。设置计算并发、批次、查询超时、内存/DB 负载上限和队列背压，不能占满 API 连接池或阻断 I03 问答。
 
 ## 7. 一致性与版本
 

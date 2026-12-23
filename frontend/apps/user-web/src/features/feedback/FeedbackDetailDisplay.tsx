@@ -1,3 +1,4 @@
+import { feedbackTransferReason, feedbackAuditOutcome } from "@project2/ui/feedback-labels";
 import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -29,12 +30,23 @@ function DetailRow({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
+function FeedbackFallbackHeader() {
+  return (
+    <header className="page-head">
+      <div className="back-heading">
+        <Link to="/feedback" className="back-link" aria-label="返回我的反馈" title="返回我的反馈">
+          <NavigationIcon name="back" />
+        </Link>
+        <h1>反馈详情</h1>
+      </div>
+    </header>
+  );
+}
+
 export function FeedbackDetailUnavailable() {
   return (
     <section className="page">
-      <header className="page-head">
-        <h1>反馈详情</h1>
-      </header>
+      <FeedbackFallbackHeader />
       <div className="panel">
         <div className="notice notice-error" role="alert">
           该事项已失效或你暂无访问权限
@@ -48,14 +60,6 @@ export function FeedbackDetailUnavailable() {
           >
             <NavigationIcon name="notifications" />
           </Link>
-          <Link
-            to="/feedback"
-            className="navigation-icon-link button button-secondary"
-            aria-label="返回我的反馈"
-            title="返回我的反馈"
-          >
-            <NavigationIcon name="feedback" />
-          </Link>
         </div>
       </div>
     </section>
@@ -65,9 +69,7 @@ export function FeedbackDetailUnavailable() {
 export function FeedbackDetailLoading() {
   return (
     <section className="page">
-      <header className="page-head">
-        <h1>反馈详情</h1>
-      </header>
+      <FeedbackFallbackHeader />
       <div className="panel">
         <p className="maintenance-status" role="status">
           正在加载反馈详情…
@@ -86,9 +88,7 @@ export function FeedbackDetailLoadError({
 }) {
   return (
     <section className="page">
-      <header className="page-head">
-        <h1>反馈详情</h1>
-      </header>
+      <FeedbackFallbackHeader />
       <div className="panel">
         <div className="notice notice-error" role="alert">
           {userFeedbackErrorMessage(error, "反馈详情加载失败，请重试。")}
@@ -104,14 +104,6 @@ export function FeedbackDetailLoadError({
             title="返回站内通知"
           >
             <NavigationIcon name="notifications" />
-          </Link>
-          <Link
-            to="/feedback"
-            className="navigation-icon-link button button-secondary"
-            aria-label="返回我的反馈"
-            title="返回我的反馈"
-          >
-            <NavigationIcon name="feedback" />
           </Link>
         </div>
       </div>
@@ -167,7 +159,9 @@ export function FeedbackFacts({ detail }: { detail: FeedbackDetail }) {
             {assignee ? `${assignee.name}（${feedbackHandlerRoleLabel(assignee.role)}）` : "未分派"}
           </DetailRow>
           {detail.transferReason ? (
-            <DetailRow label="转派原因">{detail.transferReason}</DetailRow>
+            <DetailRow label="转派原因">
+              {feedbackTransferReason(detail.transferReason, Boolean(assignee))}
+            </DetailRow>
           ) : null}
           <DetailRow label="反馈编号">{detail.feedbackId}</DetailRow>
           {version ? <DetailRow label="目标版本">{version}</DetailRow> : null}
@@ -265,7 +259,7 @@ export function MaterialRevisions({ revisions }: { revisions: readonly MaterialR
                 <td>{revision.materialId}</td>
                 <td>{versionText(revision.currentAvailableVersion)}</td>
                 <td>{versionText(revision.candidateVersion)}</td>
-                <td>{revision.auditOutcome}</td>
+                <td>{feedbackAuditOutcome(revision.auditOutcome)}</td>
                 <td>{revision.visibleReasonSummary}</td>
               </tr>
             ))}

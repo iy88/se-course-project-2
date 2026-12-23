@@ -21,6 +21,7 @@ import java.util.UUID;
  */
 @Service
 public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPort {
+    private final QaTitleTasks titleTasks;
     private final QaRepository repo;
     private final QaSnapshotAssembler snapshots;
     private final QaPorts.ContentReader contentReader;
@@ -29,7 +30,8 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
 
     public QaSessionPorts(QaRepository repo, QaSnapshotAssembler snapshots,
             QaPorts.ContentReader contentReader, QaPorts.Attachments attachments,
-            QaPorts.FrozenGenerationReader frozenGenerationReader) {
+            QaPorts.FrozenGenerationReader frozenGenerationReader, QaTitleTasks titleTasks) {
+        this.titleTasks = titleTasks;
         this.repo = repo;
         this.snapshots = snapshots;
         this.contentReader = contentReader;
@@ -103,6 +105,15 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
         answer.failureCode = "FAILED".equals(terminalState) ? failureCode : null;
         answer.endedAt = now;
         session.advanceHistory(now);
+        if (needsTitle(session, answer)) {
+            titleTasks.enqueue(generationId, now);
+        }
+    }
+
+    private boolean needsTitle(QaSessionEntity session, QaAnswerVersionEntity answer) {
+        return "COMPLETED".equals(answer.state) && session.generatedTitle == null
+                && session.archivedAt == null && answer.versionNo == 1 && repo.firstQuestion(session.id)
+                        .filter(q -> q.parentAnswerId == null && q.id.equals(answer.questionVersionId)).isPresent();
     }
 
     @Override

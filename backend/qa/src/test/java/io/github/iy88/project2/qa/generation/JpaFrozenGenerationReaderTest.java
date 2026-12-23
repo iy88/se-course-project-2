@@ -78,7 +78,7 @@ class JpaFrozenGenerationReaderTest {
                 UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash",
                 NOW.plusSeconds(60), NOW,
                 QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
-                        QaGenerationOptions.Policy.providerDefaultOnly()));
+                        QaGenerationOptions.Policy.dashScopeVerified()));
         when(generations.findById(generationId)).thenReturn(Optional.of(generation));
 
         when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(generationId)).thenReturn(List.of(
@@ -101,7 +101,7 @@ class JpaFrozenGenerationReaderTest {
                 answerId, UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash",
                 NOW.plusSeconds(60), NOW,
                 QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
-                        QaGenerationOptions.Policy.providerDefaultOnly()));
+                        QaGenerationOptions.Policy.dashScopeVerified()));
         when(generations.findById(generationId)).thenReturn(Optional.of(generation));
 
         QaGenerationContextEntity duplicate = mock(QaGenerationContextEntity.class);

@@ -3,6 +3,7 @@ package io.github.iy88.project2.qa;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -23,17 +24,13 @@ class QaGenerationOptionsTest {
     }
 
     @Test
-    void legacyProviderDefaultRetainsItsMeaningAndFingerprint() {
-        QaGenerationOptions.Resolved legacy = QaGenerationOptions.resolve(
-                QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
-
-        assertThat(legacy.requested().thinkingLevel()).isNull();
-        assertThat(legacy.effective().thinkingLevel()).isEqualTo(QaGenerationOptions.PROVIDER_DEFAULT);
-        assertThat(legacy.effective().providerEnableThinking()).isNull();
-        assertThat(legacy.frozen().providerEnableThinking()).isNull();
-        assertThat(legacy.version()).isEqualTo("qa-generation-options-v1");
-        assertThat(legacy.fingerprint())
-                .isEqualTo("46097a14a67b4a7685175ff25634824bbe5c550dbc16fcd56080009db29ffe96");
+    void rejectsUnknownEffectiveThinkingLevelAndVersion() {
+        assertThatThrownBy(() -> new QaGenerationOptions.Effective(false, "UNKNOWN"))
+                .isInstanceOf(IllegalArgumentException.class);
+        for (String invalid : List.of("unsupported", "qa-generation-options-v1", "qa-generation-options-v2:")) {
+            assertThatThrownBy(() -> new QaGenerationOptions.Frozen(false, "MEDIUM", invalid, "fixture"))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

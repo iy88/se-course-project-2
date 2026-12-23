@@ -4,6 +4,7 @@ const errorMessages: Record<string, string> = {
   ATTACHMENT_TOO_LARGE: "附件超过单文件大小限制。",
   ATTACHMENT_COUNT_EXCEEDED: "附件数量已达上限。",
   ATTACHMENT_TYPE_NOT_ALLOWED: "不支持该附件类型。",
+  ATTACHMENT_MISSING: "附件原件缺失，请重新上传。",
   ATTACHMENT_EXPIRED: "附件已过期，请重新上传。",
   ATTACHMENT_NOT_AVAILABLE: "附件已不可用，请重新上传。",
   SESSION_ARCHIVED: "会话已归档，不能继续上传附件。",

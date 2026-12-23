@@ -428,7 +428,7 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
         Instant cutoff = now.minus(grace);
         List<?> rows = entities.createNativeQuery("""
                 SELECT call_id, sent_at, outbound_state FROM public.model_attempt
-                WHERE purpose IN ('QA_QUERY', 'QA_RERANK', 'QA_GENERATION', 'QA_PLAN')
+                WHERE purpose IN ('QA_QUERY', 'QA_RERANK', 'QA_GENERATION', 'QA_PLAN', 'QA_TITLE')
                   AND outbound_state IN ('AUTHORIZED', 'SENT') AND outcome = 'PREPARED'
                   AND ended_at IS NULL
                   AND (lease_expires_at <= :now OR (lease_expires_at IS NULL

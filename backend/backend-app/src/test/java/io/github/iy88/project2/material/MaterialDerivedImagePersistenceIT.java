@@ -41,6 +41,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -74,7 +75,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class MaterialDerivedImagePersistenceIT {
     private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-0000000000c1");
-    private static final Instant NOW = Instant.now();
+    // Match PostgreSQL timestamptz precision for exact lease-boundary comparisons after reload.
+    private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.MICROS);
     private static final Instant CLEANUP_DUE = NOW.plus(Duration.ofHours(1));
     private static final byte[] PDF = "pdf-with-two-images".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
@@ -84,6 +86,8 @@ class MaterialDerivedImagePersistenceIT {
     private AnnotationConfigApplicationContext context;
     private FakeStorage storage;
     private Runnable beforeParse;
+    private MaterialImageExtractor imageExtractor;
+    private UUID recoveryEpoch;
     private MaterialExtractions extractions;
     private MaterialSourcePortsAdapter adapter;
     private CoursePorts courses;
@@ -109,12 +113,13 @@ class MaterialDerivedImagePersistenceIT {
                 props.getProperty("DATABASE_USERNAME"), props.getProperty("DATABASE_PASSWORD"));
         Flyway.configure().dataSource(appSource).defaultSchema("public").load().migrate();
         jdbc = new JdbcTemplate(appSource);
+        recoveryEpoch = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO public.async_runtime_state
                     (singleton, gate_state, recovery_epoch, topology_version)
                 VALUES (true, 'OPEN', ?, 'derived-it')
-                ON CONFLICT (singleton) DO UPDATE SET gate_state = 'OPEN'
-                """, UUID.randomUUID());
+                ON CONFLICT (singleton) DO UPDATE SET gate_state = 'OPEN', recovery_epoch = EXCLUDED.recovery_epoch
+                """, recoveryEpoch);
 
         storage = new FakeStorage();
         materialId = UUID.randomUUID();
@@ -122,7 +127,7 @@ class MaterialDerivedImagePersistenceIT {
         fileId = UUID.randomUUID();
         seedSource();
 
-        MaterialImageExtractor imageExtractor = mock(MaterialImageExtractor.class);
+        imageExtractor = mock(MaterialImageExtractor.class);
         List<MaterialImageExtractor.ExtractedImage> images = List.of(
                 image("first.png", "p=1", 1),
                 image("second.png", "p=1", 2));
@@ -182,7 +187,7 @@ class MaterialDerivedImagePersistenceIT {
 
     @Test
     void publishCommitsConfirmedDerivedObjectsAndReadyTogetherAndKeepsBytesSafe() {
-        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, NOW));
+        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, recoveryEpoch, NOW));
 
         assertThat(storage.putTxActive()).containsExactly(false, false);
         assertThat(jdbc.queryForObject("SELECT extraction_status FROM material_extraction WHERE attempt = 0",
@@ -218,7 +223,7 @@ class MaterialDerivedImagePersistenceIT {
     @Test
     void extractionCommitsIndependentlyOfTheDeliveryTransaction() {
         assertThatThrownBy(() -> outerTx.execute(status -> {
-            extractions.run(versionId, 0, NOW);
+            extractions.run(versionId, 0, recoveryEpoch, NOW);
             throw new IllegalStateException("simulate an acknowledgement failure");
         })).isInstanceOf(IllegalStateException.class);
 
@@ -259,7 +264,7 @@ class MaterialDerivedImagePersistenceIT {
 
     @Test
     void availableVersionExposesFrozenFileBlocksAndImagesThroughTheSourceAdapter() throws Exception {
-        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, NOW));
+        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, recoveryEpoch, NOW));
         jdbc.update("""
                 UPDATE public.material_version
                 SET version_status = 'AVAILABLE', index_input_digest = 'digest', effective_at = ?,
@@ -307,7 +312,7 @@ class MaterialDerivedImagePersistenceIT {
     void secondDerivedPutFailureLeavesNoBlocksOrManifestAndKeepsOrphanCleanup() {
         storage.failPutOn = 2;
 
-        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, NOW));
+        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, recoveryEpoch, NOW));
 
         assertThat(jdbc.queryForObject("""
                 SELECT extraction_status FROM material_extraction WHERE attempt = 0
@@ -338,7 +343,7 @@ class MaterialDerivedImagePersistenceIT {
                 """, UUID.randomUUID(), versionId, materialId, MaterialExtractions.fingerprint(fileId,
                 originalObjectId()), Timestamp.from(NOW), Timestamp.from(NOW));
 
-        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, NOW));
+        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, recoveryEpoch, NOW));
 
         assertThat(jdbc.queryForObject("""
                 SELECT extraction_status FROM material_extraction WHERE attempt = 0
@@ -358,7 +363,7 @@ class MaterialDerivedImagePersistenceIT {
 
     @Test
     void replacementDeletesManifestAndSchedulesCleanupOfConfirmedDerivedObjects() {
-        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, NOW));
+        outerTx.executeWithoutResult(status -> extractions.run(versionId, 0, recoveryEpoch, NOW));
         assertThat(storage.bytesStored()).isEqualTo(3);
 
         outerTx.executeWithoutResult(status -> extractions.discardForReplacement(versionId));
@@ -390,7 +395,7 @@ class MaterialDerivedImagePersistenceIT {
             await(finishPut);
         };
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
-            var writer = workers.submit(() -> extractions.run(versionId, 0, NOW));
+            var writer = workers.submit(() -> extractions.run(versionId, 0, recoveryEpoch, NOW));
             try {
                 await(putEntered);
                 String objectKey = writingKey.get();
@@ -435,7 +440,7 @@ class MaterialDerivedImagePersistenceIT {
             throw new SimulatedWorkerExit();
         };
 
-        assertThatThrownBy(() -> extractions.run(versionId, 0, NOW)).isInstanceOf(SimulatedWorkerExit.class);
+        assertThatThrownBy(() -> extractions.run(versionId, 0, recoveryEpoch, NOW)).isInstanceOf(SimulatedWorkerExit.class);
 
         String key = writingKey.get();
         UUID objectId = jdbc.queryForObject("SELECT id FROM material_object WHERE object_key = ?", UUID.class, key);
@@ -497,13 +502,16 @@ class MaterialDerivedImagePersistenceIT {
             await(finishParse);
         };
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
-            var old = workers.submit(() -> extractions.run(versionId, 0, NOW));
+            var old = workers.submit(() -> extractions.run(versionId, 0, recoveryEpoch, NOW));
             try {
                 await(parsing);
                 assertThat(jdbc.queryForObject("SELECT extraction_status FROM material_extraction WHERE attempt = 0",
                         String.class)).isEqualTo("RUNNING");
-                assertThat(extractions.recoverExpiredClaim(versionId, 0, NOW.plusSeconds(120),
-                        Duration.ofSeconds(120))).isTrue();
+                Duration timeout = Duration.ofSeconds(120);
+                Instant expiry = NOW.plus(timeout);
+                assertThat(extractions.recoverExpiredClaim(versionId, 0, expiry.minus(1, ChronoUnit.MICROS),
+                        timeout)).isFalse();
+                assertThat(extractions.recoverExpiredClaim(versionId, 0, expiry, timeout)).isTrue();
             } finally {
                 finishParse.countDown();
             }
@@ -515,6 +523,90 @@ class MaterialDerivedImagePersistenceIT {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_block", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_image", Integer.class)).isZero();
         assertThat(storage.values).containsOnlyKeys(storage.originalKey);
+    }
+
+    @Test
+    void recoveryEpochChangeFencesLateParserAndAllowsTheNewAttemptToPublish() throws Exception {
+        UUID newEpoch = UUID.randomUUID();
+        extractions.run(versionId, 0, newEpoch, NOW);
+        assertThat(attemptStatuses()).containsExactly("WAITING");
+        changeRecoveryGate("FENCED", recoveryEpoch);
+        extractions.run(versionId, 0, recoveryEpoch, NOW);
+        assertThat(attemptStatuses()).containsExactly("WAITING");
+        changeRecoveryGate("OPEN", recoveryEpoch);
+
+        // With no derived images the late parser reaches the final transaction directly.
+        when(imageExtractor.extract(any(), any(), any())).thenReturn(new MaterialImageExtractor.Result(List.of()));
+        CountDownLatch parsing = new CountDownLatch(1);
+        CountDownLatch finishParse = new CountDownLatch(1);
+        beforeParse = () -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            parsing.countDown();
+            await(finishParse);
+        };
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var old = workers.submit(() -> extractions.run(versionId, 0, recoveryEpoch, NOW));
+            try {
+                await(parsing);
+                assertThat(attemptStatuses()).containsExactly("RUNNING");
+                assertThat(extractions.run(versionId, 0, recoveryEpoch, NOW)).isFalse();
+                workers.submit(() -> changeRecoveryGate("OPEN", newEpoch)).get(10, TimeUnit.SECONDS);
+            } finally {
+                finishParse.countDown();
+            }
+            old.get(10, TimeUnit.SECONDS);
+        }
+
+        assertThat(attemptStatuses()).containsExactly("RUNNING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_block", Integer.class)).isZero();
+        Instant expiry = NOW.plusSeconds(120);
+        assertThat(extractions.recoverExpiredClaim(versionId, 0, expiry, Duration.ofSeconds(120))).isTrue();
+        beforeParse = () -> { };
+        extractions.run(versionId, 1, recoveryEpoch, expiry.plusSeconds(5));
+        assertThat(attemptStatuses()).containsExactly("FAILED", "WAITING");
+        assertThat(extractions.run(versionId, 1, newEpoch, expiry.plusSeconds(5))).isTrue();
+        assertThat(attemptStatuses()).containsExactly("FAILED", "READY");
+        assertThat(jdbc.queryForList("""
+                SELECT e.attempt FROM material_extraction_block b JOIN material_extraction e ON e.id = b.extraction_id
+                """, Integer.class)).containsExactly(1);
+    }
+
+    @Test
+    void recoveryEpochChangeStopsAdditionalPutsAndLeavesTheFirstPutForCleanup() throws Exception {
+        CountDownLatch writing = new CountDownLatch(1);
+        CountDownLatch finishPut = new CountDownLatch(1);
+        storage.beforePut = key -> {
+            writing.countDown();
+            await(finishPut);
+        };
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var old = workers.submit(() -> extractions.run(versionId, 0, recoveryEpoch, NOW));
+            try {
+                await(writing);
+                workers.submit(() -> changeRecoveryGate("OPEN", UUID.randomUUID())).get(10, TimeUnit.SECONDS);
+            } finally {
+                finishPut.countDown();
+            }
+            old.get(10, TimeUnit.SECONDS);
+        }
+
+        assertThat(storage.putCalls).isEqualTo(1);
+        assertThat(storage.bytesStored()).isEqualTo(2);
+        assertThat(attemptStatuses()).containsExactly("RUNNING");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM material_extraction_image", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM material_object WHERE object_status = 'STAGED' AND derived_put_pending
+                """, Integer.class)).isEqualTo(1);
+    }
+
+    private List<String> attemptStatuses() {
+        return jdbc.queryForList("SELECT extraction_status FROM material_extraction ORDER BY attempt", String.class);
+    }
+
+    private void changeRecoveryGate(String gate, UUID epoch) {
+        jdbc.update("""
+                UPDATE public.async_runtime_state SET gate_state = ?, recovery_epoch = ? WHERE singleton
+                """, gate, epoch);
     }
 
     private List<UUID> derivedObjectIds() {
@@ -657,6 +749,11 @@ class MaterialDerivedImagePersistenceIT {
         @Override
         public SignedUpload signPut(String objectKey, String mediaType, long sizeBytes, Instant expiresAt) {
             return new SignedUpload("https://example.test/put", Map.of());
+        }
+
+        @Override
+        public String signDownload(String objectKey, String fileName, Instant expiresAt) {
+            return signGet(objectKey, expiresAt);
         }
 
         @Override

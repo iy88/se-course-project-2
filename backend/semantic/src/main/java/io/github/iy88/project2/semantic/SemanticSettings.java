@@ -16,7 +16,7 @@ public final class SemanticSettings {
     final double threshold;
     final int history, bucket, courseK, localK, crossK, recommendK, cacheTtl, batch, timeoutMs, scanSize;
     final int cacheKeys, cacheBytes, retentionDays;
-    private final int concurrency, attempts;
+    private final int concurrency, attempts, mqConnectionTimeoutMs;
     private final Duration executionLimit, taskLimit;
 
     public SemanticSettings(Environment env) {
@@ -38,6 +38,7 @@ public final class SemanticSettings {
         timeoutMs = limit("STATEMENT_TIMEOUT_MS", 10000, 120000);
         scanSize = limit("LEARNER_SCAN_PAGE_SIZE", 100, 500);
         concurrency = limit("WORKER_CONCURRENCY", 1, 4);
+        mqConnectionTimeoutMs = limit("MQ_CONNECTION_TIMEOUT_MS", 3000, Integer.MAX_VALUE);
         attempts = limit("EXECUTION_MAX_ATTEMPTS", 4, 16);
         executionLimit = seconds("EXECUTION_ATTEMPT_TIMEOUT_SECONDS", 120);
         taskLimit = seconds("TASK_TIMEOUT_SECONDS", 3600);
@@ -84,5 +85,6 @@ public final class SemanticSettings {
     public Duration executionAttemptTimeout() { return executionLimit; }
     public Duration taskTimeout() { return taskLimit; }
     public int executionMaxAttempts() { return attempts; }
+    public int mqConnectionTimeoutMs() { return mqConnectionTimeoutMs; }
     public int workerConcurrency() { return concurrency; }
 }

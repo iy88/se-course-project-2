@@ -1,11 +1,11 @@
 <!--
-Version: 0.1.0
-Version-Datetime: 2026-12-20T22:34:00+08:00
+Version: 0.1.1
+Version-Datetime: 2026-12-23T19:54:00+08:00
 -->
 
 # Feature：语义推荐与课程知识网络
 
-[设计 PR #126](https://github.com/iy88/se-course-project-2/pull/126) 已合入 main。实现候选以 integration/i03-05 的 e3bcb92a 和 main 的 2e0cf859 为输入。部署步骤、已验证场景和限制见[实现记录](delivery.md)。原设计输入为 main@348fc997。关联 [Q-06](../../decisions/questions/Q-06-语义推荐与跨课程知识网络.md)。独立于 I03 与 #111 运行角色重构；不阻塞现有课程、检索、问答和发布验收。
+[设计 PR #126](https://github.com/iy88/se-course-project-2/pull/126) 已合入 main。[实现 PR #130](https://github.com/iy88/se-course-project-2/pull/130) 已对齐合入 [#128](https://github.com/iy88/se-course-project-2/pull/128) 后的 main（7d632c20）。部署步骤、已验证场景和限制见[实现记录](delivery.md)。原设计输入为 main@348fc997。关联 [Q-06](../../decisions/questions/Q-06-语义推荐与跨课程知识网络.md)。独立于 I03 与 #111 运行角色重构；不阻塞现有课程、检索、问答和发布验收。
 
 ## 目标与非目标
 
@@ -24,7 +24,7 @@ Version-Datetime: 2026-12-20T22:34:00+08:00
 | [前端 UI](ui-design.md) | Dashboard、全站课程网络、章节展开、桌面/移动交互与异常 |
 | [实施与验证](implementation.md) | 独立切片、共享契约封板、测试矩阵、上线/恢复 |
 
-## 核对过的当前实现（输入 SHA）
+## 设计时核对的实现（348fc997）
 
 - frontend/apps/user-web/src/pages/DashboardPage.tsx 和 components/PersonalLearning.tsx：React + TypeScript + TanStack Query/Router；继续学习/最近浏览由 PersonalLearning 承担，发现课程由 discovery 传入。
 - frontend/apps/user-web/src/pages/CoursePage.tsx：课程 Banner、TOC、独立节路由，课程访问确认与节访问确认分开。

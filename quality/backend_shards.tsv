@@ -1,5 +1,6 @@
 module	engine	fqcn	shard	dependencies	elapsed_seconds	historical_tests	historical_skipped
 account	surefire	io.github.iy88.project2.account.admin.AccountActiveAdministratorReaderTest	unit	-	0.038	2	0
+account	surefire	io.github.iy88.project2.account.admin.AccountDirectoryQueryTest	unit	-	0.763	1	0
 account	surefire	io.github.iy88.project2.account.enrollment.AccountEnrollmentInvitationTest	unit	-	4.641	4	0
 account	surefire	io.github.iy88.project2.account.kernel.AccountEmailTest	unit	-	0.020	2	0
 account	surefire	io.github.iy88.project2.account.kernel.AccountIdentityChangeServiceTest	unit	-	0.360	2	0
@@ -249,6 +250,7 @@ qa	surefire	io.github.iy88.project2.qa.rag.RagBoundaryTest	unit	-	0.155	15	0
 qa	surefire	io.github.iy88.project2.qa.rag.RagContractsTest	unit	-	0.013	3	0
 qa	surefire	io.github.iy88.project2.qa.rag.RagMultiturnRetrievalTest	unit	-	0.075	5	0
 qa	surefire	io.github.iy88.project2.qa.rag.RagPipelineTest	unit	-	0.434	11	0
+qa	surefire	io.github.iy88.project2.qa.rag.RagPromptPrefixTest	unit	-	-	-	-
 qa	surefire	io.github.iy88.project2.qa.rag.RetrievalPlanParserTest	unit	-	0.066	5	0
 qa	surefire	io.github.iy88.project2.qa.stream.JpaContentReaderTest	unit	-	0.152	4	0
 qa	surefire	io.github.iy88.project2.qa.stream.JpaOutputMessageStoreTest	unit	-	0.054	3	0
@@ -334,6 +336,7 @@ backend-app	failsafe	io.github.iy88.project2.qa.async.QaModelStageElasticsearchI
 backend-app	failsafe	io.github.iy88.project2.qa.attachment.QaAttachmentOssIT	it-search	oss	0	1	1
 backend-app	failsafe	io.github.iy88.project2.qa.bridge.DashScopeLiveIT	it-search	dashscope	0	5	5
 backend-app	failsafe	io.github.iy88.project2.qa.call.QaLlmTracePersistenceIT	it-postgres-2	postgres	14.04	2	0
+backend-app	failsafe	io.github.iy88.project2.qa.execution.ModelAdmissionBootstrapIT	it-redis	postgres,redis	-	-	-
 backend-app	failsafe	io.github.iy88.project2.qa.execution.RedisModelProviderLimiterIT	it-redis	redis	2.553	8	0
 backend-app	failsafe	io.github.iy88.project2.qa.messaging.GenerationEventChainIT	it-messaging	postgres,redis,rabbitmq	9.235	1	0
 backend-app	failsafe	io.github.iy88.project2.qa.messaging.GenerationOutboxPostgresIT	it-postgres-2	postgres	0.681	1	0

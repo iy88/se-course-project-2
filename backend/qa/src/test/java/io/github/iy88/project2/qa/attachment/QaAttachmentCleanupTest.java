@@ -80,7 +80,7 @@ class QaAttachmentCleanupTest {
     }
 
     @Test
-    void expiredAttachmentKeepsMetadataAndMarksObjectMissing() throws Exception {
+    void naturalExpiryKeepsMetadataWithoutClaimingOssDeletion() throws Exception {
         QaAttachmentEntity attachment = new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12, NOW.minusSeconds(4000), NOW.minusSeconds(10));
         QaAttachmentObjectEntity object = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf", NOW.minusSeconds(4000));
         object.confirm(12, "a".repeat(64), "application/pdf");
@@ -91,14 +91,15 @@ class QaAttachmentCleanupTest {
 
         assertThat(cleanup.cleanupExpiredAttachments(NOW, 10)).isEqualTo(1);
 
-        verify(storage).delete("prefix/key");
-        assertThat(attachment.objectMissingAt()).isEqualTo(NOW);
+        verify(storage, org.mockito.Mockito.never()).delete("prefix/key");
+        assertThat(attachment.objectMissingAt()).isNull();
+        assertThat(attachment.availableAt(NOW)).isFalse();
         assertThat(attachment.filename()).isEqualTo("notes.pdf");
-        assertThat(object.objectState()).isEqualTo(QaAttachmentObjectState.DELETED);
+        assertThat(object.objectState()).isEqualTo(QaAttachmentObjectState.CONFIRMED);
     }
 
     @Test
-    void expiredAttachmentDeletesDerivedObjectsAndPersistedExtractionRows() throws Exception {
+    void naturalExpiryPurgesExtractionButLeavesObjectsToOss() throws Exception {
         QaAttachmentEntity attachment = new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "deck.pdf", "application/pdf", 12, NOW.minusSeconds(4000), NOW.minusSeconds(10));
         QaAttachmentObjectEntity object = new QaAttachmentObjectEntity(OBJECT, "prefix/original", "application/pdf", NOW.minusSeconds(4000));
         object.confirm(12, "a".repeat(64), "application/pdf");
@@ -115,14 +116,15 @@ class QaAttachmentCleanupTest {
 
         assertThat(cleanup.cleanupExpiredAttachments(NOW, 10)).isEqualTo(1);
 
-        verify(storage).delete("prefix/original");
-        verify(storage).delete("prefix/derived");
+        verify(storage, org.mockito.Mockito.never()).delete("prefix/original");
+        verify(storage, org.mockito.Mockito.never()).delete("prefix/derived");
         verify(segments).deleteByExtractionId(EXTRACTION);
         verify(images).deleteByExtractionId(EXTRACTION);
         verify(extractions).delete(extraction);
-        assertThat(object.objectState()).isEqualTo(QaAttachmentObjectState.DELETED);
-        assertThat(derived.objectState()).isEqualTo(QaAttachmentObjectState.DELETED);
-        assertThat(attachment.objectMissingAt()).isEqualTo(NOW);
+        assertThat(object.objectState()).isEqualTo(QaAttachmentObjectState.CONFIRMED);
+        assertThat(derived.objectState()).isEqualTo(QaAttachmentObjectState.CONFIRMED);
+        assertThat(attachment.objectMissingAt()).isNull();
+        assertThat(attachment.availableAt(NOW)).isFalse();
     }
 
     @Test

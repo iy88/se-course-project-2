@@ -3,6 +3,7 @@ package io.github.iy88.project2.qa.migration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,7 +32,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class QaKContractMigrationIT {
     private static final String DIGEST = "a".repeat(64);
     private static final String DEFAULT_OPTIONS_FINGERPRINT =
-            "46097a14a67b4a7685175ff25634824bbe5c550dbc16fcd56080009db29ffe96";
+            QaGenerationOptions.resolve(null, QaGenerationOptions.Policy.dashScopeVerified()).fingerprint();
     private static final String INSERT_STREAM_BATCH = """
             INSERT INTO public.qa_stream_batch
                 (generation_id, attempt_id, producer_execution_epoch, batch_no, payload_hash, committed_at)
@@ -54,7 +55,7 @@ class QaKContractMigrationIT {
                  requested_query_rewrite_enabled, effective_query_rewrite_enabled,
                  effective_thinking_level, options_version, options_fingerprint)
             VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'hash', 'QUEUED', 'ACCEPTED', ?, ?, ?, 1,
-                    false, false, 'PROVIDER_DEFAULT', 'qa-generation-options-v1', ?)
+                    false, false, 'MEDIUM', 'qa-generation-options-v2', ?)
             """;
 
     private JdbcTemplate adminJdbc;

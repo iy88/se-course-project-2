@@ -17,16 +17,18 @@ import { LoadingScreen, RetryPanel } from "../StatusPanel";
 function RemovedSection({ courseId }: { courseId: string }) {
   return (
     <section className="status-card" role="alert">
-      <h2>本节已下线</h2>
+      <div className="back-heading">
+        <ReadingLink
+          courseId={courseId}
+          className="back-link"
+          aria-label="返回课程目录"
+          title="返回课程目录"
+        >
+          <NavigationIcon name="back" />
+        </ReadingLink>
+        <h2>本节已下线</h2>
+      </div>
       <p>本节不再可读，已退回课程目录。</p>
-      <ReadingLink
-        courseId={courseId}
-        className="navigation-icon-link button"
-        aria-label="返回课程目录"
-        title="返回课程目录"
-      >
-        <NavigationIcon name="back" />
-      </ReadingLink>
     </section>
   );
 }

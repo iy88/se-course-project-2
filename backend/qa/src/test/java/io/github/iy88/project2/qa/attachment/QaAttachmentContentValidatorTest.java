@@ -1,16 +1,19 @@
 package io.github.iy88.project2.qa.attachment;
 
+import static io.github.iy88.project2.qa.attachment.AttachmentSamples.image;
+import static io.github.iy88.project2.qa.attachment.AttachmentSamples.rawPdf;
+import static io.github.iy88.project2.qa.attachment.AttachmentSamples.zip;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.awt.image.BufferedImage;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
-import javax.imageio.ImageIO;
+
 import org.junit.jupiter.api.Test;
 
 class QaAttachmentContentValidatorTest {
@@ -96,32 +99,6 @@ class QaAttachmentContentValidatorTest {
                 .isInstanceOf(QaAttachmentFailure.class);
         assertThatThrownBy(() -> validator.validate("text/plain", new byte[] {(byte) 0xff, (byte) 0xfe}, limits))
                 .isInstanceOf(QaAttachmentFailure.class);
-    }
-
-    private static byte[] rawPdf(int pages) {
-        StringBuilder text = new StringBuilder("%PDF-1.4\n");
-        for (int page = 1; page <= pages; page++) {
-            text.append(page).append(" 0 obj<</Type /Page /Parent 1 0 R>>endobj\n");
-        }
-        text.append("%%EOF\n");
-        return text.toString().getBytes(StandardCharsets.US_ASCII);
-    }
-
-    private static byte[] image(String format, int width, int height) throws IOException {
-        BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        ImageIO.write(image, format, output);
-        return output.toByteArray();
-    }
-
-    private static byte[] zip(String name, String content) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
-            zip.putNextEntry(new ZipEntry(name));
-            zip.write(content.getBytes(StandardCharsets.UTF_8));
-            zip.closeEntry();
-        }
-        return output.toByteArray();
     }
 
     private static byte[] zipMany(int entries, String marker) throws IOException {

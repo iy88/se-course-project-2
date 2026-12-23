@@ -14,38 +14,39 @@ export function Brand({ signedIn = false }: { signedIn?: boolean }) {
   );
 }
 
-type AccountCardProps = {
-  children: ReactNode;
-  heading?: { title: string; intro: string };
-  returnToLogin?: { redirect?: string };
-};
+type AccountHeading = { title: string; intro: string; redirect?: string };
 
-export function AccountCard({ children, heading, returnToLogin }: AccountCardProps) {
-  const backLink = returnToLogin ? (
-    <Link
-      to="/login"
-      search={returnToLogin}
-      className="navigation-icon-link back-link"
-      aria-label="返回登录"
-      title="返回登录"
-    >
-      <NavigationIcon name="back" />
-    </Link>
-  ) : null;
+export function AccountBackHeading({ title, intro, redirect }: AccountHeading) {
+  return (
+    <header className="auth-head">
+      <div className="back-heading">
+        <Link
+          to="/login"
+          search={{ redirect }}
+          className="back-link"
+          aria-label="返回登录"
+          title="返回登录"
+        >
+          <NavigationIcon name="back" />
+        </Link>
+        <h1>{title}</h1>
+      </div>
+      <p className="lead">{intro}</p>
+    </header>
+  );
+}
+
+export function AccountCard({
+  children,
+  heading,
+}: {
+  children: ReactNode;
+  heading?: AccountHeading;
+}) {
   return (
     <section className="auth">
       <div className="auth-card">
-        {heading ? (
-          <header className="auth-head">
-            <div className="account-heading-row">
-              <h1>{heading.title}</h1>
-              {backLink}
-            </div>
-            <p className="lead">{heading.intro}</p>
-          </header>
-        ) : backLink ? (
-          <div className="auth-card-navigation">{backLink}</div>
-        ) : null}
+        {heading ? <AccountBackHeading {...heading} /> : null}
         {children}
       </div>
     </section>

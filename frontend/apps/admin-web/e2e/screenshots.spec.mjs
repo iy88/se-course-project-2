@@ -205,6 +205,7 @@ test("账号详情与启停", async ({ page }) => {
   await shot(page, "09-account-detail");
 
   await page.getByRole("button", { name: "停用账号" }).click();
+  await page.getByRole("button", { name: "确认停用" }).click();
   await page.getByText("已停用该账号。").waitFor();
   await shot(page, "10-account-disabled");
 
@@ -212,6 +213,7 @@ test("账号详情与启停", async ({ page }) => {
   await page.getByRole("heading", { name: "账号详情" }).waitFor();
   server.bumpAccountRevision(server.accountIds.teacher);
   await page.getByRole("button", { name: "停用账号" }).click();
+  await page.getByRole("button", { name: "确认停用" }).click();
   await page.getByText("内容已更新，请刷新后重试。").waitFor();
   await shot(page, "11-account-revision-conflict");
 

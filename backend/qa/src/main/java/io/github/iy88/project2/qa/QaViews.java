@@ -30,16 +30,27 @@ public final class QaViews {
         }
     }
 
-    public record RequestedGenerationOptionsView(boolean queryRewriteEnabled, String thinkingLevel) { }
+    public record RequestedGenerationOptionsView(boolean queryRewriteEnabled, String thinkingLevel) {
+        public RequestedGenerationOptionsView {
+            if (thinkingLevel != null) {
+                QaGenerationOptions.ThinkingLevel.valueOf(thinkingLevel);
+            }
+        }
+    }
 
-    public record EffectiveGenerationOptionsView(boolean queryRewriteEnabled, String thinkingLevel) { }
+    public record EffectiveGenerationOptionsView(boolean queryRewriteEnabled, String thinkingLevel) {
+        public EffectiveGenerationOptionsView {
+            QaGenerationOptions.ThinkingLevel.valueOf(Objects.requireNonNull(thinkingLevel, "thinkingLevel"));
+        }
+    }
 
     public record GenerationOptionsView(RequestedGenerationOptionsView requested,
             EffectiveGenerationOptionsView effective, String version) {
         public GenerationOptionsView {
-            if (requested == null || effective == null || version == null || version.isBlank()) {
+            if (requested == null || effective == null) {
                 throw new IllegalArgumentException("generation options view is incomplete");
             }
+            QaGenerationOptions.requireCurrentVersion(version);
         }
     }
 
@@ -49,10 +60,10 @@ public final class QaViews {
         public GenerationCapabilitiesView {
             supportedThinkingLevels = supportedThinkingLevels == null ? List.of()
                     : List.copyOf(supportedThinkingLevels);
-            if (defaultThinkingLevel == null || defaultThinkingLevel.isBlank()
-                    || optionsVersion == null || optionsVersion.isBlank()) {
-                throw new IllegalArgumentException("generation option capabilities are incomplete");
-            }
+            supportedThinkingLevels.forEach(QaGenerationOptions.ThinkingLevel::valueOf);
+            QaGenerationOptions.ThinkingLevel.valueOf(Objects.requireNonNull(defaultThinkingLevel,
+                    "defaultThinkingLevel"));
+            QaGenerationOptions.requireCurrentVersion(optionsVersion);
         }
     }
 
@@ -229,7 +240,19 @@ public final class QaViews {
             Instant archivedAt, String archiveReason, List<MessageView> messages,
             List<CitationView> sourceSummaries, ContextUsage contextUsage,
             List<SiblingNavigation> siblings, GenerationCapabilitiesView generationOptionsCapabilities,
+            UUID recoveryOperationId, String recoveryConfirmation,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String generatedTitle) {
+        public SessionSnapshot(UUID sessionId, OriginView origin, String historyRevision,
+            String throughSeq, UUID tailAnswerVersionId, ActiveGenerationView activeGeneration,
+            Instant archivedAt, String archiveReason, List<MessageView> messages,
+            List<CitationView> sourceSummaries, ContextUsage contextUsage,
+            List<SiblingNavigation> siblings, GenerationCapabilitiesView generationOptionsCapabilities,
             UUID recoveryOperationId, String recoveryConfirmation) {
+            this(sessionId, origin, historyRevision, throughSeq, tailAnswerVersionId, activeGeneration,
+                    archivedAt, archiveReason, messages, sourceSummaries, contextUsage, siblings,
+                    generationOptionsCapabilities, recoveryOperationId, recoveryConfirmation, null);
+        }
+
         public SessionSnapshot {
             if (recoveryConfirmation != null && !"CONFIRMED".equals(recoveryConfirmation)
                     && !"PENDING".equals(recoveryConfirmation)) {

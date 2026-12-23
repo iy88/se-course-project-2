@@ -90,8 +90,17 @@ final class SemanticEvents {
     }
 
     synchronized void bootstrap() {
+        bootstrap(null);
+    }
+
+    synchronized void recover(UUID recoveryEpoch) {
+        bootstrap(recoveryEpoch);
+    }
+
+    private void bootstrap(UUID recoveryEpoch) {
         boolean open = transactions.inTransaction(() -> runtime.lockCurrent()
                 .filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN)
+                .filter(state -> recoveryEpoch == null || state.recoveryEpoch().equals(recoveryEpoch))
                 .map(this::bootstrapOpenEpoch)
                 .orElse(false));
         if (open) {

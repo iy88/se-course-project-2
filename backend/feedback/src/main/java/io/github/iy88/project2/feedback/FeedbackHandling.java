@@ -214,26 +214,15 @@ public class FeedbackHandling {
     }
 
     private boolean assigneeStillEligible(FeedbackEntity feedback, UUID accountId) {
-        boolean active;
-        try {
-            active = eligibility.eligibleHandler(accountId);
-        } catch (RuntimeException failure) {
-            throw FeedbackFailure.unavailable();
-        }
-        if (!active) {
+        if (!eligibleHandler(accountId)) {
             return false;
         }
         FeedbackViews.FeedbackAssignee assignee = feedback.assignee();
         if (assignee != null && "admin".equalsIgnoreCase(assignee.role())) {
             return notifications.activeAdministratorIds().contains(accountId);
         }
-        List<FeedbackPorts.RelatedMaterial> materials = feedbacks.relatedMaterials(feedback.id()).stream()
-                .map(material -> new FeedbackPorts.RelatedMaterial(material.materialId(), material.materialVersionId()))
-                .toList();
         try {
-            FeedbackPorts.Evidence evidence = targets.resolve(feedback.submitterId(), feedback.type(),
-                    feedback.targetId(), feedback.targetCourseId(), feedback.targetContentId(), materials);
-            return targets.isCurrentMaintainer(evidence, accountId);
+            return targets.isCurrentMaintainer(assignmentEvidence(feedback, feedback.submitterId()), accountId);
         } catch (FeedbackFailure failure) {
             if ("FEEDBACK_TARGET_NOT_FOUND".equals(failure.code())) {
                 return false;
@@ -279,6 +268,32 @@ public class FeedbackHandling {
         return result(feedback, null);
     }
 
+    @Transactional(readOnly = true)
+    public List<FeedbackViews.AssignmentCandidate> assignmentCandidates(UUID actorId, AccessLevel accessLevel,
+            UUID feedbackId) {
+        requireAdministrator(accessLevel);
+        FeedbackEntity feedback = feedbacks.find(feedbackId).orElseThrow(FeedbackFailure::notFound);
+        if (feedback.type().isQa()) {
+            return List.of();
+        }
+        List<UUID> ids = assignmentEvidence(feedback, actorId).currentMaintainerIds();
+        if (ids == null) {
+            return List.of();
+        }
+        return ids.stream().filter(Objects::nonNull).distinct()
+                .filter(this::eligibleHandler)
+                .map(targets::candidate).flatMap(java.util.Optional::stream)
+                .sorted(java.util.Comparator.comparing(FeedbackViews.AssignmentCandidate::email)).toList();
+    }
+
+    private FeedbackPorts.Evidence assignmentEvidence(FeedbackEntity feedback, UUID actorId) {
+        List<FeedbackPorts.RelatedMaterial> materials = feedbacks.relatedMaterials(feedback.id()).stream()
+                .map(material -> new FeedbackPorts.RelatedMaterial(material.materialId(), material.materialVersionId()))
+                .toList();
+        return targets.resolve(actorId, feedback.type(), feedback.targetId(),
+                feedback.targetCourseId(), feedback.targetContentId(), materials);
+    }
+
     private FeedbackViews.FeedbackAssignee resolveAssignee(FeedbackEntity feedback, UUID actorId, UUID assigneeId) {
         if (feedback.type().isQa()) {
             if (!notifications.activeAdministratorIds().contains(assigneeId)) {
@@ -286,12 +301,8 @@ public class FeedbackHandling {
             }
             return targets.administrator(assigneeId);
         }
-        List<FeedbackPorts.RelatedMaterial> materials = feedbacks.relatedMaterials(feedback.id()).stream()
-                .map(material -> new FeedbackPorts.RelatedMaterial(material.materialId(), material.materialVersionId()))
-                .toList();
-        FeedbackPorts.Evidence evidence = targets.resolve(actorId, feedback.type(), feedback.targetId(),
-                feedback.targetCourseId(), feedback.targetContentId(), materials);
-        if (!targets.isCurrentMaintainer(evidence, assigneeId)) {
+        if (!targets.isCurrentMaintainer(assignmentEvidence(feedback, actorId), assigneeId)
+                || !eligibleHandler(assigneeId)) {
             throw new FeedbackFailure(409, "FEEDBACK_ASSIGNEE_INELIGIBLE", "目标处理方不是当前合格维护人。",
                     Map.of("assigneeId", assigneeId));
         }
@@ -332,14 +343,16 @@ public class FeedbackHandling {
 
     private void requireActiveAssignee(FeedbackEntity feedback, UUID actorId) {
         requireAssignee(feedback, actorId);
-        boolean active;
+        if (!eligibleHandler(actorId)) {
+            throw FeedbackFailure.forbidden();
+        }
+    }
+
+    private boolean eligibleHandler(UUID accountId) {
         try {
-            active = eligibility.eligibleHandler(actorId);
+            return eligibility.eligibleHandler(accountId);
         } catch (RuntimeException failure) {
             throw FeedbackFailure.unavailable();
-        }
-        if (!active) {
-            throw FeedbackFailure.forbidden();
         }
     }
 

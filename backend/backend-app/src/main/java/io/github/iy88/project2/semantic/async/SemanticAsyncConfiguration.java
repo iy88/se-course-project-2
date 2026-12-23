@@ -49,10 +49,11 @@ class SemanticAsyncConfiguration {
             var transactions = new SpringTransactionRunner(manager);
             var processing = new SemanticWorker(tasks, calculator, transactions, clock);
             var events = new SemanticEvents(runtime, receipts, transactions, tasks, clock);
-            return new SemanticMessaging(rabbit(environment), settings.workerConcurrency(), processing, events);
+            return new SemanticMessaging(rabbit(environment, settings.mqConnectionTimeoutMs()),
+                    settings.workerConcurrency(), settings.executionAttemptTimeout(), processing, events);
         }
 
-        private static CachingConnectionFactory rabbit(Environment environment) {
+        private static CachingConnectionFactory rabbit(Environment environment, int timeoutMs) {
             var client = new com.rabbitmq.client.ConnectionFactory();
             client.setHost(environment.getRequiredProperty("RABBITMQ_HOST"));
             client.setPort(environment.getRequiredProperty("RABBITMQ_PORT", Integer.class));
@@ -60,7 +61,7 @@ class SemanticAsyncConfiguration {
             client.setUsername(environment.getRequiredProperty("RABBITMQ_CONSUMER_USERNAME"));
             client.setPassword(environment.getRequiredProperty("RABBITMQ_CONSUMER_PASSWORD"));
             client.setAutomaticRecoveryEnabled(false);
-            client.setConnectionTimeout(3000);
+            client.setConnectionTimeout(timeoutMs);
             return new CachingConnectionFactory(client);
         }
     }

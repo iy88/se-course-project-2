@@ -70,7 +70,7 @@ test.describe("账号详情与启停", () => {
     server.signInAs("ADMIN");
     await page.goto(`/accounts/${server.accountIds.student}`);
     await expect(page.getByRole("heading", { name: "账号详情" })).toBeVisible();
-    await expect(page.getByText("student@example.test")).toBeVisible();
+    await expect(page.getByText("student@example.test", { exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "返回" })).toBeVisible();
     expect(await page.locator(".detail dt").allTextContents()).toEqual([
       "头像",
@@ -87,6 +87,13 @@ test.describe("账号详情与启停", () => {
       "https://storage.example.test/avatar.png",
     );
     await page.getByRole("button", { name: "停用账号" }).click();
+    const dialog = page.getByRole("dialog", { name: "确认停用账号？" });
+    await expect(dialog).toContainText("student@example.test");
+    await dialog.getByRole("button", { name: "取消" }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(page.getByRole("button", { name: "启用账号" })).toBeDisabled();
+    await page.getByRole("button", { name: "停用账号" }).click();
+    await page.getByRole("button", { name: "确认停用" }).click();
     await expect(page.getByText("已停用该账号。")).toBeVisible();
     await expect(page.locator(".detail-row").filter({ hasText: "账号状态" })).toContainText(
       "已停用",
@@ -98,12 +105,14 @@ test.describe("账号详情与启停", () => {
     server.signInAs("ADMIN");
     await page.goto(`/accounts/${server.accountIds.student}`);
     await expect(page.getByRole("heading", { name: "账号详情" })).toBeVisible();
-    await expect(page.getByText("student@example.test")).toBeVisible();
+    await expect(page.getByText("student@example.test", { exact: true })).toBeVisible();
     server.bumpAccountRevision(server.accountIds.student);
     await page.getByRole("button", { name: "停用账号" }).click();
+    await page.getByRole("button", { name: "确认停用" }).click();
     await expect(page.getByText("内容已更新，请刷新后重试。")).toBeVisible();
     await page.getByRole("button", { name: "刷新详情" }).click();
     await page.getByRole("button", { name: "停用账号" }).click();
+    await page.getByRole("button", { name: "确认停用" }).click();
     await expect(page.getByText("已停用该账号。")).toBeVisible();
   });
 

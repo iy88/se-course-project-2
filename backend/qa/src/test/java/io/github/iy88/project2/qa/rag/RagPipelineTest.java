@@ -72,25 +72,28 @@ class RagPipelineTest {
         assertThat(outcome.generalKnowledgeOnly()).isFalse();
         assertThat(outcome.images()).hasSize(2);
         assertThat(outcome.missingMedia()).isEmpty();
-        assertThat(outcome.messages()).hasSize(5);
         assertThat(outcome.messages()).extracting(RagMessage::role)
-                .containsExactly("system", "user", "assistant", "user", "user");
-        assertThat(outcome.messages().get(1).text()).isEqualTo("历史问题");
-        assertThat(outcome.messages().get(2).text()).isEqualTo("历史回答");
-        RagMessage context = outcome.messages().get(3);
+                .containsExactly("system", "user", "user", "assistant", "user", "user", "user");
+        assertThat(outcome.messages().get(1).text()).contains("<context version=\"2\">",
+                "<origin_context version=\"1\">");
+        assertThat(outcome.messages().get(2).text()).isEqualTo("历史问题");
+        assertThat(outcome.messages().get(3).text()).isEqualTo("历史回答");
+        RagMessage attachment = outcome.messages().get(4);
+        RagMessage context = outcome.messages().get(5);
         RagMessage current = outcome.messages().getLast();
         assertThat(current.text()).isEqualTo("当前问题");
         assertThat(current.images()).isEmpty();
-        assertThat(context.text()).contains("PG 证据 e2", "PG 证据 e5", "附件正文",
-                        "<context version=\"1\">", "<origin_context version=\"1\">",
-                        "<rag_context version=\"1\">", "<attachment_context version=\"1\">")
-                .doesNotContain("PG 证据 e1").doesNotContain("http://").doesNotContain("https://")
-                .doesNotContain("oss/").doesNotContain("objectKey");
-        assertThat(context.images()).hasSize(2);
-        assertThat(context.images().getFirst().imageId()).isEqualTo(IMAGE_ATTACHMENT);
-        assertThat(context.images().getFirst().content()).containsExactly((byte) 4, (byte) 5);
-        assertThat(context.images().get(1).imageId()).isEqualTo(IMAGE_ONE);
-        assertThat(context.images().get(1).content()).containsExactly((byte) 1, (byte) 2,
+        assertThat(attachment.text()).contains("附件正文", "<attachment_context version=\"1\">");
+        assertThat(context.text()).contains("PG 证据 e2", "PG 证据 e5", "<rag_context version=\"1\">")
+                .doesNotContain("PG 证据 e1", "附件正文");
+        assertThat(outcome.messages()).allSatisfy(message -> assertThat(message.text())
+                .doesNotContain("http://", "https://", "oss/", "objectKey"));
+        assertThat(attachment.images()).hasSize(1);
+        assertThat(attachment.images().getFirst().imageId()).isEqualTo(IMAGE_ATTACHMENT);
+        assertThat(attachment.images().getFirst().content()).containsExactly((byte) 4, (byte) 5);
+        assertThat(context.images()).hasSize(1);
+        assertThat(context.images().getFirst().imageId()).isEqualTo(IMAGE_ONE);
+        assertThat(context.images().getFirst().content()).containsExactly((byte) 1, (byte) 2,
                 (byte) 3);
         assertThat(outcome.evidence().stream().filter(item -> item.evidenceId().equals("e2"))
                 .findFirst().orElseThrow().mediaRefs())
@@ -153,8 +156,8 @@ class RagPipelineTest {
         assertThat(outcome.evidence()).isEmpty();
         assertThat(outcome.generalKnowledgeOnly()).isTrue();
         assertThat(outcome.messages().getLast().text()).isEqualTo("当前问题");
-        assertThat(outcome.messages().get(outcome.messages().size() - 2).text())
-                .contains("general knowledge", "<evidence_status>none</evidence_status>");
+        assertThat(outcome.messages().getFirst().text())
+                .contains("general knowledge", "no eligible course material evidence");
         assertThat(outcome.messages().getLast().images()).isEmpty();
     }
 
@@ -237,7 +240,8 @@ class RagPipelineTest {
         assertThat(outcome.evidence().getFirst().mediaRefs())
                 .extracting(EvidenceSearchPort.MediaRef::mediaId).containsExactly(IMAGE_ONE);
         assertThat(outcome.messages().get(outcome.messages().size() - 2).text())
-                .contains("MEDIA_ITEM_TOO_LARGE", "attachment_context", "不应发送");
+                .contains("MEDIA_ITEM_TOO_LARGE");
+        assertThat(outcome.messages().get(2).text()).contains("attachment_context", "不应发送");
     }
 
     @Test

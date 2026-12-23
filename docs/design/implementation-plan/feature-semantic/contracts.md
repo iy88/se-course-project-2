@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-12-20T23:00:00+08:00
+Version: 0.1.2
+Version-Datetime: 2026-12-23T19:52:00+08:00
 -->
 
 # 公共契约候选
@@ -23,7 +23,7 @@ Version-Datetime: 2026-12-20T23:00:00+08:00
 
 ### 1.1 冻结向量来源
 
-- SourceManifestRef = {courseId, contentId, publicationEpoch, modelGeneration, manifestId, manifestDigest, expectedChunkCount}；manifestId 必须唯一定位 search 已核验的具体 attempt/scope（包括实际 candidateId 等内部身份，由 search 解释），不是按 courseId 与模型代次实时解析的别名。首次 freeze 在同一个一致短事务核验当前发布指针、活动 scope、manifest 和模型代次；无活动快照返回 NOT_READY。
+- SourceManifestRef = {courseId, contentId, publicationEpoch, modelGeneration, manifestId, manifestDigest, expectedChunkCount}；manifestId 必须唯一定位 search 已核验的具体 attempt/scope（包括实际 candidateId 等内部身份，由 search 解释），不是按 courseId 与模型代次实时解析的别名。首次 freeze 在同一个一致短事务按当前正式发布的 contentId 和 publicationEpoch 选取未退役的已核验 scope，并复核 manifest 和活动模型代次。新版索引已核验、课程尚未切换时，仍冻结原正式版本。课程未发布返回空，已发布但无匹配快照时按来源暂不可读处理。
 - SourcePage = {manifestRef, chunks[{chunkKey, locator, vectorDigest, embedding}], nextCursor, complete}。游标绑定完整 ref 与最后 chunkKey；chunkKey 稳定唯一升序，limit 有界；每页、每次重试必须回显同一 ref，核对维度、摘要、数量和范围；不得因新版本上线而自动切换。只读冻结版本，不要求跨页保持数据库长事务。search 可按现有保留规则清理旧快照；若无法证明该精确 manifest 仍完整可读（含部分清理、恢复代次失效），返回 SOURCE_MANIFEST_UNAVAILABLE，严禁拼接新版、跳过缺页或当成空课。
 - semantic 在第一批页结果写入前将 ref 持久登记于本轮 batch；每页 staging、游标、累计校验信息在同一短事务写入，使用 (batchId, manifestId, chunkKey) 幂等身份或等价确定性聚合 checkpoint，恢复从已提交游标继续。不得持久复制全量原始向量；可只保存每节部分向量和/计数/摘要与确定性游标。最终核对 expectedChunkCount、manifestDigest 及活动资格。同一 manifest 暂不可读时保留原批次、检查点和截止时间，在重试预算内重验。确认当前发布内容、模型代次或已核验 manifest 已替换时，废弃该候选及 checkpoint，按当前事实登记新的待处理窗口（已有更新窗口则合并且不重置其时间）；不得发布旧版或将旧页带入新批次。即便旧版尚完整可读，也不得替代新版活动投影。
 - 来源版本及 scope 清理归 search；semantic 只消费契约与持久引用。模型换代、恢复闸门、撤下仍按权威事实校验，不新增供应商调用。
@@ -65,7 +65,7 @@ LearnerScanRef = {upperAccountId?, scanOpenedAt}，由 statistics 在短事务�
 
 - scope 行锁是窗口合并的串行点。业务事件按公共 event_consumer_receipt 去重，dirtyRevision 单调增加，首次 pending 分配独立 batchId、保存 first/last、hardDue=first+h；后续仅更新 pendingToRevision、last、due=min(last+w,hardDue)，不重置 first/hardDue。无活动批次时首次登记一个到期 Outbox；已有待唤醒意图则到期后复核并必要时以递增 dispatchNo 登记唯一替代意图，不每次事件发送；有活动批次时只持久 pending，活动收口后登记 pending Outbox。
 - 到期首次领取在短事务锁 scope/batch、核对 recoveryEpoch、taskId、dispatchNo、回执和 due，冻结 pending 捕获范围、时间、目标语料代次，转为 active RUNNING，清空仅被领取的 pending 字段；生成 executionAttemptId、递增 executionEpoch、计数并设置 attemptDeadlineAt=min(now+attemptLimit,taskDeadlineAt)，taskDeadlineAt 在首次领取设置且重试/接手不延长。计算在事务外，后续新事件另建 pending ID/时间窗。
-- 遵循 [公共长任务与 ACK](../../detailed-design/key-designs/异步任务与可靠事件.md#交付执行代次与-ack)：固定 SAC 分片、prefetch=1、原 channel 持未 ACK 投递。单次执行硬截止到期由 watchdog 关闭原 channel（必要时物理连接）；broker 回收重投且仍 RUNNING、无终态/回执才可锁内接手，生成新 attemptId/epoch，核对尝试上限和原 taskDeadlineAt。不得仅因时间戳过期就在活动 channel 上并发接手。相同 channel 重复回调不再入场。所有页 checkpoint、结果及终态写入必须锁后校验 recoveryEpoch、batchId、dispatchNo、executionEpoch、executionAttemptId、截止期、捕获范围与当前业务资格；迟到执行者只能留允许的诊断。
+- 遵循 [公共长任务与 ACK](../../detailed-design/key-designs/异步任务与可靠事件.md#交付执行代次与-ack)：固定 SAC 分片、prefetch=1、原 channel 持未 ACK 投递。领取前用单次执行时限约束等待，领取后按持久化的 attemptDeadlineAt 收紧截止时间。GuardedWork 到期后由监听线程关闭原 channel（必要时物理连接）；broker 回收重投且仍 RUNNING、无终态/回执才可锁内接手，生成新 attemptId/epoch，核对尝试上限和原 taskDeadlineAt。不得仅因时间戳过期就在活动 channel 上并发接手。相同 channel 重复回调不再入场。所有页 checkpoint、结果及终态写入必须锁后校验 recoveryEpoch、batchId、dispatchNo、executionEpoch、executionAttemptId、截止期、捕获范围与当前业务资格；迟到执行者只能留允许的诊断。
 - 本轮成功：提交结果、processedRevision 推进至 capturedTo（不能直接赋 dirty）、回执、清 active 以及 pending 的唯一到期 Outbox 同事务，再原 channel ACK。pending 原 first/last/hardDue 保留，若已到期 available_at=now，不能重新等完整窗口。重试：本轮保持 active/captured、checkpoint，原窗口及 pending 不变，提交 RETRY_WAIT、dispatchNo+1、retryAt 和 Outbox 后 ACK；接手不清 pending。提交不明关闭 channel，由重投读 PG。
 - 同一输入暂不可读沿用上述重试路径，不为重试创建新批次。仅在源已替换时终止本候选、回执、清 active，将仍未覆盖的范围并入 pending（无 pending 才创建窗口；有 pending 绝不延长其 hardDue），登记下一意图；不发布不完整结果。失败耗尽终态 FAILED+死信，processed 不伪推进；若已有 pending，将未完成范围并入下一次基于完整当前事实的重算并按原 pending 截止派发，否则保留 failed 水位待维护补偿，新的事件可合并未覆盖范围。仅完整成功重算才能覆盖失败范围。正常/异常/恢复均不能丢后续事件；终态或被替换投递幂等 ACK。
 - 全局/全量任务以有界页/批次 checkpoint 提交后在同事务登记下一 dispatch（READY continuation）并 ACK，保留本 batch 捕获水位和 taskDeadlineAt；不跨整个全量任务持有一个 delivery，分页续接不重置任务期限。executionEpoch 每次有效领取递增；attempt_count 是当前未收口页/工作单元的执行尝试数（包含首次领取和异常接手），只有完整提交该页 checkpoint 并安排下一工作单元时重置，正常续页不耗尽下一页的重试额度；任务总期限限制全部页。派发与执行截止不同于 pending 最大等候时间；队列阻塞/活动批次仍未收口时记录逾期，收口后立即派发。
@@ -111,6 +111,8 @@ Node = nodeKey（COURSE:uuid 或 SECTION:courseUuid:sectionUuid）、nodeType、
 | SEMANTIC_NETWORK_WINDOW_SECONDS / SEMANTIC_NETWORK_MAX_WAIT_SECONDS | 600 / 1800 |
 | SEMANTIC_PERSONAL_WINDOW_SECONDS / SEMANTIC_PERSONAL_MAX_WAIT_SECONDS | 300 / 900 |
 | SEMANTIC_CORPUS_WINDOW_SECONDS / SEMANTIC_CORPUS_MAX_WAIT_SECONDS | 900 / 3600 |
+| SEMANTIC_ENABLED / SEMANTIC_RETENTION_DAYS | true / 7 |
+| SEMANTIC_MQ_CONNECTION_TIMEOUT_MS | 3000 |
 | SEMANTIC_QUERY_BATCH_SIZE / SEMANTIC_WORKER_CONCURRENCY / SEMANTIC_STATEMENT_TIMEOUT_MS | 64 / 1 / 10000 |
 | SEMANTIC_EXECUTION_ATTEMPT_TIMEOUT_SECONDS / SEMANTIC_TASK_TIMEOUT_SECONDS / SEMANTIC_EXECUTION_MAX_ATTEMPTS | 120 / 3600 / 4 |
 | SEMANTIC_LEARNER_SCAN_PAGE_SIZE | 100 |

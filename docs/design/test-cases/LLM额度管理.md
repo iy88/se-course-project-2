@@ -20,7 +20,7 @@ Version-Datetime: 2026-12-05T21:54:12+08:00
 | 编号 | 场景与操作 | 预期结果 |
 |---|---|---|
 | TC-QM-04 | 空库启动并原子导入生产 `.env`（`APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT`、`APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT`、`APP_LLM_QUOTA_PRICING_VERSION`）；两个进程并发启动；随后管理员在线调整策略并重启应用 | 只插入一条策略；credit 额度按精确 6 位小数原子生效且 `cost_unit` 为 `CREDIT`；在线调整后的数据库策略重启后保留，不被 `.env` 覆盖；差异只输出脱敏诊断；旧键名不充当别名 |
-| TC-QM-05 | 管理员用当前 revision 修改 7 日／5 小时额度；同时开放学生和教师调用；另一管理员使用旧 revision 提交 | 修改事务更新策略、两个额度、config revision 和 global reset epoch；全局旧窗口／预留立即失效；新调用读取新策略；对照 [A-31-SUCCESS](../implementation-plan/iteration-03/contract-fixtures.json)，核对 200 精确字段及管理端读到的已提交代次；同键重放原响应且不递增代次；旧 revision 409 且无变化 |
+| TC-QM-05 | 管理员先提交含 `pricingVersion`（含 null）或其他额外字段的请求，再用当前 revision 修改 7 日／5 小时额度；同时开放学生和教师调用；另一管理员使用旧 revision 提交 | 额外字段返回 400 INVALID_REQUEST，策略与代次不变。合法请求只调整两个额度并推进 config revision 和 global reset epoch，计价版本保持只读；全局旧窗口／预留立即失效；新调用读取新策略；对照 [A-31-SUCCESS](../implementation-plan/iteration-03/contract-fixtures.json)，核对 200 精确字段及管理端读到的已提交代次；同键重放原响应且不递增代次；旧 revision 409 且无变化 |
 | TC-QM-06 | 管理员从 A-13/A-14 读视图固定该批次策略 revision、全局 reset epoch 与每账号有效 accountResetEpoch，显式勾选 2 个受额度约束用户（其中一名停用）提交 D7 SELECTED `{selectedAccounts:[{accountId,expectedAccountResetEpoch}],expectedPolicyRevision,expectedGlobalResetEpoch,reason}`；并发对第三名用户发起调用；重放同一 Idempotency-Key | 200 返回 affectedAccounts=2、globalResetEpoch 不变、accountResetEpochs 为两名用户各 +1 的新值；两窗口用量归零、起止为空、欠额清零，第三名与调用不受误 reset；重放同键同负载返回原回执且不再次加一；同键异负载 409 IDEMPOTENCY_CONFLICT；账号启停状态不变；旧仅 accountIds 请求 422 INPUT_INVALID |
 | TC-QM-07 | 执行全量 reset，不提供当前页或筛选（ALL 契约不变）；分别缺少确认词、缺少原因和使用正确确认词；在大量账号下测量事务 | 缺确认或原因 422 QUOTA_RESET_CONFIRMATION_REQUIRED 且无变化；正确请求只锁策略行并推进 global reset epoch，不逐用户更新；所有用户下一次准入看到新 epoch；确认对话框明确不可撤销且展示影响；A-31 语义/响应不变 |
 | TC-QM-08 | 初始化或 reset 后保持闲置，运行只读预检与失败授权，再首次成功授权；分别推进两个窗口到期 | 只有成功授权才开窗和登记在途费用；首次同时开两窗，普通换窗只开启到期窗口；已开启计时不会因取消而复位 |
@@ -32,7 +32,7 @@ Version-Datetime: 2026-12-05T21:54:12+08:00
 
 | 时序 | 屏障与断言 |
 |---|---|
-| A · reset 先提交 | Worker 完成准备后停在授权前；第二连接提交 reset，再放行 Worker | 按新代次判定并在授权时才登记在途；覆盖新余额为正可出站、余额耗尽拒绝，以及已有在途占满而并发拒绝；策略调整使用新计价版本 |
+| A · reset 先提交 | Worker 完成准备后停在授权前；第二连接提交 reset，再放行 Worker | 按新代次判定并在授权时才登记在途；覆盖新余额为正可出站、余额耗尽拒绝，以及已有在途占满而并发拒绝；调整额度不改变计价版本 |
 | B · 授权先提交 | 授权事务提交后暂停 Worker，此时供应商替身未收到请求。第二连接提交 reset，先读取新代次空窗口，再放行仍在 `sendBefore` 之前的 Worker 发送。放行回执前让另一笔新调用开窗，记录两个新窗快照。断言旧调用正常结束，旧预留释放，真实用量只记原代次历史和全站一次，新快照不变。重放授权无发送权；旧执行代次的合规回执只影响原用量账，不能推进新任务状态 |
 
 ## 指标与页面

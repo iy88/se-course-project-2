@@ -1,0 +1,59 @@
+name: Clean up Project2 CI artifacts
+
+on:
+  workflow_run:
+    workflows: [Project2 CI]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # A completed run can come from a fork. Never check out its code or open its artifacts.
+      - name: Delete artifacts from the completed run and verify removal
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run="$api/runs/$RUN_ID"
+          read_actions_api() {
+            local delay response
+            for delay in 1 2 4; do
+              if response=$(gh api "$@"); then
+                printf '%s' "$response"
+                return 0
+              fi
+              sleep "$delay"
+            done
+            return 1
+          }
+          for round in 1 2 3 4; do
+            # Snapshot all pages before deleting. A rerun shares the same run ID.
+            ids=$(read_actions_api --paginate "$run/artifacts?per_page=100" --jq '.artifacts[].id')
+            if [[ -z "$ids" ]]; then
+              echo "No artifacts remain for run $RUN_ID."
+              exit 0
+            fi
+            current=$(read_actions_api "$run" --jq '[.status, .run_attempt] | @tsv')
+            if [[ "$current" != $'completed\t'"$ATTEMPT" ]]; then
+              echo "A newer attempt owns cleanup for run $RUN_ID."
+              exit 0
+            fi
+            if (( round == 4 )); then
+              echo "::error::Artifacts remain for run $RUN_ID after three cleanup attempts."
+              exit 1
+            fi
+            while read -r id; do
+              gh api --method DELETE "$api/artifacts/$id" --silent ||
+                echo "::warning::Could not delete artifact $id. Will recheck."
+            done <<< "$ids"
+            sleep "$round"
+          done

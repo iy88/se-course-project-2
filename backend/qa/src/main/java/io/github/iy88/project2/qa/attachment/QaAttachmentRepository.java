@@ -32,7 +32,9 @@ public interface QaAttachmentRepository extends JpaRepository<QaAttachmentEntity
 
     @Query("""
             select a from QaAttachmentEntity a
-            where a.objectMissingAt is null and a.expiresAt < :now
+            where a.objectMissingAt is null and (a.revoked = true or
+                (a.expiresAt <= :now and exists
+                    (select e.id from QaAttachmentExtractionEntity e where e.attachmentId = a.id)))
             order by a.expiresAt, a.id
             """)
     List<QaAttachmentEntity> findExpired(@Param("now") Instant now, Pageable pageable);

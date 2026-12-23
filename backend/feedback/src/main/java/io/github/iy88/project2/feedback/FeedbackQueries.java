@@ -88,7 +88,9 @@ public class FeedbackQueries {
                 FeedbackViews.evidenceSummary(feedback, materials.size()), targetVersion(feedback),
                 feedback.description(), FeedbackViews.disputes(feedbacks.events(feedback.id())),
                 feedback.stage() == FeedbackStage.REPLIED, materialRevisions(feedback, materials),
-                feedback.targetLabel(), target.coursePath(), target.relatedMaterialTitles(), ownerContext(feedback));
+                feedback.targetLabel(), target.coursePath(), target.relatedMaterialTitles(), ownerContext(feedback),
+                feedback.submitterId().equals(feedback.assigneeId())
+                        ? pendingTransfers(List.of(feedback)).get(feedback.id()) : null);
     }
 
     private FeedbackViews.FeedbackQuestion ownerContext(FeedbackEntity feedback) {
@@ -112,7 +114,8 @@ public class FeedbackQueries {
                 feedback.assignee(), feedback.transferReason(), feedback.conclusion(),
                 FeedbackViews.evidenceSummary(feedback, materials.size()), targetVersion(feedback),
                 feedback.description(), FeedbackViews.disputes(feedbacks.events(feedback.id())),
-                feedback.stage() == FeedbackStage.REPLIED, evidence);
+                false, evidence,
+                pendingTransfers(List.of(feedback)).get(feedback.id()));
     }
 
     private static UUID targetVersion(FeedbackEntity feedback) {

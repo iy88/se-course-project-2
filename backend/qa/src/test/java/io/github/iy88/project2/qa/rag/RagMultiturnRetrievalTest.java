@@ -121,7 +121,7 @@ class RagMultiturnRetrievalTest {
                     throw new AssertionError("reranker must not run without candidates");
                 }, evidence -> { }, RetrievalContext.of(threshold));
         assertThat(empty.evidenceStatus()).isEqualTo(RagPipeline.EvidenceStatus.EMPTY);
-        assertThat(empty.messages().get(empty.messages().size() - 2).text()).contains("No eligible course material");
+        assertThat(empty.messages().getFirst().text()).contains("no eligible course material");
 
         EvidenceSearchPort unavailable = query -> {
             throw new EvidenceSearchPort.Unavailable("EVIDENCE_DOWN", "search unavailable");

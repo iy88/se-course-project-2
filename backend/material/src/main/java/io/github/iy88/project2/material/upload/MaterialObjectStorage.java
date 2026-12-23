@@ -22,6 +22,8 @@ public interface MaterialObjectStorage {
 
     String signGet(String objectKey, Instant expiresAt);
 
+    String signDownload(String objectKey, String fileName, Instant expiresAt);
+
     ObjectStat stat(String objectKey) throws IOException;
 
     void read(String objectKey, long confirmedSize, Consumer<byte[]> consumer) throws IOException;

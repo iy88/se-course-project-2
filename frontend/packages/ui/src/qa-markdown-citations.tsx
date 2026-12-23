@@ -6,6 +6,7 @@ export type CitationRenderOptions = {
   citations: ReadonlyMap<number, QaMarkdownCitation>;
   renderCitation?: (citation: QaMarkdownCitation, label: string) => ReactNode;
   allowCitations: boolean;
+  markerLines: ReadonlySet<number>;
 };
 
 export type CitationBlockResult = {
@@ -55,7 +56,7 @@ export function parseCitationBlock(
   index: number,
   options: CitationRenderOptions,
 ): CitationBlockResult | null {
-  if (!options.allowCitations) return null;
+  if (!options.allowCitations || !options.markerLines.has(index)) return null;
   const marker = citationLine.exec(line);
   if (!marker) return null;
   const ordinals = parseCitationOrdinals(marker[1] ?? "");

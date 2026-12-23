@@ -106,7 +106,6 @@ export const quotaPolicy = {
 export const policyUpdateRequest = {
   sevenDayCostLimit: 100,
   fiveHourCostLimit: 20,
-  pricingVersion: "fixture-v1",
   expectedRevision: 7,
   reason: "调整额度",
 };

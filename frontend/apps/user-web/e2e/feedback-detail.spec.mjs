@@ -45,6 +45,36 @@ const qaContext = {
   citations,
 };
 
+test("处理信息和资料修订显示中文原因及审核结果", async ({ page }) => {
+  const entry = await setup(page);
+  entry.assignee = null;
+  entry.stage = "in_progress";
+  entry.transferReason = "DISPUTE_ESCALATED";
+  entry.materialRevisions = [
+    {
+      materialId: entry.targetVersion,
+      currentAvailableVersion: null,
+      candidateVersion: null,
+      auditOutcome: "REJECTED",
+      visibleReasonSummary: "缺少温度记录。",
+    },
+  ];
+  await page.goto("/feedback/" + entry.feedbackId);
+  await page.getByText("处理信息与编号").click();
+  await expect(page.getByText("提交人提出异议，已转交管理员复核")).toBeVisible();
+  await expect(page.getByRole("cell", { name: "已驳回" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText(/DISPUTE_ESCALATED|REJECTED/);
+});
+
+test("已有处理人时保留与系统码同名的分派说明", async ({ page }) => {
+  const entry = await setup(page);
+  entry.transferReason = "ADMIN_QUEUE";
+  await page.goto("/feedback/" + entry.feedbackId);
+  await page.getByText("处理信息与编号").click();
+  await expect(page.getByText("ADMIN_QUEUE", { exact: true })).toBeVisible();
+  await expect(page.locator(".feedback-metadata")).not.toContainText("等待管理员处理");
+});
+
 for (const width of [1256, 390]) {
   test("反馈回复、问答来源和引用在 " + width + "px 可读", async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });

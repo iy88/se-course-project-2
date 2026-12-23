@@ -34,7 +34,7 @@ class StreamWriterTerminalAdapterTest {
     private final GenerationCompletionReceipt.Reader receipts = mock(GenerationCompletionReceipt.Reader.class);
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
     private final StreamWriter writer = mock(StreamWriter.class);
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaPorts.QaMutationPort mutations = mock(QaPorts.QaMutationPort.class);

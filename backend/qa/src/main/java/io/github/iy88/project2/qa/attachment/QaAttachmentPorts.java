@@ -97,11 +97,9 @@ public class QaAttachmentPorts implements QaPorts.Attachments {
 
     private void revokeAttachments(List<QaAttachmentEntity> attachmentRows, Instant now) {
         for (QaAttachmentEntity row : attachmentRows) {
-            Instant previousExpiry = row.expiresAt();
-            row.revokeAt(now);
-            attachments.save(row);
-            if (previousExpiry == null || row.expiresAt().isBefore(previousExpiry)) {
-                tasks.cleanupAttachment(row.id(), row.expiresAt());
+            if (row.revokeIfAvailable(now)) {
+                attachments.save(row);
+                tasks.cleanupAttachment(row.id(), now);
             }
         }
     }
@@ -186,7 +184,7 @@ public class QaAttachmentPorts implements QaPorts.Attachments {
 
     private static QaPorts.AttachmentRef ref(QaAttachmentEntity row, Instant now, boolean available) {
         return new QaPorts.AttachmentRef(row.id(), row.filename(), row.mediaType(), row.sizeBytes(),
-                row.expiresAt(), available, row.objectId());
+                row.expiresAt(), available, row.objectId(), row.objectMissingAt() != null);
     }
 
     private Map<UUID, QaAttachmentObjectEntity> lockObjects(Set<UUID> objectIds) {

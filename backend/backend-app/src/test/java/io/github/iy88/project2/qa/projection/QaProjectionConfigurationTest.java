@@ -40,7 +40,7 @@ class QaProjectionConfigurationTest {
 
     @Test
     void wiresPathContextMeterWhenLimitsAndPathPortExist() {
-        Environment environment = environment("1000", "900", "100");
+        Environment environment = environment("4100", "4000", "100");
         PathContextReader reader = (sessionId, orderedPath) -> new QaPorts.FrozenPath(
                 UUID.randomUUID(), new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null,
                         null, new QaViews.TitleSnapshots("course", null, null)),
@@ -52,16 +52,21 @@ class QaProjectionConfigurationTest {
 
         assertThat(usage.countKind()).isEqualTo("UPPER_BOUND");
         assertThat(usage.usedInputTokens()).isPositive();
-        assertThat(usage.contextLimitTokens()).isEqualTo(1000L);
-        assertThat(usage.effectiveInputLimitTokens()).isEqualTo(900L);
+        assertThat(usage.contextLimitTokens()).isEqualTo(4100L);
+        assertThat(usage.effectiveInputLimitTokens()).isEqualTo(4000L);
         assertThat(usage.maxOutputTokens()).isEqualTo(100L);
-        assertThat(usage.remainingInputTokens()).isEqualTo(900L - usage.usedInputTokens());
+        assertThat(usage.usedInputTokens()).isLessThan(4000L);
+        assertThat(usage.remainingInputTokens()).isEqualTo(4000L - usage.usedInputTokens());
         when(environment.getProperty("LLM_THINKING_INPUT_LIMIT_TOKENS")).thenReturn("800");
         var dual = configuration.qaContextMeter(environment, provider(reader))
                 .measure(SESSION, List.of(), "q", List.of());
         assertThat(dual.effectiveInputLimitTokens()).isEqualTo(800L);
-        assertThat(dual.nonThinkingInputLimitTokens()).isEqualTo(900L);
+        assertThat(dual.nonThinkingInputLimitTokens()).isEqualTo(4000L);
         assertThat(dual.usedInputTokens()).isEqualTo(usage.usedInputTokens());
+
+        var exhausted = meter.measure(SESSION, List.of(), "q".repeat(5000), List.of());
+        assertThat(exhausted.usedInputTokens()).isGreaterThan(exhausted.effectiveInputLimitTokens());
+        assertThat(exhausted.remainingInputTokens()).isZero();
     }
 
     @Test

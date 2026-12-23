@@ -306,6 +306,10 @@ public class MaterialUploads {
         return storage.signGet(objectKey, now.plusSeconds(readTtlSeconds));
     }
 
+    public String signDownload(String objectKey, String fileName, Instant now) {
+        return storage.signDownload(objectKey, fileName, now.plusSeconds(readTtlSeconds));
+    }
+
     /** Signs the confirmed original of an already authorized read; never records an access fact. */
     @Transactional(readOnly = true)
     public String signConfirmed(UUID objectId, Instant now) {

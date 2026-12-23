@@ -1,5 +1,6 @@
 package io.github.iy88.project2.search.index;
 
+import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
 import io.github.iy88.project2.contracts.semantic.SemanticSourcePort;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
@@ -8,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -33,13 +35,15 @@ public class SemanticVectorSource implements SemanticSourcePort {
     private final RuntimeStateStore runtime;
     private final IndexGenerationStore generations;
     private final SemanticCourseCatalogPort courses;
+    private final ActiveScopeReader scopes;
 
     public SemanticVectorSource(JdbcTemplate jdbc, RuntimeStateStore runtime, IndexGenerationStore generations,
-            SemanticCourseCatalogPort courses) {
+            SemanticCourseCatalogPort courses, ActiveScopeReader scopes) {
         this.jdbc = jdbc;
         this.runtime = runtime;
         this.generations = generations;
         this.courses = courses;
+        this.scopes = scopes;
     }
 
     @Override
@@ -60,19 +64,13 @@ public class SemanticVectorSource implements SemanticSourcePort {
             return Optional.empty();
         }
         var course = active.getFirst();
-        var rows = jdbc.query(MANIFEST_SELECT + """
-                FROM search_active_scope a JOIN search_index_attempt i
-                  ON i.kind = a.subject_kind AND i.subject_id = a.subject_id AND i.candidate_id = a.candidate_id
-                 AND i.publication_epoch = a.publication_epoch AND i.attempt = a.attempt AND i.index_scope = a.index_scope
-                WHERE a.subject_kind = 'COURSE' AND a.subject_id = ? AND a.candidate_id = ?
-                  AND a.publication_epoch = ? AND a.model_generation = ? AND i.status = 'VERIFIED'
-                  AND COALESCE(i.projection_generation, i.model_generation) = a.model_generation
-                  AND COALESCE(i.projection_dimensions, i.vector_dimensions) = a.vector_dimensions
-                  AND NOT EXISTS (SELECT FROM search_scope_retirement r WHERE r.index_scope = i.index_scope)
-                """, (row, index) -> new Verified(row.getString("index_scope"), row.getString("input_digest"),
-                row.getInt("projection_dimensions"), row.getInt("expected_count"), row.getString("verified_digest")),
-                courseId, course.contentId(), course.publicationEpoch(), modelGeneration);
-        Verified verified = rows.stream().findFirst().orElseThrow(SourceManifestUnavailable::new);
+        var expected = new ActiveScopeReader.ExpectedScope(course.contentId(), course.publicationEpoch());
+        var scope = scopes.verifiedScopes(PublicationPort.Kind.COURSE, Map.of(courseId, expected)).get(courseId);
+        if (scope == null || !modelGeneration.equals(scope.modelGeneration())) {
+            throw new SourceManifestUnavailable();
+        }
+        Verified verified = findVerified(courseId, course.contentId(), course.publicationEpoch(), modelGeneration,
+                scope.indexScope());
         var identity = new SourceManifestRef(courseId, course.contentId(), course.publicationEpoch(),
                 modelGeneration, epoch.get() + ":" + verified.scope(), "", verified.count(), verified.dimensions());
         var summary = summarize(identity, verified);
@@ -95,7 +93,11 @@ public class SemanticVectorSource implements SemanticSourcePort {
         if (!activeGeneration(ref.modelGeneration()) || !ref.manifestId().startsWith(epochPrefix)) {
             throw new SourceManifestUnavailable();
         }
-        Verified verified = findVerified(ref, ref.manifestId().substring(epochPrefix.length()));
+        Verified verified = findVerified(ref.courseId(), ref.contentId(), ref.publicationEpoch(),
+                ref.modelGeneration(), ref.manifestId().substring(epochPrefix.length()));
+        if (verified.dimensions() != ref.dimensions() || verified.count() != ref.expectedChunkCount()) {
+            throw new SourceManifestUnavailable();
+        }
         Summary summary = summarize(ref, verified);
         if (!summary.matches(verified) || !summary.vectorDigest().equals(ref.manifestDigest())) {
             throw new SourceManifestUnavailable();
@@ -120,17 +122,16 @@ public class SemanticVectorSource implements SemanticSourcePort {
         return new SourcePage(ref, page, complete ? null : encodeCursor(ref, page.getLast().chunkKey()), complete);
     }
 
-    private Verified findVerified(SourceManifestRef ref, String scope) {
+    private Verified findVerified(UUID courseId, UUID contentId, long publicationEpoch, String modelGeneration,
+            String scope) {
         return jdbc.query(MANIFEST_SELECT + """
                 FROM search_index_attempt i
                 WHERE i.kind = 'COURSE' AND i.subject_id = ? AND i.candidate_id = ? AND i.publication_epoch = ?
                   AND COALESCE(i.projection_generation, i.model_generation) = ? AND i.index_scope = ? AND i.status = 'VERIFIED'
                 """, (row, index) -> new Verified(row.getString("index_scope"), row.getString("input_digest"),
                 row.getInt("projection_dimensions"), row.getInt("expected_count"), row.getString("verified_digest")),
-                ref.courseId(), ref.contentId(), ref.publicationEpoch(), ref.modelGeneration(), scope)
-                .stream().filter(verified -> verified.dimensions() == ref.dimensions()
-                        && verified.count() == ref.expectedChunkCount())
-                .findFirst().orElseThrow(SourceManifestUnavailable::new);
+                courseId, contentId, publicationEpoch, modelGeneration, scope)
+                .stream().findFirst().orElseThrow(SourceManifestUnavailable::new);
     }
 
     private Summary summarize(SourceManifestRef ref, Verified verified) {

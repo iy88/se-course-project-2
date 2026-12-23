@@ -13,10 +13,12 @@ import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.attachment.QaAttachmentEntity;
 import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
+import io.github.iy88.project2.qa.attachment.QaAttachmentLifecycle;
 import io.github.iy88.project2.qa.attachment.QaAttachmentObjectEntity;
 import io.github.iy88.project2.qa.attachment.QaAttachmentObjectRepository;
 import io.github.iy88.project2.qa.attachment.QaAttachmentRepository;
 import io.github.iy88.project2.qa.attachment.QaAttachmentStorage;
+import io.github.iy88.project2.qa.attachment.QaAttachmentTasks;
 import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
@@ -25,8 +27,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 class QaDependencyAccessTest {
     private static final UUID ACTOR = UUID.fromString("00000000-0000-4000-8000-000000000051");
@@ -46,17 +52,27 @@ class QaDependencyAccessTest {
     private final QaAttachmentRepository attachments = mock(QaAttachmentRepository.class);
     private final QaAttachmentObjectRepository objects = mock(QaAttachmentObjectRepository.class);
     private final QaAttachmentStorage storage = mock(QaAttachmentStorage.class);
+    private final QaAttachmentTasks tasks = mock(QaAttachmentTasks.class);
+    private final QaAttachmentEntity attachment = attachment();
+    private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+    private QaAttachmentLifecycle lifecycle;
     private QaDependencyAccess access;
 
     @BeforeEach
     void setup() throws Exception {
-        access = new QaDependencyAccess(content, materials, attachments, objects, storage, Clock.fixed(NOW, ZoneOffset.UTC));
+        var transactionManager = mock(PlatformTransactionManager.class);
+        when(transactionManager.getTransaction(any(TransactionDefinition.class)))
+                .thenReturn(new SimpleTransactionStatus());
+        lifecycle = new QaAttachmentLifecycle(attachments, storage, tasks, transactionManager, objects);
+        access = new QaDependencyAccess(content, materials, attachments, objects, lifecycle, clock);
         when(content.sentSources(ANSWER)).thenReturn(List.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=1", null, null)), "AVAILABLE", null)));
         when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
-        when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment()));
-        when(attachments.lockOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment()));
+        when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment));
+        when(attachments.lockOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment));
+        when(attachments.findLocked(ATTACHMENT, SESSION)).thenReturn(Optional.of(attachment));
         when(objects.findById(OBJECT)).thenReturn(Optional.of(object()));
-        when(storage.stat("prefix/key")).thenReturn(Optional.of(new QaAttachmentStorage.ObjectStat(12, "application/pdf", CHECKSUM, new byte[] {'%', 'P', 'D', 'F'}, NOW, null)));
+        when(objects.findLocked(OBJECT)).thenReturn(Optional.of(object()));
+        when(storage.probe("prefix/key")).thenReturn(Optional.of(metadata(null)));
     }
 
     @Test
@@ -92,10 +108,11 @@ class QaDependencyAccessTest {
 
     @Test
     void missingNewAttachmentIsIdentifiedSeparatelyFromMissingHistoricalDependencies() throws Exception {
-        when(storage.stat("prefix/key")).thenReturn(Optional.empty());
+        when(storage.probe("prefix/key")).thenReturn(Optional.empty());
         var selection = new QaPorts.DependencySet(ACTOR, SESSION, List.of(QaPorts.MessageRef.assistant(ANSWER)),
                 Set.of(ATTACHMENT), Set.of(ATTACHMENT));
 
+        when(attachments.findLocked(ATTACHMENT, SESSION)).thenReturn(Optional.of(attachment()));
         var newSelection = access.probe(selection);
         assertThat(newSelection.newAttachmentStorageMissing()).isTrue();
         assertThat(newSelection.fingerprint()).doesNotStartWith("missing:");
@@ -106,8 +123,10 @@ class QaDependencyAccessTest {
 
     @Test
     void missingStorageObjectMarksProbeInvalidAndIOExceptionIsUnavailable() throws Exception {
-        when(storage.stat("prefix/key")).thenReturn(Optional.empty());
+        when(storage.probe("prefix/key")).thenReturn(Optional.empty());
+        when(attachments.findLocked(ATTACHMENT, SESSION)).thenReturn(Optional.of(attachment()));
         var stamp = access.probe(dependencies());
+        verify(tasks).cleanupAttachment(ATTACHMENT, NOW);
         assertThat(stamp.fingerprint()).startsWith("missing:");
         var unchanged = access.validateLockedDependenciesInTx(dependencies(), stamp);
         assertThat(unchanged.state()).isEqualTo(QaPorts.DependencyState.INVALID);
@@ -132,10 +151,64 @@ class QaDependencyAccessTest {
         assertThat(access.validateLockedDependenciesInTx(dependencies(),
                 new QaPorts.ProbeStamp("missing:abc")).state()).isEqualTo(QaPorts.DependencyState.INVALID);
 
-        when(storage.stat("prefix/key")).thenThrow(new IOException("down"));
+        when(storage.probe("prefix/key")).thenThrow(new IOException("down"));
         assertThatThrownBy(() -> access.probe(dependencies()))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
                         failure -> assertThat(failure.statusCode()).isEqualTo(503));
+    }
+
+    @Test
+    void objectChangedDuringMissingProbeDoesNotInvalidateReplacement() throws Exception {
+        var rebound = new QaAttachmentObjectEntity(OBJECT, "replacement", "application/pdf", NOW);
+        rebound.confirm(12, CHECKSUM, "application/pdf");
+        when(objects.findLocked(OBJECT)).thenReturn(Optional.of(rebound));
+        when(storage.probe("prefix/key")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> access.probe(dependencies()))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(503));
+        assertThat(attachment.objectMissingAt()).isNull();
+        verify(tasks, never()).cleanupAttachment(any(), any());
+    }
+
+    @Test
+    void objectStillInOssAtEarlierLifecycleCutoffInvalidatesNewAndHistoricalAttachments() throws Exception {
+        when(storage.probe("prefix/key")).thenReturn(Optional.of(metadata(NOW)));
+        var selection = new QaPorts.DependencySet(ACTOR, SESSION, List.of(QaPorts.MessageRef.assistant(ANSWER)),
+                Set.of(ATTACHMENT), Set.of(ATTACHMENT));
+
+        var newSelection = access.validateLockedDependenciesInTx(selection, access.probe(selection));
+        var historical = access.validateLockedDependenciesInTx(dependencies(), access.probe(dependencies()));
+
+        assertThat(attachment.expiresAt()).isEqualTo(NOW);
+        assertThat(newSelection).isEqualTo(new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                QaPorts.DependencyResult.NEW_ATTACHMENT_UNAVAILABLE));
+        assertThat(historical).isEqualTo(new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                "ATTACHMENT_UNAVAILABLE"));
+        verify(tasks).cleanupAttachment(ATTACHMENT, NOW);
+        verify(storage).probe("prefix/key");
+    }
+
+    @Test
+    void cachedDeadlineIncludesEarlierOssCutoffEvenIfNextHeadOmitsIt() throws Exception {
+        Instant earlier = NOW.plusSeconds(20);
+        when(storage.probe("prefix/key"))
+                .thenReturn(Optional.of(metadata(earlier)), Optional.of(metadata(null)));
+        assertThat(access.validateLockedDependenciesInTx(dependencies(), access.probe(dependencies())).state())
+                .isEqualTo(QaPorts.DependencyState.VALID);
+        var beforeCutoff = access.probe(dependencies());
+        assertThat(attachment.expiresAt()).isEqualTo(earlier);
+
+        var time = new AtomicReference<>(NOW);
+        Clock validationClock = mock(Clock.class);
+        when(validationClock.instant()).thenAnswer(call -> time.get());
+        when(attachments.lockOwned(SESSION, Set.of(ATTACHMENT))).thenAnswer(call -> {
+            time.set(earlier);
+            return List.of(attachment);
+        });
+        var atCutoff = new QaDependencyAccess(content, materials, attachments, objects, lifecycle, validationClock);
+        assertThat(atCutoff.validateLockedDependenciesInTx(dependencies(), beforeCutoff).state())
+                .isEqualTo(QaPorts.DependencyState.INVALID);
+        verify(storage, org.mockito.Mockito.times(2)).probe("prefix/key");
     }
 
     @Test
@@ -182,6 +255,10 @@ class QaDependencyAccessTest {
 
     private static QaPorts.DependencySet dependencies() {
         return new QaPorts.DependencySet(ACTOR, SESSION, List.of(QaPorts.MessageRef.assistant(ANSWER)), Set.of(ATTACHMENT));
+    }
+
+    private static QaAttachmentStorage.ObjectMeta metadata(Instant expiresAt) {
+        return new QaAttachmentStorage.ObjectMeta(12, "application/pdf", NOW.minusSeconds(10), expiresAt);
     }
 
     private static QaAttachmentEntity attachment() {

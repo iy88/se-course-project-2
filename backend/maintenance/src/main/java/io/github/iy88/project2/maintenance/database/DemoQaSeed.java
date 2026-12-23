@@ -3,8 +3,10 @@ package io.github.iy88.project2.maintenance.database;
 import com.aliyun.sdk.service.oss2.OSSClient;
 import com.aliyun.sdk.service.oss2.exceptions.ServiceException;
 import com.aliyun.sdk.service.oss2.models.HeadObjectRequest;
+import com.aliyun.sdk.service.oss2.models.HeadObjectResult;
 import com.aliyun.sdk.service.oss2.models.PutObjectRequest;
 import com.aliyun.sdk.service.oss2.transport.BinaryData;
+import io.github.iy88.project2.oss.OssLifecycle;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import java.io.IOException;
 import java.time.Duration;
@@ -72,11 +74,11 @@ final class DemoQaSeed {
         UUID courseSession = ctx.id(SESSION_COURSE_KEY);
         specs.add(attachmentSpec(ctx, prefix, ATTACHMENT_PDF_KEY, courseSession, ATTACHMENT_PDF_FILENAME,
                 PDF_MEDIA_TYPE, notesPdf.length, notesChecksum,
-                now.minus(Duration.ofMinutes(10)), now.plus(Duration.ofDays(30)),
+                now.minus(Duration.ofMinutes(10)), null,
                 false, "CONFIRMED", pdfUnits));
         specs.add(attachmentSpec(ctx, prefix, ATTACHMENT_IMAGE_KEY, courseSession, ATTACHMENT_IMAGE_FILENAME,
                 PNG_MEDIA_TYPE, chartPng.length, chartChecksum,
-                now.minus(Duration.ofMinutes(10)), now.plus(Duration.ofDays(30)),
+                now.minus(Duration.ofMinutes(10)), null,
                 false, "CONFIRMED",
                 List.of(new ExtractedUnit("FILE_NAME", DemoQaAssets.clip("file=" + ATTACHMENT_IMAGE_FILENAME, 200),
                         ATTACHMENT_IMAGE_FILENAME))));
@@ -88,7 +90,7 @@ final class DemoQaSeed {
                 false, "CONFIRMED", List.of()));
         specs.add(attachmentSpec(ctx, prefix, ATTACHMENT_MISSING_KEY, archivedSession,
                 ATTACHMENT_MISSING_FILENAME, PDF_MEDIA_TYPE, expiredPdf.length, expiredChecksum,
-                now.minus(Duration.ofHours(3)), now.plus(Duration.ofDays(30)),
+                now.minus(Duration.ofHours(3)), null,
                 true, "DELETED", List.of()));
 
         for (AttachmentSpec spec : specs) {
@@ -119,7 +121,7 @@ final class DemoQaSeed {
                 !missingObject, List.copyOf(segments));
     }
 
-    static void upload(DemoContext ctx, Prepared prepared) throws IOException {
+    static Prepared upload(DemoContext ctx, Prepared prepared) throws IOException {
         String bucket = ctx.external.verifiedBucket(ctx.external.required("OSS_QA_BUCKET"));
         List<UploadAsset> pending = new ArrayList<>();
         for (UploadAsset upload : prepared.uploads()) {
@@ -131,40 +133,47 @@ final class DemoQaSeed {
             }
         }
         if (pending.isEmpty()) {
-            return;
+            return prepared;
         }
+        Map<UUID, Instant> expiry = new LinkedHashMap<>();
         try (OSSClient client = ctx.external.openOss(bucket)) {
             for (UploadAsset upload : pending) {
-                if (alreadyUploaded(client, bucket, upload)) {
-                    continue;
+                HeadObjectRequest headRequest = HeadObjectRequest.newBuilder()
+                        .bucket(bucket).key(upload.objectKey()).build();
+                HeadObjectResult head = findMatchingObject(client, headRequest, upload);
+                if (head == null) {
+                    client.putObject(PutObjectRequest.newBuilder()
+                            .bucket(bucket)
+                            .key(upload.objectKey())
+                            .contentType(upload.mediaType())
+                            .contentLength(upload.content().length)
+                            .body(BinaryData.fromBytes(upload.content()))
+                            .build());
+                    head = client.headObject(headRequest);
                 }
-                client.putObject(PutObjectRequest.newBuilder()
-                        .bucket(bucket)
-                        .key(upload.objectKey())
-                        .contentType(upload.mediaType())
-                        .contentLength(upload.content().length)
-                        .body(BinaryData.fromBytes(upload.content()))
-                        .build());
+                expiry.put(upload.objectId(), OssLifecycle.expiration(head.expiration()));
             }
+            return new Prepared(prepared.attachments().stream().map(spec ->
+                    spec.withExpiry(expiry.get(spec.objectId()))).toList(), prepared.uploads(), prepared.responses());
         } catch (Exception failure) {
             throw new IOException("Cannot upload demo QA attachments", failure);
         }
     }
 
-    private static boolean alreadyUploaded(OSSClient client, String bucket, UploadAsset asset) {
+    private static HeadObjectResult findMatchingObject(OSSClient client, HeadObjectRequest request, UploadAsset asset) {
         try {
-            var head = client.headObject(HeadObjectRequest.newBuilder()
-                    .bucket(bucket).key(asset.objectKey()).build());
+            var head = client.headObject(request);
             if (head == null || head.contentLength() == null
                     || head.contentLength() != asset.content().length) {
-                return false;
+                return null;
             }
             String contentType = head.contentType();
-            return contentType == null || DemoQaAssets.normalizeMediaType(contentType).equals(asset.mediaType());
+            return contentType == null || DemoQaAssets.normalizeMediaType(contentType).equals(asset.mediaType())
+                    ? head : null;
         } catch (RuntimeException failure) {
             ServiceException missing = ServiceException.asCause(failure);
             if (missing != null && missing.statusCode() == 404) {
-                return false;
+                return null;
             }
             throw failure;
         }
@@ -218,7 +227,7 @@ final class DemoQaSeed {
         insertSession(ctx, session, actor.id(), "COURSE",
                 DemoQaAssets.originJson("COURSE", courseId, null, null, COURSE_TITLE, null, null),
                 courseId, null, null, asked);
-        insertQuestion(ctx, question, session, questionLogical, 1, null, response.question(), asked);
+        insertFirstQuestion(ctx, question, session, questionLogical, response, asked);
         insertAnswer(ctx, answer, session, question, 1, "COMPLETED", null, asked, answered);
         List<CitationRow> citations = insertCapturedResponse(ctx, answerKey, answer, response, null, asked, answered);
         insertGeneration(ctx, session, answerKey, question, answer, actor.id(), actor.roleUpper(), "COMPLETED",
@@ -267,7 +276,7 @@ final class DemoQaSeed {
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, spec.attachmentId(), spec.sessionId(), spec.objectId(), spec.filename(),
                     spec.mediaType(), spec.sizeBytes(), DemoContext.ts(spec.storedAt()),
-                    DemoContext.ts(spec.expiresAt()),
+                    spec.expiresAt() == null ? null : DemoContext.ts(spec.expiresAt()),
                     spec.missingObject() ? DemoContext.ts(ctx.now.minus(Duration.ofHours(1))) : null);
             UUID requestId = ctx.id("qa-attachment-request:" + spec.key());
             String specHash = DemoContext.sha256Hex(requestId + "|" + spec.filename() + "|" + spec.mediaType()
@@ -325,7 +334,7 @@ final class DemoQaSeed {
         UUID question1 = ctx.id("qa-question-version:course:q1:1");
         Instant q1Time = ctx.next();
         Instant q1End = ctx.next();
-        insertQuestion(ctx, question1, sessionId, question1Logical, 1, null, response.question(), q1Time);
+        insertFirstQuestion(ctx, question1, sessionId, question1Logical, response, q1Time);
         UUID answer1 = ctx.id("qa-answer:course:q1:1:1");
         insertAnswer(ctx, answer1, sessionId, question1, 1, "COMPLETED", null, q1Time, q1End);
         ctx.insert("""
@@ -366,7 +375,7 @@ final class DemoQaSeed {
         UUID questionV1 = ctx.id("qa-question-version:branch:q1:1");
         Instant q1Time = ctx.next();
         Instant q1End = ctx.next();
-        insertQuestion(ctx, questionV1, sessionId, questionLogical, 1, null, responses.guide().question(), q1Time);
+        insertFirstQuestion(ctx, questionV1, sessionId, questionLogical, responses.guide(), q1Time);
         UUID answerV1 = ctx.id("qa-answer:branch:q1:1:1");
         insertAnswer(ctx, answerV1, sessionId, questionV1, 1, "COMPLETED", null, q1Time, q1End);
         insertCapturedResponse(ctx, "branch:a1v1", answerV1, responses.guide(),
@@ -405,7 +414,7 @@ final class DemoQaSeed {
         UUID question = ctx.id("qa-question-version:archived:q1:1");
         Instant qTime = ctx.next();
         Instant qEnd = ctx.next();
-        insertQuestion(ctx, question, sessionId, questionLogical, 1, null, response.question(), qTime);
+        insertFirstQuestion(ctx, question, sessionId, questionLogical, response, qTime);
         UUID answer = ctx.id("qa-answer:archived:q1:1:1");
         insertAnswer(ctx, answer, sessionId, question, 1, "COMPLETED", null, qTime, qEnd);
         ctx.insert("""
@@ -599,6 +608,15 @@ final class DemoQaSeed {
         return DemoContext.sha256Hex(raw);
     }
 
+    private static void insertFirstQuestion(DemoContext ctx, UUID questionVersionId, UUID sessionId,
+            UUID questionId, DemoQaAssets.Response first, Instant askedAt) {
+        insertQuestion(ctx, questionVersionId, sessionId, questionId, 1, null, first.question(), askedAt);
+        ctx.insert("""
+                UPDATE public.qa_session SET generated_title = ?, title_question_id = ?
+                WHERE id = ?
+                """, first.generatedTitle(), questionVersionId, sessionId);
+    }
+
     private static void insertQuestion(DemoContext ctx, UUID questionVersionId, UUID sessionId,
             UUID questionLogicalId, int versionNo, UUID parentAnswerId, String prompt, Instant createdAt) {
         ctx.insert("""
@@ -739,7 +757,16 @@ final class DemoQaSeed {
     record AttachmentSpec(String key, UUID sessionId, UUID attachmentId, UUID objectId, UUID uploadId,
             UUID extractionId, String filename, String mediaType, String objectKey, long sizeBytes,
             String checksum, Instant storedAt, Instant expiresAt, boolean missingObject, String objectState,
-            boolean uploaded, List<ExtractedUnit> segments) { }
+            boolean uploaded, List<ExtractedUnit> segments) {
+        AttachmentSpec withExpiry(Instant expiry) {
+            if (missingObject || expiresAt != null || expiry == null || !expiry.isAfter(storedAt)) {
+                return this;
+            }
+            return new AttachmentSpec(key, sessionId, attachmentId, objectId, uploadId, extractionId,
+                    filename, mediaType, objectKey, sizeBytes, checksum, storedAt, expiry,
+                    missingObject, objectState, uploaded, segments);
+        }
+    }
 
     record UploadAsset(UUID objectId, String objectKey, String mediaType, byte[] content) { }
 

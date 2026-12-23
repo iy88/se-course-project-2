@@ -16,6 +16,7 @@ import io.github.iy88.project2.qa.bridge.QaModelCallGateway;
 import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationWorkContext;
 import io.github.iy88.project2.qa.rag.PlanSettings;
+import io.github.iy88.project2.qa.rag.PromptAssembler;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalOptions;
@@ -33,6 +34,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.flywaydb.core.Flyway;
@@ -62,7 +64,7 @@ class QaLlmTracePersistenceIT {
     private static final byte[] SYNTHETIC = "SYNTHETIC_RAW_BYTES_MARKER_9f3a"
             .getBytes(StandardCharsets.UTF_8);
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
 
     private JdbcTemplate adminJdbc;
     private String database;
@@ -111,6 +113,27 @@ class QaLlmTracePersistenceIT {
     }
 
     @Test
+    void titleCallHasItsOwnOutputAndNeverOverwritesTheAnswer() {
+        var seeded = seed();
+        var calls = new JdbcCalls(jdbc);
+        var provider = new TestProvider();
+        provider.generationReply = new GenerationProvider.GenerationResult("title", "stop",
+                GenerationProvider.Usage.EMPTY, "低通滤波原理");
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
+        var request = new io.github.iy88.project2.qa.QaSessionTitles.Request(
+                seeded.sessionId(), seeded.generationId(), seeded.currentAnswerId());
+        var input = new io.github.iy88.project2.qa.QaSessionTitles.Input(request,
+                UUID.randomUUID(), seeded.currentQuestionId(), "低通滤波器有什么作用？", "保留低频信号，抑制高频噪声。");
+        String title = gateway.title(input, () -> { });
+        assertThat(title).isEqualTo("低通滤波原理");
+        assertThat(trace.readCall(calls.lastCallId).orElseThrow().purpose()).isEqualTo("QA_TITLE");
+        var output = trace.readOutputMessage(calls.lastCallId).orElseThrow();
+        assertThat(output.content()).isEqualTo(title);
+        assertThat(output.source()).isEqualTo("TITLE_OUTPUT");
+        assertThat(output.messageId()).isNotEqualTo(seeded.currentAnswerId());
+    }
+
+    @Test
     void orderedReadbackSingleContentCrossVersionAndCleanupReferences() {
         Seeded seeded = seed();
         UUID attachmentId = UUID.randomUUID();
@@ -127,7 +150,7 @@ class QaLlmTracePersistenceIT {
 
         var calls = new JdbcCalls(jdbc);
         var provider = new TestProvider();
-        var gateway = new QaModelCallGateway(provider, calls, settings(), GenerationProvider.ThinkingOptions.NONE, trace, transactions, CLOCK);
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
         UUID qHistory = seeded.historyQuestionId();
         UUID aHistory = seeded.historyAnswerId();
         UUID qCurrent = seeded.currentQuestionId();
@@ -146,7 +169,7 @@ class QaLlmTracePersistenceIT {
                 RagMessage.system("system template"),
                 RagMessage.user("历史问题\r\n", List.of()),
                 RagMessage.assistant("历史回答\r\n"),
-                RagMessage.user(contextText, List.of(attachmentImage, materialImage)),
+                RagMessage.context(contextText, List.of(attachmentImage, materialImage)),
                 RagMessage.user("当前问题", List.of()));
         UUID answerId = seeded.currentAnswerId();
         RWriter writer = new RWriter(jdbc, answerId);
@@ -230,6 +253,41 @@ class QaLlmTracePersistenceIT {
     }
 
     @Test
+    void persistsIdenticalAttachmentContextsAtDifferentTurnsAndKeepsPlaceholderSource() {
+        Seeded seeded = seed();
+        UUID previousQuestion = seeded.historyQuestionId();
+        UUID previousAnswer = seeded.historyAnswerId();
+        UUID question = seeded.currentQuestionId();
+        seedMessage(previousAnswer, "上一轮回答", null, previousAnswer);
+        var calls = new JdbcCalls(jdbc);
+        var provider = new TestProvider();
+        provider.deltas = List.of(GenerationProvider.GenerationDelta.content("追问正文"));
+        provider.generationReply = new GenerationProvider.GenerationResult("gen-2", "stop",
+                GenerationProvider.Usage.EMPTY, "追问正文", "");
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
+        var refs = List.of(QaPorts.MessageRef.user(previousQuestion),
+                QaPorts.MessageRef.assistant(previousAnswer), QaPorts.MessageRef.user(question));
+        var generation = new GenerationWorkContext(seeded.generationId(), seeded.sessionId(),
+                UUID.randomUUID(), AccessLevel.STUDENT, question, seeded.currentAnswerId(),
+                UUID.randomUUID(), refs, GenerationStage.ACCEPTED, 0, 1, 1, UUID.randomUUID(), 1L, 0L,
+                NOW, NOW.plusSeconds(120), NOW.plusSeconds(60), DEFAULT_OPTIONS);
+        var block = RagMessage.context("<context>同名附件和相同内容</context>", List.of());
+        var placeholder = new RagMessage("user", List.of(new RagMessage.TextPart(
+                PromptAssembler.EMPTY_QUESTION_PLACEHOLDER)), RagMessage.Kind.ATTACHMENT_ONLY);
+        var messages = List.of(RagMessage.system("system"), RagMessage.context("origin", List.of()),
+                block, placeholder, RagMessage.assistant("上一轮回答"), block, RagMessage.user("追问", List.of()));
+        generationGatewayCall(gateway, generation, messages, new RWriter(jdbc, seeded.currentAnswerId()));
+        var recorded = trace.readMessages(calls.lastCallId);
+        assertThat(recorded).extracting(QaPorts.LlmMessage::messageId).doesNotHaveDuplicates();
+        assertThat(recorded).extracting(QaPorts.LlmMessage::source).containsExactly("SYSTEM_TEMPLATE",
+                "APPLICATION_CONTEXT", "APPLICATION_CONTEXT", "EFFECTIVE_INPUT", "ASSISTANT_OUTPUT",
+                "APPLICATION_CONTEXT", "QUESTION_VERSION");
+        assertThat(recorded.get(3).sourceVersionId()).isEqualTo(previousQuestion);
+        assertThat(recorded.get(4).messageId()).isEqualTo(previousAnswer);
+        assertThat(recorded.getLast().messageId()).isEqualTo(question);
+    }
+
+    @Test
     void retryLinksPreviousActuallySentCallId() {
         Seeded seeded = seed();
         UUID retryQuestion = UUID.randomUUID();
@@ -254,7 +312,7 @@ class QaLlmTracePersistenceIT {
         provider.deltas = List.of(GenerationProvider.GenerationDelta.content("retry ok"));
         provider.generationReply = new GenerationProvider.GenerationResult("gen-r", "stop",
                 GenerationProvider.Usage.EMPTY, "retry ok", "");
-        var gateway = new QaModelCallGateway(provider, calls, settings(), GenerationProvider.ThinkingOptions.NONE, trace, transactions, CLOCK);
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
         var context = new GenerationWorkContext(retryGeneration, seeded.sessionId(), UUID.randomUUID(),
                 AccessLevel.STUDENT, retryQuestion, retryAnswer, UUID.randomUUID(),
                 List.of(QaPorts.MessageRef.user(retryQuestion)), GenerationStage.ACCEPTED, 0, 1, 1,
@@ -298,7 +356,7 @@ class QaLlmTracePersistenceIT {
         RWriter followWriter = new RWriter(jdbc, followAnswer);
         var followMessages = List.of(RagMessage.system("system template"),
                 RagMessage.user("当前问题", List.of()), RagMessage.assistant("最终正文\r\n[cite:1]"),
-                RagMessage.user("<context>next</context>", List.of()),
+                RagMessage.context("<context>next</context>", List.of()),
                 RagMessage.user("追问", List.of()));
         generationGatewayCall(gateway, followContext, followMessages, followWriter);
         List<QaPorts.LlmMessage> follow = trace.readMessages(calls.lastCallId);
@@ -364,7 +422,7 @@ class QaLlmTracePersistenceIT {
                      requested_query_rewrite_enabled, effective_query_rewrite_enabled,
                      effective_thinking_level, options_version, options_fingerprint)
                 VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'hash', 'COMPLETED', 'TERMINAL', ?, ?, ?,
-                     false, false, 'PROVIDER_DEFAULT', ?, ?)
+                     false, false, 'MEDIUM', ?, ?)
                 """, generationId, sessionId, questionId, answerId, UUID.randomUUID(),
                 UUID.randomUUID(), Timestamp.from(NOW.plusSeconds(300)), Timestamp.from(NOW),
                 Timestamp.from(NOW),
@@ -557,6 +615,11 @@ class QaLlmTracePersistenceIT {
         @Override
         public String provider() {
             return "dashscope";
+        }
+
+        @Override
+        public ProviderCapabilities capabilities() {
+            return new ProviderCapabilities(Set.of("general-model"), Set.of("general-model"));
         }
 
         @Override

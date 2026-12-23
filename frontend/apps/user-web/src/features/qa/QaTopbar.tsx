@@ -36,6 +36,16 @@ export function QaTopbar({
   return (
     <header className="qa-topbar">
       <div className="qa-topbar-left">
+        {source?.href ? (
+          <a
+            className="back-link qa-origin-link"
+            href={source.href}
+            aria-label={source.backLabel}
+            title={source.backLabel}
+          >
+            <NavigationIcon name="back" />
+          </a>
+        ) : null}
         <QaIconButton
           className="qa-mobile-history-trigger"
           label="打开历史会话"
@@ -68,25 +78,12 @@ export function QaTopbar({
           ) : null}
         </div>
       </div>
-      {source?.href || snapshot?.archivedAt ? (
+      {snapshot?.archivedAt ? (
         <div className="qa-topbar-actions">
-          {source?.href ? (
-            <a
-              className="qa-origin-link"
-              href={source.href}
-              aria-label={source.backLabel}
-              title={source.backLabel}
-            >
-              <NavigationIcon name="back" />
-              <span>{source.backLabel}</span>
-            </a>
-          ) : null}
-          {snapshot?.archivedAt ? (
-            <a href="/qa" className="qa-topbar-new" aria-label="新建问答" title="新建问答">
-              <PlusIcon />
-              <span>新建问答</span>
-            </a>
-          ) : null}
+          <a href="/qa" className="qa-topbar-new" aria-label="新建问答" title="新建问答">
+            <PlusIcon />
+            <span>新建问答</span>
+          </a>
         </div>
       ) : null}
     </header>

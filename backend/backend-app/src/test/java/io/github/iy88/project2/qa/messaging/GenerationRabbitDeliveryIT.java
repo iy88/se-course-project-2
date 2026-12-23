@@ -2,12 +2,16 @@ package io.github.iy88.project2.qa.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
 import com.rabbitmq.client.ConnectionFactory;
+import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageIntent;
@@ -15,6 +19,7 @@ import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.qa.QaGenerationOptions;
+import io.github.iy88.project2.qa.bridge.QaTitleWorker;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
@@ -44,28 +49,29 @@ import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 class GenerationRabbitDeliveryIT {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     @Test
-    void publishesAndConsumesAllModelRoutesAndDuplicateCompletionReceipts() throws Exception {
+    void publishesAndConsumesModelTasksTitleTasksAndDuplicateCompletionReceipts() throws Exception {
         int port = Integer.getInteger("it.testRabbitPort");
         QaGenerationTopology topology = new QaGenerationTopology(1);
         try (Connection topologyConnection = connection(port).newConnection();
                 Channel channel = topologyConnection.createChannel()) {
             declareTaskTopology(channel, topology);
             UUID epoch = UUID.randomUUID();
-            RuntimeStateStore runtime = mock(RuntimeStateStore.class);
-            when(runtime.current()).thenReturn(Optional.of(
-                    new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, epoch, "qa-rabbit-it")));
+            RuntimeStateStore runtime = openRuntime(epoch);
             List<MessageIntent> intents = new ArrayList<>();
-            OutboxStore outboxStore = mock(OutboxStore.class);
-            when(outboxStore.persist(any(MessageIntent.class))).thenAnswer(invocation -> {
-                intents.add(invocation.getArgument(0));
-                return UUID.randomUUID();
-            });
+            OutboxStore outboxStore = recordingOutbox(intents);
             GenerationOutbox outbox = new GenerationOutbox(runtime, outboxStore, topology);
             LinkedBlockingQueue<ModelDelivery> modelDeliveries = new LinkedBlockingQueue<>();
             LinkedBlockingQueue<GenerationPayloads.ModelCompleted> completions = new LinkedBlockingQueue<>();
+            LinkedBlockingQueue<UUID> titleEpochs = new LinkedBlockingQueue<>();
+            UUID titleTaskId = UUID.randomUUID();
+            QaTitleWorker titleWorker = mock(QaTitleWorker.class);
+            when(titleWorker.process(eq(titleTaskId), eq(2), any(UUID.class))).thenAnswer(invocation -> {
+                titleEpochs.add(invocation.getArgument(2, UUID.class));
+                return DeliveryDisposition.PROCESSED;
+            });
             Map<UUID, AtomicInteger> attempts = new ConcurrentHashMap<>();
             UUID flakyTaskId = UUID.randomUUID();
             ModelStageHandler handler = new ModelStageHandler() {
@@ -87,7 +93,7 @@ class GenerationRabbitDeliveryIT {
             CachingConnectionFactory publishConnection = connectionFactory(port, true);
             CachingConnectionFactory consumeConnection = connectionFactory(port, false);
             GenerationMessaging messaging = new GenerationMessaging(runtime, topology, consumeConnection,
-                    new GenerationMessaging.Limits(1, 1), null, handler);
+                    new GenerationMessaging.Limits(1, 1), null, handler, titleWorker);
             try {
                 messaging.startConsumer();
                 awaitConsumers(channel, topology);
@@ -103,6 +109,9 @@ class GenerationRabbitDeliveryIT {
                         flakyTaskId, UUID.randomUUID(), 1, FROZEN);
                 tasks.add(retryTask);
                 outbox.dispatchModelInTx(QaGenerationTopology.MODEL_RERANK, retryTask, NOW);
+                new GenerationOutbox(openRuntime(UUID.randomUUID()), outboxStore, topology)
+                        .dispatchTitleInTx(titleTaskId, 2, NOW);
+                outbox.dispatchTitleInTx(titleTaskId, 2, NOW);
 
                 UUID businessRef = UUID.randomUUID();
                 UUID completedTaskId = UUID.randomUUID();
@@ -133,6 +142,9 @@ class GenerationRabbitDeliveryIT {
                         QaGenerationTopology.MODEL_RERANK);
                 assertThat(received).extracting(ModelDelivery::task).containsExactlyInAnyOrderElementsOf(tasks);
                 assertThat(attempts.get(flakyTaskId).get()).isEqualTo(2);
+                assertThat(titleEpochs.poll(10, TimeUnit.SECONDS)).isEqualTo(epoch);
+                verify(titleWorker).process(titleTaskId, 2, epoch);
+                verifyNoMoreInteractions(titleWorker);
                 assertThat(completions.poll(10, TimeUnit.SECONDS)).isEqualTo(completed);
                 assertThat(completions.poll(10, TimeUnit.SECONDS)).isEqualTo(completed);
             } finally {
@@ -140,6 +152,22 @@ class GenerationRabbitDeliveryIT {
 
             }
         }
+    }
+
+    private static RuntimeStateStore openRuntime(UUID epoch) {
+        RuntimeStateStore runtime = mock(RuntimeStateStore.class);
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, epoch, "qa-rabbit-it")));
+        return runtime;
+    }
+
+    private static OutboxStore recordingOutbox(List<MessageIntent> intents) {
+        OutboxStore store = mock(OutboxStore.class);
+        when(store.persist(any(MessageIntent.class))).thenAnswer(invocation -> {
+            intents.add(invocation.getArgument(0));
+            return UUID.randomUUID();
+        });
+        return store;
     }
 
     static void declareTaskTopology(Channel channel, QaGenerationTopology topology) throws IOException {

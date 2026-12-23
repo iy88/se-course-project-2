@@ -8,6 +8,7 @@ export const purposeOptions: readonly ModelCallPurpose[] = [
   "QA_QUERY",
   "QA_RERANK",
   "QA_GENERATION",
+  "QA_TITLE",
 ];
 
 export const outcomeOptions: readonly ModelCallOutcome[] = [

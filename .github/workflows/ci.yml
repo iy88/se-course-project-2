@@ -17,10 +17,14 @@ concurrency:
 jobs:
   changes:
     name: Detect changed areas
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       scope: ${{ steps.plan.outputs.scope }}
+      candidate: ${{ steps.plan.outputs.candidate }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,9 +33,15 @@ jobs:
       - name: Compare all changed paths, including deletions
         id: plan
         env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_ACTION: ${{ github.event.action }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-        run: python3 quality/ci_scope.py detect
+        run: |
+          python3 quality/ci_scope.py detect
+          echo "candidate=$(git show -s --format='%P %T' HEAD)" >> "$GITHUB_OUTPUT"
 
   backend-build:
     needs: changes
@@ -101,14 +111,14 @@ jobs:
       - name: Reconcile test suites and collect execution data
         if: always()
         run: python3 quality/shard_reports.py collect "$SHARD" "$RUNNER_TEMP/shard"
-      - name: Preserve reports and diagnostics
+      - name: Stage temporary reports for coverage
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ${{ job.status == 'success' && env.SHARD || format('failed-{0}-{1}', env.SHARD, github.run_attempt) }}
           path: ${{ runner.temp }}/shard/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
           overwrite: true
 
   backend-it-postgres-1:
@@ -402,7 +412,7 @@ jobs:
       - source-metrics
     steps:
       - *checkout
-      - name: Require the exact planned results
+      - name: Verify plan ${{ needs.changes.outputs.candidate }}
         env:
           CHECKS: ${{ toJSON(needs) }}
         run: python3 quality/ci_scope.py gate

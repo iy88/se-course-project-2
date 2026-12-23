@@ -8,6 +8,7 @@ import com.aliyun.sdk.service.oss2.models.GetObjectRequest;
 import com.aliyun.sdk.service.oss2.models.HeadObjectRequest;
 import com.aliyun.sdk.service.oss2.models.PutObjectRequest;
 import io.github.iy88.project2.oss.OssConnection;
+import io.github.iy88.project2.oss.OssLifecycle;
 import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
 import io.github.iy88.project2.qa.attachment.QaAttachmentStorage;
 import java.io.ByteArrayOutputStream;
@@ -127,7 +128,8 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
             if (length == null || length < 0) {
                 throw new IOException("QA attachment storage metadata is incomplete.");
             }
-            return Optional.of(new ObjectMeta(length, head.contentType(), toInstant(head.lastModified())));
+            return Optional.of(new ObjectMeta(length, head.contentType(), toInstant(head.lastModified()),
+                    OssLifecycle.expiration(head.expiration())));
         } catch (IOException incomplete) {
             throw incomplete;
         } catch (ServiceException failure) {
@@ -171,12 +173,8 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
                 read = readBody(body, maxBytes, collectContent);
             }
             Instant lastModified = toInstant(result.lastModified());
-            if (read.overflow()) {
-                return Optional.of(new ObjectStat(read.sizeBytes(), result.contentType(), null,
-                        read.header(), lastModified, null));
-            }
             return Optional.of(new ObjectStat(read.sizeBytes(), result.contentType(), read.checksum(),
-                    read.header(), lastModified, read.content()));
+                    read.header(), lastModified, read.content(), OssLifecycle.expiration(result.expiration())));
         } catch (ServiceException failure) {
             if (isMissing(failure)) {
                 return Optional.empty();
@@ -233,14 +231,13 @@ public final class OssQaAttachmentStorage implements QaAttachmentStorage, AutoCl
         byte[] actualHeader = new byte[headerLength];
         System.arraycopy(header, 0, actualHeader, 0, headerLength);
         if (overflow) {
-            return new BodyRead(size, actualHeader, null, null, true);
+            return new BodyRead(size, actualHeader, null, null);
         }
         byte[] content = collected == null ? new byte[0] : collected.toByteArray();
-        return new BodyRead(size, actualHeader, HexFormat.of().formatHex(digest.digest()), content, false);
+        return new BodyRead(size, actualHeader, HexFormat.of().formatHex(digest.digest()), content);
     }
 
-    private record BodyRead(long sizeBytes, byte[] header, String checksum, byte[] content,
-            boolean overflow) { }
+    private record BodyRead(long sizeBytes, byte[] header, String checksum, byte[] content) { }
 
     private static MessageDigest sha256() {
         try {

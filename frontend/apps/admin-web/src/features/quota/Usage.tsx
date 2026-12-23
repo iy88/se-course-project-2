@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { modelCallPurposeLabels } from "../../labels";
 import { api } from "../../api";
 import {
   amount,
@@ -102,6 +103,7 @@ function RawUsage({ raw }: { raw: Detail["rawUsage"] }) {
     </dl>
   );
 }
+const usageStages = new Map(Object.entries(modelCallPurposeLabels));
 const scopes: Record<string, string> = {
   ALL: "全部账号",
   SELECTED: "所选账号",
@@ -115,7 +117,8 @@ function UsageHistory({ detail }: { detail: Detail }) {
       {detail.usageByStage.map((item) => (
         <details key={item.stage}>
           <summary>
-            {item.stage} · {amount(item.attempts)} 次 · {amount(item.settledCost)} credits
+            {usageStages.get(item.stage) ?? "其他调用"} · {amount(item.attempts)} 次 ·{" "}
+            {amount(item.settledCost)} credits
           </summary>
           <RawUsage raw={item.rawUsage} />
         </details>
@@ -135,7 +138,7 @@ function UsageHistory({ detail }: { detail: Detail }) {
       ) : (
         detail.recentResets.map((item) => (
           <p key={item.resetId}>
-            {dateText(item.effectiveAt)} · {scopes[item.scope] ?? item.scope} · {item.reason}
+            {dateText(item.effectiveAt)} · {scopes[item.scope] ?? "其他范围"} · {item.reason}
           </p>
         ))
       )}

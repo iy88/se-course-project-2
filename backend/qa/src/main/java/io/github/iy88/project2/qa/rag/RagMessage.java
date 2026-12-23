@@ -5,7 +5,14 @@ import java.util.List;
 import java.util.UUID;
 
 /** One model message with text or inline image bytes only; no OSS URL or object key is carried. */
-public record RagMessage(String role, List<Part> parts) {
+public record RagMessage(String role, List<Part> parts, Kind kind) {
+    /** Local trace metadata, never serialized into the provider prompt. */
+    public enum Kind { ORIGINAL, APPLICATION_CONTEXT, ATTACHMENT_ONLY }
+
+    public RagMessage(String role, List<Part> parts) {
+        this(role, parts, Kind.ORIGINAL);
+    }
+
     public sealed interface Part permits TextPart, ImagePart {
     }
 
@@ -46,6 +53,9 @@ public record RagMessage(String role, List<Part> parts) {
     }
 
     public RagMessage {
+        if (kind == null || (kind != Kind.ORIGINAL && !"user".equals(role))) {
+            throw new IllegalArgumentException("Only user messages may carry application data");
+        }
         if (role == null || role.isBlank()) {
             throw new IllegalArgumentException("A message requires a role");
         }
@@ -64,12 +74,20 @@ public record RagMessage(String role, List<Part> parts) {
     }
 
     public static RagMessage user(String text, List<ImagePart> images) {
+        return user(text, images, Kind.ORIGINAL);
+    }
+
+    public static RagMessage context(String text, List<ImagePart> images) {
+        return user(text, images, Kind.APPLICATION_CONTEXT);
+    }
+
+    private static RagMessage user(String text, List<ImagePart> images, Kind kind) {
         List<Part> parts = new ArrayList<>();
         parts.add(new TextPart(text));
         if (images != null) {
             parts.addAll(images);
         }
-        return new RagMessage("user", parts);
+        return new RagMessage("user", parts, kind);
     }
 
     public List<ImagePart> images() {

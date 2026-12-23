@@ -12,6 +12,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -33,7 +34,7 @@ class ElasticsearchGenerationCleanupTest {
                     .withProperty("APP_ROLE", "worker"));
             context.registerBean(ElasticsearchGenerationCleanup.class, () -> cleanup);
             context.refresh();
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
         }
         verify(query).executeQuery();
     }
@@ -43,6 +44,7 @@ class ElasticsearchGenerationCleanupTest {
         var database = mock(DataSource.class);
         when(database.getConnection()).thenThrow(new SQLException("database unavailable"));
         var cleanup = new ElasticsearchGenerationCleanup(database, mock(ElasticsearchRest.class), "rag-chunks-gtest-");
-        assertThatCode(() -> cleanup.recoveryRequested(new RecoveryRequested())).doesNotThrowAnyException();
+        assertThatCode(() -> cleanup.recoveryRequested(new RecoveryRequested(UUID.randomUUID())))
+                .doesNotThrowAnyException();
     }
 }

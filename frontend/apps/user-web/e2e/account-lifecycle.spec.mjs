@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { accounts, createAccountDouble, csrfToken } from "./support/fake-account-api.mjs";
 
@@ -35,6 +36,7 @@ test("registers via entry CSRF, validates password confirmation, and returns to 
   });
   await page.goto("/account");
   await page.getByRole("link", { name: "注册账号" }).click();
+  await expectBackHeading(page, "返回登录", "注册账号");
   await page.getByLabel("邮箱").fill(email);
   await page.getByRole("button", { name: "发送验证码" }).click();
   await expect(page.getByText("验证码发送请求已提交。若该邮箱可用，请查收邮件。")).toBeVisible();

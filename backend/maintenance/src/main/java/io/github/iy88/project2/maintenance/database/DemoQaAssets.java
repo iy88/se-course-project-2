@@ -3,6 +3,7 @@ package io.github.iy88.project2.maintenance.database;
 import io.github.iy88.project2.material.extraction.DefaultMaterialTextExtractor;
 import io.github.iy88.project2.material.extraction.MaterialExtractionLimits;
 import io.github.iy88.project2.material.extraction.MaterialTextExtractor;
+import io.github.iy88.project2.qa.QaSessionTitles;
 import io.github.iy88.project2.qa.stream.QaCitationMarkdownParser;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -98,6 +99,7 @@ final class DemoQaAssets {
                     responses.edit(), responses.field5(), responses.field0(), responses.archived())) {
                 validateResponse(response);
             }
+            validateTitles(responses);
             List<String> sectionFiles = responses.section().sources().stream().map(Source::file).toList();
             if (sectionFiles.size() < 2 || !sectionFiles.subList(0, 2).equals(List.of("guide.pdf", "curve.png"))
                     || responses.field5().sources().stream().noneMatch(source -> "guide.pdf".equals(source.file()))) {
@@ -109,6 +111,19 @@ final class DemoQaAssets {
             return responses;
         } catch (RuntimeException failure) {
             throw new IOException("Invalid packaged demo QA responses", failure);
+        }
+    }
+
+    private static void validateTitles(Responses samples) {
+        for (var first : List.of(samples.section(), samples.guide(), samples.archived(),
+                samples.field5(), samples.field0())) {
+            String title = first.generatedTitle();
+            if (title == null || title.isBlank() || !title.equals(QaSessionTitles.clean(title))) {
+                throw new IllegalArgumentException("Missing or invalid first-turn demo QA title");
+            }
+        }
+        if (samples.regen().generatedTitle() != null || samples.edit().generatedTitle() != null) {
+            throw new IllegalArgumentException("A demo QA branch cannot replace the first-turn title");
         }
     }
 
@@ -131,7 +146,7 @@ final class DemoQaAssets {
     record Responses(Response section, Response guide, Response regen, Response edit, Response field5,
             Response field0, Response archived) { }
 
-    record Response(String question, String answer, List<Source> sources) { }
+    record Response(String generatedTitle, String question, String answer, List<Source> sources) { }
 
     record Source(String file, String unitRef, Integer start, Integer end) {
         Source {

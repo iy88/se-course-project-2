@@ -227,7 +227,7 @@ class QaPathAndAcceptanceIT {
         fixture.attachments.add(sessionId, attachmentId, "draft.pdf", Instant.now().plusSeconds(3600), true);
         fixture.dependencies.newAttachmentStorageMissing = true;
 
-        assertRejectedWithoutWrites(sessionId, 410, "ATTACHMENT_EXPIRED",
+        assertRejectedWithoutWrites(sessionId, 410, "ATTACHMENT_MISSING",
                 new GenerationCommand(UUID.randomUUID(), "ASK", "带附件提问", List.of(attachmentId),
                         new GenerationBase(null, "0"), null));
 
@@ -235,6 +235,22 @@ class QaPathAndAcceptanceIT {
         var session = fixture.service.getSession(OWNER, sessionId, null);
         assertThat(session.archivedAt()).isNull();
         assertThat(session.historyRevision()).isEqualTo("0");
+    }
+
+    @Test
+    void newAttachmentExpiringAtLockedValidationDoesNotArchiveSession() {
+        UUID sessionId = fixture.service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null)).sessionId();
+        UUID attachmentId = UUID.randomUUID();
+        fixture.attachments.add(sessionId, attachmentId, "draft.pdf", Instant.now().plusSeconds(3600), true);
+        fixture.dependencies.result = new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                QaPorts.DependencyResult.NEW_ATTACHMENT_UNAVAILABLE);
+
+        assertRejectedWithoutWrites(sessionId, 410, "ATTACHMENT_EXPIRED",
+                new GenerationCommand(UUID.randomUUID(), "ASK", "带附件提问", List.of(attachmentId),
+                        new GenerationBase(null, "0"), null));
+
+        assertThat(fixture.service.getSession(OWNER, sessionId, null).archivedAt()).isNull();
     }
 
     @Test
@@ -528,17 +544,20 @@ class QaPathAndAcceptanceIT {
     }
 
     @Test
-    void replayOfLegacyOmittedThinkingLevelKeepsTheProviderDefaultSnapshot() {
+    void replayOfOmittedThinkingLevelKeepsTheFrozenDefaultAndRequestShape() {
         var source = fixture.dataSource;
         fixture.close();
+        String version = QaGenerationOptions.versionFor("fixture-model", 1, "profile");
+        var frozenPolicy = new QaGenerationOptions.Policy(version, true,
+                QaGenerationOptions.Policy.dashScopeVerified().supportedThinkingLevels());
         fixture = QaPersistenceIT.Fixture.open(source,
-                new QaTestDoubles.FakeGenerationIntake(QaGenerationOptions.Policy.providerDefaultOnly()),
+                new QaTestDoubles.FakeGenerationIntake(frozenPolicy),
                 new QaTestDoubles.FakeActivityRoute(2));
         UUID sessionId = fixture.service.createSession(OWNER,
                 new CreateSessionCommand("DIRECT", null, null, null)).sessionId();
         UUID requestId = UUID.randomUUID();
         GenerationBase base = new GenerationBase(null, "0");
-        var command = new GenerationCommand(requestId, "ASK", "冻结历史默认选项", null, base, null, null);
+        var command = new GenerationCommand(requestId, "ASK", "冻结默认选项", null, base, null, null);
         QaViews.GenerationAccepted accepted = fixture.service.acceptGeneration(OWNER,
                 AccessLevel.STUDENT, sessionId, command);
 
@@ -548,11 +567,11 @@ class QaPathAndAcceptanceIT {
         assertThat(replay.answerVersionId()).isEqualTo(accepted.answerVersionId());
         assertThat(replay.generationOptions()).isEqualTo(accepted.generationOptions());
         assertThat(replay.generationOptions().requested().thinkingLevel()).isNull();
-        assertThat(replay.generationOptions().effective().thinkingLevel()).isEqualTo("PROVIDER_DEFAULT");
-        assertThat(replay.generationOptions().version()).isEqualTo("qa-generation-options-v1");
+        assertThat(replay.generationOptions().effective().thinkingLevel()).isEqualTo("MEDIUM");
+        assertThat(replay.generationOptions().version()).isEqualTo(version);
 
         var explicit = new QaGenerationOptions.Request(false, QaGenerationOptions.ThinkingLevel.MEDIUM);
-        var changed = new GenerationCommand(requestId, "ASK", "冻结历史默认选项", null, base, null, explicit);
+        var changed = new GenerationCommand(requestId, "ASK", "冻结默认选项", null, base, null, explicit);
         assertThatThrownBy(() -> current.acceptGeneration(OWNER, AccessLevel.STUDENT, sessionId, changed))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("REQUEST_ID_REUSED"));

@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /** QA-02 acceptance: ASK/EDIT/REGENERATE validation, replay, single slot and archive decisions. */
@@ -189,17 +190,14 @@ class QaGenerationService {
         if (busy(session)) {
             throw QaFailure.generationInProgress(processingAnswerId(session));
         }
+        PlannedOperation planned = currentPlan(actorId, session, command, operation, preflight,
+                stamp);
         List<QaPorts.AttachmentRef> confirmed = lockRequestedAttachments(actorId, sessionId,
-                preflight.lockedAttachmentIds());
+                planned.lockedAttachmentIds(), planned.dependencySet().newAttachmentIds());
         QaGenerationOptions.Resolved resolvedOptions = QaGenerationOptions.resolve(requestedOptions,
                 optionsPolicy);
         String payloadHash = QaGenerationOptions.semanticPayloadHash(
                 payloadHash(command, operation), resolvedOptions);
-        PlannedOperation planned = currentPlan(actorId, session, command, operation, preflight,
-                stamp);
-        if (stamp.newAttachmentStorageMissing()) {
-            throw new QaFailure(410, "ATTACHMENT_EXPIRED", "文件已过期。");
-        }
         QaPorts.DependencyResult dependency = validateLockedDependencies(
                 planned.dependencySet(), stamp);
         if (dependency.state() == QaPorts.DependencyState.INVALID) {
@@ -265,10 +263,17 @@ class QaGenerationService {
         if (dependencies == null) {
             throw QaFailure.unavailable();
         }
+        if (stamp.newAttachmentStorageMissing()) {
+            throw new QaFailure(410, "ATTACHMENT_MISSING", "附件原件缺失，请重新上传。");
+        }
         QaPorts.DependencyResult result = dependencies.validateLockedDependenciesInTx(set, stamp);
         if (result == null || result.state() == null
                 || result.state() == QaPorts.DependencyState.UNAVAILABLE) {
             throw QaFailure.unavailable();
+        }
+        if (result.state() == QaPorts.DependencyState.INVALID
+                && QaPorts.DependencyResult.NEW_ATTACHMENT_UNAVAILABLE.equals(result.reason())) {
+            throw new QaFailure(410, "ATTACHMENT_EXPIRED", "文件已过期。");
         }
         return result;
     }
@@ -400,7 +405,7 @@ class QaGenerationService {
     }
 
     private List<QaPorts.AttachmentRef> lockRequestedAttachments(UUID actorId, UUID sessionId,
-            List<UUID> attachmentIds) {
+            List<UUID> attachmentIds, Set<UUID> newAttachmentIds) {
         if (attachmentIds == null || attachmentIds.isEmpty()) {
             return List.of();
         }
@@ -423,8 +428,11 @@ class QaGenerationService {
             if (ref == null) {
                 throw QaFailure.unavailable();
             }
-            if (!ref.available()
-                    || (ref.expiresAt() != null && !ref.expiresAt().isAfter(now))) {
+            if (newAttachmentIds.contains(id) && ref.missing()) {
+                throw new QaFailure(410, "ATTACHMENT_MISSING", "附件原件缺失，请重新上传。");
+            }
+            if (newAttachmentIds.contains(id) && (!ref.available()
+                    || (ref.expiresAt() != null && !ref.expiresAt().isAfter(now)))) {
                 throw new QaFailure(410, "ATTACHMENT_EXPIRED", "文件已过期。");
             }
             ordered.add(ref);
@@ -489,7 +497,7 @@ class QaGenerationService {
                 || usage.effectiveInputLimitTokens() == null) {
             throw QaFailure.contextCountUnavailable();
         }
-        Long limit = Boolean.FALSE.equals(options.providerEnableThinking())
+        Long limit = !options.providerEnableThinking()
                 && usage.nonThinkingInputLimitTokens() != null
                 ? usage.nonThinkingInputLimitTokens() : usage.effectiveInputLimitTokens();
         if (usage.usedInputTokens() > limit) {

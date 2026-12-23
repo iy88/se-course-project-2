@@ -59,51 +59,21 @@ class QaGenerationBridgeSettingsTest {
     }
 
     @Test
-    void restoresThePriorDevelopmentLimitsOnlyForAnExactLegacyProfile() {
-        var env = validEnvironment().withProperty("LLM_CONTEXT_LIMIT_TOKENS", "1000000")
-                .withProperty("LLM_INPUT_LIMIT_TOKENS", "991808")
-                .withProperty("LLM_THINKING_INPUT_LIMIT_TOKENS", "983616")
-                .withProperty("LLM_MAX_OUTPUT_TOKENS", "131072");
-        var settings = QaGenerationBridgeSettings.fromEnvironment(env);
-        String previous = "qa-generation-options-v1:qwen3.8-flash:prompt-1:"
-                + "9fc2ed2871dc183485a04f8d2b0a22e4523e2ceed23f32cce277c1c670d6b38a";
-        var snapshot = QaGenerationOptions.resolve(null,
-                new QaGenerationOptions.Policy(previous, true, EnumSet.allOf(ThinkingLevel.class)));
-        assertThat(settings.supportsOptions(snapshot)).isTrue();
-        assertThat(settings.limitsFor(snapshot)).isEqualTo(new RagPipeline.ModelLimits(32768, 28672, 4096));
-        env.setProperty("DASHSCOPE_RERANKER_MODEL", "other-reranker");
-        assertThat(QaGenerationBridgeSettings.fromEnvironment(env).supportsOptions(snapshot)).isFalse();
-    }
-
-    @Test
-    void resumesOnlyLegacyThinkingModesCompatibleWithTheCurrentProfile() {
+    void resumesTheFrozenCurrentProfileAndRejectsChangedLimits() {
         var settings = QaGenerationBridgeSettings.fromEnvironment(validEnvironment());
-        // Captured from the v1 implementation with the fixture environment.
-        String legacyVersion = "qa-generation-options-v1:qwen3.8-flash:prompt-1:"
-                + "94ad5e49dea80d0135b9875531996cbbf81d27d5e81f21f70310443dcb31e72e";
-        var legacy = new QaGenerationOptions.Policy(legacyVersion, true, EnumSet.allOf(ThinkingLevel.class));
-        var current = new QaGenerationOptions.Policy(settings.optionsVersion(), true,
+        var policy = new QaGenerationOptions.Policy(settings.optionsVersion(), true,
                 EnumSet.allOf(ThinkingLevel.class));
-        var legacyDefault = QaGenerationOptions.resolve(null, legacy);
-        var legacyOff = QaGenerationOptions.resolve(new QaGenerationOptions.Request(false, ThinkingLevel.OFF),
-                legacy);
-        var currentDefault = QaGenerationOptions.resolve(null, current);
-
-        assertThat(settings.optionsVersion()).startsWith("qa-generation-options-v2:qwen3.8-flash:");
-        assertThat(settings.supportsOptions(legacyDefault)).isTrue();
-        assertThat(settings.supportsOptions(legacyOff)).isTrue();
-        assertThat(settings.supportsOptions(currentDefault)).isTrue();
-        for (ThinkingLevel level : EnumSet.of(ThinkingLevel.LOW, ThinkingLevel.MEDIUM, ThinkingLevel.HIGH)) {
-            var explicit = new QaGenerationOptions.Request(false, level);
-            assertThat(settings.supportsOptions(QaGenerationOptions.resolve(explicit, legacy))).isFalse();
-            assertThat(settings.supportsOptions(QaGenerationOptions.resolve(explicit, current))).isTrue();
-        }
-
         var changed = QaGenerationBridgeSettings.fromEnvironment(
                 validEnvironment().withProperty("LLM_MAX_OUTPUT_TOKENS", "2000"));
-        assertThat(changed.supportsOptions(legacyDefault)).isFalse();
-        assertThat(changed.supportsOptions(legacyOff)).isFalse();
-        assertThat(changed.supportsOptions(currentDefault)).isFalse();
+
+        assertThat(settings.optionsVersion()).startsWith("qa-generation-options-v2:qwen3.8-flash:");
+        for (ThinkingLevel level : ThinkingLevel.values()) {
+            var snapshot = QaGenerationOptions.resolve(new QaGenerationOptions.Request(false, level), policy);
+            assertThat(settings.supportsOptions(snapshot)).isTrue();
+            assertThat(changed.supportsOptions(snapshot)).isFalse();
+        }
+        var defaultProfile = QaGenerationOptions.resolve(null, QaGenerationOptions.Policy.dashScopeVerified());
+        assertThat(settings.supportsOptions(defaultProfile)).isTrue();
     }
 
     @Test

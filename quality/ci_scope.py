@@ -1,4 +1,4 @@
-"""Select CI checks from the entire change, then reconcile the plan against GitHub's job results."""
+"""Select CI checks from the verified change range, then reconcile the plan against GitHub's job results."""
 
 from functools import cache
 import json
@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from backend_shards import load_shards
+from ci_baseline import pr_baseline, run_git
 from ci_paths import ALL_AREAS as AREAS, changed_areas
 
 
@@ -25,11 +26,7 @@ def job_areas():
     }
 
 
-def run_git(*args):
-    return subprocess.check_output(["git", *args])
-
-
-def select(event, base, head, force=False):
+def select(event, base, head, force=False, pr_head=None):
     if force:
         return AREAS, "full-ci label · all checks required"
     if event not in ("pull_request", "push"):
@@ -39,16 +36,16 @@ def select(event, base, head, force=False):
     try:
         if run_git("rev-parse", "HEAD").decode().strip() != head:
             return AREAS, "checkout differs from event"
-        # A PR checkout is GitHub's synthetic merge. Its first parent is the tested base.
-        if event == "pull_request" and run_git("rev-parse", "HEAD^1").decode().strip() != base:
-            return AREAS, "merge base changed"
+        reason = "push"
+        if event == "pull_request":
+            base, reason = pr_baseline(base, pr_head)
         diff = run_git("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--")
-    except subprocess.CalledProcessError:
-        return AREAS, "unable to resolve revision range"
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError) as error:
+        return AREAS, f"unverified revision range ({type(error).__name__}) · all checks required"
     if not diff or not diff.endswith(b"\0"):
         return AREAS, "empty or incomplete diff"
     paths = [os.fsdecode(path) for path in diff[:-1].split(b"\0")]
-    return changed_areas(paths), f"{len(paths)} changed paths · {base[:8]} to {head[:8]}"
+    return changed_areas(paths), f"{reason} · {len(paths)} changed paths · {base[:8]} to {head[:8]}"
 
 
 def summarize(lines):
@@ -59,7 +56,8 @@ def summarize(lines):
 
 def detect():
     selected, reason = select(os.environ["GITHUB_EVENT_NAME"], os.environ["BASE_SHA"],
-                              os.environ["GITHUB_SHA"], os.environ["FULL_CI"] == "true")
+                              os.environ["GITHUB_SHA"], os.environ["FULL_CI"] == "true",
+                              os.environ.get("PR_HEAD"))
     if not selected <= AREAS:
         raise ValueError("unrecognized check area")
     scope = {area: area in selected for area in sorted(AREAS)}

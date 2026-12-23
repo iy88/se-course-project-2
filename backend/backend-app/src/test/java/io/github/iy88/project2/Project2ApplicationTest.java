@@ -2,6 +2,7 @@ package io.github.iy88.project2;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess;
+import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -13,13 +14,18 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import com.zaxxer.hikari.HikariDataSource;
 import io.lettuce.core.api.StatefulRedisConnection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Answers;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
@@ -27,7 +33,10 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import tools.jackson.databind.json.JsonMapper;
 
 @TestPropertySource("/runtime-test.properties")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
@@ -54,6 +63,7 @@ import org.springframework.web.bind.annotation.RestController;
 @ActiveProfiles({"prod", "sk05-gateway-test"})
 @Import(Project2ApplicationTest.GatewayWriteController.class)
 class Project2ApplicationTest {
+    private static final String API_BASE = "/api/v1";
     private static final String USER_HOST = "user.example.test";
     private static final String ADMIN_HOST = "admin.example.test";
 
@@ -66,6 +76,8 @@ class Project2ApplicationTest {
     @MockitoBean(answers = Answers.RETURNS_DEEP_STUBS)
     StatefulRedisConnection<String, String> redisConnection;
 
+    @MockitoBean
+    RedisAdmissionContinuity.Bootstrap admissionBootstrap;
 
     @MockitoBean
     SessionAccess sessions;
@@ -131,13 +143,15 @@ class Project2ApplicationTest {
     }
 
     @Test
-    void servesTheOpenApiDocumentAndKeepsExampleRoutesTestOnly() throws Exception {
+    void servesTheOpenApiDocumentAndKeepsExampleRoutesTestOnly(
+            @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings) throws Exception {
         String address = "http://127.0.0.1:" + port;
         try (var client = HttpClient.newHttpClient()) {
             var spec = HttpRequest.newBuilder(URI.create(address + "/openapi.json")).build();
             var doc = client.send(spec, HttpResponse.BodyHandlers.ofString());
             assertThat(doc.statusCode()).isEqualTo(200);
             assertThat(doc.body()).contains("\"openapi\": \"3.1.0\"").doesNotContain("/skeleton/examples");
+            assertRouteParity(openApiRoutes(doc.body()), springRoutes(mappings));
 
             var sample = HttpRequest.newBuilder(URI.create(address + "/api/v1/skeleton/examples")).build();
             var missing = client.send(sample, HttpResponse.BodyHandlers.ofString());
@@ -145,6 +159,51 @@ class Project2ApplicationTest {
             assertThat(missing.body()).contains("NOT_FOUND", "traceId",
                     missing.headers().firstValue("X-Request-Id").orElseThrow());
         }
+    }
+
+    private static void assertRouteParity(Set<String> documented, Set<String> registered) {
+        var missing = new TreeSet<>(documented);
+        missing.removeAll(registered);
+        var undocumented = new TreeSet<>(registered);
+        undocumented.removeAll(documented);
+        assertThat(registered).withFailMessage("Missing in Spring: %s%nMissing in OpenAPI: %s", missing, undocumented)
+                .isEqualTo(documented);
+    }
+
+    private static Set<String> openApiRoutes(String document) {
+        var spec = JsonMapper.builder().build().readTree(document);
+        String base = spec.at("/servers/0/url").asString();
+        assertThat(base).isEqualTo(API_BASE);
+        Set<String> routes = new TreeSet<>();
+        var paths = spec.path("paths");
+        for (String path : paths.propertyNames()) {
+            for (RequestMethod method : RequestMethod.values()) {
+                var operation = paths.path(path).path(method.name().toLowerCase(Locale.ROOT));
+                if (!operation.isMissingNode()) {
+                    String route = method + " " + base + path;
+                    assertThat(operation.path("x-implementation-status").asString("")).as(route).isEqualTo("implemented");
+                    routes.add(route);
+                }
+            }
+        }
+        return routes;
+    }
+
+    private static Set<String> springRoutes(RequestMappingHandlerMapping mappings) {
+        Set<String> routes = new TreeSet<>();
+        mappings.getHandlerMethods().forEach((mapping, handler) -> {
+            if (handler.getBeanType() == GatewayWriteController.class) {
+                return;
+            }
+            for (String path : mapping.getPatternValues()) {
+                if (path.equals(API_BASE) || path.startsWith(API_BASE + "/")) {
+                    var methods = mapping.getMethodsCondition().getMethods();
+                    assertThat(methods).as("Explicit HTTP methods for %s", path).isNotEmpty();
+                    methods.forEach(method -> routes.add(method + " " + path));
+                }
+            }
+        });
+        return routes;
     }
 
     private HttpResponse<String> write(HttpClient client, String targetHost, String originHost)

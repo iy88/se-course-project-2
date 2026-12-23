@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -123,6 +124,7 @@ class MaterialOutboxRabbitIT {
             var launcher = new OutboxPublishLauncher(outbox, outboxPublisher, runtime, Clock.systemUTC(),
                     MaterialTasks.PUBLISHED_ROUTES, 20);
             var extractions = mock(MaterialExtractions.class);
+            when(extractions.run(any(UUID.class), anyInt(), eq(epoch), any(Instant.class))).thenReturn(true);
             var cleanups = mock(MaterialCleanups.class);
             var traffic = new ConsumerTraffic();
             var consumeClient = rabbitClient();
@@ -138,7 +140,7 @@ class MaterialOutboxRabbitIT {
                 await("material consumers subscribed", () -> Boolean.TRUE.equals(
                         messaging.queueSubscriptions().get(MaterialTasks.EXTRACT_QUEUE))
                         && Boolean.TRUE.equals(messaging.queueSubscriptions().get(MaterialTasks.CLEANUP_QUEUE)));
-                verifyOutboxDelivery(channel, probe, jdbc, transactions, tasks, traffic, extractions, cleanups);
+                verifyOutboxDelivery(channel, probe, jdbc, transactions, tasks, traffic, extractions, cleanups, epoch);
             } finally {
                 listener.close();
                 launcher.close();
@@ -158,7 +160,7 @@ class MaterialOutboxRabbitIT {
 
     private static void verifyOutboxDelivery(Channel channel, String probe, JdbcTemplate jdbc,
             TransactionTemplate transactions, MaterialTasks tasks, ConsumerTraffic traffic,
-            MaterialExtractions extractions, MaterialCleanups cleanups) throws Exception {
+            MaterialExtractions extractions, MaterialCleanups cleanups, UUID epoch) throws Exception {
         UUID rolledBack = UUID.randomUUID();
         transactions.executeWithoutResult(status -> {
             tasks.extraction(rolledBack, 0, 1, Instant.now());
@@ -199,7 +201,7 @@ class MaterialOutboxRabbitIT {
                 .filter(m -> m.routingKey().equals(IndexMessageCodec.CLEANUP_ROUTING_KEY))
                 .findFirst().orElseThrow();
         assertEquals(retired, new IndexMessageCodec().decodeRetiredScope(indexCleanup));
-        verifyMaterialTasks(jdbc, traffic, extractions, cleanups, extract, cleanup, deletion);
+        verifyMaterialTasks(jdbc, traffic, extractions, cleanups, extract, cleanup, deletion, epoch);
 
         Instant due = Instant.now().plusSeconds(2);
         UUID retry = UUID.randomUUID();
@@ -216,12 +218,12 @@ class MaterialOutboxRabbitIT {
         assertEquals(3, traffic.deliveries(), "expected three material task deliveries");
         assertEquals(3, traffic.acknowledgements(), "expected three material task acknowledgements");
         assertEquals(1, completedReceipts(jdbc, retry, "material.extraction", "1"));
-        verify(extractions).run(eq(retry), eq(1), any(Instant.class));
+        verify(extractions).run(eq(retry), eq(1), eq(epoch), any(Instant.class));
     }
 
     private static void verifyMaterialTasks(JdbcTemplate jdbc, ConsumerTraffic traffic,
             MaterialExtractions extractions, MaterialCleanups cleanups, UUID extract, UUID cleanup,
-            MaterialCleanups.Deletion deletion) throws Exception {
+            MaterialCleanups.Deletion deletion, UUID epoch) throws Exception {
         await("two material tasks completed and acknowledged", () ->
                 completedReceipts(jdbc, extract, "material.extraction", "0") == 1
                         && completedReceipts(jdbc, cleanup, "material.cleanup", "1") == 1
@@ -230,7 +232,7 @@ class MaterialOutboxRabbitIT {
         assertEquals(1, completedReceipts(jdbc, cleanup, "material.cleanup", "1"));
         assertEquals(2, traffic.deliveries(), "expected two material task deliveries");
         assertEquals(2, traffic.acknowledgements(), "expected two material task acknowledgements");
-        verify(extractions).run(eq(extract), eq(0), any(Instant.class));
+        verify(extractions).run(eq(extract), eq(0), eq(epoch), any(Instant.class));
         verify(cleanups).delete(deletion);
         verify(cleanups).markDeleted(eq(deletion), any(Instant.class));
     }

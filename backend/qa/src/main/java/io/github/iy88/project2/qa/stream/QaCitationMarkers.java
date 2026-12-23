@@ -4,7 +4,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Extracts legal independent-line citation ordinals from raw answer Markdown. */
+/** Extracts legal paragraph and sentence citation ordinals from raw answer Markdown. */
 public final class QaCitationMarkers {
     private QaCitationMarkers() {
     }

@@ -1,17 +1,21 @@
 package io.github.iy88.project2.rabbitmq;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.rabbitmq.client.Channel;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.core.async.runtime.GuardedWork;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -68,6 +72,34 @@ class RabbitPushConsumerTest {
             verify(channel, never()).basicAck(1, false);
             verify(channel, never()).basicNack(1, false, true);
         } finally {
+            container.destroy();
+        }
+    }
+
+    @Test
+    void fullGuardedCapacityRequeuesAfterBackoffWithoutAcknowledgingOrClosingTheChannel() throws Exception {
+        var guard = new GuardedWork(1, Duration.ofSeconds(30));
+        var release = new CompletableFuture<Void>();
+        var consumer = new RabbitPushConsumer(mock(ConnectionFactory.class));
+        var channel = mock(Channel.class);
+        when(channel.isOpen()).thenReturn(true);
+        var container = consumer.controlledContainer("semantic.task", 1, 1,
+                (message, control) -> guard.run(() -> DeliveryDisposition.PROCESSED), true);
+        try {
+            assertThatThrownBy(() -> guard.run(() -> {
+                GuardedWork.claimCurrent(Duration.ofMillis(100));
+                return release.join();
+            })).isInstanceOf(GuardedWork.Unavailable.class);
+            var listener = (ChannelAwareMessageListener) container.getMessageListener();
+            long started = System.nanoTime();
+            listener.onMessage(message("1", UUID.randomUUID().toString()), channel);
+
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(Duration.ofSeconds(1));
+            verify(channel).basicNack(1, false, true);
+            verify(channel, never()).basicAck(1, false);
+            verify(channel, never()).abort();
+        } finally {
+            release.complete(null);
             container.destroy();
         }
     }

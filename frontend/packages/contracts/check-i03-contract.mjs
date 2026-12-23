@@ -251,7 +251,7 @@ for (const [id, method, path, operationId, status, schemaName] of newOperations)
   assert.equal(operation.operationId, operationId);
   assert.ok(operation.summary?.startsWith(id + " "), id + " summary must identify the contract");
   assert.equal(operation["x-iteration"], "I03", id + " must be tagged I03");
-  assert.equal(operation["x-implementation-status"], "planned", id + " must be planned");
+  assert.equal(operation["x-implementation-status"], "implemented", id + " must be implemented");
   assert.deepEqual(operation.security, [{ session: [] }], id + " must require a session");
   const response = operation.responses[String(status)];
   assert.ok(response, id + " is missing success status " + status);
@@ -355,10 +355,7 @@ assert.deepEqual(schemas.QaGenerationOptionsRequest.default, {
   thinkingLevel: "MEDIUM",
 });
 assert.equal(designCase("QA-OPTIONS-DEFAULT").expect.effective.thinkingLevel, "MEDIUM");
-assert.equal(
-  designCase("QA-OPTIONS-HISTORY").generationOptions.effective.thinkingLevel,
-  "PROVIDER_DEFAULT",
-);
+assert.equal(designCase("QA-OPTIONS-HISTORY").generationOptions.effective.thinkingLevel, "MEDIUM");
 for (const id of ["QA-OPTIONS-ASK", "QA-OPTIONS-DEFAULT"]) {
   const item = designCase(id);
   assertMatches("design " + id + " request", schemas.GenerationRequest, item.request);
@@ -744,6 +741,38 @@ assertRejects("QA-05 invalid effective thinking level", schemas.QaGenerationOpti
   ...fx.generationOptions,
   effective: { queryRewriteEnabled: true, thinkingLevel: "DEFAULT" },
 });
+assertRejects("QA-02 rejects provider-default thinking", schemas.GenerationRequest, {
+  ...fx.askRequestWithOptions,
+  options: { ...fx.askRequestWithOptions.options, thinkingLevel: "PROVIDER_DEFAULT" },
+});
+assertRejects("QA-05 rejects provider-default thinking", schemas.QaGenerationOptionsView, {
+  ...fx.generationOptionsDefault,
+  effective: { queryRewriteEnabled: false, thinkingLevel: "PROVIDER_DEFAULT" },
+});
+assertRejects(
+  "QA capabilities reject provider-default thinking",
+  schemas.QaGenerationCapabilities,
+  {
+    ...fx.generationCapabilities,
+    defaultThinkingLevel: "PROVIDER_DEFAULT",
+  },
+);
+assertRejects("QA-05 rejects v1 generation options", schemas.QaGenerationOptionsView, {
+  ...fx.generationOptions,
+  version: "qa-generation-options-v1",
+});
+assertRejects("QA capabilities reject v1 policy versions", schemas.QaGenerationCapabilities, {
+  ...fx.generationCapabilities,
+  optionsVersion: "qa-generation-options-v1:example-model:prompt-1:example-profile",
+});
+assertMatches(
+  "QA options accept a model-qualified v2 policy version",
+  schemas.QaGenerationOptionsView,
+  {
+    ...fx.generationOptions,
+    version: "qa-generation-options-v2:example-model:prompt-1:example-profile",
+  },
+);
 assertRejects("QA-05 options missing version", schemas.QaGenerationOptionsView, {
   requested: fx.generationOptions.requested,
   effective: fx.generationOptions.effective,
@@ -1045,6 +1074,11 @@ assertRejects("A-30 missing updater", schemas.LLMQuotaPolicyView, {
   ...fx.quotaPolicy,
   updatedBy: { accountId: fx.ids.admin },
 });
+assert.equal(schemas.LLMQuotaPolicyView.properties.pricingVersion.readOnly, true);
+assertRejects("A-31 cannot set pricing version", schemas.LLMQuotaPolicyUpdateRequest, {
+  ...fx.policyUpdateRequest,
+  pricingVersion: fx.quotaPolicy.pricingVersion,
+});
 assertRejects("A-31 zero limit request", schemas.LLMQuotaPolicyUpdateRequest, {
   ...fx.policyUpdateRequest,
   fiveHourCostLimit: 0,
@@ -1188,6 +1222,7 @@ assert.deepEqual(schemas.ModelCallPurpose.enum, [
   "QA_QUERY",
   "QA_RERANK",
   "QA_GENERATION",
+  "QA_TITLE",
 ]);
 assertRejects("ST-07 invalid purpose", schemas.ModelCallAttempt, {
   ...fx.modelCallAttempt,
@@ -1825,7 +1860,8 @@ assert.equal(fx.dependencyArchiveCases.firstInvalidNewAttachment.archiveUnrelate
 assert.equal(fx.citationOpenCases.sourceUnavailable.code, "SOURCE_UNAVAILABLE");
 assert.equal(fx.citationOpenCases.visitTargetConflict.code, "VISIT_TARGET_CONFLICT");
 assert.equal(fx.citationOpenCases.success.status, 302);
-assert.equal(fx.attachmentOpenCases.expiredOrMissing.code, "ATTACHMENT_EXPIRED");
+assert.equal(fx.attachmentOpenCases.missing.code, "ATTACHMENT_MISSING");
+assert.equal(fx.attachmentOpenCases.expired.code, "ATTACHMENT_EXPIRED");
 assert.equal(fx.attachmentOpenCases.storageUnknown.status, 503);
 assert.equal(fx.attachmentOpenCases.otherOwnerOrUnknown.status, 404);
 assert.equal(fx.deleteRecoveryCases.pending.confirmation, "PENDING");
@@ -1914,15 +1950,17 @@ assert.deepEqual(schemas.QaSseEventName.enum, [
 ]);
 assert.deepEqual(schemas.QaOriginType.enum, ["DIRECT", "COURSE", "SECTION", "MATERIAL"]);
 assert.deepEqual(schemas.QaThinkingLevel.enum, ["OFF", "LOW", "MEDIUM", "HIGH"]);
-assert.deepEqual(schemas.QaEffectiveThinkingLevel.enum, [
-  "PROVIDER_DEFAULT",
-  "OFF",
-  "LOW",
-  "MEDIUM",
-  "HIGH",
-]);
+assert.equal(schemas.QaEffectiveThinkingLevel, undefined);
+assert.equal(
+  schemas.QaEffectiveGenerationOptions.properties.thinkingLevel.$ref,
+  "#/components/schemas/QaThinkingLevel",
+);
 assert.deepEqual(schemas.QaAssistantStatus.enum, ["QUEUED", "RUNNING", "COMPLETED", "FAILED"]);
-assert.deepEqual(schemas.AttachmentView.properties.availability.enum, ["AVAILABLE", "EXPIRED"]);
+assert.deepEqual(schemas.AttachmentView.properties.availability.enum, [
+  "AVAILABLE",
+  "EXPIRED",
+  "MISSING",
+]);
 assert.deepEqual(schemas.CitationView.properties.availability.enum, [
   "AVAILABLE",
   "UNAVAILABLE",

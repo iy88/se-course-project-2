@@ -1,5 +1,7 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 import { READING_IDS, createReadingDouble } from "./support/fake-reading-api.mjs";
 
 const coursePath = `/courses/${READING_IDS.courseId}`;
@@ -24,6 +26,20 @@ async function startReading(page) {
   await signIn(page);
   return { account, reading };
 }
+
+test("无效的课程地址从左上角返回首页，无效小节从标题左侧返回目录", async ({ page }) => {
+  await createDiscoveryDouble().attach(page);
+  await startReading(page);
+  await page.goto("/courses/invalid");
+  await expect(page.getByRole("heading", { name: "页面未找到" })).toBeVisible();
+  const home = page.getByRole("link", { name: "返回", exact: true });
+  await expect(home).toHaveAttribute("href", "/");
+  await expect(page.locator(".not-found-page > :first-child")).toHaveClass("back-link");
+  await page.goto(sectionPath("invalid"));
+  const sectionBack = await expectBackHeading(page, "返回课程目录", "无法打开本节");
+  await sectionBack.click();
+  await expect(page).toHaveURL(/\/courses$/);
+});
 
 test("the published outline numbers unnumbered titles on desktop and mobile", async ({ page }) => {
   await startReading(page);
@@ -133,6 +149,7 @@ async function expectSectionMaterialReferences(page, reading) {
     page.locator(`[data-reference-id="${downloadReferenceId}"] .reading-reference-label`),
   ).toHaveText("模拟观测数据");
   const download = page.getByRole("link", { name: "打开资料（下载）" });
+  await expect(download).not.toHaveAttribute("target", "_blank");
   await expect(download).toHaveAttribute(
     "href",
     new RegExp(
@@ -145,6 +162,31 @@ async function expectSectionMaterialReferences(page, reading) {
   );
 }
 
+test("下载资料使用服务端中文文件名并保留当前阅读页", async ({ page }) => {
+  await startReading(page);
+  await page.goto(sectionPath(READING_IDS.sections.concept));
+  const download = page.getByRole("link", { name: "打开资料（下载）" });
+  await expect(download).toBeVisible();
+  const initial = page.url();
+  const count = page.context().pages().length;
+  await page.route("**/references/" + downloadReferenceId + "/open?*", (route) =>
+    route.fulfill({
+      headers: {
+        "Content-Disposition":
+          "attachment; filename*=UTF-8\x27\x27" + encodeURIComponent("课程练习.zip"),
+      },
+      contentType: "application/zip",
+      body: "fixture",
+    }),
+  );
+  const [file] = await Promise.all([
+    page.waitForEvent("download", { timeout: 5000 }),
+    download.click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("课程练习.zip");
+  expect(page.context().pages()).toHaveLength(count);
+  expect(page.url()).toBe(initial);
+});
 test("a section opens directly and moves to the next and previous section", async ({ page }) => {
   const { reading } = await startReading(page);
   await page.goto(sectionPath(READING_IDS.sections.concept));

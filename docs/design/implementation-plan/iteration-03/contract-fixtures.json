@@ -191,9 +191,9 @@
         },
         "effective": {
           "queryRewriteEnabled": true,
-          "thinkingLevel": "PROVIDER_DEFAULT"
+          "thinkingLevel": "MEDIUM"
         },
-        "version": "qa-generation-options-v1"
+        "version": "qa-generation-options-v2"
       },
       "generationOptionsCapabilities": {
         "queryRewriteEnabledSupported": true,
@@ -208,9 +208,8 @@
         "optionsVersion": "qa-generation-options-v2"
       },
       "expect": {
-        "oldApiWithoutOptionsReadable": true,
         "newRequestWithoutOptionsUsesDefaults": true,
-        "oldVersionKeepsFrozenOptionsAfterRegenerate": true
+        "previousAnswerKeepsFrozenOptionsAfterRegenerate": true
       }
     },
     {

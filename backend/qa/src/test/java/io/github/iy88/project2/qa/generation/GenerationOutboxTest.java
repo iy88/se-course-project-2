@@ -25,7 +25,7 @@ class GenerationOutboxTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final UUID EPOCH = UUID.fromString("00000000-0000-4000-8000-000000000119");
     private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     private final OutboxStore store = mock(OutboxStore.class);
     private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
@@ -70,6 +70,33 @@ class GenerationOutboxTest {
                     route + ":" + task.dispatchNo() + ":" + envelope.payloadRef()));
         }
         assertThat(persisted).hasSize(3);
+    }
+
+    @Test
+    void dispatchesOnlyTitleTaskIdentityOnTheExistingGenerateRoute() {
+        UUID taskId = UUID.randomUUID();
+
+        outbox.dispatchTitleInTx(taskId, 1, NOW);
+        outbox.dispatchTitleInTx(taskId, 1, NOW);
+        outbox.dispatchTitleInTx(taskId, 2, NOW.plusSeconds(1));
+
+        MessageIntent first = persisted.getFirst();
+        MessageEnvelope envelope = first.envelope();
+        assertThat(envelope.kind()).isEqualTo(MessageKind.TASK);
+        assertThat(envelope.sourceType()).isEqualTo(QaGenerationTopology.QA_TITLE_TYPE);
+        assertThat(envelope.destination()).isEqualTo(QaGenerationTopology.TASK_EXCHANGE);
+        assertThat(envelope.routingKey()).isEqualTo(
+                topology.taskRoutingKey(QaGenerationTopology.MODEL_GENERATE, taskId));
+        assertThat(envelope.sourceId()).isEqualTo(taskId);
+        assertThat(envelope.eventOrTaskId()).isEqualTo(taskId);
+        assertThat(envelope.sourceVersion()).isEqualTo(1);
+        assertThat(envelope.dispatchNo()).isEqualTo(1);
+        assertThat(envelope.payloadRef()).isEqualTo(taskId.toString());
+        assertThat(persisted.get(1).dedupeDigest()).isEqualTo(first.dedupeDigest());
+        MessageIntent replacement = persisted.getLast();
+        assertThat(replacement.envelope().dispatchNo()).isEqualTo(2);
+        assertThat(replacement.dedupeDigest()).isNotEqualTo(first.dedupeDigest());
+        assertThat(replacement.availableAt()).isEqualTo(NOW.plusSeconds(1));
     }
 
     @Test

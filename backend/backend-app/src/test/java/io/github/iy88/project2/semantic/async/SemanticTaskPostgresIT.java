@@ -39,6 +39,7 @@ import java.util.ArrayList;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -53,6 +54,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -266,12 +269,18 @@ class SemanticTaskPostgresIT {
         restarted.bootstrap();
         assertThat(scopeRevision("dirty_revision", "*")).isOne();
         jdbc.update("UPDATE async_runtime_state SET gate_state = 'OPEN'");
-        restarted.bootstrap();
-        restarted.bootstrap();
+        restarted.recover(UUID.randomUUID());
+        assertThat(scopeRevision("dirty_revision", "*")).isOne();
+        restarted.recover(epoch);
+        restarted.recover(epoch);
         assertThat(scopeRevision("dirty_revision", "*")).isEqualTo(2);
-        jdbc.update("UPDATE async_runtime_state SET recovery_epoch = ?", UUID.randomUUID());
+        UUID nextEpoch = UUID.randomUUID();
+        jdbc.update("UPDATE async_runtime_state SET recovery_epoch = ?", nextEpoch);
         assertThat(events.consume(envelope)).isEqualTo(DeliveryDisposition.STALE);
-        events.bootstrap();
+        events.recover(epoch);
+        assertThat(scopeRevision("dirty_revision", "*")).isEqualTo(2);
+        events.recover(nextEpoch);
+        events.recover(nextEpoch);
         assertThat(scopeRevision("dirty_revision", "*")).isEqualTo(3);
     }
 
@@ -414,20 +423,21 @@ class SemanticTaskPostgresIT {
         assertThat(tx.inTransaction(() -> tasks.retry(retry))).isEqualTo(Settlement.ACK);
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     @EnabledIf("rabbitAvailable")
-    void watchdogRedeliveryCanExhaustAnUnavailableSourceAndLaterEventsRecover() throws Exception {
+    void redeliversBeforeStalledCodeReturnsAndLaterEventsRecover(boolean withStandby) throws Exception {
         var rabbit = rabbitClient();
         var attempts = new AtomicInteger();
         var firstCommit = new AtomicInteger();
         var secondCommit = new CountDownLatch(1);
         var firstReturned = new CountDownLatch(1);
-        var releaseFirst = new CountDownLatch(1);
+        var releaseFirst = new CompletableFuture<Void>();
         var workerEvents = new SemanticEvents(runtime, receipts, tx, tasks, clock);
         SemanticPageCalculator calculator = (type, key, generation, revision, batch, checkpoint) -> {
             int run = attempts.incrementAndGet();
             if (run == 1) {
-                await(releaseFirst);
+                releaseFirst.join();
                 firstReturned.countDown();
                 return () -> {
                     firstCommit.incrementAndGet();
@@ -448,13 +458,15 @@ class SemanticTaskPostgresIT {
         try (var client = rabbit.newConnection();
                 var channel = client.createChannel()) {
             declareSemanticQueues(channel);
-            try (var first = new SemanticMessaging(new CachingConnectionFactory(rabbitClient()),
-                        1, processing, workerEvents);
-                    var second = new SemanticMessaging(new CachingConnectionFactory(rabbitClient()),
-                        1, processing, workerEvents)) {
+            try (var messaging = new SemanticMessaging(new CachingConnectionFactory(rabbitClient()),
+                        1, Duration.ofSeconds(2), processing, workerEvents);
+                    var standby = withStandby ? new SemanticMessaging(new CachingConnectionFactory(rabbitClient()),
+                        1, Duration.ofSeconds(2), processing, workerEvents) : null) {
                 at(100);
-                first.start();
-                second.start();
+                messaging.start();
+                if (standby != null) {
+                    standby.start();
+                }
                 publishCourseChanged(publisher, "first-publication", 0);
                 assertThat(publisher.publishDue(epoch, route(), 10, at(5)).published()).isOne();
                 try {
@@ -462,7 +474,7 @@ class SemanticTaskPostgresIT {
                     assertThat(attempts.get()).isEqualTo(2);
                     assertThat(firstReturned.getCount()).isOne();
                 } finally {
-                    releaseFirst.countDown();
+                    releaseFirst.complete(null);
                 }
                 assertThat(firstReturned.await(5, TimeUnit.SECONDS)).isTrue();
                 awaitState(() -> "FAILED".equals(jdbc.queryForObject("""
@@ -482,6 +494,7 @@ class SemanticTaskPostgresIT {
                     .getMessageCount()).isZero();
             deleteSemanticQueues(channel);
         } finally {
+            releaseFirst.complete(null);
             publisherConnection.destroy();
         }
     }
@@ -548,17 +561,6 @@ class SemanticTaskPostgresIT {
             for (String task : SemanticTopology.TASKS) {
                 channel.queueBind(queue, SemanticTopology.TASK_EXCHANGE, SemanticTopology.taskKey(task, shard));
             }
-        }
-    }
-
-    private static void await(CountDownLatch latch) {
-        try {
-            if (!latch.await(25, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Test delivery was not released");
-            }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Test delivery was interrupted", interrupted);
         }
     }
 

@@ -9,6 +9,7 @@ import java.util.function.BooleanSupplier;
 /** One local heartbeat per claimed operation. Ownership checks must also fence the durable commit. */
 public final class WorkLease implements AutoCloseable {
     private final CountDownLatch stopped = new CountDownLatch(1);
+    private final GuardedWork.Watch watch = GuardedWork.current();
     private final long idleNanos;
     private volatile long progressAt = System.nanoTime();
     private volatile RuntimeException failure;
@@ -17,7 +18,13 @@ public final class WorkLease implements AutoCloseable {
         Objects.requireNonNull(renew);
         long delay = positiveNanos(interval);
         idleNanos = idle == null ? Long.MAX_VALUE : positiveNanos(idle);
-        Thread.ofVirtual().name("work-lease").start(() -> run(delay, renew));
+        Thread.ofVirtual().name("work-lease").start(() -> {
+            if (watch == null) {
+                run(delay, renew);
+            } else {
+                GuardedWork.withWatch(watch, () -> run(delay, renew));
+            }
+        });
     }
 
     public static Duration interval(Duration leaseDuration) {
@@ -64,17 +71,23 @@ public final class WorkLease implements AutoCloseable {
         } catch (RuntimeException unavailable) {
             failure = unavailable;
         }
+        if (watch != null) {
+            watch.lose();
+        }
         close();
         return false;
     }
 
     private boolean active() {
-        return System.nanoTime() - progressAt < idleNanos;
+        return (watch == null || watch.active()) && System.nanoTime() - progressAt < idleNanos;
     }
 
     /** Only real application progress may reset the idle window. */
     public void progress() {
         check();
+        if (watch != null) {
+            watch.advance();
+        }
         progressAt = System.nanoTime();
     }
 

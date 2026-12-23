@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -39,6 +40,7 @@ public class AccountQuotaService implements ModelBudgetPort {
     private final TransactionTemplate transactions;
     private final Supplier<Instant> time;
     private final Function<AuthorizationRequest, ModelCosting.Rates> tokenRates;
+    private final RowMapper<QuotaPolicy> policyMapper;
 
     public AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions) {
         this(jdbc, transactions, AccountQuotaService::defaultTokenRates);
@@ -46,20 +48,27 @@ public class AccountQuotaService implements ModelBudgetPort {
 
     public AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions,
             Function<AuthorizationRequest, ModelCosting.Rates> tokenRates) {
-        this(jdbc, transactions, tokenRates, () -> required(jdbc.queryForObject(
+        this(jdbc, transactions, tokenRates, null);
+    }
+
+    public AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions,
+            Function<AuthorizationRequest, ModelCosting.Rates> tokenRates, String pricingVersion) {
+        this(jdbc, transactions, tokenRates, pricingVersion, () -> required(jdbc.queryForObject(
                 "SELECT clock_timestamp()", (row, index) -> row.getTimestamp(1).toInstant())));
     }
 
     public AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions, Clock clock) {
-        this(jdbc, transactions, AccountQuotaService::defaultTokenRates, Objects.requireNonNull(clock)::instant);
+        this(jdbc, transactions, AccountQuotaService::defaultTokenRates, null, Objects.requireNonNull(clock)::instant);
     }
 
     private AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions,
-            Function<AuthorizationRequest, ModelCosting.Rates> tokenRates, Supplier<Instant> time) {
+            Function<AuthorizationRequest, ModelCosting.Rates> tokenRates, String pricingVersion, Supplier<Instant> time) {
         this.jdbc = Objects.requireNonNull(jdbc);
         this.transactions = new TransactionTemplate(Objects.requireNonNull(transactions));
         this.time = time;
         this.tokenRates = Objects.requireNonNull(tokenRates);
+        // Rates and version belong to the same deployment. The stored version is the bootstrap fallback.
+        this.policyMapper = (row, index) -> AccountQuotaRows.mapPolicy(row, pricingVersion);
     }
 
     // ---- policy lifecycle and reset ---------------------------------------------------------
@@ -105,11 +114,11 @@ public class AccountQuotaService implements ModelBudgetPort {
     }
 
     public Optional<QuotaPolicy> currentPolicy() {
-        return jdbc.query(AccountQuotaRows.POLICY_SELECT, AccountQuotaRows::mapPolicy).stream().findFirst();
+        return jdbc.query(AccountQuotaRows.POLICY_SELECT, policyMapper).stream().findFirst();
     }
 
-    public QuotaPolicy updatePolicy(QuotaPolicySettings settings, long expectedRevision, UUID actorId, String reason) {
-        Objects.requireNonNull(settings);
+    public QuotaPolicy updatePolicy(QuotaLimits limits, long expectedRevision, UUID actorId, String reason) {
+        Objects.requireNonNull(limits);
         if (expectedRevision < 1 || reason == null || reason.isBlank()) {
             throw new IllegalArgumentException("A current policy revision and reason are required");
         }
@@ -124,12 +133,11 @@ public class AccountQuotaService implements ModelBudgetPort {
             long nextGlobal = current.globalResetEpoch() + 1;
             QuotaPolicy updated = required(jdbc.queryForObject("""
                     UPDATE public.llm_quota_policy
-                    SET seven_day_cost_limit = ?, five_hour_cost_limit = ?, pricing_version = ?,
+                    SET seven_day_cost_limit = ?, five_hour_cost_limit = ?,
                         config_revision = ?, global_reset_epoch = ?, updated_by = ?, updated_at = ?
                     WHERE singleton
                     RETURNING *
-                    """, AccountQuotaRows::mapPolicy, settings.sevenDayCostLimit(), settings.fiveHourCostLimit(),
-                    settings.pricingVersion(),
+                    """, policyMapper, limits.sevenDayCostLimit(), limits.fiveHourCostLimit(),
                     nextRevision, nextGlobal, actorId, Timestamp.from(now)));
             jdbc.update("""
                     INSERT INTO public.llm_quota_policy_change
@@ -139,9 +147,9 @@ public class AccountQuotaService implements ModelBudgetPort {
                      previous_pricing_version, new_pricing_version, reason, actor_id, occurred_at)
                     VALUES (?, 'ADMIN_POLICY', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, UUID.randomUUID(), current.configRevision(), nextRevision, current.globalResetEpoch(),
-                    nextGlobal, current.sevenDayCostLimit(), settings.sevenDayCostLimit(),
-                    current.fiveHourCostLimit(), settings.fiveHourCostLimit(), current.pricingVersion(),
-                    settings.pricingVersion(), reason, actorId, Timestamp.from(now));
+                    nextGlobal, current.sevenDayCostLimit(), limits.sevenDayCostLimit(),
+                    current.fiveHourCostLimit(), limits.fiveHourCostLimit(), current.pricingVersion(),
+                    current.pricingVersion(), reason, actorId, Timestamp.from(now));
             jdbc.update("""
                     INSERT INTO public.account_llm_quota_reset_event
                     (reset_id, reset_scope, account_id, old_global_reset_epoch, new_global_reset_epoch,
@@ -565,7 +573,7 @@ public class AccountQuotaService implements ModelBudgetPort {
 
     Optional<QuotaPolicy> lockPolicy(String mode) {
         String suffix = "UPDATE".equals(mode) ? " FOR UPDATE" : " FOR SHARE";
-        return jdbc.query(AccountQuotaRows.POLICY_SELECT + suffix + " OF p", AccountQuotaRows::mapPolicy)
+        return jdbc.query(AccountQuotaRows.POLICY_SELECT + suffix + " OF p", policyMapper)
                 .stream().findFirst();
     }
 

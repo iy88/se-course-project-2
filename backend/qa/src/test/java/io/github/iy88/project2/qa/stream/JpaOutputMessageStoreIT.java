@@ -468,7 +468,7 @@ class JpaOutputMessageStoreIT {
         UUID callId = UUID.randomUUID();
         UUID streamAttemptId = UUID.randomUUID();
         var options = QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
-                QaGenerationOptions.Policy.providerDefaultOnly());
+                QaGenerationOptions.Policy.dashScopeVerified());
         jdbc.update("""
                 INSERT INTO public.qa_generation
                     (id, session_id, question_version_id, answer_version_id, actor_id,
@@ -477,7 +477,7 @@ class JpaOutputMessageStoreIT {
                      requested_query_rewrite_enabled, effective_query_rewrite_enabled,
                      effective_thinking_level, options_version, options_fingerprint)
                 VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'hash', 'QUEUED', 'ACCEPTED', ?, ?, ?, 1,
-                     false, false, 'PROVIDER_DEFAULT', ?, ?)
+                     false, false, 'MEDIUM', ?, ?)
                 """, generationId, answer.sessionId(), answer.questionVersionId(),
                 answer.answerVersionId(), UUID.randomUUID(), UUID.randomUUID(),
                 Timestamp.from(now.plusSeconds(300)), Timestamp.from(now), streamAttemptId,

@@ -9,9 +9,12 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
+import io.github.iy88.project2.qa.generation.GenerationOutbox;
+import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
+import io.github.iy88.project2.qa.attachment.QaAttachmentLifecycle;
 import io.github.iy88.project2.qa.attachment.QaAttachmentPorts;
 import io.github.iy88.project2.qa.attachment.QaAttachmentService;
 import io.github.iy88.project2.qa.attachment.QaAttachmentStorage;
@@ -93,6 +96,9 @@ class QaSessionAttachmentConcurrencyIT {
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("qa-session-attachment-it",
                 Map.of("spring.flyway.enabled", "false", "spring.jpa.hibernate.ddl-auto", "none",
                         "spring.jpa.open-in-view", "false")));
+        context.registerBean(QaGenerationTopology.class, () -> new QaGenerationTopology(1));
+        context.register(GenerationOutbox.class, QaTitleTasks.class);
+        context.register(QaSessionTitles.class);
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(Clock.class, () -> Clock.fixed(now, ZoneOffset.UTC));
         context.registerBean(QaAttachmentStorage.class, () -> storage);
@@ -107,7 +113,7 @@ class QaSessionAttachmentConcurrencyIT {
         context.register(QaPersistenceIT.JpaIntegrationConfiguration.class, QaRepository.class,
                 QaSessionService.class, QaGenerationService.class, QaSessionPorts.class,
                 QaSnapshotAssembler.class, QaSessionAttachmentGuard.class, QaAttachmentService.class,
-                QaAttachmentPorts.class, QaAttachmentTasks.class, JpaRuntimeStateStore.class,
+                QaAttachmentLifecycle.class, QaAttachmentPorts.class, QaAttachmentTasks.class, JpaRuntimeStateStore.class,
                 PostgresOutboxNotification.class, JpaOutboxStore.class);
         context.refresh();
         transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
@@ -175,7 +181,7 @@ class QaSessionAttachmentConcurrencyIT {
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM qa_attachment a JOIN qa_session s ON s.id = a.session_id
                 JOIN async_outbox o ON o.payload_ref = ? AND o.available_at = s.deleted_at
-                WHERE a.id = ? AND a.expires_at = s.deleted_at
+                WHERE a.id = ? AND a.revoked AND a.expires_at IS NULL
                 """, Integer.class, "attachment:" + winners.attachmentId(), winners.attachmentId())).isEqualTo(1);
         for (UUID uploadId : new UUID[] {winners.uploadId(), toConfirm}) {
             assertThatThrownBy(() -> attachments.confirmUpload(OWNER, sessionId, uploadId))

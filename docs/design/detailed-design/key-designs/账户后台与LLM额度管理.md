@@ -71,11 +71,13 @@ APP_LLM_QUOTA_PRICING_VERSION=<version>
 3. 需要用 `.env` 重新覆盖现有策略时，只能通过维护 CLI 显式执行，生成新 revision、全局 reset 和审计记录。
 4. 测试／CI 没有有效模型凭据时仍可用替身验证策略读取，但不得使用真实供应商。流水线配置校验发现真实模型 Key 或真实模型端点时失败。
 
+`APP_LLM_QUOTA_PRICING_VERSION` 与各模型费率由后端统一配置。策略查询、新调用授权及管理操作审计均使用生效的版本。数据库策略行保留初始化版本，仅在未配置版本时回退使用。调整费率时各实例须同步更新版本，已有预留按原快照结算。
+
 模型费率按各 `DASHSCOPE_*_MODEL` 对应的 `APP_LLM_QUOTA_*_CREDITS_PER_MILLION_TOKENS` 配置，支持六位小数，实际消耗精确到十二位小数。Embedding 与 Reranker 按供应商计费总 Token 使用输入费率。生成调用将缓存命中 Token 从输入总量扣除，再分别应用普通输入、输出、缓存命中费率。已有额度窗口与预留在重启时保留，旧预留按授权快照结算。
 
 开发样例依据北京百炼按量目录价，以 `qwen3.8-flash` 的 1 万普通输入 Token 定义 1 credit，对应 ¥0.008。每百万 Token 的生成普通输入、输出和缓存命中费率分别为 100、337.5 和 12.5 credits，Embedding 与 Reranker 输入分别为 15.625 和 62.5 credits。5 小时 1,250 credits 对应 ¥10，7 日 6,250 credits 对应 ¥50。目录价对应的是账面额度，受出站预留与实际回执差异影响，允许最后一笔结算超过窗口余额。[生成价格](https://help.aliyun.com/zh/model-studio/qwen3-8-flash) · [Embedding 价格](https://help.aliyun.com/zh/model-studio/qwen3-7-text-embedding-flash) · [Reranker 价格](https://help.aliyun.com/zh/model-studio/qwen3-7-text-rerank)
 
-管理员在线调整在同一事务中锁定单例策略行，校验 `expectedRevision`、额度和理由，更新两个额度及计价版本，递增 `configRevision` 和 `globalResetEpoch`，写策略变更记录。提交后所有旧策略 revision、旧全局 epoch 下的窗口和预留立即失效，不需要遍历所有账号；下一次访问自动按新策略建立未开始的空窗口。
+管理员在线调整在同一事务中锁定单例策略行，校验 `expectedRevision`、额度和理由，只更新两个额度，递增 `configRevision` 和 `globalResetEpoch`，写策略变更记录。提交后所有旧策略 revision、旧全局 epoch 下的窗口和预留立即失效，不需要遍历所有账号；下一次访问自动按新策略建立未开始的空窗口。
 
 ## 本人额度面板
 
@@ -145,6 +147,7 @@ Reset 保留历史调用、用量和账号启停。供应商出站的分界是 P
 ### 额度策略
 
 - 显示当前 7 日额度、5 小时额度、credit 单位、计价版本、policy revision、global reset epoch、更新人和时间。
+- 计价版本仅在策略摘要中展示。管理员只能编辑两项额度和操作原因。更新请求含计价版本或其他未声明字段时，接口返回 400，不触发 reset。
 - 修改额度时展示“将立即对全部用户执行额度 reset”，要求填写原因并二次确认。
 - 全量 reset 与策略修改分开，需在确认对话框输入固定确认文字，防止误点。
 

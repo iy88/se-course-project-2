@@ -5,6 +5,7 @@ import {
   publicationProgressLabels,
   reviewStatusLabels,
   reviewTypeLabels,
+  snapshotEventLabel,
   taxonomyStatusLabel,
 } from "./labels";
 import { formatDateTime } from "../../labels";
@@ -13,13 +14,7 @@ import { extractionStateLabels, formatFileSize, versionStatusLabels } from "../.
 
 export function ReviewBackLink({ onBack }: { onBack: () => void }) {
   return (
-    <button
-      type="button"
-      className="navigation-icon-link link-button"
-      onClick={onBack}
-      aria-label="返回"
-      title="返回"
-    >
+    <button type="button" className="back-link" onClick={onBack} aria-label="返回" title="返回">
       <NavigationIcon name="back" />
     </button>
   );
@@ -220,7 +215,8 @@ export function PreviousSnapshotSection({
       <h3>上一正式快照</h3>
       <details className="review-previous">
         <summary>
-          快照 {previous.snapshotId} · {previous.event} · {formatDateTime(previous.takenAt)}
+          快照 {previous.snapshotId} · {snapshotEventLabel(previous.event)} ·{" "}
+          {formatDateTime(previous.takenAt)}
         </summary>
         <p>
           <strong>{previous.content.name}</strong>

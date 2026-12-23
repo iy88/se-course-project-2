@@ -4,12 +4,69 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class WorkLeaseTest {
+    @Test
+    void abandonedWorkKeepsItsSlotAndCannotPublishLate() throws Exception {
+        var guard = new GuardedWork(1, Duration.ofMillis(300));
+        var release = new CompletableFuture<Void>();
+        var late = new CompletableFuture<Void>();
+        try {
+            assertThatThrownBy(() -> guard.run(() -> {
+                release.join();
+                try {
+                    GuardedWork.checkCurrent();
+                    late.complete(null);
+                } catch (GuardedWork.Unavailable lost) {
+                    late.completeExceptionally(lost);
+                }
+                return true;
+            })).isInstanceOf(GuardedWork.Unavailable.class);
+            assertThatThrownBy(() -> guard.run(() -> true))
+                    .isInstanceOf(GuardedWork.Unavailable.class).hasMessageContaining("capacity");
+        } finally {
+            release.complete(null);
+        }
+        assertThatThrownBy(() -> late.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(GuardedWork.Unavailable.class);
+    }
+
+    @Test
+    void claimedDeadlineWakesCallerBeforeIdleTimeout() {
+        var guard = new GuardedWork(1, Duration.ofSeconds(30));
+        var release = new CompletableFuture<Void>();
+        try {
+            var result = CompletableFuture.supplyAsync(() -> guard.run(() -> {
+                GuardedWork.claimCurrent(Duration.ofMillis(100));
+                return release.join();
+            }));
+            assertThatThrownBy(() -> result.get(5, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(GuardedWork.Unavailable.class);
+        } finally {
+            release.complete(null);
+        }
+    }
+
+    @Test
+    void lostRenewalWakesCallerBeforeIdleTimeout() {
+        var release = new CompletableFuture<Void>();
+        try {
+            var guard = new GuardedWork(1, Duration.ofSeconds(30));
+            assertThatThrownBy(() -> guard.run(() -> {
+                try (var lease = WorkLease.start(Duration.ofMillis(20), () -> false)) {
+                    lease.check();
+                    return release.orTimeout(5, TimeUnit.SECONDS).join();
+                }
+            })).isInstanceOf(GuardedWork.Unavailable.class);
+        } finally {
+            release.complete(null);
+        }
+    }
+
     @Test
     void renewalStopsAfterTakeoverAndCannotResume() throws InterruptedException {
         var calls = new AtomicInteger();

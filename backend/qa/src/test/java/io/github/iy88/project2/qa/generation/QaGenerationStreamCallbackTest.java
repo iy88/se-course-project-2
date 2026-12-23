@@ -30,7 +30,7 @@ class QaGenerationStreamCallbackTest {
                 UUID.randomUUID(), answer, UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(),
                 "hash", NOW.plusSeconds(60), NOW,
                 QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
-                        QaGenerationOptions.Policy.providerDefaultOnly()));
+                        QaGenerationOptions.Policy.dashScopeVerified()));
         assertThat(entity.startExecution(0, 1, NOW, NOW.plusSeconds(30))).isTrue();
         UUID attempt = entity.streamAttemptId();
         when(repository.findLockedById(entity.id())).thenReturn(Optional.of(entity));
@@ -88,7 +88,7 @@ class QaGenerationStreamCallbackTest {
                 UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT,
                 UUID.randomUUID(), "hash", NOW.plusSeconds(60), NOW,
                 QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
-                        QaGenerationOptions.Policy.providerDefaultOnly()));
+                        QaGenerationOptions.Policy.dashScopeVerified()));
         entity.startExecution(0, 1, NOW, NOW.plusSeconds(30));
         when(repository.findLockedById(entity.id())).thenReturn(Optional.of(entity));
         QaGenerationStreamCallback callback = new QaGenerationStreamCallback(repository, receipts);
@@ -109,7 +109,7 @@ class QaGenerationStreamCallbackTest {
                 UUID.randomUUID(), answer, UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(),
                 "hash", NOW.plusSeconds(60), NOW,
                 QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
-                        QaGenerationOptions.Policy.providerDefaultOnly()));
+                        QaGenerationOptions.Policy.dashScopeVerified()));
         entity.startExecution(0, 1, NOW, NOW.plusSeconds(30));
         UUID attempt = entity.streamAttemptId();
         when(repository.findLockedById(entity.id())).thenReturn(Optional.of(entity));

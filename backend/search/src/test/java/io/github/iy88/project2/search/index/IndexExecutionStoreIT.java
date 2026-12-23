@@ -3,17 +3,23 @@ package io.github.iy88.project2.search.index;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.contracts.course.PublicationPort.Candidate;
 import io.github.iy88.project2.contracts.course.PublicationPort.ExecutionKey;
 import io.github.iy88.project2.contracts.course.PublicationPort.Verification;
-import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.contracts.semantic.SemanticSourcePort;
+import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import java.time.Clock;
 import java.time.Duration;
@@ -93,6 +99,7 @@ class IndexExecutionStoreIT {
                 """);
         context.getBean(JdbcTemplate.class).update(
                 "UPDATE public.search_index_revision SET revision = 0 WHERE singleton");
+        reset(context.getBean(OutboxStore.class), context.getBean(SemanticCourseCatalogPort.class));
         runtime.reset();
     }
 
@@ -263,6 +270,49 @@ class IndexExecutionStoreIT {
     }
 
     @Test
+    void aSecondWorkerFinishesAStalledCleanupAndTheOldWorkerCannotDeleteAfterReturning() throws Exception {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = course("sha256:guarded-cleanup");
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        var claim = store.claimDue().orElseThrow();
+        store.markExhausted(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
+        String scope = "gtest:guarded-cleanup";
+        store.enqueueCleanup(claim.attempt(), scope);
+
+        var executor = mock(IndexExecutor.class);
+        var generations = mock(IndexGenerationStore.class);
+        when(generations.indexName("gtest")).thenReturn(Optional.of("index"));
+        var oldProjection = mock(SearchProjection.class);
+        var replacementProjection = mock(SearchProjection.class);
+        var oldRelease = new CountDownLatch(1);
+        var oldInterrupted = new CountDownLatch(1);
+        var oldReturning = new CountDownLatch(1);
+        when(oldProjection.exists("index")).thenAnswer(invocation -> {
+            IndexWorkerSchedulingTest.stallUntilReleased(oldRelease, oldInterrupted);
+            oldReturning.countDown();
+            return true;
+        });
+        when(replacementProjection.exists("index")).thenReturn(true);
+        try {
+            new IndexWorker(store, executor, oldProjection, generations, mock(IndexWorkScheduler.class),
+                    clock, Duration.ofSeconds(1)).runDue();
+            assertThat(oldInterrupted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(cleanupStatus(scope)).isEqualTo("RUNNING");
+            clock.advance(IndexExecutionStore.STALE_CLEANUP_AFTER);
+
+            new IndexWorker(store, executor, replacementProjection, generations, mock(IndexWorkScheduler.class),
+                    clock).runDue();
+            assertThat(cleanupStatus(scope)).isEqualTo("DONE");
+            verify(replacementProjection).deleteScope("index", scope);
+        } finally {
+            oldRelease.countDown();
+        }
+        assertThat(oldReturning.await(5, TimeUnit.SECONDS)).isTrue();
+        verify(oldProjection, after(200).never()).deleteScope("index", scope);
+        assertThat(cleanupStatus(scope)).isEqualTo("DONE");
+    }
+
+    @Test
     void nextDueAtTracksAttemptBackoffStaleRecoveryAndCleanupRetry() {
         var store = context.getBean(IndexExecutionStore.class);
         var candidate = course("sha256:next-due");
@@ -356,9 +406,9 @@ class IndexExecutionStoreIT {
         UUID sectionId = UUID.randomUUID();
         var first = new Candidate(PublicationPort.Kind.COURSE, courseId, UUID.randomUUID(), 1L, "test-input-1");
         var second = new Candidate(PublicationPort.Kind.COURSE, courseId, UUID.randomUUID(), 2L, "test-input-2");
-        var catalog = mock(SemanticCourseCatalogPort.class);
+        var catalog = context.getBean(SemanticCourseCatalogPort.class);
         when(catalog.readCurrent(List.of(courseId))).thenReturn(List.of(courseEntry(first)));
-        var source = new SemanticVectorSource(jdbc, runtime, generations, catalog);
+        var source = context.getBean(SemanticSourcePort.class);
 
         saveSemanticVectors(store, snapshots, first, chapterId, sectionId, "semantic-scope-1");
         var ref = source.freezePublishedVectorManifest(courseId, "gtest").orElseThrow();
@@ -372,6 +422,7 @@ class IndexExecutionStoreIT {
         });
 
         saveSemanticVectors(store, snapshots, second, chapterId, sectionId, "semantic-scope-2");
+        assertThat(source.freezePublishedVectorManifest(courseId, "gtest")).contains(ref);
         when(catalog.readCurrent(List.of(courseId))).thenReturn(List.of(courseEntry(second)));
         var current = source.freezePublishedVectorManifest(courseId, "gtest").orElseThrow();
         assertThat(current.manifestId()).isNotEqualTo(ref.manifestId());
@@ -379,6 +430,12 @@ class IndexExecutionStoreIT {
                 .satisfies(chunk -> assertThat(chunk.kind()).isEqualTo("COURSE_OUTLINE"));
         assertThatThrownBy(() -> source.readFrozenVectorPage(current, firstPage.nextCursor(), 1))
                 .isInstanceOf(SemanticSourcePort.SourceManifestUnavailable.class);
+
+        store.retire(new PublicationPort.RetiredScope(first, "semantic-scope-1"));
+        when(catalog.readCurrent(List.of(courseId))).thenReturn(List.of(courseEntry(first)));
+        assertThatThrownBy(() -> source.freezePublishedVectorManifest(courseId, "gtest"))
+                .isInstanceOf(SemanticSourcePort.SourceManifestUnavailable.class);
+        when(catalog.readCurrent(List.of(courseId))).thenReturn(List.of(courseEntry(second)));
 
         jdbc.update("DELETE FROM public.search_vector_snapshot WHERE candidate_id = ? AND chunk_key = 'outline'",
                 first.candidateId());
@@ -434,8 +491,8 @@ class IndexExecutionStoreIT {
         var inputs = List.of(
                 new SnapshotStore.SnapshotInput("body", "正文", "title", locator, body),
                 new SnapshotStore.SnapshotInput("outline", "目录", "title", locator, outline));
-        snapshots.save(claim.attempt(), "gtest", "model", 3, inputs,
-                List.of(new float[] {1, 0, 0}, new float[] {0, 1, 0}));
+        assertThat(store.saveBatch(claim, () -> snapshots.save(claim.attempt(), "gtest", "model", 3, inputs,
+                List.of(new float[] {1, 0, 0}, new float[] {0, 1, 0})))).isTrue();
         String digest = IndexDocumentBuilder.digest(List.of(body, outline));
         assertThat(store.markVerified(claim, new Verification("gtest", 3, scope, 2, 2, digest), 2)).isTrue();
     }
@@ -940,9 +997,25 @@ class IndexExecutionStoreIT {
         }
 
         @Bean
+        SemanticCourseCatalogPort semanticCourseCatalog() {
+            return mock(SemanticCourseCatalogPort.class);
+        }
+
+        @Bean
+        SemanticVectorSource semanticVectorSource(JdbcTemplate jdbc, RuntimeStateStore runtime,
+                IndexGenerationStore generations, SemanticCourseCatalogPort catalog, IndexExecutionStore store) {
+            return new SemanticVectorSource(jdbc, runtime, generations, catalog, store);
+        }
+
+        @Bean
+        OutboxStore semanticOutboxStore() {
+            return mock(OutboxStore.class);
+        }
+
+        @Bean
         GenerationRolloverStore generationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations,
-                RuntimeStateStore runtime) {
-            return new GenerationRolloverStore(jdbc, generations, runtime);
+                RuntimeStateStore runtime, OutboxStore outbox) {
+            return new GenerationRolloverStore(jdbc, generations, runtime, new SemanticEventOutbox(outbox, runtime));
         }
 
         @Bean

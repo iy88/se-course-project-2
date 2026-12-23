@@ -113,7 +113,6 @@ function ReferenceActions({
       {downloadHref ? (
         <a
           href={downloadHref}
-          target="_blank"
           rel="noopener noreferrer"
           className="reading-action reading-reference-open"
           aria-label="打开资料（下载）"

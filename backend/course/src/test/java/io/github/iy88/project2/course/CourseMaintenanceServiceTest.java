@@ -76,6 +76,22 @@ class CourseMaintenanceServiceTest {
     }
 
     @Test
+    void onlyTransferableDetailsExposeOtherMaintainersEmails() {
+        UUID other = UUID.randomUUID();
+        var candidate = new CourseViews.MaintenanceCandidate(other, "教师", "teacher@example.test");
+        var item = item("OPEN", "ASSIGNED", actorId);
+        when(repo.maintenanceItem(itemId, false)).thenReturn(Optional.of(item));
+        when(repo.maintenanceItems("OPEN", null, actorId, false, 0, 10)).thenReturn(List.of(item));
+        when(repo.maintainers(courseId)).thenReturn(List.of(maintainerEntity(actorId), maintainerEntity(other)));
+        when(names.transferCandidates(List.of(other))).thenReturn(List.of(candidate));
+
+        assertThat(service.list(maintainer, null, null, 1, 10).items().getFirst().transferCandidates()).isEmpty();
+        assertThat(service.get(admin, itemId).transferCandidates()).isEmpty();
+        org.mockito.Mockito.verify(names, never()).transferCandidates(anyCollection());
+        assertThat(service.get(maintainer, itemId).transferCandidates()).containsExactly(candidate);
+    }
+
+    @Test
     void getAndHistoryRejectUnrelatedAccount() {
         CourseMaintenanceItemEntity item = item("OPEN", "SHARED_POOL", UUID.randomUUID());
         when(repo.maintenanceItem(itemId, false)).thenReturn(Optional.of(item));

@@ -84,7 +84,18 @@ public interface QaPorts {
     }
 
     record AttachmentRef(UUID attachmentId, String filename, String mediaType, long sizeBytes,
-            Instant expiresAt, boolean available, UUID objectId) {
+            Instant expiresAt, boolean available, UUID objectId, boolean missing) {
+        public AttachmentRef(UUID attachmentId, String filename, String mediaType, long sizeBytes,
+                Instant expiresAt, boolean available, UUID objectId) {
+            this(attachmentId, filename, mediaType, sizeBytes, expiresAt, available, objectId, false);
+        }
+
+        public String availabilityAt(Instant now) {
+            if (missing) {
+                return "MISSING";
+            }
+            return available && (expiresAt == null || expiresAt.isAfter(now)) ? "AVAILABLE" : "EXPIRED";
+        }
     }
 
     interface Attachments {
@@ -97,6 +108,8 @@ public interface QaPorts {
     }
 
     record DependencyResult(DependencyState state, String reason) {
+        public static final String NEW_ATTACHMENT_UNAVAILABLE = "NEW_ATTACHMENT_UNAVAILABLE";
+
         public static DependencyResult valid() {
             return new DependencyResult(DependencyState.VALID, null);
         }

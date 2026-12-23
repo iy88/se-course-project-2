@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 export function UserNotFound() {
   return (
     <NotFoundPage>
-      <Link to="/" className="navigation-icon-link not-found-link" aria-label="返回" title="返回">
+      <Link to="/" className="back-link" aria-label="返回" title="返回">
         <NavigationIcon name="back" />
       </Link>
     </NotFoundPage>

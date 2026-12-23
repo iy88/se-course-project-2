@@ -38,6 +38,7 @@ import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.async.QaModelStageWorker;
 import io.github.iy88.project2.qa.async.QaStageConfiguration;
+import io.github.iy88.project2.qa.bridge.QaTitleWorker;
 import io.github.iy88.project2.qa.call.QaCallConfiguration;
 import io.github.iy88.project2.qa.call.QaLlmTrace;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
@@ -127,11 +128,20 @@ class GenerationWorkerChainIT {
             GenerationWorkerChainFixture.SUFFIX.indexOf('\n') + 1) + "\n";
     private static final String FULL_CONTENT = FIRST_CONTENT + SECOND_CONTENT;
     private static final QaGenerationOptions.Frozen DEFAULT_FROZEN = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     @Test
     void threeStageGenerationFailsOverAcrossApisWhileGeneratingAndDuplicateReceiptsDoNotOutboxAgain()
             throws Exception {
+        runWithRoleCluster(false);
+    }
+
+    @Test
+    void rollingDeadlineExpiresViaRabbitWithoutAScan() throws Exception {
+        runWithRoleCluster(true);
+    }
+
+    private void runWithRoleCluster(boolean verifyDeadline) throws Exception {
         String adminFile = System.getProperty("it.dbInitEnvFile");
         String runtimeFile = System.getProperty("it.envFile");
         String redisUrl = System.getenv("I02_REDIS_TEST_URL");
@@ -155,13 +165,14 @@ class GenerationWorkerChainIT {
             seedRuntimeState(jdbc, epoch);
             QaGenerationTopology topology = new QaGenerationTopology(1);
             String namespace = "qa-worker-chain-" + UUID.randomUUID();
-            try (EntityManagerFactory factory = entityManagerFactory(source);
+            try (EntityManagerFactory factory = verifyDeadline ? GenerationWorkerDeadlineFixture.factory(source)
+                    : StreamItEntityManagers.entityManagerFactory(source);
                     Connection adminRabbit = rabbit.adminConnection();
                     Channel topologyChannel = adminRabbit.createChannel()) {
                 declareTopology(topologyChannel, topology);
                 try {
-                    exerciseProductionWorkerFailover(source, factory, jdbc, topology, rabbit,
-                            redisUrl, namespace, epoch);
+                    exerciseWorkerChain(source, factory, jdbc, topology, rabbit,
+                            redisUrl, namespace, epoch, verifyDeadline);
                 } finally {
                     cleanupTopology(topologyChannel, topology);
                 }
@@ -179,10 +190,11 @@ class GenerationWorkerChainIT {
                 """, epoch);
     }
 
-    private void exerciseProductionWorkerFailover(PGSimpleDataSource source,
+    private void exerciseWorkerChain(PGSimpleDataSource source,
             EntityManagerFactory factory, JdbcTemplate jdbc, QaGenerationTopology topology,
-            RabbitSettings rabbit, String redisUrl, String namespace, UUID epoch) throws Exception {
-        GenerationWorkerChainFixture fixture = new GenerationWorkerChainFixture();
+            RabbitSettings rabbit, String redisUrl, String namespace, UUID epoch, boolean verifyDeadline)
+            throws Exception {
+        GenerationWorkerChainFixture fixture = new GenerationWorkerChainFixture(verifyDeadline ? jdbc : null);
         seedGenerationRows(jdbc, fixture);
         RedisClient workerRedis = RedisClient.create(redisUrl);
         StatefulRedisConnection<String, String> workerConnection = workerRedis.connect();
@@ -193,6 +205,11 @@ class GenerationWorkerChainIT {
                 int dueBeforeDispatch = scheduler.outbox().dueCalls();
                 await("production worker subscriptions",
                         () -> subscriptionsReady(worker.messaging()), TIMEOUT);
+                if (verifyDeadline) {
+                    GenerationWorkerDeadlineFixture.exercise(jdbc, fixture, worker.context(), topology,
+                            publisherConnection(rabbit), epoch);
+                    return;
+                }
                 String cursor = firstApiCapturesCursorAndDisconnects(factory, topology, redisUrl,
                         namespace, fixture);
                 assertThat(scheduler.outbox().dueCalls()).isGreaterThan(dueBeforeDispatch);
@@ -242,7 +259,7 @@ class GenerationWorkerChainIT {
                      requested_query_rewrite_enabled, effective_query_rewrite_enabled,
                      effective_thinking_level, options_version, options_fingerprint)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                     false, false, 'PROVIDER_DEFAULT', ?, ?)
+                     false, false, 'MEDIUM', ?, ?)
                 """, generation.id(), generation.sessionId(), generation.questionVersionId(),
                 generation.answerVersionId(), generation.actorId(), generation.accessLevel().name(),
                 generation.requestId(), generation.payloadHash(), generation.state().name(),
@@ -604,8 +621,7 @@ class GenerationWorkerChainIT {
                 () -> mock(QaGenerationModelStageRepository.class));
         context.register(QaGenerationConfiguration.class);
         context.refresh();
-        assertThat(context.getBean(QaGenerationTopology.class).shardCount())
-                .isEqualTo(topology.shardCount());
+        assertThat(context.getBean(QaGenerationTopology.class).shardCount()).isEqualTo(topology.shardCount());
         return new SchedulerInstance(context, observed.get(),
                 context.getBean(SchedulerOutboxPublisher.class));
     }
@@ -642,12 +658,11 @@ class GenerationWorkerChainIT {
         context.registerBean(EntityManager.class, () -> entities);
         context.registerBean(PlatformTransactionManager.class, () -> transactions);
         context.registerBean(RuntimeStateStore.class, () -> new JpaRuntimeStateStore(entities));
-        context.registerBean(TransactionRunner.class,
-                () -> new SpringTransactionRunner(transactions));
+        context.registerBean(TransactionRunner.class, () -> new SpringTransactionRunner(transactions));
         context.registerBean(OutboxStore.class, () -> new JpaOutboxStore(entities,
                 new PostgresOutboxNotification(entities), transactions));
         context.registerBean(StatefulRedisConnection.class, () -> redisConnection);
-        context.registerBean(QaGenerationRepository.class, fixture::generations);
+        context.registerBean(QaGenerationRepository.class, () -> fixture.generations(entities));
         context.registerBean(QaGenerationContextRepository.class, fixture::contexts);
         context.registerBean(QaGenerationModelStageRepository.class, fixture::stageStore);
         context.registerBean(GenerationCompletionReceipt.Reader.class, fixture::receipts);
@@ -657,6 +672,7 @@ class GenerationWorkerChainIT {
         context.registerBean(EvidenceSearchPort.class, fixture::search);
         context.registerBean(RagPipeline.class, fixture::ragPipeline);
         context.registerBean(QaModelCalls.class, () -> tracedCalls(jdbc, fixture.modelCalls()));
+        context.registerBean(QaTitleWorker.class, () -> mock(QaTitleWorker.class));
         context.registerBean(GenerationProvider.class, () -> tracedProvider(fixture.provider()));
         context.registerBean(EmbeddingService.class, fixture::embedding);
         context.register(io.github.iy88.project2.qa.projection.QaProjectionConfiguration.class);
@@ -666,8 +682,7 @@ class GenerationWorkerChainIT {
                 StreamConfiguration.class, GenerationMessagingConfiguration.class,
                 QaCallConfiguration.class);
         context.refresh();
-        assertThat(context.getBean(QaGenerationTopology.class).shardCount())
-                .isEqualTo(topology.shardCount());
+        assertThat(context.getBean(QaGenerationTopology.class).shardCount()).isEqualTo(topology.shardCount());
         assertThat(context.getBean(ModelStageHandler.class)).isInstanceOf(QaModelStageWorker.class);
         assertThat(context.getBean(QaLlmTrace.class)).isNotNull();
         var messaging = context.getBean(GenerationMessaging.class);
@@ -718,6 +733,11 @@ class GenerationWorkerChainIT {
             @Override
             public String provider() {
                 return delegate.provider();
+            }
+
+            @Override
+            public ProviderCapabilities capabilities() {
+                return delegate.capabilities();
             }
 
             @Override
@@ -859,6 +879,7 @@ class GenerationWorkerChainIT {
             queues.add("project2.task." + route + ".0");
         }
         queues.add("project2.task.model.completed.qa.0");
+        queues.add("project2.task.qa.deadline.0");
         return queues.stream().allMatch(queue -> Boolean.TRUE.equals(subscriptions.get(queue)));
     }
 
@@ -898,10 +919,6 @@ class GenerationWorkerChainIT {
             }
             Thread.sleep(25);
         }
-    }
-
-    private static EntityManagerFactory entityManagerFactory(PGSimpleDataSource source) {
-        return StreamItEntityManagers.entityManagerFactory(source);
     }
 
     private record SchedulerInstance(AnnotationConfigApplicationContext context,

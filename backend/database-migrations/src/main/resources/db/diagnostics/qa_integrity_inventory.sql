@@ -36,8 +36,8 @@ WHERE g.requested_query_rewrite_enabled IS NULL
    OR (g.requested_thinking_level IS NOT NULL
        AND g.requested_thinking_level NOT IN ('OFF', 'LOW', 'MEDIUM', 'HIGH'))
    OR (g.effective_query_rewrite_enabled IS NOT NULL
-       AND g.effective_thinking_level IN ('PROVIDER_DEFAULT', 'OFF', 'LOW', 'MEDIUM', 'HIGH')
-       AND btrim(g.options_version) <> '' AND btrim(g.options_fingerprint) <> '') IS NOT TRUE
+       AND g.effective_thinking_level IN ('OFF', 'LOW', 'MEDIUM', 'HIGH')
+       AND (g.options_version = 'qa-generation-options-v2' OR g.options_version LIKE 'qa-generation-options-v2:_%') AND btrim(g.options_fingerprint) <> '') IS NOT TRUE
 UNION ALL
 SELECT 'qa_attachment_session_missing', count(*)
 FROM public.qa_attachment a

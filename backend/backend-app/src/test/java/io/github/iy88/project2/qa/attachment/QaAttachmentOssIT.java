@@ -91,6 +91,7 @@ class QaAttachmentOssIT {
                 assertTrue(meta.lastModified() != null, "OSS head write time must be available");
                 QaAttachmentStorage.ObjectStat inspected = storage.inspect(key, content.length).orElseThrow();
                 assertArrayEquals(content, inspected.content());
+                assertEquals(meta.expiresAt(), inspected.expiresAt());
                 assertTrue(storage.probe(key).isPresent());
                 assertArrayEquals(content, storage.read(key, content.length).orElseThrow());
 

@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { USER_ACTIVITY_IDS, createUserActivityDouble } from "./support/fake-activity-api.mjs";
@@ -180,12 +181,52 @@ test.describe("受保护的通知来源", () => {
     expect(activity.state.disputeCalls[0].body).toEqual({ reason: "结论依据不足" });
     await expect(page.getByText("处理中", { exact: true })).toBeVisible();
     await expect(page.getByText("结论依据不足", { exact: true })).toBeVisible();
+    await expectBackHeading(page, "返回上一页", "反馈详情", "button");
     await page.getByRole("button", { name: "返回上一页" }).click();
     await expect(page).toHaveURL(/\/notifications$/);
   });
 });
 
+test("维护历史翻译系统事件和自动关闭原因，保留人工说明", async ({ page }) => {
+  const { activity } = await setup(page);
+  const id = USER_ACTIVITY_IDS.maintenance.shared;
+  const event = { occurredAt: "2026-12-03T02:00:00Z", actorType: "SYSTEM" };
+  activity.state.maintenanceEvents[id] = [
+    { ...event, seq: 1, action: "TRANSFER_AUTO_CLOSED", reason: "TARGET_INELIGIBLE" },
+    { ...event, seq: 2, action: "FUTURE_ACTION", reason: "FUTURE_REASON" },
+    {
+      ...event,
+      seq: 3,
+      actorType: "USER",
+      action: "RETURNED_TO_POOL",
+      reason: "请先处理 PDF_RENDER。",
+    },
+  ];
+  await page.goto("/teacher/maintenance/" + id);
+  const history = page.locator(".maintenance-history");
+  await expect(history).toContainText("移交对象已不再具备维护资格");
+  await expect(history).toContainText("事项更新");
+  await expect(history).toContainText("请先处理 PDF_RENDER。");
+  await expect(history).not.toContainText(/TARGET_INELIGIBLE|FUTURE_/);
+});
+
 test.describe("课程维护工作台", () => {
+  test("课程没有其他合格维护人时说明原因，隐藏移交表单", async ({ page }) => {
+    const { activity } = await setup(page);
+    const item = activity.state.maintenance[USER_ACTIVITY_IDS.maintenance.shared];
+    Object.assign(item, {
+      disposition: "ASSIGNED",
+      assignee: { accountId: "00000000-0000-4000-8000-000000000002", displayName: "示例教师" },
+      allowedActions: ["REQUEST_TRANSFER", "UPDATE_PROGRESS"],
+      transferCandidates: [],
+    });
+    await page.goto(`/teacher/maintenance/${item.itemId}`);
+    await expect(page.getByText("本课程暂无其他可接收移交的维护人。")).toBeVisible();
+    await expect(page.getByLabel("按邮箱或昵称搜索")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "发起移交" })).toHaveCount(0);
+    await expect(page.getByLabel("处理进展")).toBeEnabled();
+  });
+
   test("教师从共享池接手、退回、更新进展、发起/撤回移交并办结", async ({ page }) => {
     const { activity } = await setup(page);
     await page.goto("/teacher/maintenance");
@@ -218,8 +259,21 @@ test.describe("课程维护工作台", () => {
     await expect(page.getByText("负责人变更：示例教师 → 示例教师")).toHaveCount(0);
     await expect(page.getByText("负责人变更：无 → 示例教师").first()).toBeVisible();
 
-    await page.getByLabel("目标维护人").selectOption("00000000-0000-4000-8000-000000000006");
+    const filter = page.getByLabel("按邮箱或昵称搜索");
+    const candidates = page.getByLabel("目标维护人");
+    await filter.fill("missing@example.test");
+    await expect(candidates).toBeDisabled();
+    await expect(candidates).toContainText("没有匹配的账号");
+    await expect(page.getByRole("button", { name: "发起移交" })).toBeDisabled();
+    await filter.fill(" OTHER@EXAMPLE.TEST ");
+    await expect(candidates).not.toContainText("00000000-0000");
+    await candidates.selectOption({ label: "示例维护教师（other@example.test）" });
+    const transfer = page.waitForRequest("**/maintenance-items/*/actions");
     await page.getByRole("button", { name: "发起移交" }).click();
+    expect((await transfer).postDataJSON().targetAccountId).toBe(
+      "00000000-0000-4000-8000-000000000006",
+    );
+    await expect(page.locator(".detail").first()).toContainText("移交给 示例维护教师");
     await expect(page.locator(".detail").first()).toContainText("待确认移交");
     await page.getByRole("button", { name: "撤回移交" }).click();
     await expect(page.locator(".detail").first()).not.toContainText("待确认移交");

@@ -500,6 +500,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/feedbacks/{feedbackId}/assignment-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** FB-06 current eligible maintainers for non-QA feedback (admin only) */
+        get: operations["listFeedbackAssignmentCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/feedbacks/{feedbackId}/assignment": {
         parameters: {
             query?: never;
@@ -2193,7 +2210,7 @@ export interface paths {
         };
         /**
          * QA-12 open QA attachment
-         * @description Redirect to a short-lived GET location for an owned confirmed attachment. Expired or confirmed missing objects return 410 ATTACHMENT_EXPIRED; storage state unknown returns 503; unknown or other users' attachments return 404.
+         * @description Redirect to a short-lived GET location for an owned confirmed attachment. Expired objects return 410 ATTACHMENT_EXPIRED and confirmed missing originals return 410 ATTACHMENT_MISSING; storage state unknown returns 503; unknown or other users' attachments return 404.
          */
         get: operations["openQaAttachment"];
         put?: never;
@@ -2258,7 +2275,7 @@ export interface paths {
         get: operations["getLlmQuotaPolicy"];
         /**
          * A-31 update LLM quota policy and reset globally
-         * @description Update the singleton policy limits and pricing version, increment its revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits/version return 422 QUOTA_LIMIT_INVALID. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.
+         * @description Update only the two quota limits, increment the policy revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits or reason return 422 QUOTA_LIMIT_INVALID. The server owns pricingVersion. Supplying it or any unknown field returns 400 INVALID_REQUEST before any policy change or reset. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.
          */
         put: operations["updateLlmQuotaPolicy"];
         post?: never;
@@ -2556,6 +2573,7 @@ export interface components {
             transferId: string;
             /** Format: uuid */
             targetAccountId: string;
+            targetDisplayName: string;
             /** Format: date-time */
             requestedAt?: string;
         };
@@ -2577,6 +2595,7 @@ export interface components {
             progress?: string | null;
             conclusion?: string | null;
             pendingTransfer?: components["schemas"]["CourseMaintenanceTransfer"] | null;
+            transferCandidates: components["schemas"]["AssignmentCandidate"][];
             allowedActions: ("CLAIM" | "ASSIGN_FALLBACK" | "REQUEST_TRANSFER" | "ACCEPT_TRANSFER" | "REJECT_TRANSFER" | "WITHDRAW_TRANSFER" | "RETURN_TO_POOL" | "UPDATE_PROGRESS" | "COMPLETE")[];
             /** Format: date-time */
             createdAt: string;
@@ -2760,6 +2779,7 @@ export interface components {
             chapters: components["schemas"]["CourseDraftChapterView"][];
             bindings: components["schemas"]["CourseDraftBindingView"][];
             materials?: components["schemas"]["CourseDraftMaterialView"][];
+            previouslyPublished: boolean;
             published: {
                 /** Format: uuid */
                 publishedContentId: string;
@@ -2808,6 +2828,7 @@ export interface components {
             bindable: boolean;
             maintainedByActor: boolean;
             shared: boolean;
+            inCurrentReview?: boolean;
             waitingForTargetVersion: boolean;
         };
         CourseMaintainerChanges: {
@@ -2881,6 +2902,8 @@ export interface components {
             /** @enum {string} */
             stage: "pending" | "in_progress";
             targetLabel: string;
+            /** @description Whether this item has a current assignee. A non-null transferReason is a verbatim assignment note when assigned, or a system routing reason when unassigned. */
+            hasAssignee: boolean;
             transferReason: string | null;
             pendingTransferRequest?: components["schemas"]["FeedbackPendingTransfer"] | null;
             revision: number;
@@ -4120,6 +4143,13 @@ export interface components {
             /** Format: uuid */
             materialVersionId: string;
         };
+        AssignmentCandidate: {
+            /** Format: uuid */
+            accountId: string;
+            displayName: string;
+            /** Format: email */
+            email: string;
+        };
         FeedbackAssignee: {
             /** Format: uuid */
             id: string;
@@ -4140,7 +4170,7 @@ export interface components {
         /** @enum {string} */
         ModelCallOutcome: "PREPARED" | "SUCCEEDED" | "FAILED" | "UNKNOWN";
         /** @enum {string} */
-        ModelCallPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX" | "QA_PLAN" | "QA_QUERY" | "QA_RERANK" | "QA_GENERATION";
+        ModelCallPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX" | "QA_PLAN" | "QA_QUERY" | "QA_RERANK" | "QA_GENERATION" | "QA_TITLE";
         ModelCallAttempt: {
             /**
              * Format: uuid
@@ -4299,6 +4329,7 @@ export interface components {
             targetLabel?: string;
             coursePath?: string[];
             relatedMaterialTitles?: string[];
+            pendingTransferRequest?: components["schemas"]["FeedbackPendingTransfer"] | null;
             qaContext?: components["schemas"]["FeedbackQuestion"] | null;
         };
         HandlerFeedbackDetail: {
@@ -4328,6 +4359,7 @@ export interface components {
             description: string;
             disputes: components["schemas"]["FeedbackDispute"][];
             canDispute: boolean;
+            pendingTransferRequest?: components["schemas"]["FeedbackPendingTransfer"] | null;
             evidence: components["schemas"]["FeedbackEvidence"][];
         };
         FeedbackDetail: components["schemas"]["StudentFeedbackDetail"] | components["schemas"]["HandlerFeedbackDetail"] | {
@@ -4369,6 +4401,8 @@ export interface components {
             relatedMaterials: components["schemas"]["FeedbackRelatedMaterial"][];
             questionVersionId?: string | null;
             answerVersionId?: string | null;
+            /** @description Frozen ordinal of this authorized citation within its answer version. */
+            ordinal?: number | null;
             citationId?: string | null;
             /** @description Question or raw answer CONTENT text only for authorized handlers; never THINKING, planning, attachments or unrelated citations. */
             text?: string | null;
@@ -4482,6 +4516,8 @@ export interface components {
             ordinal: number;
         };
         SessionSnapshot: {
+            /** @description Short model-generated title of the first completed turn, when available. */
+            generatedTitle?: string;
             /** Format: uuid */
             sessionId: string;
             origin: components["schemas"]["QaOrigin"];
@@ -4556,11 +4592,6 @@ export interface components {
          */
         QaThinkingLevel: "OFF" | "LOW" | "MEDIUM" | "HIGH";
         /**
-         * @description Frozen applied level. PROVIDER_DEFAULT preserves historical provider behavior and cannot be requested.
-         * @enum {string}
-         */
-        QaEffectiveThinkingLevel: "PROVIDER_DEFAULT" | "OFF" | "LOW" | "MEDIUM" | "HIGH";
-        /**
          * @default {
          *       "queryRewriteEnabled": false,
          *       "thinkingLevel": "MEDIUM"
@@ -4580,12 +4611,15 @@ export interface components {
         };
         QaEffectiveGenerationOptions: {
             queryRewriteEnabled: boolean;
-            thinkingLevel: components["schemas"]["QaEffectiveThinkingLevel"];
+            /** @description Thinking level frozen when this generation was accepted. */
+            thinkingLevel: components["schemas"]["QaThinkingLevel"];
         };
+        /** @description Version of the active generation options policy, optionally qualified by the model and runtime configuration. */
+        QaGenerationOptionsVersion: string;
         QaGenerationOptionsView: {
             requested: components["schemas"]["QaRequestedGenerationOptions"];
             effective: components["schemas"]["QaEffectiveGenerationOptions"];
-            version: string;
+            version: components["schemas"]["QaGenerationOptionsVersion"];
         };
         QaCapabilities: {
             generationOptionsCapabilities: components["schemas"]["QaGenerationCapabilities"];
@@ -4601,7 +4635,7 @@ export interface components {
             supportedThinkingLevels: components["schemas"]["QaThinkingLevel"][];
             /** @description Default for new requests. Selectable levels are restricted to supportedThinkingLevels. */
             defaultThinkingLevel: components["schemas"]["QaThinkingLevel"];
-            optionsVersion: string;
+            optionsVersion: components["schemas"]["QaGenerationOptionsVersion"];
         };
         GenerationRequest: ({
             /** Format: uuid */
@@ -4901,7 +4935,8 @@ export interface components {
             fiveHourCostLimit: number;
             /** @constant */
             costUnit: "CREDIT";
-            pricingVersion: string;
+            /** @description Version of the server-configured credit rates. */
+            readonly pricingVersion: string;
             globalResetEpoch: number;
             /** Format: date-time */
             updatedAt: string;
@@ -4917,7 +4952,6 @@ export interface components {
         LLMQuotaPolicyUpdateRequest: {
             sevenDayCostLimit: number;
             fiveHourCostLimit: number;
-            pricingVersion: string;
             expectedRevision: number;
             reason: string;
         };
@@ -4969,10 +5003,10 @@ export interface components {
             filename: string;
             mediaType: string;
             sizeBytes: number;
-            /** Format: date-time */
-            expiresAt: string;
+            /** @description OSS lifecycle expiry when reported. Null means no estimate is available. */
+            expiresAt: string | null;
             /** @enum {string} */
-            availability: "AVAILABLE" | "EXPIRED";
+            availability: "AVAILABLE" | "EXPIRED" | "MISSING";
         };
         LLMQuotaRecentReset: {
             /** Format: uuid */
@@ -5154,7 +5188,7 @@ export interface components {
                 "application/json": components["schemas"]["ApiError"];
             };
         };
-        /** @description ATTACHMENT_EXPIRED: the confirmed attachment is expired or its stored object is confirmed missing. Storage state unknown returns 503; unknown or other users' attachments return 404. */
+        /** @description ATTACHMENT_EXPIRED for expiry or revocation, ATTACHMENT_MISSING for confirmed missing originals. Storage state unknown returns 503; unknown or other users' attachments return 404. */
         AttachmentExpired: {
             headers: {
                 "X-Request-Id": components["headers"]["RequestId"];
@@ -6118,6 +6152,42 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listFeedbackAssignmentCandidates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentCandidate"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             503: components["responses"]["Unavailable"];
         };
     };

@@ -3,6 +3,7 @@ package io.github.iy88.project2.qa.generation;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.message.MessageKind;
+import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
@@ -13,6 +14,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -52,7 +54,29 @@ public final class GenerationOutbox {
         String payloadRef = codec.encodeDeadline(new GenerationPayloads.Deadline(
                 generationId, deadline.toEpochMilli()));
         persist(QaGenerationTopology.QA_DEADLINE_TYPE, QaGenerationTopology.QA_DEADLINE,
-                generationId, 1, deadlineId(generationId), 1, payloadRef, deadline);
+                generationId, 1, deadlineId(generationId, deadline.toEpochMilli()), 1, payloadRef, deadline);
+    }
+
+    public Optional<UUID> lockOpenEpoch() {
+        return runtime.lockCurrent()
+                .filter(state -> state.gateState() == AsyncRuntimeState.GateState.OPEN)
+                .map(AsyncRuntimeState::recoveryEpoch);
+    }
+
+    public Optional<OutboxStore.Dispatch> titleDispatch(UUID epoch, UUID taskId, int dispatchNo) {
+        var route = new OutboxRoute(QaGenerationTopology.TASK_EXCHANGE,
+                topology.taskRoutingKey(QaGenerationTopology.MODEL_GENERATE, taskId));
+        return store.latestDispatch(epoch, route, taskId)
+                .filter(dispatch -> dispatch.dispatchNo() == dispatchNo)
+                .filter(dispatch -> !"SUPERSEDED".equals(dispatch.publishState()));
+    }
+
+    public void dispatchTitleInTx(UUID taskId, int dispatchNo, Instant availableAt) {
+        Objects.requireNonNull(taskId, "taskId");
+        Objects.requireNonNull(availableAt, "availableAt");
+        // Titles share generation capacity and carry only a reference to their own task row.
+        persist(QaGenerationTopology.QA_TITLE_TYPE, QaGenerationTopology.MODEL_GENERATE, taskId, dispatchNo,
+                taskId, dispatchNo, taskId.toString(), availableAt);
     }
 
     public void dispatchModelInTx(String route, GenerationPayloads.ModelTask task, Instant availableAt) {
@@ -76,8 +100,9 @@ public final class GenerationOutbox {
 
     // Each task and its follow-up share an exchange and dispatch number. The outbox
     // unique key excludes routingKey, so their identifiers must be distinct and stable.
-    public static UUID deadlineId(UUID generationId) {
-        return UUID.nameUUIDFromBytes(("qa.deadline:" + generationId).getBytes(StandardCharsets.UTF_8));
+    public static UUID deadlineId(UUID generationId, long deadlineEpochMs) {
+        String identity = "qa.deadline:" + generationId + ":" + deadlineEpochMs;
+        return UUID.nameUUIDFromBytes(identity.getBytes(StandardCharsets.UTF_8));
     }
 
     public static UUID completionId(UUID taskId) {

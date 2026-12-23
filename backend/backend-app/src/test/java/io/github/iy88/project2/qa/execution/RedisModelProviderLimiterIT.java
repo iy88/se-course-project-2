@@ -118,7 +118,21 @@ class RedisModelProviderLimiterIT {
     }
 
     @Test
-    void freshStateQuarantinesAcrossWorkersThenSharesGroupBudgetWithCallIdPermit() {
+    void freshAuthorizationCannotErasePartialStateOrShortenAnExistingBarrier() {
+        var limiter = limiter(firstConnection, "incomplete", 10, 100, 1, 60000);
+        var redis = firstConnection.sync();
+        redis.hset(limiter.budgetKey("dashscope", "qwen"), "requests", "3");
+        limiter.initialize((kind, prepare) -> prepare.accept(true), "dashscope", "qwen", "rerank");
+        String guard = limiter.continuityKey("dashscope", "qwen");
+        String until = redis.hget(guard, "quarantineUntil");
+        assertThat(Long.parseLong(until)).isGreaterThan(redisNowMillis(firstConnection));
+        limiter.initialize((kind, prepare) -> prepare.accept(true), "dashscope", "qwen", "rerank");
+        assertThat(redis.hget(guard, "quarantineUntil")).isEqualTo(until);
+        assertThat(redis.hget(limiter.continuityKey("dashscope", "rerank"), "quarantineUntil")).isEqualTo("0");
+    }
+
+    @Test
+    void unprovenEmptyStateQuarantinesAcrossWorkersThenSharesGroupBudgetWithCallIdPermit() {
         String group = "it-fresh";
         var first = limiter(firstConnection, group, 10, 1000, 2, 250);
         var second = limiter(secondConnection, group, 10, 1000, 2, 250);

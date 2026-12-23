@@ -12,6 +12,7 @@ import jakarta.persistence.Table;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /** Aggregate root for one accepted answer generation and its execution attempts. */
@@ -76,6 +77,9 @@ public class QaGenerationEntity {
     @Column(name = "intake_deadline")
     private Instant intakeDeadline;
 
+    @Column(name = "scheduled_deadline")
+    private Instant scheduledDeadline;
+
     @Column(name = "accepted_at", nullable = false)
     private Instant acceptedAt;
 
@@ -130,10 +134,8 @@ public class QaGenerationEntity {
     public UUID requestId() { return requestId; }
     public String payloadHash() { return payloadHash; }
     public QaGenerationOptions.Resolved generationOptions() {
-        if (options == null) {
-            throw new IllegalStateException("generation options are missing");
-        }
-        return options.resolved();
+        return Optional.ofNullable(options)
+                .orElseThrow(() -> new IllegalStateException("generation options are missing")).resolved();
     }
     public GenerationState state() { return state; }
     public GenerationStage stage() { return stage; }
@@ -145,14 +147,16 @@ public class QaGenerationEntity {
     public Instant generationDeadline() { return generationDeadline; }
     public Instant intakeDeadline() { return intakeDeadline == null ? generationDeadline : intakeDeadline; }
 
+    Instant scheduledDeadline() { return scheduledDeadline == null ? intakeDeadline() : scheduledDeadline; }
+    void rescheduleDeadline() { scheduledDeadline = generationDeadline; }
+
     /** Called under the generation row lock, only on a new stage or newly committed stream data. */
     public void progress(Instant now) {
         if (state != GenerationState.RUNNING || !now.isBefore(generationDeadline)
                 || executionDeadline == null || !now.isBefore(executionDeadline)) {
             return;
         }
-        Duration window = Duration.between(acceptedAt, intakeDeadline());
-        Instant next = now.plus(window);
+        Instant next = now.plus(Duration.between(acceptedAt, intakeDeadline()));
         if (next.isAfter(generationDeadline)) {
             intakeDeadline = intakeDeadline();
             generationDeadline = next;

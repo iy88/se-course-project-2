@@ -79,6 +79,12 @@ public class FeedbackController {
         return queries.detail(identity.accountId(), identity.accessLevel(), feedbackId);
     }
 
+    @GetMapping(FEEDBACK + "/assignment-candidates")
+    List<FeedbackViews.AssignmentCandidate> assignmentCandidates(@RequestAttribute(ApiAccess.IDENTITY) Identity identity,
+            @PathVariable UUID feedbackId) {
+        return handling.assignmentCandidates(identity.accountId(), identity.accessLevel(), feedbackId);
+    }
+
     @PostMapping(FEEDBACK + "/assignment")
     FeedbackViews.FeedbackAssignmentResult assign(@RequestAttribute(ApiAccess.IDENTITY) Identity identity,
             @PathVariable UUID feedbackId,

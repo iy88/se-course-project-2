@@ -4,18 +4,32 @@ import { mockAdminApi } from "./support/admin-api.mjs";
 test("问答模型用途与反馈对象显示中文名称", async ({ page }) => {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
-  const purposes = ["QA_PLAN", "QA_QUERY", "QA_RERANK", "QA_GENERATION"];
+  const purposes = ["QA_PLAN", "QA_QUERY", "QA_RERANK", "QA_GENERATION", "QA_TITLE"];
   for (const [i, call] of server.state.modelCalls.entries()) {
-    call.purpose = purposes[i % 4];
-    call.operation = ["GENERATION", "EMBEDDING", "RERANK", "GENERATION"][i % 4];
-    call.model = ["通用模型", "向量模型", "重排模型", "通用模型"][i % 4];
+    call.purpose = purposes[i % purposes.length];
+    call.operation = ["GENERATION", "EMBEDDING", "RERANK", "GENERATION", "GENERATION"][
+      i % purposes.length
+    ];
+    call.model = ["通用模型", "向量模型", "重排模型", "通用模型", "通用模型"][i % purposes.length];
   }
   await page.goto("/statistics/model-usage");
   const calls = page.getByRole("table", { name: "模型调用明细" });
-  for (const label of ["检索规划", "问答检索", "证据重排", "回答生成"])
+  for (const label of ["检索规划", "问答检索", "证据重排", "回答生成", "会话标题"])
     await expect(calls).toContainText(label);
   if (process.env.QA_EVIDENCE_DIR)
     await page.screenshot({ path: process.env.QA_EVIDENCE_DIR + "/usage.png", fullPage: true });
+  await page.getByLabel("用途").selectOption("QA_TITLE");
+  await page.getByRole("button", { name: "查询" }).click();
+  const titleCalls = server.state.modelCalls.filter((call) => call.purpose === "QA_TITLE");
+  await expect(calls.locator("tbody tr")).toHaveCount(titleCalls.length);
+  await expect(calls.getByRole("cell", { name: "会话标题", exact: true })).toHaveCount(
+    titleCalls.length,
+  );
+  if (process.env.QA_EVIDENCE_DIR)
+    await page.screenshot({
+      path: process.env.QA_EVIDENCE_DIR + "/usage-title.png",
+      fullPage: true,
+    });
   const rows = server.state.feedback;
   Object.assign(rows[0], {
     targetType: "answer",

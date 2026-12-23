@@ -1,6 +1,7 @@
 package io.github.iy88.project2.semantic.async;
 
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
+import io.github.iy88.project2.core.async.runtime.GuardedWork;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer.DeliveryControl;
 import io.github.iy88.project2.semantic.async.SemanticTasks.Attempt;
@@ -8,8 +9,7 @@ import io.github.iy88.project2.semantic.async.SemanticTasks.Settlement;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -27,14 +27,21 @@ final class SemanticWorker {
         this.clock = clock;
     }
 
-    Settlement execute(MessageEnvelope envelope, boolean redelivered, DeliveryControl control,
-            ScheduledExecutorService watchdog) {
+    Settlement execute(MessageEnvelope envelope, boolean redelivered, DeliveryControl control) {
         try {
-            var claim = transactions.inTransaction(() -> tasks.claim(envelope, redelivered));
+            var claim = ownedTransaction(control, () -> {
+                var claimed = tasks.claim(envelope, redelivered);
+                if (claimed.attempt() != null) {
+                    GuardedWork.claimCurrent(Duration.between(clock.instant(), claimed.attempt().deadline()));
+                }
+                return claimed;
+            });
             if (claim.attempt() == null) {
                 return claim.settlement();
             }
-            return runAttempt(claim.attempt(), control, watchdog);
+            return compute(claim.attempt(), control);
+        } catch (GuardedWork.Unavailable lost) {
+            throw lost;
         } catch (SemanticTasks.AttemptExpired expired) {
             return Settlement.CLOSE;
         } catch (RuntimeException uncertain) {
@@ -43,36 +50,41 @@ final class SemanticWorker {
         }
     }
 
-    private Settlement runAttempt(Attempt attempt, DeliveryControl control, ScheduledExecutorService watchdog) {
-        long remaining = Duration.between(clock.instant(), attempt.deadline()).toNanos();
-        var expiry = watchdog.schedule(control::closeChannel, Math.max(0, remaining), TimeUnit.NANOSECONDS);
-        try {
-            return compute(attempt, control);
-        } finally {
-            expiry.cancel(false);
-        }
-    }
-
     private Settlement compute(Attempt attempt, DeliveryControl control) {
-        if (!control.isOpen()) {
-            return Settlement.CLOSE;
-        }
+        checkDelivery(control);
         PreparedPage prepared;
         try {
             prepared = calculator.prepare(attempt.type(), attempt.scopeKey(), attempt.generation(),
                     attempt.corpusRevision(), attempt.batchId(), attempt.checkpoint());
+        } catch (GuardedWork.Unavailable lost) {
+            throw lost;
         } catch (RuntimeException failure) {
             return retry(attempt, control);
         }
         try {
-            return control.isOpen() ? transactions.inTransaction(() -> tasks.commit(attempt, prepared))
-                    : Settlement.CLOSE;
+            return ownedTransaction(control, () -> tasks.commit(attempt, prepared));
         } catch (SemanticTasks.PageWriteFailure failure) {
             return retry(attempt, control);
         }
     }
 
     private Settlement retry(Attempt attempt, DeliveryControl control) {
-        return control.isOpen() ? transactions.inTransaction(() -> tasks.retry(attempt)) : Settlement.CLOSE;
+        return ownedTransaction(control, () -> tasks.retry(attempt));
+    }
+
+    private <T> T ownedTransaction(DeliveryControl control, Supplier<T> operation) {
+        return transactions.inTransaction(() -> {
+            checkDelivery(control);
+            T result = operation.get();
+            checkDelivery(control);
+            return result;
+        });
+    }
+
+    private static void checkDelivery(DeliveryControl control) {
+        GuardedWork.checkCurrent();
+        if (!control.isOpen()) {
+            throw new SemanticTasks.AttemptExpired();
+        }
     }
 }

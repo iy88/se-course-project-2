@@ -131,6 +131,13 @@ class QaAttachmentHttpTest {
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("STORAGE_UNAVAILABLE"));
 
+        doThrow(QaAttachmentFailure.storageUnavailable())
+                .when(service).openAttachment(ACTOR, SESSION, ATTACHMENT);
+        mvc.perform(get("/api/v1/qa/sessions/" + SESSION + "/attachments/" + ATTACHMENT + "/open")
+                        .cookie(session("student")))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("STORAGE_UNAVAILABLE"));
+
         doThrow(QaAttachmentFailure.attachmentExpired())
                 .when(service).openAttachment(ACTOR, SESSION, ATTACHMENT);
         mvc.perform(get("/api/v1/qa/sessions/" + SESSION + "/attachments/" + ATTACHMENT + "/open")

@@ -3,7 +3,7 @@
   "info": {
     "title": "Project2 shared API",
     "version": "0.2.0",
-    "description": "Operations marked planned are delivery contracts, not deployed API availability. A-17 is internal; I03 adds planned QA, quota, feedback and statistics extensions without changing I02 behavior."
+    "description": "An implemented operation has a matching Spring API route in this codebase. Deployment and production acceptance are tracked separately. A-17 is internal."
   },
   "servers": [
     {
@@ -21,7 +21,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -81,7 +81,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Page"
@@ -146,7 +146,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Page"
@@ -231,7 +231,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Page"
@@ -304,7 +304,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Page"
@@ -377,7 +377,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -469,7 +469,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -541,7 +541,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -640,7 +640,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -709,7 +709,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -778,7 +778,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Page"
@@ -843,7 +843,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [],
         "responses": {
           "200": {
@@ -893,7 +893,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -958,7 +958,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -1035,7 +1035,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1091,7 +1091,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1169,7 +1169,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1231,7 +1231,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1293,7 +1293,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1358,7 +1358,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1412,7 +1412,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1487,7 +1487,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -1559,7 +1559,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1646,7 +1646,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1721,7 +1721,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1795,7 +1795,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1885,7 +1885,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -1957,7 +1957,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -2020,6 +2020,74 @@
         "x-iteration": "I02"
       }
     },
+    "/feedbacks/{feedbackId}/assignment-candidates": {
+      "get": {
+        "operationId": "listFeedbackAssignmentCandidates",
+        "summary": "FB-06 current eligible maintainers for non-QA feedback (admin only)",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "feedbackId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssignmentCandidate"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Not found or not visible",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
     "/feedbacks/{feedbackId}/assignment": {
       "post": {
         "operationId": "assignFeedback",
@@ -2029,7 +2097,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -2107,7 +2175,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -2169,7 +2237,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -2330,7 +2398,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -2387,7 +2455,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -2469,7 +2537,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -2526,7 +2594,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -2601,7 +2669,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -2676,7 +2744,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -2751,7 +2819,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -2816,7 +2884,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -2890,7 +2958,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -2965,7 +3033,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3040,7 +3108,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3126,7 +3194,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3201,7 +3269,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3276,7 +3344,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3329,7 +3397,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3404,7 +3472,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3479,7 +3547,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3541,7 +3609,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3616,7 +3684,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3691,7 +3759,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3856,7 +3924,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -3943,7 +4011,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -4015,7 +4083,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -4066,7 +4134,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -4154,7 +4222,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -4472,7 +4540,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -4547,7 +4615,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -4628,6 +4696,7 @@
     "/account/entry-context": {
       "get": {
         "operationId": "getEntryContext",
+        "x-implementation-status": "implemented",
         "security": [],
         "responses": {
           "200": {
@@ -4698,6 +4767,7 @@
     "/account/session": {
       "get": {
         "operationId": "getSession",
+        "x-implementation-status": "implemented",
         "security": [
           {
             "session": []
@@ -4763,6 +4833,7 @@
       },
       "post": {
         "operationId": "signIn",
+        "x-implementation-status": "implemented",
         "security": [
           {
             "entry": []
@@ -4927,6 +4998,7 @@
       },
       "delete": {
         "operationId": "signOut",
+        "x-implementation-status": "implemented",
         "security": [],
         "responses": {
           "204": {
@@ -4990,7 +5062,7 @@
             "entry": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -5059,7 +5131,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -5121,7 +5193,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -5188,7 +5260,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Page"
@@ -5259,7 +5331,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -5337,7 +5409,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/ApplicationId"
@@ -5387,7 +5459,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -5462,7 +5534,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -5613,7 +5685,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -5750,7 +5822,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -5877,7 +5949,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/AccountId"
@@ -5977,7 +6049,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -6052,7 +6124,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -6130,7 +6202,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -6228,7 +6300,7 @@
             "entry": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -6429,7 +6501,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "responses": {
           "200": {
             "description": "Success",
@@ -6469,7 +6541,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -6538,7 +6610,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -6605,7 +6677,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -6658,7 +6730,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "responses": {
           "200": {
             "description": "Success",
@@ -6700,7 +6772,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -6769,7 +6841,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -6834,7 +6906,7 @@
             "entry": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -6899,7 +6971,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -7055,7 +7127,7 @@
         "operationId": "listPublicCourseTags",
         "summary": "Public course tag options",
         "security": [],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "responses": {
           "200": {
             "description": "Success",
@@ -7424,7 +7496,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -7641,7 +7713,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -7724,7 +7796,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -7786,7 +7858,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -7926,7 +7998,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -7998,7 +8070,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -8121,7 +8193,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -8259,7 +8331,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -8416,7 +8488,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -8508,7 +8580,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -8570,7 +8642,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -8628,7 +8700,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "$ref": "#/components/parameters/Origin"
@@ -8733,7 +8805,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "path",
@@ -8795,7 +8867,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -9063,7 +9135,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "parameters": [
           {
             "in": "query",
@@ -9208,7 +9280,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "responses": {
           "200": {
@@ -9251,7 +9323,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -9319,7 +9391,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -9373,7 +9445,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -9439,7 +9511,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -9515,7 +9587,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -9600,7 +9672,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -9679,7 +9751,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -9761,7 +9833,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -9856,7 +9928,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -9938,7 +10010,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -10013,13 +10085,13 @@
       "get": {
         "operationId": "openQaAttachment",
         "summary": "QA-12 open QA attachment",
-        "description": "Redirect to a short-lived GET location for an owned confirmed attachment. Expired or confirmed missing objects return 410 ATTACHMENT_EXPIRED; storage state unknown returns 503; unknown or other users' attachments return 404.",
+        "description": "Redirect to a short-lived GET location for an owned confirmed attachment. Expired objects return 410 ATTACHMENT_EXPIRED and confirmed missing originals return 410 ATTACHMENT_MISSING; storage state unknown returns 503; unknown or other users' attachments return 404.",
         "security": [
           {
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -10095,7 +10167,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -10186,7 +10258,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -10237,7 +10309,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [],
         "responses": {
@@ -10273,13 +10345,13 @@
       "put": {
         "operationId": "updateLlmQuotaPolicy",
         "summary": "A-31 update LLM quota policy and reset globally",
-        "description": "Update the singleton policy limits and pricing version, increment its revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits/version return 422 QUOTA_LIMIT_INVALID. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.",
+        "description": "Update only the two quota limits, increment the policy revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits or reason return 422 QUOTA_LIMIT_INVALID. The server owns pricingVersion. Supplying it or any unknown field returns 400 INVALID_REQUEST before any policy change or reset. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.",
         "security": [
           {
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -10357,7 +10429,7 @@
             "session": []
           }
         ],
-        "x-implementation-status": "planned",
+        "x-implementation-status": "implemented",
         "x-iteration": "I03",
         "parameters": [
           {
@@ -11618,7 +11690,8 @@
         "type": "object",
         "required": [
           "transferId",
-          "targetAccountId"
+          "targetAccountId",
+          "targetDisplayName"
         ],
         "properties": {
           "transferId": {
@@ -11628,6 +11701,9 @@
           "targetAccountId": {
             "type": "string",
             "format": "uuid"
+          },
+          "targetDisplayName": {
+            "type": "string"
           },
           "requestedAt": {
             "type": "string",
@@ -11649,7 +11725,8 @@
           "revision",
           "allowedActions",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "transferCandidates"
         ],
         "properties": {
           "itemId": {
@@ -11728,6 +11805,12 @@
                 "type": "null"
               }
             ]
+          },
+          "transferCandidates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssignmentCandidate"
+            }
           },
           "allowedActions": {
             "type": "array",
@@ -12556,6 +12639,9 @@
               "$ref": "#/components/schemas/CourseDraftMaterialView"
             }
           },
+          "previouslyPublished": {
+            "type": "boolean"
+          },
           "published": {
             "anyOf": [
               {
@@ -12697,6 +12783,7 @@
           "maintainers",
           "chapters",
           "bindings",
+          "previouslyPublished",
           "published",
           "openReviewRequest",
           "pendingOfflineRequest"
@@ -12846,6 +12933,9 @@
             "type": "boolean"
           },
           "shared": {
+            "type": "boolean"
+          },
+          "inCurrentReview": {
             "type": "boolean"
           },
           "waitingForTargetVersion": {
@@ -13147,6 +13237,10 @@
           "targetLabel": {
             "type": "string"
           },
+          "hasAssignee": {
+            "type": "boolean",
+            "description": "Whether this item has a current assignee. A non-null transferReason is a verbatim assignment note when assigned, or a system routing reason when unassigned."
+          },
           "transferReason": {
             "anyOf": [
               {
@@ -13185,6 +13279,7 @@
           "type",
           "stage",
           "targetLabel",
+          "hasAssignee",
           "transferReason",
           "revision",
           "submittedAt",
@@ -18046,6 +18141,28 @@
         },
         "additionalProperties": false
       },
+      "AssignmentCandidate": {
+        "type": "object",
+        "required": [
+          "accountId",
+          "displayName",
+          "email"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "format": "email"
+          }
+        },
+        "additionalProperties": false
+      },
       "FeedbackAssignee": {
         "type": "object",
         "required": [
@@ -18135,7 +18252,8 @@
           "QA_PLAN",
           "QA_QUERY",
           "QA_RERANK",
-          "QA_GENERATION"
+          "QA_GENERATION",
+          "QA_TITLE"
         ]
       },
       "ModelCallAttempt": {
@@ -18875,6 +18993,16 @@
               "type": "string"
             }
           },
+          "pendingTransferRequest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackPendingTransfer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "qaContext": {
             "anyOf": [
               {
@@ -19016,6 +19144,16 @@
           },
           "canDispute": {
             "type": "boolean"
+          },
+          "pendingTransferRequest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackPendingTransfer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "evidence": {
             "type": "array",
@@ -19227,6 +19365,11 @@
                 "type": "null"
               }
             ]
+          },
+          "ordinal": {
+            "description": "Frozen ordinal of this authorized citation within its answer version.",
+            "type": ["integer", "null"],
+            "minimum": 1
           },
           "citationId": {
             "anyOf": [
@@ -19838,6 +19981,11 @@
           "generationOptionsCapabilities"
         ],
         "properties": {
+          "generatedTitle": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Short model-generated title of the first completed turn, when available."
+          },
           "sessionId": {
             "type": "string",
             "format": "uuid"
@@ -20154,17 +20302,6 @@
         ],
         "description": "New requests default to MEDIUM when omitted. Only levels advertised by the configured model are accepted. Unsupported levels return QA_MODEL_OPTION_UNSUPPORTED."
       },
-      "QaEffectiveThinkingLevel": {
-        "description": "Frozen applied level. PROVIDER_DEFAULT preserves historical provider behavior and cannot be requested.",
-        "type": "string",
-        "enum": [
-          "PROVIDER_DEFAULT",
-          "OFF",
-          "LOW",
-          "MEDIUM",
-          "HIGH"
-        ]
-      },
       "QaGenerationOptionsRequest": {
         "type": "object",
         "default": {
@@ -20217,10 +20354,16 @@
             "type": "boolean"
           },
           "thinkingLevel": {
-            "$ref": "#/components/schemas/QaEffectiveThinkingLevel"
+            "description": "Thinking level frozen when this generation was accepted.",
+            "$ref": "#/components/schemas/QaThinkingLevel"
           }
         },
         "additionalProperties": false
+      },
+      "QaGenerationOptionsVersion": {
+        "type": "string",
+        "pattern": "^qa-generation-options-v2(?::.+)?$",
+        "description": "Version of the active generation options policy, optionally qualified by the model and runtime configuration."
       },
       "QaGenerationOptionsView": {
         "type": "object",
@@ -20237,8 +20380,7 @@
             "$ref": "#/components/schemas/QaEffectiveGenerationOptions"
           },
           "version": {
-            "type": "string",
-            "minLength": 1
+            "$ref": "#/components/schemas/QaGenerationOptionsVersion"
           }
         },
         "additionalProperties": false
@@ -20304,8 +20446,7 @@
             "$ref": "#/components/schemas/QaThinkingLevel"
           },
           "optionsVersion": {
-            "type": "string",
-            "minLength": 1
+            "$ref": "#/components/schemas/QaGenerationOptionsVersion"
           }
         },
         "additionalProperties": false
@@ -21516,6 +21657,8 @@
           },
           "pricingVersion": {
             "type": "string",
+            "readOnly": true,
+            "description": "Version of the server-configured credit rates.",
             "minLength": 1
           },
           "globalResetEpoch": {
@@ -21564,7 +21707,6 @@
         "required": [
           "sevenDayCostLimit",
           "fiveHourCostLimit",
-          "pricingVersion",
           "expectedRevision",
           "reason"
         ],
@@ -21576,10 +21718,6 @@
           "fiveHourCostLimit": {
             "type": "number",
             "exclusiveMinimum": 0
-          },
-          "pricingVersion": {
-            "type": "string",
-            "minLength": 1
           },
           "expectedRevision": {
             "type": "integer",
@@ -21795,14 +21933,23 @@
             "minimum": 1
           },
           "expiresAt": {
-            "type": "string",
-            "format": "date-time"
+            "description": "OSS lifecycle expiry when reported. Null means no estimate is available.",
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "availability": {
             "type": "string",
             "enum": [
               "AVAILABLE",
-              "EXPIRED"
+              "EXPIRED",
+              "MISSING"
             ]
           }
         },
@@ -22375,7 +22522,7 @@
         }
       },
       "AttachmentExpired": {
-        "description": "ATTACHMENT_EXPIRED: the confirmed attachment is expired or its stored object is confirmed missing. Storage state unknown returns 503; unknown or other users' attachments return 404.",
+        "description": "ATTACHMENT_EXPIRED for expiry or revocation, ATTACHMENT_MISSING for confirmed missing originals. Storage state unknown returns 503; unknown or other users' attachments return 404.",
         "headers": {
           "X-Request-Id": {
             "$ref": "#/components/headers/RequestId"

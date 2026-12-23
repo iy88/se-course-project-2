@@ -1,6 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 import { createReadingDouble, READING_IDS } from "./support/fake-reading-api.mjs";
@@ -231,8 +232,8 @@ test("an empty catalogue shows a stable empty state", async ({ page }) => {
   const state = await setup(page);
   state.graphAvailability = "EMPTY";
   await page.goto("/semantic-network");
-  await expect(page.getByRole("heading", { name: "暂无可浏览的知识网络" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "浏览课程" })).toBeVisible();
+  const back = await expectBackHeading(page, "返回课程目录", "暂无可浏览的知识网络");
+  await expect(back).toHaveAttribute("href", "/courses");
   await expect(page.getByRole("heading", { name: "知识网络正在准备" })).toHaveCount(0);
   await expect(graph(page)).toHaveCount(0);
   await capture(page, "network-empty");
@@ -245,10 +246,13 @@ test("a first projection in progress explains when to return", async ({ page }) 
   await page.goto(scope(READING_IDS.courseId));
   const status = page.getByRole("status").filter({ hasText: "知识网络正在准备" });
   await expect(status).toContainText("正在计算课程关系，稍后可返回查看。");
-  await expect(page.getByRole("link", { name: "返回课程" })).toBeVisible();
+  const back = await expectBackHeading(page, "返回课程", "知识网络正在准备");
+  await expect(back).toHaveAttribute("href", `/courses/${READING_IDS.courseId}`);
   await expect(page.getByRole("heading", { name: "暂无可浏览的知识网络" })).toHaveCount(0);
   await expect(graph(page)).toHaveCount(0);
   await capture(page, "network-updating-without-graph");
+  await back.click();
+  await expect(page).toHaveURL(`/courses/${READING_IDS.courseId}`);
 });
 
 test("a failed first projection exposes a read retry and recovers", async ({ page }) => {
@@ -256,6 +260,8 @@ test("a failed first projection exposes a read retry and recovers", async ({ pag
   state.failGraph = 503;
   await page.goto(scope(READING_IDS.courseId));
   await expect(page.getByRole("alert")).toContainText("暂时无法读取知识网络");
+  const back = await expectBackHeading(page, "返回课程", "暂时无法读取知识网络");
+  await expect(back).toHaveAttribute("href", `/courses/${READING_IDS.courseId}`);
   await expect(page.getByRole("heading", { name: "知识网络正在准备" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "暂无可浏览的知识网络" })).toHaveCount(0);
   await expect(graph(page)).toHaveCount(0);
@@ -275,13 +281,16 @@ test("inaccessible graph states return to the safe catalogue", async ({ page }) 
   const state = await setup(page);
   state.failGraph = 404;
   await page.goto(scope(READING_IDS.courseId));
-  await expect(page.getByRole("heading", { name: "无法访问此知识网络" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "返回课程" })).toHaveCount(0);
+  const back = await expectBackHeading(page, "返回课程目录", "无法访问此知识网络");
+  await expect(back).toHaveAttribute("href", "/courses");
+  await expect(page.getByRole("link", { name: "返回课程", exact: true })).toHaveCount(0);
   await capture(page, "network-inaccessible");
   state.failGraph = 403;
   await page.reload();
   await expect(page.getByRole("heading", { name: "无法访问此知识网络" })).toBeVisible();
   await expect(graph(page)).toHaveCount(0);
+  await back.click();
+  await expect(page).toHaveURL("/courses");
 });
 
 test("anonymous network deep links preserve the section on sign-in; reading entry matches each route", async ({

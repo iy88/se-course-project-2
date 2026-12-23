@@ -169,7 +169,7 @@ class OwnAccountQuotaIT {
         assertThat(quota.get(student).sevenDay().quotaWindowState()).isEqualTo(QuotaWindowState.ACTIVE);
 
         int windowsBefore = count("SELECT count(*) FROM public.account_llm_quota_window");
-        service.updatePolicy(new QuotaPolicySettings(new BigDecimal("20"), new BigDecimal("8"), "price-v2"), 1,
+        service.updatePolicy(new QuotaLimits(new BigDecimal("20"), new BigDecimal("8")), 1,
                 UUID.randomUUID(), "adjust limits");
         SelfView staleStudent = quota.get(student);
         SelfView staleOther = quota.get(other);

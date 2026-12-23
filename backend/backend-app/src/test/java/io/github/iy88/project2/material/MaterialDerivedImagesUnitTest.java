@@ -14,6 +14,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockImageRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionEntity;
@@ -57,9 +59,11 @@ class MaterialDerivedImagesUnitTest {
     private static final UUID VERSION = UUID.randomUUID();
     private static final UUID FILE = UUID.randomUUID();
     private static final UUID OBJECT = UUID.randomUUID();
+    private static final UUID EPOCH = UUID.randomUUID();
     private static final Instant NOW = Instant.parse("2026-12-22T06:00:00Z");
     private static final byte[] CONTENT = "%PDF-test".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
+    private final RuntimeStateStore runtime = mock(RuntimeStateStore.class);
     private final MaterialExtractionRepository extractions = mock(MaterialExtractionRepository.class);
     private final MaterialExtractionBlockRepository blocks = mock(MaterialExtractionBlockRepository.class);
     private final MaterialExtractionImageRepository images = mock(MaterialExtractionImageRepository.class);
@@ -77,6 +81,8 @@ class MaterialDerivedImagesUnitTest {
 
     @BeforeEach
     void setup() throws IOException {
+        when(runtime.lockCurrent()).thenReturn(
+                Optional.of(new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "test")));
         originalObject = new MaterialObjectEntity(OBJECT, "material/original/unit-test", "application/pdf", NOW);
         originalObject.confirm(CONTENT.length, "orig-checksum", "SHA-256", "application/pdf");
         doAnswer(call -> {
@@ -116,8 +122,8 @@ class MaterialDerivedImagesUnitTest {
         MaterialExtractions service = new MaterialExtractions(extractions, blocks, images, blockImages, files,
                 versions, objects, storage, extractor, imageExtractor, tasks,
                 new MaterialExtractionLimits(32 * 1024, 64 * 1024, List.of(Duration.ofSeconds(5))),
-                transactionManager(), Clock.fixed(NOW, ZoneOffset.UTC), 120_000);
-        service.run(VERSION, 0, NOW);
+                runtime, transactionManager(), Clock.fixed(NOW, ZoneOffset.UTC), 120_000);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         verify(storage, times(2)).put(anyString(), anyString(), any());
         verify(tasks, times(2)).cleanup(any(), anyString(), any(Instant.class));
@@ -162,8 +168,8 @@ class MaterialDerivedImagesUnitTest {
         MaterialExtractions service = new MaterialExtractions(extractions, blocks, images, blockImages, files,
                 versions, objects, storage, extractor, imageExtractor, tasks,
                 new MaterialExtractionLimits(32 * 1024, 64 * 1024, List.of(Duration.ofSeconds(5))),
-                transactionManager(), Clock.fixed(NOW, ZoneOffset.UTC), 120_000);
-        service.run(VERSION, 0, NOW);
+                runtime, transactionManager(), Clock.fixed(NOW, ZoneOffset.UTC), 120_000);
+        service.run(VERSION, 0, EPOCH, NOW);
 
         verify(images, never()).persist(any());
         assertThat(attempt.status()).isNotEqualTo(MaterialExtractionState.READY);

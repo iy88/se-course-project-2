@@ -40,10 +40,10 @@ public final class DemoSeed {
         requireEmptyTeachingCatalog(ctx);
         DemoMaterialSeed.Prepared prepared = DemoMaterialSeed.prepare(ctx);
         DemoCoverSeed.Prepared covers = DemoCoverSeed.prepare(ctx);
-        DemoQaSeed.Prepared qa = DemoQaSeed.prepare(ctx);
+        DemoQaSeed.Prepared samples = DemoQaSeed.prepare(ctx);
         DemoMaterialSeed.upload(ctx, prepared);
         DemoCoverSeed.upload(ctx, covers);
-        DemoQaSeed.upload(ctx, qa);
+        DemoQaSeed.Prepared qa = DemoQaSeed.upload(ctx, samples);
         try (var manifest = new DemoAccountManifest(output); var runtime = DemoSeedRuntime.open(ctx)) {
             int count = runtime.transactions().execute(status -> populate(ctx, prepared, qa, manifest, runtime));
             return manifest.complete(count);

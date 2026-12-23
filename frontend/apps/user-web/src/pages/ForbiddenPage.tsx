@@ -12,18 +12,15 @@ export function ForbiddenPage() {
   return (
     <section className="auth-card forbidden-card" role="alert">
       <div className="auth-head">
-        <h1>当前账号无法访问此页面</h1>
+        <div className="back-heading">
+          <Link to={entry} className="back-link" aria-label="返回" title="返回">
+            <NavigationIcon name="back" />
+          </Link>
+          <h1>当前账号无法访问此页面</h1>
+        </div>
         <p className="lead">当前账号没有所需权限。</p>
       </div>
       <div className="actions">
-        <Link
-          to={entry}
-          className="navigation-icon-link button button-primary"
-          aria-label="返回"
-          title="返回"
-        >
-          <NavigationIcon name="back" />
-        </Link>
         <button
           type="button"
           className="button button-secondary"

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { protectedQueryKey, type Identity } from "../../identity";
 import { sessionIdentity, useSessionState } from "../../session";
 import { readGraph, type GraphScope } from "./api";
-import { BrowseCourses } from "./BrowseCourses";
+import { NetworkBackLink } from "./NetworkBackLink";
 import { NetworkWorkspace } from "./NetworkWorkspace";
 import "./network.css";
 
@@ -57,10 +57,13 @@ function NetworkReader({ scope, identity }: { scope: GraphScope; identity: Ident
           <h1>知识网络</h1>
         </header>
         <div className="semantic-standalone" role="alert">
-          <h2>{inaccessible ? "无法访问此知识网络" : "暂时无法读取知识网络"}</h2>
+          <div className="back-heading">
+            <NetworkBackLink courseId={inaccessible ? undefined : scope.courseId} />
+            <h2>{inaccessible ? "无法访问此知识网络" : "暂时无法读取知识网络"}</h2>
+          </div>
           <p>{inaccessible ? "该课程或章节当前不可访问。" : "请重试，或返回课程继续学习。"}</p>
-          <div className="semantic-detail-actions">
-            {!inaccessible ? (
+          {!inaccessible ? (
+            <div className="semantic-detail-actions">
               <button
                 type="button"
                 className="button button-secondary"
@@ -69,9 +72,8 @@ function NetworkReader({ scope, identity }: { scope: GraphScope; identity: Ident
               >
                 重试知识网络
               </button>
-            ) : null}
-            <BrowseCourses courseId={inaccessible ? undefined : scope.courseId} />
-          </div>
+            </div>
+          ) : null}
         </div>
       </section>
     );

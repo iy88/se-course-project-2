@@ -373,8 +373,10 @@ class MaterialAccessTest {
                 COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW)));
         when(ports.resolveReference(any(), any(), eq(REFERENCE))).thenReturn(new CoursePorts.SectionReference(
                 reference().binding(), MATERIAL, CoursePorts.DisplayMode.DOWNLOAD));
+        when(uploads.signDownload("object-key", "notes.pdf", NOW)).thenReturn(SIGNED);
         assertEquals(SIGNED, access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE,
                 null, null, NOW));
+        verify(uploads).signDownload("object-key", "notes.pdf", NOW);
     }
 
     @Test

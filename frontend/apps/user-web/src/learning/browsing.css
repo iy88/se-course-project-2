@@ -2,14 +2,6 @@
   min-inline-size: 0;
 }
 
-.browse-page-head {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 1rem;
-  text-align: start;
-}
-
 .browse-timeline {
   position: relative;
   display: grid;

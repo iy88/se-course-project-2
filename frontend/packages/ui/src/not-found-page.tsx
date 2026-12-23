@@ -15,10 +15,10 @@ export function NotFoundPage({
 }: Props) {
   return (
     <section className="not-found-page" aria-labelledby="not-found-title">
+      {children}
       <p className="not-found-code">{code}</p>
       <h1 id="not-found-title">{title}</h1>
       {description && <p className="not-found-description">{description}</p>}
-      {children}
     </section>
   );
 }

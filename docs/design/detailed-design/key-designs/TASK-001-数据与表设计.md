@@ -6,12 +6,13 @@ D0 草案 0.4.6。表名、字段、键、约束、读写事务和迁移验证�
 
 | 表 | 主字段 | 键、约束及访问路径 |
 |---|---|---|
-| `qa_session` | `id, owner_id, origin_type, origin_snapshot, course_id?, section_id?, material_version_id?, active_answer_id?, history_revision, last_message_delete_revision, stream_seq, last_activity_at, archived_at?, archive_reason?, deleted_at?` | PK `id`；复合外键 `(id, active_answer_id)` 指向本会话回答；本人列表按 `(owner_id, last_activity_at DESC, id DESC)` 对未删除会话索引。入口快照保留提问时归属 |
+| `qa_title_task` | `id, generation_id, dispatch_no, task_state, call_id?, recover_at?, ended_at?, failure_code?` | 每次首轮生成至多一个任务，按调用 ID 隔离过时领取，终态不再投递。 |
+| `qa_session` | `id, generated_title?, title_question_id?, owner_id, origin_type, origin_snapshot, course_id?, section_id?, material_version_id?, active_answer_id?, history_revision, last_message_delete_revision, stream_seq, last_activity_at, archived_at?, archive_reason?, deleted_at?` | PK `id`；复合外键 `(id, active_answer_id)` 指向本会话回答；本人列表按 `(owner_id, last_activity_at DESC, id DESC)` 对未删除会话索引。入口快照保留提问时归属 |
 | `qa_question_version` | `id, session_id, question_id, version_no, parent_answer_id?, prompt_markdown, created_at, deleted_at?` | PK `id`，候选键 `(session_id,id)`，唯一 `(session_id,question_id,version_no)`；父回答允许空，复合外键保证同会话。版本正文及父链只追加，允许标记软删；编辑保持逻辑问题及原父节点；索引父回答 ID 便于查后代 |
 | `qa_answer_version` | `id, session_id, question_version_id, version_no, state, failure_code?, created_at, ended_at?, deleted_at?` | PK `id`，候选键 `(session_id,id)`，唯一 `(question_version_id,version_no)`；复合外键保证问题同会话。终态必须有结束时间。按 `question_version_id` 列出未软删的同级版本 |
 | `qa_citation` | `citation_id, answer_version_id, material_id, material_version_id, material_file_id, title/file/course 快照, locator_snapshot, ordinal` | 外键关联回答，`(answer_version_id, ordinal)` 唯一。持久化使用非空的 0-based 序号，公开接口转换为 1-based 编号，允许稀疏。按冻结的资料版本打开并重新鉴权 |
 | `qa_answer_basis` | `answer_version_id, material_version_id, material_id` | `(answer_version_id, material_version_id)` 为主键，回答外键保证归属，`material_id` 必填。保存本轮实际送入模型的全部来源版本，供轮次比较和 D1 历史依赖校验 |
-| `qa_generation` | `id, session_id, question_version_id, answer_version_id, request_id, payload_hash, state, stage, stage_revision, active_model_task_id?, stream_attempt_id?, stream_producer_execution_epoch?, committed_batch_no, generation_deadline, intake_deadline?, accepted_at, ended_at?` | 延迟复合外键绑定同会话同问题的真实回答。回答和 `(session_id,request_id)` 各自唯一。同会话 `QUEUED/RUNNING` 部分唯一索引。首阶段和首次截止检查随受理事务写 Outbox。阶段和流进展可延长期限，首次延长保留原受理期限供幂等校验。按当前阶段和模型任务幂等消费；流式实际尝试登记原生成代次，水位只接受下一批并与文本、流事件同提交。已提交输出不能由另一实际尝试续接。 |
+| `qa_generation` | `id, session_id, question_version_id, answer_version_id, request_id, payload_hash, state, stage, stage_revision, active_model_task_id?, stream_attempt_id?, stream_producer_execution_epoch?, committed_batch_no, generation_deadline, intake_deadline?, scheduled_deadline?, accepted_at, ended_at?` | 延迟复合外键绑定同会话同问题的真实回答。回答和 `(session_id,request_id)` 各自唯一。同会话 `QUEUED/RUNNING` 部分唯一索引。首阶段和首次截止检查随受理事务写 Outbox。阶段和流进展可延长期限，首次延长保留原受理期限供幂等校验。按当前阶段和模型任务幂等消费；流式实际尝试登记原生成代次，水位只接受下一批并与文本、流事件同提交。已提交输出不能由另一实际尝试续接。 |
 | `qa_generation_context` | `session_id, generation_id, ordinal, question_version_id?, answer_version_id?` | 主键 `(generation_id, ordinal)`；每条恰指向同会话的一个问题或回答版本，保存受理时固定的上下文引用。任务目标及输出由生成对应回答和其父问题确定。在同一会话锁内与软删除范围比对；不同模型尝试的实际输入另外由调用记录追溯 |
 | `qa_stream_event` | `session_id, seq, event_type, answer_version_id?, payload, created_at` | 主键 `(session_id,seq)`；增量事件采用双通道（`delta` 仅 `answerVersionId/channel/textAppend`，`sources` 先于首 delta），原文追加、事件、序号、水位同事务。按会话有界裁剪连续过期前缀，游标不回退/不重用，缺口用一致性快照恢复；删除后禁止回放已删内容 |
 | `qa_question_activity` | `event_id, actor_id, actor_role_snapshot, counts_as_student, session_id, question_id, question_version_id, course_id?, section_id?, material_version_id?, occurred_at` | 唯一 `(session_id,question_id)`。普通新提问事务内创建，供 TASK-004 消费；教师／管理员活动保留本人记录但不进入学生汇总；去重、汇总和个人可见性规则沿其契约 |
@@ -26,6 +27,8 @@ D0 草案 0.4.6。表名、字段、键、约束、读写事务和迁移验证�
 调用记录以实际发送顺序登记有效文本消息与有序对象引用（D4）：每项引用为 domain + objectId（临时原件 `qa_attachment.object_id`、临时图像 `qa_attachment_image.object_id`、正式图像 `EvidenceImage.objectId()`）加来源版本/文件/定位/媒体元数据，禁止任何二进制附件、BLOB、Base64、data URI、SDK 序列化请求快照、对象键或 OSS 签名。原文件与提取内容不写入长期消息/调用记录；问题/回答原文与必要调用事实按历史保留规则保存。对象/附件到期或物理删除后引用仍保留可定位但不可还原字节、不延长 TTL、不产生读取权。D3 关闭 Rewrite 或本地回退未调用时不虚增调用；PLAN 输出独立绑定内部消息，不进入学生可见回答或下轮历史。D5 Embedding/Reranker 长期只留调用元数据，`result_payload` 向量/候选/得分在终态后继不再需要时清空，不删 I02 `search_vector_snapshot`、已发送依据、引用与反馈授权来源。
 
 ## 模型执行记录
+
+`model_admission_bootstrap` 以 `admission_kind` 为主键，固定包含 `EMBEDDING`、`GENERATION`、`RERANK` 三类。仅首次启动可将 `initialized_at` 从空更新为数据库时间。应用在专用事务中持有该行锁完成 Redis 原子检查后提交。其他实例无法同时获得同一类的首次授权。初始化不产生调用、预算或用量记录。缺行按已使用处理，不通过 Seed、重启或恢复代次切换补发。
 
 模型模块的 `model_task` 记录业务关联、去重请求 ID、操作、发起主体、`STUDENT_OR_TEACHER / ADMIN_EXEMPT / SYSTEM_EXEMPT` 预算模式、供应商、实际模型配置、输入引用、状态及截止时间，并保存当前 `dispatch_no, execution_epoch, execution_attempt_id, execution_deadline`；按调用方与请求 ID 唯一。`model_task_item` 按任务和子项 ID 唯一；独立子项、尝试及逻辑问题的 ID 均为应用生成的 UUID v4，记录输入顺序、状态、结果引用与本次有效执行关联；待投递时间由公共 Outbox 唯一管理。
 
@@ -71,4 +74,4 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ## 迁移与验证
 
-空库执行 V1—V10 基线。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。
+空库执行 V1—V10 基线。V10 包含首轮标题任务、恢复索引与终态约束。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。

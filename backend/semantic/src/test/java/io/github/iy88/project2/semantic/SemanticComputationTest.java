@@ -58,6 +58,16 @@ class SemanticComputationTest {
     }
 
     @Test
+    void validatesWorkerConnectionTimeout() {
+        var environment = new MockEnvironment();
+        assertThat(new SemanticSettings(environment).mqConnectionTimeoutMs()).isEqualTo(3000);
+        environment.setProperty("SEMANTIC_MQ_CONNECTION_TIMEOUT_MS", "1500");
+        assertThat(new SemanticSettings(environment).mqConnectionTimeoutMs()).isEqualTo(1500);
+        environment.setProperty("SEMANTIC_MQ_CONNECTION_TIMEOUT_MS", "0");
+        assertThatThrownBy(() -> new SemanticSettings(environment)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void validatesTimingAndRejectsCorruptAndUnavailableCaches() {
         assertThatThrownBy(() -> new SemanticSettings(new MockEnvironment()
                 .withProperty("SEMANTIC_NETWORK_WINDOW_SECONDS", "5000")))

@@ -69,8 +69,8 @@ public final class MaterialMessaging implements QueueSubscriptionSource, AutoClo
         if (extractionContainer != null) {
             return;
         }
-        extractionContainer = pushConsumer.start(MaterialTasks.EXTRACT_QUEUE, limits.extractionConcurrency(),
-                limits.extractionPrefetch(), this::processExtraction);
+        extractionContainer = pushConsumer.startGuarded(MaterialTasks.EXTRACT_QUEUE, limits.extractionConcurrency(),
+                limits.extractionPrefetch(), MaterialExtractions.NO_PROGRESS_TIMEOUT, this::processExtraction);
         cleanupContainer = pushConsumer.start(MaterialTasks.CLEANUP_QUEUE, limits.cleanupConcurrency(),
                 limits.cleanupPrefetch(), this::processCleanup);
     }
@@ -86,10 +86,7 @@ public final class MaterialMessaging implements QueueSubscriptionSource, AutoClo
             return DeliveryDisposition.STALE;
         }
         return consumer.consumeDurable(envelope, "material.extraction", Integer.toString(attempt), clock.instant(),
-                () -> {
-                    extractions.run(envelope.sourceId(), attempt, clock.instant());
-                    return true;
-                });
+                () -> extractions.run(envelope.sourceId(), attempt, envelope.recoveryEpoch(), clock.instant()));
     }
 
     DeliveryDisposition processCleanup(ReceivedMessage message) {

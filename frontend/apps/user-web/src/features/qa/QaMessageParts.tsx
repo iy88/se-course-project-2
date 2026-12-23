@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { resolveQaCitationOrdinals } from "@project2/api-client";
+import { qaCitationProjection } from "@project2/api-client";
 import type { QaMarkdownCitation } from "@project2/ui/qa-markdown";
 import { citationDisplayTitle } from "./citation-labels";
 import { ChevronRightIcon } from "./icons";
@@ -149,12 +149,7 @@ function hasUncitedContent(content: string, validOrdinals: ReadonlySet<number>):
   return flushUnsupportedBlock(state);
 }
 
-function answerScope(
-  content: string,
-  citations: readonly QaCitationView[],
-): "general" | "mixed" | "material" {
-  if (citations.length === 0) return "general";
-  const valid = resolveQaCitationOrdinals(content, citations);
+function answerScope(content: string, valid: readonly number[]): "general" | "mixed" | "material" {
   if (valid.length === 0) return "general";
   return hasUncitedContent(content, new Set(valid)) ? "mixed" : "material";
 }
@@ -232,8 +227,10 @@ export function QaAnswerBody({ message }: { message: QaAssistantMessage }) {
   if (!view) return null;
   const citations = answerCitations(view, message.messageId);
   const change = computeBasisChange(view.snapshot, message.messageId);
-  const hasBody = contentHasBody(message.content);
-  const scope = hasBody ? answerScope(message.content, citations) : "material";
+  const projection = qaCitationProjection(message.content, citations);
+  const markdown = projection.lines.join("\n");
+  const hasBody = contentHasBody(markdown);
+  const scope = hasBody ? answerScope(markdown, projection.ordinals) : "material";
   const CitationMark = view.CitationMark;
   const renderCitation = (citation: QaMarkdownCitation, label: string): ReactNode => (
     <CitationMark

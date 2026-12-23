@@ -1,6 +1,6 @@
 import { NavigationIcon } from "@project2/ui/shell";
 import type { ReactNode } from "react";
-import { CourseMarkdown } from "@project2/ui/course-markdown";
+import { CourseMarkdown, courseDisplayModeLabel } from "@project2/ui/course-markdown";
 import type { FrozenCourseReviewDetails } from "./api";
 import type { LineDiffRow, ReviewDiff, SectionDiff, SummaryChange } from "./courseDiff";
 
@@ -105,8 +105,8 @@ function ReferenceList({ section }: { section: SectionDiff["after"] }) {
     <ul className="review-reference-list">
       {section.references.map((reference) => (
         <li key={reference.referenceId}>
-          引用 {reference.referenceId.slice(0, 8)}：{reference.displayMode}（文件{" "}
-          {reference.logicalFileId.slice(0, 8)}）
+          引用 {reference.referenceId.slice(0, 8)}：{courseDisplayModeLabel(reference.displayMode)}
+          （文件 {reference.logicalFileId.slice(0, 8)}）
         </li>
       ))}
     </ul>

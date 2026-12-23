@@ -20,6 +20,7 @@ import { AccountPage } from "./pages/AccountPage";
 import { CoursesPage } from "./pages/CoursesPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { FeedbackDetailPage } from "./pages/FeedbackDetailPage";
+import { TeacherFeedbackPage } from "./pages/TeacherFeedbackPage";
 import { FeedbackListPage } from "./pages/FeedbackListPage";
 import { ForbiddenPage } from "./pages/ForbiddenPage";
 import { HomePage, QuestionsPage } from "./pages/HomePage";
@@ -231,6 +232,16 @@ const teacherIndexRoute = createRoute({
   errorComponent: ({ error }) => <RouteFailure error={error} />,
 });
 
+const teacherFeedbackRoute = createRoute({
+  getParentRoute: () => teacherRoute,
+  path: "feedback",
+  beforeLoad: async ({ context, location }) => {
+    await requireEntry(context.queryClient, location.pathname, "/teacher/feedback");
+  },
+  component: TeacherFeedbackPage,
+  errorComponent: ({ error }) => <RouteFailure error={error} />,
+});
+
 const maintenanceRoute = createRoute({
   getParentRoute: () => teacherRoute,
   path: "maintenance",
@@ -398,7 +409,12 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     feedbackRoute,
     feedbackDetailRoute,
     accountRoute,
-    teacherRoute.addChildren([teacherIndexRoute, maintenanceRoute, maintenanceDetailRoute]),
+    teacherRoute.addChildren([
+      teacherIndexRoute,
+      teacherFeedbackRoute,
+      maintenanceRoute,
+      maintenanceDetailRoute,
+    ]),
     teacherCourseRoute,
     teacherSectionsWithChildren,
     forbiddenRoute,

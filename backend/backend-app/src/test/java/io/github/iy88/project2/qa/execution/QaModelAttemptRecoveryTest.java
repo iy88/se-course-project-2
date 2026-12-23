@@ -12,9 +12,11 @@ import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.ModelAttemptStore;
 import io.github.iy88.project2.model.ModelProviderLimiter;
 import io.github.iy88.project2.model.QaModelCalls;
+import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 import io.lettuce.core.api.StatefulRedisConnection;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
@@ -25,7 +27,7 @@ class QaModelAttemptRecoveryTest {
         when(calls.recoverExpired()).thenReturn(2);
         var recovery = new QaModelAttemptRecovery(calls);
 
-        recovery.recoveryRequested(new RecoveryRequested());
+        recovery.recoveryRequested(new RecoveryRequested(UUID.randomUUID()));
 
         verify(calls).recoverExpired();
         assertThat(recovery.recover()).isEqualTo(2);
@@ -55,12 +57,15 @@ class QaModelAttemptRecoveryTest {
         var runner = new ApplicationContextRunner()
                 .withUserConfiguration(ModelExecutionConfiguration.class)
                 .withBean(EntityManager.class, () -> mock(EntityManager.class))
+                .withBean(RedisAdmissionContinuity.Bootstrap.class, () -> mock(RedisAdmissionContinuity.Bootstrap.class))
                 .withBean(StatefulRedisConnection.class, () -> mock(StatefulRedisConnection.class, RETURNS_DEEP_STUBS))
                 .withBean(ModelAttemptStore.class, () -> mock(ModelAttemptStore.class))
                 .withBean(ModelBudgetPort.class, () -> mock(ModelBudgetPort.class))
                 .withBean(Clock.class, Clock::systemUTC)
                 .withPropertyValues(
                         "MODEL_QUOTA_GROUP=test",
+                        "DASHSCOPE_GENERAL_MODEL=qwen3.8-flash",
+                        "DASHSCOPE_RERANKER_MODEL=qwen3.7-text-rerank",
                         "DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/api/v1",
                         "DASHSCOPE_API_KEY=synthetic",
                         "MODEL_CALL_TIMEOUT_MS=5000",
@@ -82,6 +87,7 @@ class QaModelAttemptRecoveryTest {
         var runner = new ApplicationContextRunner()
                 .withUserConfiguration(ModelExecutionConfiguration.class)
                 .withBean(EntityManager.class, () -> mock(EntityManager.class))
+                .withBean(RedisAdmissionContinuity.Bootstrap.class, () -> mock(RedisAdmissionContinuity.Bootstrap.class))
                 .withBean(StatefulRedisConnection.class, () -> mock(StatefulRedisConnection.class, RETURNS_DEEP_STUBS))
                 .withBean(ModelAttemptStore.class, () -> mock(ModelAttemptStore.class))
                 .withBean(ModelBudgetPort.class, () -> mock(ModelBudgetPort.class))

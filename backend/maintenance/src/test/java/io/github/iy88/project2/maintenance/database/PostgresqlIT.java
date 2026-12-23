@@ -9,12 +9,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -27,6 +29,9 @@ import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
 import io.github.iy88.project2.postgresql.PostgresNotificationListener;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import com.aliyun.sdk.service.oss2.OSSClient;
+import com.aliyun.sdk.service.oss2.models.HeadObjectRequest;
+import com.aliyun.sdk.service.oss2.models.HeadObjectResult;
+import com.aliyun.sdk.service.oss2.models.PutObjectRequest;
 import io.github.iy88.project2.oss.OssConnection;
 import org.mockito.Mockito;
 import org.flywaydb.core.api.exception.FlywayValidateException;
@@ -72,13 +77,35 @@ class PostgresqlIT {
         assertAsyncRuntimeInitialization(production, jdbc);
         jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
         try (var oss = Mockito.mockStatic(OssConnection.class)) {
-            var client = Mockito.mock(OSSClient.class);
+            var client = demoOssClient();
             oss.when(() -> OssConnection.open("cn-test", "https://oss-cn-test.aliyuncs.com", "test", "test"))
                     .thenReturn(client);
             assertAccountSetup(production, settings, jdbc, owner);
             assertSeededRows(jdbc);
             assertSeededNotifications(jdbc);
         }
+    }
+
+    private static OSSClient demoOssClient() {
+        var client = Mockito.mock(OSSClient.class);
+        var objects = new HashMap<String, HeadObjectResult>();
+        Mockito.when(client.putObject(Mockito.any(PutObjectRequest.class))).thenAnswer(call -> {
+            PutObjectRequest request = call.getArgument(0);
+            var head = Mockito.mock(HeadObjectResult.class);
+            Mockito.when(head.contentLength()).thenReturn(request.contentLength().longValue());
+            Mockito.when(head.contentType()).thenReturn(request.contentType());
+            if (request.bucket().equals("test-qa") && request.contentType().equals("application/pdf")) {
+                Mockito.when(head.expiration()).thenReturn(
+                        "expiry-date=\"Thu, 01 Jan 2099 00:00:00 GMT\", rule-id=\"qa-demo\"");
+            }
+            objects.put(request.bucket() + "/" + request.key(), head);
+            return null;
+        });
+        Mockito.when(client.headObject(Mockito.any(HeadObjectRequest.class))).thenAnswer(call -> {
+            HeadObjectRequest request = call.getArgument(0);
+            return objects.get(request.bucket() + "/" + request.key());
+        });
+        return client;
     }
 
     private static void assertSeededNotifications(JdbcTemplate jdbc) {
@@ -122,7 +149,7 @@ class PostgresqlIT {
                 """, Integer.class) > 0);
     }
 
-    private void assertSeededRows(JdbcTemplate jdbc) {
+    private void assertSeededRows(JdbcTemplate jdbc) throws IOException {
         assertEquals(84, jdbc.queryForObject("SELECT count(*) FROM public.course_content", Integer.class));
         assertEquals(41, jdbc.queryForObject("""
                 SELECT count(DISTINCT cover_object_key) FROM public.course_content
@@ -219,6 +246,7 @@ class PostgresqlIT {
         assertReviewPreviousSnapshots(jdbc);
         assertDemoCourseCatalog(jdbc);
         assertQaSeed(jdbc);
+        assertSeededTitles(jdbc);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
     }
 
@@ -244,6 +272,18 @@ class PostgresqlIT {
                 HAVING count(DISTINCT course.id) >= 4
                 """, String.class);
         assertEquals(categories.stream().sorted().toList(), coveredCategories.stream().sorted().toList());
+    }
+
+    private static void assertSeededTitles(JdbcTemplate jdbc) throws IOException {
+        var samples = DemoQaAssets.readResponses();
+        for (var first : List.of(samples.section(), samples.guide(), samples.archived(),
+                samples.field5(), samples.field0())) {
+            assertEquals(first.generatedTitle(), jdbc.queryForObject("""
+                    SELECT s.generated_title FROM public.qa_session s
+                    JOIN public.qa_question_version q ON q.session_id = s.id AND q.id = s.title_question_id
+                    WHERE q.parent_answer_id IS NULL AND q.version_no = 1 AND q.prompt_markdown = ?
+                    """, String.class, first.question()));
+        }
     }
 
     private void assertQaSeed(JdbcTemplate jdbc) {
@@ -389,6 +429,13 @@ class PostgresqlIT {
 
         assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM public.qa_attachment_object", Integer.class));
         assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM public.qa_attachment", Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_attachment
+                WHERE filename = ? AND expires_at = TIMESTAMPTZ '2099-01-01 00:00:00+00'
+                """, Integer.class, DemoQaSeed.ATTACHMENT_PDF_FILENAME));
+        assertNull(jdbc.queryForObject("""
+                SELECT expires_at FROM public.qa_attachment WHERE filename = ?
+                """, java.sql.Timestamp.class, DemoQaSeed.ATTACHMENT_IMAGE_FILENAME));
         assertEquals(4, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_attachment_upload WHERE confirmed_attachment_id IS NOT NULL
                 """, Integer.class));
@@ -398,7 +445,7 @@ class PostgresqlIT {
                 WHERE object.object_state = 'CONFIRMED' AND object.checksum IS NOT NULL
                   AND object.size_bytes = attachment.size_bytes
                   AND attachment.object_missing_at IS NULL
-                  AND attachment.expires_at > statement_timestamp()
+                  AND (attachment.expires_at IS NULL OR attachment.expires_at > statement_timestamp())
                 """, Integer.class));
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_attachment attachment
@@ -410,7 +457,7 @@ class PostgresqlIT {
                 SELECT count(*) FROM public.qa_attachment attachment
                 JOIN public.qa_attachment_object object ON object.id = attachment.object_id
                 WHERE object.object_state = 'DELETED' AND attachment.object_missing_at IS NOT NULL
-                  AND attachment.expires_at > statement_timestamp()
+                  AND (attachment.expires_at IS NULL OR attachment.expires_at > statement_timestamp())
                 """, Integer.class));
         assertEquals(4, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_question_attachment
@@ -753,6 +800,7 @@ class PostgresqlIT {
         if (Files.getFileStore(manifest).supportsFileAttributeView("posix")) {
             assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(manifest));
         }
+        var expiryBefore = jdbc.queryForList("SELECT id, expires_at FROM public.qa_attachment ORDER BY id");
         List<Map<String, Object>> snapshotsBefore = List.of(
                 countByState(jdbc, "public.material_extraction", "extraction_status"),
                 countByState(jdbc, "public.material_extraction_block", "unit_type"),
@@ -760,6 +808,7 @@ class PostgresqlIT {
                 countByState(jdbc, "public.search_index_attempt", "kind"),
                 qaSeedSnapshot(jdbc));
         assertEquals("No new demo accounts; existing credentials unchanged", runDemoSeed(production));
+        assertEquals(expiryBefore, jdbc.queryForList("SELECT id, expires_at FROM public.qa_attachment ORDER BY id"));
         assertEquals(snapshotsBefore, List.of(
                 countByState(jdbc, "public.material_extraction", "extraction_status"),
                 countByState(jdbc, "public.material_extraction_block", "unit_type"),

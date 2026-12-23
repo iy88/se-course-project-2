@@ -331,7 +331,7 @@ final class TestActors implements FeedbackActors {
     final Map<UUID, Actor> actors = new ConcurrentHashMap<>();
 
     void put(UUID accountId, String name, String role) {
-        actors.put(accountId, new Actor(accountId, name, role));
+        actors.put(accountId, new Actor(accountId, name, role, accountId + "@example.test"));
     }
 
     @Override

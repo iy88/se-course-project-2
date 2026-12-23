@@ -83,14 +83,15 @@ class GenerationIntakeTest {
     }
 
     @Test
-    void sameRequestReplaysTheLegacySnapshotWithoutNewOutbox() {
+    void sameRequestReplaysTheFrozenProfileWithoutNewOutbox() {
         QaPorts.NewGeneration request = request(UUID.randomUUID(), UUID.randomUUID(), "hash-a");
-        QaGenerationOptions.Resolved legacy = QaGenerationOptions.resolve(
-                request.requestedOptions(), QaGenerationOptions.Policy.providerDefaultOnly());
+        var profile = new QaGenerationOptions.Policy(QaGenerationOptions.versionFor("fixture-model", 1, "profile"),
+                true, QaGenerationOptions.Policy.dashScopeVerified().supportedThinkingLevels());
+        QaGenerationOptions.Resolved frozen = QaGenerationOptions.resolve(request.requestedOptions(), profile);
         QaGenerationEntity existing = QaGenerationEntity.queued(request.generationId(), request.sessionId(),
                 request.questionVersionId(), request.answerVersionId(), request.actorId(),
                 request.accessLevel(), request.requestId(), request.payloadHash(), request.deadline(), NOW,
-                legacy);
+                frozen);
         when(generations.findBySessionIdAndRequestId(request.sessionId(), request.requestId()))
                 .thenReturn(Optional.of(existing));
         when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(request.generationId()))
@@ -101,8 +102,8 @@ class GenerationIntakeTest {
         QaPorts.GenerationHandle handle = intake.createInTx(request);
 
         assertThat(handle.generationId()).isEqualTo(request.generationId());
-        assertThat(handle.options()).isEqualTo(legacy);
-        assertThat(handle.options().effective().thinkingLevel()).isEqualTo("PROVIDER_DEFAULT");
+        assertThat(handle.options()).isEqualTo(frozen);
+        assertThat(handle.options().effective().thinkingLevel()).isEqualTo("MEDIUM");
         verify(generations, never()).saveAndFlush(any());
         verify(outboxStore, never()).persist(any());
     }

@@ -445,6 +445,14 @@ test("附件上传繁忙、失败与过期状态", async ({ page }) => {
             expiresAt: "2026-12-01T00:00:00Z",
             availability: "EXPIRED",
           },
+          {
+            attachmentId: "a7012654-aabe-426e-95b1-86bdcc692d61",
+            filename: "missing.pdf",
+            mediaType: "application/pdf",
+            sizeBytes: 2048,
+            expiresAt: null,
+            availability: "MISSING",
+          },
         ],
       }),
       assistantMessage({ queryTokenUsage: unknownUsage() }),
@@ -453,7 +461,11 @@ test("附件上传繁忙、失败与过期状态", async ({ page }) => {
   });
   qa.seedSession(expiredSnapshot, { title: "过期附件" });
   await page.goto(`/qa/${QA_IDS.yesterdaySession}`);
-  const expiredCard = page.locator(".qa-attachment-card.is-expired");
+  const missing = page.getByRole("article", { name: "附件 missing.pdf" });
+  await expect(missing).toContainText("原件缺失");
+  await expect(missing).not.toContainText("过期");
+  await expect(missing.getByRole("link")).toHaveCount(0);
+  const expiredCard = page.getByRole("article", { name: "附件 expired.pdf" });
   await expect(expiredCard).toContainText("文件已过期");
   await expect(expiredCard.getByRole("button", { name: "打开" })).toHaveCount(0);
 });
@@ -946,6 +958,7 @@ test("课程和小节问答在首条消息前显示来源，刷新保留来源�
   await page.goto(`/qa?courseId=${course}`);
   await expect(welcome).toContainText("课程问答");
   await expect(welcome.getByRole("heading")).toHaveText("数据结构示例课");
+  await expect(page.locator(".qa-topbar-left > :first-child")).toHaveAccessibleName("返回课程");
   await expect(page.getByRole("link", { name: "返回课程" })).toHaveAttribute(
     "href",
     `/courses/${course}`,

@@ -24,6 +24,10 @@ const displayModeLabels: Record<CourseDisplayMode, string> = {
   DOWNLOAD: "下载",
 };
 
+export function courseDisplayModeLabel(mode: CourseDisplayMode) {
+  return displayModeLabels[mode] ?? "其他展示方式";
+}
+
 function safeHref(raw: string): string | undefined {
   const value = raw.trim();
   if (value === "") return undefined;
@@ -115,7 +119,7 @@ function DefaultMaterialMarker({ reference }: { reference: CourseMarkdownReferen
   return (
     <span className="markdown-material" data-reference-id={reference.referenceId}>
       <strong>资料引用</strong>
-      <span>{displayModeLabels[reference.displayMode]}</span>
+      <span>{courseDisplayModeLabel(reference.displayMode)}</span>
       <span className="muted">文件 {reference.logicalFileId.slice(0, 8)}</span>
     </span>
   );

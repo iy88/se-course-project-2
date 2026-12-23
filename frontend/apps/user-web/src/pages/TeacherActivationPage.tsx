@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { ApiError, type components } from "@project2/api-client";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "../api";
-import { AccountCard } from "../components/SiteFrame";
+import { AccountBackHeading, AccountCard } from "../components/SiteFrame";
 import { LoadingScreen, RetryPanel } from "../components/StatusPanel";
 import {
   accountError,
@@ -54,14 +54,14 @@ export function TeacherActivationPage({ incomingToken }: { incomingToken?: strin
 
   if (!token) {
     return (
-      <AccountCard returnToLogin={{}}>
+      <AccountCard>
         <LoadingScreen label="正在返回登录…" />
       </AccountCard>
     );
   }
 
   return (
-    <AccountCard returnToLogin={{}}>
+    <AccountCard>
       {entry.isPending ? (
         <>
           <ActivationHeader title="激活教师账号" lead="正在准备激活…" />
@@ -176,12 +176,7 @@ function invalidLinkCopy(status: InvitationStatus) {
 }
 
 function ActivationHeader({ title, lead }: { title: string; lead: string }) {
-  return (
-    <header className="auth-head">
-      <h1>{title}</h1>
-      <p className="lead">{lead}</p>
-    </header>
-  );
+  return <AccountBackHeading title={title} intro={lead} />;
 }
 
 function ActivateInvitationForm({

@@ -23,6 +23,7 @@ import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
+import io.github.iy88.project2.qa.bridge.QaTitleWorker;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.GenerationOutbox;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
@@ -99,7 +100,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class GenerationEventChainIT {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final QaGenerationOptions.Frozen DEFAULT_FROZEN = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly()).frozen();
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
 
     @Test
     void productionSchedulerDeliversCommittedQaTasksToTwoWorkersAndSecondApiResumesAnswer()
@@ -176,7 +177,7 @@ class GenerationEventChainIT {
                      effective_thinking_level, options_version, options_fingerprint)
                 VALUES (?, ?, ?, ?, ?, 'STUDENT', ?, 'qa-role-chain', 'COMPLETED',
                      'TERMINAL', 0, ?, ?, ?, 1, 0,
-                     false, false, 'PROVIDER_DEFAULT', ?, ?)
+                     false, false, 'MEDIUM', ?, ?)
                 """, generationId, sessionId, questionId, answerId, actorId,
                 UUID.randomUUID(), Timestamp.from(now.plusSeconds(120)),
                 Timestamp.from(now), Timestamp.from(now),
@@ -398,6 +399,7 @@ class GenerationEventChainIT {
         context.registerBean(QaPorts.QaMutationPort.class, () -> mutation);
         context.registerBean(StatefulRedisConnection.class, () -> redisConnection);
         context.registerBean(ModelStageHandler.class, () -> handler);
+        context.registerBean(QaTitleWorker.class, () -> mock(QaTitleWorker.class));
         context.registerBean(io.github.iy88.project2.qa.generation.GenerationWorker.class,
                 () -> mock(io.github.iy88.project2.qa.generation.GenerationWorker.class));
         context.registerBean(io.github.iy88.project2.qa.generation.GenerationTimeoutScanner.class,

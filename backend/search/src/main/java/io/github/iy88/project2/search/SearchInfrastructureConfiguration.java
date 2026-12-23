@@ -11,6 +11,7 @@ import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.llm.DashScopeTextEmbeddingModel;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
+import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 import io.github.iy88.project2.search.admission.EmbeddingAdmissionSettings;
 import io.github.iy88.project2.search.admission.RedisEmbeddingAdmission;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
@@ -92,8 +93,8 @@ public class SearchInfrastructureConfiguration {
 
     @Bean
     SemanticVectorSource semanticVectorSource(JdbcTemplate jdbc, RuntimeStateStore runtime,
-            IndexGenerationStore generations, SemanticCourseCatalogPort courses) {
-        return new SemanticVectorSource(jdbc, runtime, generations, courses);
+            IndexGenerationStore generations, SemanticCourseCatalogPort courses, IndexExecutionStore scopes) {
+        return new SemanticVectorSource(jdbc, runtime, generations, courses, scopes);
     }
 
     @Bean
@@ -188,13 +189,16 @@ public class SearchInfrastructureConfiguration {
 
     @Bean
     EmbeddingAdmissionPort embeddingAdmission(EmbeddingSettings settings,
-            StatefulRedisConnection<String, String> connection, Environment environment) {
+            StatefulRedisConnection<String, String> connection, Environment environment,
+            RedisAdmissionContinuity.Bootstrap bootstrap) {
         String namespace = required(environment, "REDIS_NAMESPACE");
         var admission = new EmbeddingAdmissionSettings(required(environment, "EMBEDDING_QUOTA_GROUP"),
                 integer(environment, "EMBEDDING_REQUESTS_PER_MINUTE"),
                 longInteger(environment, "EMBEDDING_INPUT_UNITS_PER_MINUTE"),
                 integer(environment, "EMBEDDING_MAX_IN_FLIGHT"), settings.callTimeoutMillis());
-        return new RedisEmbeddingAdmission(connection.sync(), namespace, admission);
+        var limiter = new RedisEmbeddingAdmission(connection.sync(), namespace, admission);
+        limiter.initialize(bootstrap);
+        return limiter;
     }
 
     @Bean

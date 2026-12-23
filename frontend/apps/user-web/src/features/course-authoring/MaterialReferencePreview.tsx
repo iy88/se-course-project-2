@@ -104,7 +104,7 @@ export function MaterialReferencePreview({
         <a
           className="markdown-material-download"
           href={url}
-          target="_blank"
+          download={fileName ?? true}
           rel="noopener noreferrer"
         >
           下载资料

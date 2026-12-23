@@ -2,6 +2,7 @@ package io.github.iy88.project2.account.quota;
 
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews.AdminWindow;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -40,7 +41,12 @@ public final class AdminQuotaViews {
             Editor updatedBy, String source) {}
 
     public record PolicyChange(BigDecimal sevenDayCostLimit, BigDecimal fiveHourCostLimit,
-            String pricingVersion, Long expectedRevision, String reason) {}
+            Long expectedRevision, String reason) {
+        @JsonAnySetter
+        public void rejectUnknownField(String field, Object value) {
+            throw new IllegalArgumentException("Unexpected quota policy field");
+        }
+    }
 
     public record ChangeResult(Policy policy, long globalResetEpoch, String effectiveAt) {}
 

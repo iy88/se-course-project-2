@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./account-picker": "./src/account-picker.tsx",
     "./not-found-page": "./src/not-found-page.tsx",
     "./notifications": "./src/notifications.tsx",
     "./notification-badge": "./src/notification-badge.tsx",
     "./notification-inbox": "./src/notification-inbox.tsx",
     "./maintenance-types": "./src/maintenance-types.ts",
+    "./feedback-labels": "./src/feedback-labels.ts",
     "./maintenance-labels": "./src/maintenance-labels.ts",
     "./maintenance-queue": "./src/maintenance-queue.tsx",
     "./maintenance-detail": "./src/maintenance-detail.tsx",
@@ -27,6 +29,7 @@
     "test": "node --test test"
   },
   "dependencies": {
+    "@project2/contracts": "workspace:*",
     "katex": "0.19.1",
     "mermaid": "13.0.0",
     "shiki": "4.7.0",

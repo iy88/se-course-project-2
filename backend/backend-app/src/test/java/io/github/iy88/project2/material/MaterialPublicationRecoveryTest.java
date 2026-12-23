@@ -34,7 +34,7 @@ class MaterialPublicationRecoveryTest {
         doThrow(new IllegalStateException("stale receipt")).when(reviews).recoverVerifiedReceipt(first, NOW);
         var recovery = new MaterialPublicationRecovery(reviews, Clock.fixed(NOW, ZoneOffset.UTC));
 
-        recovery.recoveryRequested(new RecoveryRequested());
+        recovery.recoveryRequested(new RecoveryRequested(UUID.randomUUID()));
 
         verify(reviews).recoverVerifiedReceipt(first, NOW);
         verify(reviews).recoverVerifiedReceipt(second, NOW);
@@ -97,7 +97,7 @@ class MaterialPublicationRecoveryTest {
             context.registerBean(Clock.class, () -> Clock.fixed(NOW, ZoneOffset.UTC));
             context.register(MaterialPublicationRecovery.class);
             context.refresh();
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
         }
 
         verify(reviews).pendingApprovedVersionIds();

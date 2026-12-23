@@ -77,7 +77,7 @@ public class QaModelStageWorkerTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.providerDefaultOnly());
+            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaGenerationContextRepository contexts = mock(QaGenerationContextRepository.class);
     private final QaGenerationModelStageRepository stageStore =
@@ -360,6 +360,30 @@ public class QaModelStageWorkerTest {
         verify(streams, never()).sources(any(), any());
         verify(streams, never()).delta(any(), any());
         verify(stream, never()).appendTerminalInTx(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void attachmentCutoffAtGenerationSendGuardPreventsPublishingPreparedInput() {
+        worker.processModel(stage.route(), modelTask(stage));
+        worker.processCompleted(completedReceipt(stage));
+        QaGenerationModelStageEntity rerankStage = activeStage();
+        worker.processModel(rerankStage.route(), modelTask(rerankStage));
+        worker.processCompleted(completedReceipt(rerankStage));
+        QaGenerationModelStageEntity generateStage = activeStage();
+        var current = new QaPorts.ProbeStamp("current");
+        var expired = new QaPorts.ProbeStamp("oss-cutoff-crossed");
+        when(dependencies.probe(any())).thenReturn(current, current, expired);
+        when(dependencies.validateLockedDependenciesInTx(any(), eq(expired)))
+                .thenReturn(new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                        "ATTACHMENT_UNAVAILABLE"));
+
+        worker.processModel(generateStage.route(), modelTask(generateStage));
+
+        assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
+        assertThat(generateStage.failureCode()).isEqualTo("QA_DEPENDENCY_INVALID");
+        verify(gateway).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
+        verify(streams, never()).sources(any(), any());
+        verify(streams, never()).delta(any(), any());
     }
 
     @Test

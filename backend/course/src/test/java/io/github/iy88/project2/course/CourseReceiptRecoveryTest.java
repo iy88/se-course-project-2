@@ -68,7 +68,7 @@ class CourseReceiptRecoveryTest {
                     .withProperty("APP_ROLE", "worker"));
             context.registerBean(CourseReceiptRecovery.class, () -> recovery);
             context.refresh();
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
         }
         verify(publications).applyLatestReceipt(first);
     }
@@ -76,7 +76,8 @@ class CourseReceiptRecoveryTest {
     @Test
     void recoveryReadFailureDoesNotEscapeTheEvent() {
         when(publications.pendingReceiptCandidates(2)).thenThrow(new IllegalStateException("database unavailable"));
-        assertThatCode(() -> recovery.recoveryRequested(new RecoveryRequested())).doesNotThrowAnyException();
+        assertThatCode(() -> recovery.recoveryRequested(new RecoveryRequested(UUID.randomUUID())))
+                .doesNotThrowAnyException();
     }
 
     private static PublicationPort.Candidate candidate() {

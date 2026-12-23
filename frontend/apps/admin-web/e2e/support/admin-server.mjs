@@ -13,6 +13,7 @@ import {
 } from "./model-usage-api.mjs";
 import {
   assignment as assignFeedback,
+  assignmentCandidates,
   acceptance as acceptFeedback,
   byId as feedbackById,
   conclusions as concludeFeedback,
@@ -620,6 +621,7 @@ const routes = [
   ["GET", /^\/feedback-inbox$/, listFeedbackInbox],
   ["GET", /^\/feedbacks\/([0-9a-f-]+)$/, feedbackDetail],
   ["POST", /^\/feedbacks\/([0-9a-f-]+)\/acceptance$/, acceptFeedback],
+  ["GET", /^\/feedbacks\/([0-9a-f-]+)\/assignment-candidates$/, assignmentCandidates],
   ["POST", /^\/feedbacks\/([0-9a-f-]+)\/assignment$/, assignFeedback],
   ["POST", /^\/feedbacks\/([0-9a-f-]+)\/conclusions$/, concludeFeedback],
   ["GET", /^\/notifications$/, listNotifications],

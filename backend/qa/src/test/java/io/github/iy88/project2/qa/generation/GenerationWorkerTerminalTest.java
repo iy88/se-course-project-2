@@ -47,7 +47,7 @@ class GenerationWorkerTerminalTest {
                 UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash", deadline,
                 NOW.minusSeconds(30),
                 QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(),
-                        QaGenerationOptions.Policy.providerDefaultOnly()));
+                        QaGenerationOptions.Policy.dashScopeVerified()));
         when(mutations.lockForGeneration(sessionId, entity.id(), answerId))
                 .thenReturn(new QaPorts.LockedQa(1, 0, null));
         when(generations.findById(entity.id())).thenReturn(Optional.of(entity));

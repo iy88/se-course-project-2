@@ -12,6 +12,7 @@ type EvidenceItem = {
   questionVersionId?: string | null;
   answerVersionId?: string | null;
   citationId?: string | null;
+  ordinal?: number | null;
   text?: string | null;
 };
 
@@ -26,14 +27,44 @@ function isEvidenceItem(value: unknown): value is EvidenceItem {
   );
 }
 
-function EvidenceBody({ item }: { item: EvidenceItem }) {
+function EvidenceBody({ item, items }: { item: EvidenceItem; items: EvidenceItem[] }) {
   if (item.targetType === "question" || item.targetType === "answer") {
     if (typeof item.text !== "string" || item.text === "") {
       return <p className="panel-hint">当前投影不包含该原文。</p>;
     }
+    const citations =
+      item.targetType === "answer"
+        ? items.flatMap((source) => {
+            if (
+              source.targetType !== "citation" ||
+              source.answerVersionId !== item.versionId ||
+              !source.citationId ||
+              !source.ordinal ||
+              !Number.isSafeInteger(source.ordinal) ||
+              source.ordinal < 1
+            )
+              return [];
+            return [
+              {
+                ordinal: source.ordinal,
+                citationId: source.citationId,
+                titleSnapshot: source.label,
+              },
+            ];
+          })
+        : [];
     return (
       <div className="qa-evidence-content">
-        <QaMarkdown markdown={item.text} variant="evidence" citations={[]} />
+        <QaMarkdown
+          markdown={item.text}
+          variant="evidence"
+          citations={citations}
+          renderCitation={(citation, label) => (
+            <span className="qa-citation-literal" title={citation.titleSnapshot}>
+              [{label}]
+            </span>
+          )}
+        />
       </div>
     );
   }
@@ -86,7 +117,7 @@ export function ReadOnlyEvidence({
         >
           <h4>{item.label || "证据"}</h4>
           <small>版本 {item.versionId}</small>
-          <EvidenceBody item={item} />
+          <EvidenceBody item={item} items={items} />
         </article>
       ))}
     </section>

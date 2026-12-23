@@ -116,6 +116,7 @@ function inboxView(entry) {
     type: entry.type,
     stage: entry.stage,
     targetLabel: entry.targetLabel,
+    hasAssignee: Boolean(entry.assignee),
     transferReason: entry.transferReason,
     pendingTransferRequest: entry.pendingTransferRequest,
     revision: entry.revision,
@@ -169,6 +170,19 @@ export function detail(state, request, params) {
     : failure(404, "FEEDBACK_NOT_FOUND", "反馈不存在或不可查看。");
 }
 
+export function assignmentCandidates(state, request, params) {
+  const admin = requireAdmin(state);
+  if (isFailure(admin)) return admin;
+  if (!byId(state.feedback, params[0])) return failure(404, "FEEDBACK_NOT_FOUND", "反馈不存在。");
+  const teacher = state.accounts.find((entry) => entry.email === "teacher@example.test");
+  return ok(
+    200,
+    teacher?.accountStatus === "ENABLED"
+      ? [{ accountId: teacher.accountId, displayName: teacher.displayName, email: teacher.email }]
+      : [],
+  );
+}
+
 function staleRevision(entry) {
   return failure(409, "REVISION_CONFLICT", "内容已更新，请刷新后重试。", {
     details: { revision: entry.revision },
@@ -200,7 +214,7 @@ export function assignment(state, request, params) {
   } else {
     entry.assignee = { id: admin.accountId, name: admin.displayName, role: admin.role };
     entry.pendingTransferRequest = null;
-    entry.transferReason = null;
+    entry.transferReason = reason;
   }
   entry.revision += 1;
   entry.updatedAt = now();

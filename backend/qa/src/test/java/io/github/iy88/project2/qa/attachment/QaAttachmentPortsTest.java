@@ -142,7 +142,8 @@ class QaAttachmentPortsTest {
         order.verify(objects).lockByIds(orderedObjects);
         assertThat(liveObject.objectState()).isEqualTo(QaAttachmentObjectState.CLEANUP_PENDING);
         assertThat(confirmedObject.objectState()).isEqualTo(QaAttachmentObjectState.CONFIRMED);
-        assertThat(attachment.expiresAt()).isEqualTo(NOW);
+        assertThat(attachment.expiresAt()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(attachment.availableAt(NOW)).isFalse();
         verify(tasks).cleanupUpload(uploadId, NOW.plus(QaAttachmentCleanup.UPLOAD_CLEANUP_GRACE));
         verify(tasks).cleanupAttachment(ONE, NOW);
     }

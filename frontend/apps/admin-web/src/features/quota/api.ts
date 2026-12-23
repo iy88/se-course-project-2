@@ -83,7 +83,7 @@ export function submitChange(
 const errors: Record<string, string> = {
   QUOTA_POLICY_REVISION_CONFLICT: "额度策略已更新，整批未生效。请刷新后重新核对并确认。",
   ACCOUNT_SELECTION_STALE: "所选账号或额度代次已变化，整批未生效。请刷新后重新核对并确认。",
-  QUOTA_LIMIT_INVALID: "请检查额度和计价版本。",
+  QUOTA_LIMIT_INVALID: "请检查额度和操作原因。",
   QUOTA_RESET_CONFIRMATION_REQUIRED: "请填写原因和完整确认文字。",
   INPUT_INVALID: "请检查填写的内容。",
   IDEMPOTENCY_CONFLICT: "操作记录冲突，请重新核对。",

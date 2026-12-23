@@ -9,6 +9,9 @@ CREATE TABLE public.qa_session (
     section_id uuid,
     material_version_id uuid,
     active_answer_id uuid,
+    generated_title varchar(32) CHECK (btrim(generated_title) <> ''),
+    title_question_id uuid,
+    CONSTRAINT qa_session_title_pair CHECK ((generated_title IS NULL) = (title_question_id IS NULL)),
     history_revision bigint NOT NULL DEFAULT 0 CHECK (history_revision >= 0),
     last_message_delete_revision bigint NOT NULL DEFAULT 0 CHECK (last_message_delete_revision >= 0),
     stream_seq bigint NOT NULL DEFAULT 0 CHECK (stream_seq >= 0),
@@ -87,6 +90,9 @@ CREATE INDEX qa_answer_session_state
 -- The active pointer and nested-question parent reference each participate in a cycle; add them
 -- after the answer table exists using the composite session keys.
 ALTER TABLE public.qa_session
+    ADD CONSTRAINT qa_session_title_question_fk FOREIGN KEY (id, title_question_id)
+        REFERENCES public.qa_question_version (session_id, id)
+        DEFERRABLE INITIALLY DEFERRED,
     ADD CONSTRAINT qa_session_active_answer_fk FOREIGN KEY (id, active_answer_id)
         REFERENCES public.qa_answer_version (session_id, id)
         DEFERRABLE INITIALLY DEFERRED;
@@ -171,6 +177,7 @@ CREATE TABLE public.qa_generation (
     committed_batch_no bigint NOT NULL DEFAULT 0 CHECK (committed_batch_no >= 0),
     generation_deadline timestamptz NOT NULL,
     intake_deadline timestamptz,
+    scheduled_deadline timestamptz,
     accepted_at timestamptz NOT NULL,
     ended_at timestamptz,
     dispatch_no integer NOT NULL DEFAULT 1 CHECK (dispatch_no > 0),
@@ -196,8 +203,8 @@ CREATE TABLE public.qa_generation (
         requested_thinking_level IS NULL
         OR requested_thinking_level IN ('OFF', 'LOW', 'MEDIUM', 'HIGH')),
     CONSTRAINT qa_generation_effective_thinking_level_check CHECK (
-        effective_thinking_level IN ('PROVIDER_DEFAULT', 'OFF', 'LOW', 'MEDIUM', 'HIGH')),
-    CONSTRAINT qa_generation_options_version_check CHECK (btrim(options_version) <> ''),
+        effective_thinking_level IN ('OFF', 'LOW', 'MEDIUM', 'HIGH')),
+    CONSTRAINT qa_generation_options_version_check CHECK ((options_version = 'qa-generation-options-v2' OR options_version LIKE 'qa-generation-options-v2:_%')),
     CONSTRAINT qa_generation_options_fingerprint_check CHECK (btrim(options_fingerprint) <> '')
 );
 
@@ -208,6 +215,28 @@ CREATE UNIQUE INDEX qa_generation_one_active
 CREATE INDEX qa_generation_deadline_due
     ON public.qa_generation (generation_deadline, id)
     WHERE state IN ('QUEUED', 'RUNNING');
+
+-- Only the generation identity is durable. Workers re-read the live first turn.
+CREATE TABLE public.qa_title_task (
+    id uuid PRIMARY KEY,
+    generation_id uuid NOT NULL UNIQUE REFERENCES public.qa_generation (id),
+    dispatch_no integer NOT NULL CHECK (dispatch_no > 0),
+    task_state text NOT NULL CHECK (task_state IN (
+        'PENDING', 'CLAIMED', 'SENDING', 'SUCCEEDED', 'SKIPPED', 'FAILED')),
+    call_id uuid UNIQUE,
+    recover_at timestamptz,
+    ended_at timestamptz,
+    failure_code text,
+    CONSTRAINT qa_title_task_terminal CHECK (
+        (task_state IN ('SUCCEEDED', 'SKIPPED', 'FAILED')) = (ended_at IS NOT NULL)
+        AND (ended_at IS NULL) = (recover_at IS NOT NULL)),
+    CONSTRAINT qa_title_task_failure CHECK ((task_state = 'FAILED') = (failure_code IS NOT NULL)),
+    CONSTRAINT qa_title_task_call CHECK (
+        (task_state <> 'PENDING' OR call_id IS NULL)
+        AND (task_state NOT IN ('CLAIMED', 'SENDING', 'SUCCEEDED') OR call_id IS NOT NULL))
+);
+
+CREATE INDEX qa_title_task_due ON public.qa_title_task (recover_at, id) WHERE recover_at IS NOT NULL;
 
 CREATE TABLE public.qa_generation_context (
     session_id uuid NOT NULL,
@@ -255,7 +284,8 @@ CREATE TABLE public.qa_attachment (
     media_type VARCHAR(255) NOT NULL,
     size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
     stored_at TIMESTAMPTZ NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ,
+    revoked boolean NOT NULL DEFAULT false,
     object_missing_at TIMESTAMPTZ,
     CONSTRAINT uq_qa_attachment_session_id UNIQUE (session_id, id),
     CONSTRAINT qa_attachment_session_fk FOREIGN KEY (session_id)
@@ -476,7 +506,7 @@ CREATE TABLE public.qa_llm_message (
     thinking text,
     source text NOT NULL CHECK (source IN (
         'SYSTEM_TEMPLATE', 'APPLICATION_CONTEXT', 'QUESTION_VERSION', 'ANSWER_VERSION',
-        'PLAN_OUTPUT', 'ASSISTANT_OUTPUT', 'EFFECTIVE_INPUT')),
+        'PLAN_OUTPUT', 'TITLE_OUTPUT', 'ASSISTANT_OUTPUT', 'EFFECTIVE_INPUT')),
     source_version_id uuid,
     answer_version_id uuid REFERENCES public.qa_answer_version (id) ON DELETE RESTRICT,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -492,7 +522,7 @@ CREATE TABLE public.qa_llm_message (
     CONSTRAINT qa_llm_message_output_source_pair CHECK (
         (answer_version_id IS NOT NULL) = (source = 'ASSISTANT_OUTPUT')),
     CONSTRAINT qa_llm_message_plan_output_assistant CHECK (
-        source <> 'PLAN_OUTPUT' OR (role = 'ASSISTANT' AND answer_version_id IS NULL)),
+        source NOT IN ('PLAN_OUTPUT', 'TITLE_OUTPUT') OR (role = 'ASSISTANT' AND answer_version_id IS NULL)),
     CONSTRAINT qa_llm_message_source_version_pair CHECK (
         answer_version_id IS NULL OR source_version_id IS NULL
         OR source_version_id = answer_version_id),
@@ -580,7 +610,7 @@ CREATE TRIGGER qa_llm_message_guard
 CREATE TABLE public.qa_llm_call (
     call_id uuid PRIMARY KEY,
     generation_id uuid NOT NULL REFERENCES public.qa_generation (id) ON DELETE RESTRICT,
-    stage text NOT NULL CHECK (stage IN ('PLAN', 'QUERY_EMBEDDING', 'RERANK', 'GENERATE')),
+    stage text NOT NULL CHECK (stage IN ('PLAN', 'QUERY_EMBEDDING', 'RERANK', 'GENERATE', 'TITLE')),
     call_status text NOT NULL DEFAULT 'PREPARED' CHECK (call_status IN (
         'PREPARED', 'OUTBOUND_AUTHORIZED', 'SENT', 'SUCCEEDED', 'FAILED', 'UNKNOWN')),
     output_status text NOT NULL DEFAULT 'NONE' CHECK (output_status IN ('NONE', 'PARTIAL', 'COMPLETE')),

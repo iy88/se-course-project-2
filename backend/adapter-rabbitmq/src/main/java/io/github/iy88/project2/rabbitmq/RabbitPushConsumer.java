@@ -1,6 +1,7 @@
 package io.github.iy88.project2.rabbitmq;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -13,6 +14,7 @@ import java.util.function.Function;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.ShutdownSignalException;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.core.async.runtime.GuardedWork;
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.connection.ChannelProxy;
@@ -84,6 +86,13 @@ public final class RabbitPushConsumer implements QueueSubscriptionSource {
         return container;
     }
 
+    /** Hold manual ACK on the listener thread, independently of a potentially blocked handler. */
+    public SimpleMessageListenerContainer startGuarded(String queue, int concurrency, int prefetch,
+            Duration idle, Function<ReceivedMessage, DeliveryDisposition> work) {
+        var guard = new GuardedWork(concurrency * 2, idle);
+        return start(queue, concurrency, prefetch, delivery -> guard.run(() -> work.apply(delivery)));
+    }
+
     SimpleMessageListenerContainer container(String queue, int concurrency, int prefetch,
             Function<ReceivedMessage, DeliveryDisposition> work) {
         return controlledContainer(queue, concurrency, prefetch, (message, control) -> work.apply(message), false);
@@ -104,11 +113,21 @@ public final class RabbitPushConsumer implements QueueSubscriptionSource {
         container.setMessageListener((ChannelAwareMessageListener) (message, channel) -> {
             long deliveryTag = message.getMessageProperties().getDeliveryTag();
             var control = new DeliveryControl(channel);
-            DeliveryDisposition disposition = process(message, received -> work.apply(received, control));
+            DeliveryDisposition outcome;
+            try {
+                outcome = process(message, received -> work.apply(received, control));
+            } catch (GuardedWork.Unavailable lost) {
+                if (lost.started()) {
+                    control.closeChannel();
+                } else {
+                    requeueWithBackoff(channel, deliveryTag);
+                }
+                return;
+            }
             if (controlled && !control.isOpen()) {
                 return;
             }
-            switch (disposition) {
+            switch (outcome) {
                 case DEFERRED -> requeueWithBackoff(channel, deliveryTag);
                 case PROCESSED, DUPLICATE, STALE -> channel.basicAck(deliveryTag, false);
             }
@@ -139,7 +158,7 @@ public final class RabbitPushConsumer implements QueueSubscriptionSource {
                 try {
                     channel.abort();
                 } catch (IOException | RuntimeException failure) {
-                    channel.getConnection().abort();
+                    channel.getConnection().abort(1000);
                 }
             }
         }
@@ -214,6 +233,8 @@ public final class RabbitPushConsumer implements QueueSubscriptionSource {
         try {
             return work.apply(new ReceivedMessage(id, Boolean.TRUE.equals(properties.isRedelivered()),
                     message.getBody()));
+        } catch (GuardedWork.Unavailable lost) {
+            throw lost;
         } catch (RuntimeException failure) {
             return DeliveryDisposition.DEFERRED;
         }

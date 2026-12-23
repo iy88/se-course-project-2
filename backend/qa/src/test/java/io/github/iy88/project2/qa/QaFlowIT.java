@@ -64,6 +64,258 @@ class QaFlowIT {
     }
 
     @Test
+    void modelTitleOnlyAppliesToTheFirstCompletedTurnAndPreservesHistory() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释低通滤波", null, "0");
+        var titles = fixture.context.getBean(QaSessionTitles.class);
+        var request = new QaSessionTitles.Request(session.sessionId(), UUID.randomUUID(), first.answerVersionId());
+        assertThat(titles.load(request)).isEmpty();
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), "不应发送", "低通滤波保留低频。", List.of());
+        var input = titles.load(request).orElseThrow();
+        assertThat(input.answer()).isEqualTo("低通滤波保留低频。");
+        assertThat(titles.current(input)).isTrue();
+        titles.save(input, "第一行\n第二行");
+        assertThat(fixture.service.listSessions(OWNER, 1, 20).items().getFirst().title()).isEqualTo("解释低通滤波");
+        titles.save(input, "标题：低通滤波原理");
+        titles.save(input, "重复结果");
+        assertThat(titles.current(input)).isFalse();
+        assertThat(titles.load(request)).isEmpty();
+        assertThat(fixture.service.listSessions(OWNER, 1, 20).items().getFirst().title()).isEqualTo("低通滤波原理");
+        var snapshot = fixture.service.getSession(OWNER, session.sessionId(), null);
+        assertThat(snapshot.generatedTitle()).isEqualTo("低通滤波原理");
+        assertThat(snapshot.historyRevision()).isEqualTo("2");
+    }
+
+    @Test
+    void rollingBackCompletedAnswerAlsoRollsBackTitleAndItsOutboxIntent() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        var generation = fixture.persistGenerationForAnswer(first.answerVersionId());
+        var tx = new org.springframework.transaction.support.TransactionTemplate(
+                fixture.context.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+        tx.executeWithoutResult(status -> {
+            fixture.ports.completeInTx(generation, first.answerVersionId(), "COMPLETED", null, Instant.now());
+            status.setRollbackOnly();
+        });
+        assertThat(fixture.count("qa_title_task")).isZero();
+        assertThat(fixture.jdbc.queryForObject("SELECT count(*) FROM async_outbox WHERE source_type = 'qa_title'",
+                Integer.class)).isZero();
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        assertThat(fixture.count("qa_title_task")).isOne();
+    }
+
+    @Test
+    void changingFirstQuestionBeforeSendFencesTheOldClaim() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), null, "定期记录信号。", List.of());
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var id = fixture.jdbc.queryForObject("SELECT id FROM qa_title_task", UUID.class);
+        var claim = tasks.claim(id, 1, epoch()).orElseThrow();
+        fixture.service.deleteMessage(OWNER, session.sessionId(), first.questionVersionId(), "2");
+        assertThatThrownBy(() -> tasks.beforeSend(claim)).isInstanceOf(IllegalStateException.class);
+        tasks.fail(claim, true);
+        assertThat(fixture.jdbc.queryForObject("SELECT task_state FROM qa_title_task", String.class))
+                .isEqualTo("SKIPPED");
+    }
+
+    @Test
+    void redeliversAbandonedTitleOnceAndReplaysOnlyCommittedOutputAfterSend() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), null, "采样是定期记录信号。", List.of());
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var id = fixture.jdbc.queryForObject("SELECT id FROM qa_title_task", UUID.class);
+        assertThat(fixture.jdbc.queryForObject("""
+                SELECT event_or_task_id FROM async_outbox WHERE source_type = 'qa_title'
+                """, UUID.class)).isEqualTo(id);
+        var abandoned = tasks.claim(id, 1, epoch()).orElseThrow();
+        assertThat(tasks.claim(id, 1, epoch())).isEmpty();
+        var due = expireTitle(tasks);
+        assertThat(tasks.recover(due, null, epoch())).isTrue();
+        assertThat(tasks.recover(due, null, epoch())).isFalse();
+        assertThatThrownBy(() -> tasks.beforeSend(abandoned)).isInstanceOf(IllegalStateException.class);
+        assertThat(tasks.claim(id, 1, epoch())).isEmpty();
+        var current = tasks.claim(id, 2, epoch()).orElseThrow();
+        tasks.beforeSend(current);
+        assertThat(tasks.recover(expireTitle(tasks), "信号采样原理", epoch())).isTrue();
+        tasks.finish(current, "迟到结果");
+        assertThat(tasks.claim(id, 2, epoch())).isEmpty();
+        assertThat(fixture.jdbc.queryForObject("SELECT task_state FROM qa_title_task", String.class))
+                .isEqualTo("SUCCEEDED");
+        assertThat(fixture.jdbc.queryForObject("SELECT generated_title FROM qa_session", String.class))
+                .isEqualTo("信号采样原理");
+        assertThat(fixture.jdbc.queryForObject("SELECT count(*) FROM async_outbox WHERE source_type = 'qa_title'",
+                Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void missingReceiptCannotTriggerAnotherBillableSend() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), null, "定期记录信号。", List.of());
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var id = fixture.jdbc.queryForObject("SELECT id FROM qa_title_task", UUID.class);
+        var claim = tasks.claim(id, 1, epoch()).orElseThrow();
+        tasks.beforeSend(claim);
+        assertThat(tasks.recover(expireTitle(tasks), null, epoch())).isTrue();
+        assertThat(tasks.claim(id, 1, epoch())).isEmpty();
+        assertThat(fixture.jdbc.queryForObject("SELECT failure_code FROM qa_title_task", String.class))
+                .isEqualTo("TITLE_RESULT_UNKNOWN");
+        assertThat(fixture.jdbc.queryForObject("SELECT generated_title FROM qa_session", String.class)).isNull();
+    }
+
+    @Test
+    void deletionAfterDispatchPreventsTitlePublication() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), null, "定期记录信号。", List.of());
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var id = fixture.jdbc.queryForObject("SELECT id FROM qa_title_task", UUID.class);
+        var claim = tasks.claim(id, 1, epoch()).orElseThrow();
+        tasks.beforeSend(claim);
+        fixture.service.deleteSession(OWNER, session.sessionId());
+        tasks.finish(claim, "信号采样原理");
+        assertThat(fixture.jdbc.queryForObject("SELECT task_state FROM qa_title_task", String.class))
+                .isEqualTo("SKIPPED");
+        assertThat(fixture.jdbc.queryForObject("SELECT generated_title FROM qa_session", String.class)).isNull();
+    }
+
+    @Test
+    void fencedOrReplacedOwnerCannotSendRetryOrTakeOverRecovery() {
+        var id = readyTitle();
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var old = epoch();
+        setGate("FENCED", old);
+        assertThat(tasks.claim(id, 1, old)).isEmpty();
+        setGate("OPEN", old);
+        var claim = tasks.claim(id, 1, old).orElseThrow();
+        setGate("FENCED", old);
+        assertThatThrownBy(() -> tasks.beforeSend(claim)).isInstanceOf(IllegalStateException.class);
+        tasks.fail(claim, true);
+        var next = UUID.randomUUID();
+        setGate("OPEN", next);
+        assertThatThrownBy(() -> tasks.beforeSend(claim)).isInstanceOf(IllegalStateException.class);
+        tasks.fail(claim, false);
+        var due = expireTitle(tasks);
+        assertThat(tasks.recover(due, null, old)).isFalse();
+        assertThat(tasks.recover(due, null, next)).isTrue();
+        assertThat(tasks.claim(id, 2, old)).isEmpty();
+        var current = tasks.claim(id, 2, next).orElseThrow();
+        tasks.beforeSend(current);
+        tasks.finish(current, "采样原理");
+        assertThat(fixture.jdbc.queryForObject("SELECT generated_title FROM qa_session", String.class))
+                .isEqualTo("采样原理");
+    }
+
+    @Test
+    void sentCallFromPreviousEpochCannotPublishOrSendAgainEvenWithReceipt() {
+        var id = readyTitle();
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var old = epoch();
+        var claim = tasks.claim(id, 1, old).orElseThrow();
+        tasks.beforeSend(claim);
+        setGate("FENCED", old);
+        tasks.finish(claim, "关闸后的标题");
+        var due = expireTitle(tasks);
+        assertThat(tasks.recover(due, "关闸后的标题", old)).isFalse();
+        var next = UUID.randomUUID();
+        setGate("OPEN", next);
+        tasks.finish(claim, "旧代次标题");
+        tasks.fail(claim, true);
+        assertThat(tasks.recover(due, "旧代次标题", old)).isFalse();
+        assertThat(tasks.recover(due, "旧代次标题", next)).isTrue();
+        assertFailedTitle("TITLE_RESULT_UNKNOWN", 1);
+    }
+
+    @Test
+    void unpublishedIntentWaitsWithoutRedispatchAndExpiresFromAnswerCompletion() {
+        var id = readyTitle();
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        for (int pass = 0; pass < 4; pass++) {
+            assertThat(tasks.recover(expireTitle(tasks), null, epoch())).isTrue();
+        }
+        assertThat(fixture.jdbc.queryForObject("SELECT dispatch_no FROM qa_title_task", Integer.class)).isOne();
+        fixture.jdbc.update("""
+                UPDATE qa_generation SET accepted_at = now() - interval '20 minutes',
+                    ended_at = now() - interval '11 minutes'
+                """);
+        assertThat(tasks.recover(expireTitle(tasks), null, epoch())).isTrue();
+        assertThat(tasks.claim(id, 1, epoch())).isEmpty();
+        assertFailedTitle("TITLE_DEADLINE_EXCEEDED", 1);
+    }
+
+    @Test
+    void confirmedDispatchGetsDeliveryGraceButPersistentLossExhaustsThreeAttempts() {
+        var id = readyTitle();
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        fixture.jdbc.update("""
+                UPDATE async_outbox SET publish_state = 'CONFIRMED', confirmed_at = now()
+                WHERE source_type = 'qa_title'
+                """);
+        assertThat(tasks.recover(expireTitle(tasks), null, epoch())).isTrue();
+        assertThat(fixture.jdbc.queryForObject("SELECT dispatch_no FROM qa_title_task", Integer.class)).isOne();
+        for (int dispatch = 1; dispatch <= 3; dispatch++) {
+            fixture.jdbc.update("""
+                    UPDATE async_outbox SET publish_state = 'CONFIRMED', confirmed_at = now() - interval '3 minutes'
+                    WHERE source_type = 'qa_title' AND dispatch_no = ?
+                    """, dispatch);
+            var due = expireTitle(tasks);
+            assertThat(tasks.recover(due, null, epoch())).isTrue();
+            assertThat(tasks.recover(due, null, epoch())).isFalse();
+            assertThat(tasks.claim(id, dispatch, epoch())).isEmpty();
+        }
+        assertThat(tasks.due(10)).isEmpty();
+        assertFailedTitle("TITLE_RETRIES_EXHAUSTED", 3);
+    }
+
+    @Test
+    void failedClaimsAndRecoveryShareOneDispatchBudget() {
+        var id = readyTitle();
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        tasks.fail(tasks.claim(id, 1, epoch()).orElseThrow(), true);
+        var lost = tasks.claim(id, 2, epoch()).orElseThrow();
+        assertThat(tasks.recover(expireTitle(tasks), null, epoch())).isTrue();
+        tasks.fail(lost, true);
+        tasks.fail(tasks.claim(id, 3, epoch()).orElseThrow(), true);
+        assertFailedTitle("TITLE_RETRIES_EXHAUSTED", 3);
+    }
+
+    private UUID readyTitle() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释采样", null, "0");
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), null, "定期记录信号。", List.of());
+        return fixture.jdbc.queryForObject("SELECT id FROM qa_title_task", UUID.class);
+    }
+
+    private void assertFailedTitle(String code, int attempts) {
+        assertThat(fixture.jdbc.queryForObject("SELECT failure_code FROM qa_title_task", String.class))
+                .isEqualTo(code);
+        assertThat(fixture.jdbc.queryForObject("SELECT count(*) FROM async_outbox WHERE source_type = 'qa_title'",
+                Integer.class)).isEqualTo(attempts);
+        assertThat(fixture.jdbc.queryForObject("SELECT generated_title FROM qa_session", String.class)).isNull();
+    }
+
+    private UUID epoch() {
+        return fixture.jdbc.queryForObject("SELECT recovery_epoch FROM async_runtime_state", UUID.class);
+    }
+
+    private void setGate(String gate, UUID epoch) {
+        fixture.jdbc.update("UPDATE async_runtime_state SET gate_state = ?, recovery_epoch = ?", gate, epoch);
+    }
+
+    private QaTitleTasks.Due expireTitle(QaTitleTasks tasks) {
+        fixture.jdbc.update("UPDATE qa_title_task SET recover_at = now() - interval '1 second'");
+        return tasks.due(10).getFirst();
+    }
+
+    @Test
     void createsSessionsAndValidatesOriginsAndOwnership() {
         QaSessionService service = fixture.service;
         QaViews.SessionSnapshot empty = createDirect(service);
