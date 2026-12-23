@@ -1217,6 +1217,7 @@ assert.deepEqual(schemas.ModelCallPurpose.enum, [
   "QA_QUERY",
   "QA_RERANK",
   "QA_GENERATION",
+  "QA_TITLE",
 ]);
 assertRejects("ST-07 invalid purpose", schemas.ModelCallAttempt, {
   ...fx.modelCallAttempt,

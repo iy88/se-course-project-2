@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
  * deferrable constraints that JPA cannot express without duplicating V10 triggers.
  */
 public class JpaQaLlmTrace implements QaLlmTrace {
+    private static final String SOURCE_TITLE = "TITLE_OUTPUT";
     private static final String SOURCE_PLAN = "PLAN_OUTPUT";
     private static final String SOURCE_SYSTEM = "SYSTEM_TEMPLATE";
     private static final String SOURCE_CONTEXT = "APPLICATION_CONTEXT";
@@ -29,7 +30,7 @@ public class JpaQaLlmTrace implements QaLlmTrace {
     private static final String SOURCE_ASSISTANT = "ASSISTANT_OUTPUT";
     private static final String SOURCE_EFFECTIVE = "EFFECTIVE_INPUT";
     private static final Set<String> SOURCES = Set.of(SOURCE_SYSTEM, SOURCE_CONTEXT,
-            SOURCE_QUESTION, SOURCE_ANSWER, SOURCE_PLAN, SOURCE_ASSISTANT, SOURCE_EFFECTIVE);
+            SOURCE_QUESTION, SOURCE_ANSWER, SOURCE_PLAN, SOURCE_TITLE, SOURCE_ASSISTANT, SOURCE_EFFECTIVE);
 
     private final EntityManager entities;
     private final LlmCallMetadataSource metadata;
@@ -135,10 +136,15 @@ public class JpaQaLlmTrace implements QaLlmTrace {
 
     @Override
     @Transactional
-    public void recordPlanOutputMessageInTx(UUID messageId, String content, String thinking,
+    public void recordAuxiliaryOutputMessageInTx(String stage, UUID messageId, String content, String thinking,
             QaPorts.OutputStatus outputStatus, Instant createdAt) {
         Objects.requireNonNull(messageId, "messageId");
         Objects.requireNonNull(outputStatus, "outputStatus");
+        String outputSource = switch (stage) {
+            case "PLAN" -> SOURCE_PLAN;
+            case "TITLE" -> SOURCE_TITLE;
+            default -> throw new IllegalArgumentException("Unsupported internal output stage");
+        };
         String body = content == null ? "" : content;
         String thought = normalizeThinking(thinking);
         if (outputStatus == QaPorts.OutputStatus.NONE) {
@@ -155,14 +161,14 @@ public class JpaQaLlmTrace implements QaLlmTrace {
             Object[] row = (Object[]) rows.getFirst();
             if (!"ASSISTANT".equals(text(row[0])) || uuid(row[3]) != null
                     || !body.equals(text(row[1])) || !Objects.equals(thought, text(row[2]))
-                    || !status.equals(text(row[4])) || !SOURCE_PLAN.equals(text(row[5]))
+                    || !status.equals(text(row[4])) || !outputSource.equals(text(row[5]))
                     || uuid(row[6]) != null) {
                 throw new IllegalStateException("MESSAGE_IMMUTABLE_CONFLICT");
             }
             return;
         }
         insertMessage(messageId, "ASSISTANT", status, body, thought, null,
-                SOURCE_PLAN, null, now);
+                outputSource, null, now);
     }
 
     @Override
@@ -223,8 +229,8 @@ public class JpaQaLlmTrace implements QaLlmTrace {
                 answerVersionId = versionId;
                 persistedVersionId = null;
             }
-        } else if (SOURCE_PLAN.equals(source) && !"ASSISTANT".equals(role)) {
-            throw new IllegalArgumentException("PLAN_OUTPUT source requires assistant role");
+        } else if ((SOURCE_PLAN.equals(source) || SOURCE_TITLE.equals(source)) && !"ASSISTANT".equals(role)) {
+            throw new IllegalArgumentException("Internal output requires assistant role");
         }
         return new PersistedSource(persisted, persistedVersionId, answerVersionId);
     }
@@ -673,7 +679,7 @@ public class JpaQaLlmTrace implements QaLlmTrace {
         String role = text(row[1]);
         UUID answerVersionId = uuid(row[6]);
         MessageSource source = messageSource(text(row[4]), uuid(row[5]), answerVersionId);
-        if (source.versionId() == null && !"PLAN".equals(stage)) {
+        if (source.versionId() == null && !"PLAN".equals(stage) && !"TITLE".equals(stage)) {
             source = new MessageSource(source.source(), uuid(call[2]));
         }
         List<QaPorts.ObjectReference> refs = objects.readByMessage(outputMessageId);
@@ -748,7 +754,7 @@ public class JpaQaLlmTrace implements QaLlmTrace {
         }
         String normalized = stage.trim().toUpperCase(Locale.ROOT);
         if (!"PLAN".equals(normalized) && !"QUERY_EMBEDDING".equals(normalized)
-                && !"RERANK".equals(normalized) && !"GENERATE".equals(normalized)) {
+                && !"RERANK".equals(normalized) && !"GENERATE".equals(normalized) && !"TITLE".equals(normalized)) {
             throw new IllegalArgumentException("Unsupported QA call stage");
         }
         return normalized;

@@ -1,5 +1,5 @@
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Identity } from "../../identity";
 import { useQaAssistantRuntime } from "./assistant-runtime";
 import type { QaComponents } from "./component-types";
@@ -8,7 +8,7 @@ import { useQaHistory } from "./hooks";
 import { QaHistorySidebar } from "./QaHistorySidebar";
 import { QaSourceProvider } from "./QaSource";
 import { QaMainColumn } from "./QaMainColumn";
-import type { QaCreateSessionRequest } from "./types";
+import type { QaCreateSessionRequest, QaSessionSnapshot } from "./types";
 import { useComposerActions } from "./useComposerActions";
 import { useConversationActions } from "./useConversationActions";
 import { useQaGateway } from "./useQaGateway";
@@ -83,6 +83,29 @@ function useQaWorkspaceState(
   };
 }
 
+function usePendingTitleRefresh(
+  snapshot: QaSessionSnapshot | null,
+  archived: boolean,
+  invalidateHistory: () => void,
+) {
+  const firstAnswer = snapshot?.messages[1];
+  const titlePendingSince =
+    firstAnswer?.role === "ASSISTANT" &&
+    firstAnswer.status === "COMPLETED" &&
+    !snapshot?.generatedTitle &&
+    !archived
+      ? firstAnswer.endedAt
+      : null;
+  useEffect(() => {
+    if (!titlePendingSince) return;
+    const age = Date.now() - Date.parse(titlePendingSince);
+    const timers = [1500, 5000, 15000, 32000]
+      .filter((delay) => delay > age && age >= -5000)
+      .map((delay) => window.setTimeout(invalidateHistory, delay - age));
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [titlePendingSince, invalidateHistory]);
+}
+
 function WorkspaceQuota({
   identity,
   components,
@@ -127,9 +150,10 @@ export function QaWorkspace({
     runtime,
   } = state;
   const history = useQaHistory(identity);
-  const sessionTitle = history.data?.items.find(
-    (item) => item.sessionId === snapshot?.sessionId,
-  )?.title;
+  usePendingTitleRefresh(snapshot, archived, gateway.invalidateHistory);
+  const sessionTitle =
+    snapshot?.generatedTitle ??
+    history.data?.items.find((item) => item.sessionId === snapshot?.sessionId)?.title;
   return (
     <div
       className={`qa-workspace${ui.historyCollapsed ? " history-collapsed" : ""}${actions.citationPanel ? " has-citation" : ""}`}

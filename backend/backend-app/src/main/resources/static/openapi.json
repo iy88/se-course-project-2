@@ -17786,7 +17786,8 @@
           "QA_PLAN",
           "QA_QUERY",
           "QA_RERANK",
-          "QA_GENERATION"
+          "QA_GENERATION",
+          "QA_TITLE"
         ]
       },
       "ModelCallAttempt": {
@@ -19489,6 +19490,11 @@
           "generationOptionsCapabilities"
         ],
         "properties": {
+          "generatedTitle": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Short model-generated title of the first completed turn, when available."
+          },
           "sessionId": {
             "type": "string",
             "format": "uuid"
@@ -21439,8 +21445,16 @@
             "minimum": 1
           },
           "expiresAt": {
-            "type": "string",
-            "format": "date-time"
+            "description": "OSS lifecycle expiry when reported. Null means no estimate is available.",
+            "oneOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "availability": {
             "type": "string",

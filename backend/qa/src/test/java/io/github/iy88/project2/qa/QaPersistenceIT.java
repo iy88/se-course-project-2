@@ -832,7 +832,7 @@ class QaPersistenceIT {
             context.registerBean(QaPorts.ActivityRouter.class, () -> activityRoute);
             context.registerBean(QaGenerationOptions.Policy.class,
                     () -> intake.optionsPolicy);
-            context.register(JpaIntegrationConfiguration.class, QaRepository.class,
+            context.register(JpaIntegrationConfiguration.class, QaRepository.class, QaSessionTitles.class,
                     QaSnapshotAssembler.class, QaGenerationService.class, QaSessionService.class, QaSessionPorts.class,
                     QaFeedbackService.class, QaActivityOutbox.class, QaActivityReader.class, JpaRuntimeStateStore.class,
                     PostgresOutboxNotification.class, JpaOutboxStore.class);

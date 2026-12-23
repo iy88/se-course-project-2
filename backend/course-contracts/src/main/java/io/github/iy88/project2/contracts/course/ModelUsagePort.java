@@ -8,7 +8,7 @@ import java.util.UUID;
 public interface ModelUsagePort {
     enum Purpose {
         SEARCH_QUERY, COURSE_INDEX, MATERIAL_INDEX,
-        QA_PLAN, QA_QUERY, QA_RERANK, QA_GENERATION
+        QA_PLAN, QA_QUERY, QA_RERANK, QA_GENERATION, QA_TITLE
     }
 
     enum Operation { EMBEDDING, GENERATION, RERANK }

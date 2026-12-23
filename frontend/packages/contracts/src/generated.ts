@@ -4072,7 +4072,7 @@ export interface components {
         /** @enum {string} */
         ModelCallOutcome: "PREPARED" | "SUCCEEDED" | "FAILED" | "UNKNOWN";
         /** @enum {string} */
-        ModelCallPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX" | "QA_PLAN" | "QA_QUERY" | "QA_RERANK" | "QA_GENERATION";
+        ModelCallPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX" | "QA_PLAN" | "QA_QUERY" | "QA_RERANK" | "QA_GENERATION" | "QA_TITLE";
         ModelCallAttempt: {
             /**
              * Format: uuid
@@ -4414,6 +4414,8 @@ export interface components {
             ordinal: number;
         };
         SessionSnapshot: {
+            /** @description Short model-generated title of the first completed turn, when available. */
+            generatedTitle?: string;
             /** Format: uuid */
             sessionId: string;
             origin: components["schemas"]["QaOrigin"];
@@ -4899,8 +4901,8 @@ export interface components {
             filename: string;
             mediaType: string;
             sizeBytes: number;
-            /** Format: date-time */
-            expiresAt: string;
+            /** @description OSS lifecycle expiry when reported. Null means no estimate is available. */
+            expiresAt: string | null;
             /** @enum {string} */
             availability: "AVAILABLE" | "EXPIRED";
         };

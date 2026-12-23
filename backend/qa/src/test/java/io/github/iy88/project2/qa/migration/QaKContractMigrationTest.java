@@ -63,6 +63,15 @@ class QaKContractMigrationTest {
     }
 
     @Test
+    void titleAndLifecycleBelongToExistingBaselines() throws IOException {
+        assertThat(stripComments(sql("db/migration/" + MODEL))).contains("'QA_TITLE'");
+        assertThat(stripComments(sql("db/migration/" + QA)))
+                .contains("generated_title varchar(32)", "qa_session_title_question_fk", "'TITLE_OUTPUT'")
+                .containsIgnoringCase("expires_at timestamptz,")
+                .contains("revoked boolean NOT NULL DEFAULT false");
+    }
+
+    @Test
     void leaseFieldsBelongToTheirDomainBaselines() throws IOException {
         assertThat(stripComments(sql("db/migration/" + ACCOUNT))).contains("delivery_outcome text");
         assertThat(stripComments(sql("db/migration/" + MATERIAL))).contains("lease_heartbeat_at timestamptz");
@@ -121,7 +130,7 @@ class QaKContractMigrationTest {
                 .contains("qa_llm_call_guard")
                 .contains("QA call status transition is invalid")
                 .contains("CONSTRAINT qa_llm_call_output_message_key UNIQUE (output_message_id)")
-                .contains("stage text NOT NULL CHECK (stage IN ('PLAN', 'QUERY_EMBEDDING', 'RERANK', 'GENERATE'))")
+                .contains("stage text NOT NULL CHECK (stage IN ('PLAN', 'QUERY_EMBEDDING', 'RERANK', 'GENERATE', 'TITLE'))")
                 .contains("CREATE VIEW public.qa_llm_call_trace")
                 .contains("a.provider")
                 .contains("a.model")

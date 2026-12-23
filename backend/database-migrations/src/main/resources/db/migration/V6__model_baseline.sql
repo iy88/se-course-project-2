@@ -62,7 +62,7 @@ CREATE TABLE public.model_attempt (
     operation text NOT NULL CHECK (operation IN ('EMBEDDING', 'GENERATION', 'RERANK')),
     purpose text NOT NULL CONSTRAINT model_attempt_purpose_check CHECK (purpose IN (
         'SEARCH_QUERY', 'COURSE_INDEX', 'MATERIAL_INDEX',
-        'QA_PLAN', 'QA_QUERY', 'QA_RERANK', 'QA_GENERATION')),
+        'QA_PLAN', 'QA_QUERY', 'QA_RERANK', 'QA_GENERATION', 'QA_TITLE')),
     started_at timestamptz NOT NULL,
     outcome text NOT NULL CHECK (outcome IN ('PREPARED', 'SUCCEEDED', 'FAILED', 'UNKNOWN')),
     latency_ms bigint CHECK (latency_ms >= 0),

@@ -113,6 +113,27 @@ class QaLlmTracePersistenceIT {
     }
 
     @Test
+    void titleCallHasItsOwnOutputAndNeverOverwritesTheAnswer() {
+        var seeded = seed();
+        var calls = new JdbcCalls(jdbc);
+        var provider = new TestProvider();
+        provider.generationReply = new GenerationProvider.GenerationResult("title", "stop",
+                GenerationProvider.Usage.EMPTY, "低通滤波原理");
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
+        var request = new io.github.iy88.project2.qa.QaSessionTitles.Request(
+                seeded.sessionId(), seeded.generationId(), seeded.currentAnswerId());
+        var input = new io.github.iy88.project2.qa.QaSessionTitles.Input(request,
+                UUID.randomUUID(), seeded.currentQuestionId(), "低通滤波器有什么作用？", "保留低频信号，抑制高频噪声。");
+        String title = gateway.title(input, () -> { });
+        assertThat(title).isEqualTo("低通滤波原理");
+        assertThat(trace.readCall(calls.lastCallId).orElseThrow().purpose()).isEqualTo("QA_TITLE");
+        var output = trace.readOutputMessage(calls.lastCallId).orElseThrow();
+        assertThat(output.content()).isEqualTo(title);
+        assertThat(output.source()).isEqualTo("TITLE_OUTPUT");
+        assertThat(output.messageId()).isNotEqualTo(seeded.currentAnswerId());
+    }
+
+    @Test
     void orderedReadbackSingleContentCrossVersionAndCleanupReferences() {
         Seeded seeded = seed();
         UUID attachmentId = UUID.randomUUID();

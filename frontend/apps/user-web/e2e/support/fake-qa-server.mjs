@@ -59,6 +59,7 @@ class QaFakeServer {
       sessions: new Map(),
       attachments: new Map(),
       uploads: new Map(),
+      attachmentExpiryByFilename: new Map(),
       requests: [],
       streams: new Map(),
       streamConnections: new Map(),
@@ -225,7 +226,10 @@ class QaFakeServer {
         });
       }
       const upload = this.state.uploads.get(uploadId);
-      if (upload) upload.putSucceeded = true;
+      if (upload) {
+        upload.putSucceeded = true;
+        upload.content = request.postDataBuffer();
+      }
       return route.fulfill({ status: 200, headers: cors, body: "" });
     });
     await page.route("**/api/v1/feedbacks", async (route, request) => {
@@ -707,12 +711,15 @@ class QaFakeServer {
     }
     if (!upload.confirmedView) {
       const attachmentId = randomUUID();
+      const expirations = this.state.attachmentExpiryByFilename;
       upload.confirmedView = {
         attachmentId,
         filename: upload.filename,
         mediaType: upload.mediaType,
         sizeBytes: upload.sizeBytes,
-        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        expiresAt: expirations.has(upload.filename)
+          ? expirations.get(upload.filename)
+          : new Date(Date.now() + 60 * 60 * 1000).toISOString(),
         availability: "AVAILABLE",
       };
       this.state.attachments.set(attachmentId, upload.confirmedView);
@@ -721,7 +728,13 @@ class QaFakeServer {
     return json(route, 200, view);
   }
 
-  openAttachment({ route }) {
+  openAttachment({ route, match }) {
+    const upload = [...this.state.uploads.values()].find(
+      (item) => item.confirmedView?.attachmentId === match[2],
+    );
+    if (upload?.mediaType.startsWith("image/") && upload.content) {
+      return route.fulfill({ status: 200, contentType: upload.mediaType, body: upload.content });
+    }
     return route.fulfill({
       status: 302,
       headers: { location: "https://oss.example.test/object/sample.pdf" },

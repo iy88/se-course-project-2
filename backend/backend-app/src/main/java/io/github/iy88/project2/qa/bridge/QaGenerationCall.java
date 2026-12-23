@@ -110,7 +110,7 @@ final class QaGenerationCall {
             return;
         }
         try {
-            trace.prepare(invocation, context, ModelUsagePort.Purpose.QA_GENERATION, "GENERATE",
+            trace.prepare(invocation, context.answerVersionId(), ModelUsagePort.Purpose.QA_GENERATION, "GENERATE",
                     traceInputs);
             tracePrepared.set(true);
         } catch (RuntimeException failure) {

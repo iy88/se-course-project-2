@@ -1,21 +1,19 @@
 package io.github.iy88.project2.qa.bridge;
 
-import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.QaModelCalls;
 import io.github.iy88.project2.qa.QaPorts;
-import io.github.iy88.project2.qa.generation.GenerationWorkContext;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Runs one bounded QA_PLAN provider call with trace ordering and abort handling. */
-final class QaPlanCall {
+/** Runs one bounded non-answer provider call with trace ordering and abort handling. */
+final class QaAuxiliaryCall {
     private final GenerationProvider provider;
     private final QaModelCallTrace trace;
-    private final GenerationWorkContext context;
+    private final QaModelCalls.QaCall call;
     private final GenerationProvider.GenerationRequest request;
     private final List<QaPorts.LlmMessage> traceInputs;
     private final Runnable beforeProvider;
@@ -28,30 +26,30 @@ final class QaPlanCall {
     private final StringBuilder collected = new StringBuilder();
     private final StringBuilder collectedThinking = new StringBuilder();
 
-    QaPlanCall(GenerationProvider provider, QaModelCallTrace trace, GenerationWorkContext context,
+    QaAuxiliaryCall(GenerationProvider provider, QaModelCallTrace trace, QaModelCalls.QaCall call,
             GenerationProvider.GenerationRequest request, List<QaPorts.LlmMessage> traceInputs,
             Runnable beforeProvider) {
         this.provider = provider;
         this.trace = trace;
-        this.context = context;
+        this.call = call;
         this.request = request;
         this.traceInputs = traceInputs;
         this.beforeProvider = beforeProvider;
     }
 
-    String execute(QaModelCalls calls, QaModelCalls.QaCall call) {
+    String execute(QaModelCalls calls) {
         QaModelCalls.CallResult result = calls.call(call, this::invoke);
         trace.recordOutcomeIfPrepared(actualCallId, tracePrepared, sentRecorded, abortRef, result,
-                "PLAN_FAILED");
+                call.stage() + "_FAILED");
         RuntimeException abort = abortRef.get();
         if (abort != null) {
             QaModelCallTrace.attachSuppressed(abort, traceFailureRef.get());
             throw abort;
         }
-        QaModelCallGateway.requireSuccess(result, "PLAN_FAILED", traceFailureRef.get());
+        QaModelCallGateway.requireSuccess(result, call.stage() + "_FAILED", traceFailureRef.get());
         String text = textRef.get();
         if (text == null) {
-            throw new GenerationWorkFailure("PLAN_RESPONSE_INVALID", false);
+            throw new GenerationWorkFailure(call.stage() + "_RESPONSE_INVALID", false);
         }
         return text;
     }
@@ -74,7 +72,7 @@ final class QaPlanCall {
                 throw aborted;
             }
             partialOutput(callId);
-            return QaModelCalls.ProviderReply.unknown("PLAN_RESULT_UNKNOWN");
+            return QaModelCalls.ProviderReply.unknown(call.stage() + "_RESULT_UNKNOWN");
         }
     }
 
@@ -83,7 +81,7 @@ final class QaPlanCall {
             return;
         }
         try {
-            trace.prepare(invocation, context, ModelUsagePort.Purpose.QA_PLAN, "PLAN", traceInputs);
+            trace.prepare(invocation, call.answerVersionId(), call.purpose(), call.stage(), traceInputs);
             tracePrepared.set(true);
         } catch (RuntimeException failure) {
             throw abort(QaModelCallTrace.traceFailure(failure));
@@ -115,7 +113,7 @@ final class QaPlanCall {
         GenerationProvider.GenerationResult reply = provider.stream(request, this::collect);
         if (reply == null) {
             partialOutput(callId);
-            return QaModelCalls.ProviderReply.failure("PLAN_RESPONSE_INVALID", false);
+            return QaModelCalls.ProviderReply.failure(call.stage() + "_RESPONSE_INVALID", false);
         }
         String text = reply.text().isBlank() ? collected.toString() : reply.text();
         String thought = planThinking(reply, collectedThinking);
@@ -141,7 +139,7 @@ final class QaPlanCall {
             return;
         }
         try {
-            trace.recordPlanOutput(callId, text, thought, QaPorts.OutputStatus.COMPLETE);
+            trace.recordAuxiliaryOutput(call.stage(), callId, text, thought, QaPorts.OutputStatus.COMPLETE);
         } catch (RuntimeException failure) {
             throw abort(QaModelCallTrace.traceFailure(failure));
         }
@@ -151,7 +149,7 @@ final class QaPlanCall {
         if (!trace.enabled() || !tracePrepared.get()) {
             return;
         }
-        trace.partialPlanOutput(callId, collected, collectedThinking, traceFailureRef);
+        trace.partialAuxiliaryOutput(call.stage(), callId, collected, collectedThinking, traceFailureRef);
     }
 
     private QaModelCallAbort abort(RuntimeException failure) {

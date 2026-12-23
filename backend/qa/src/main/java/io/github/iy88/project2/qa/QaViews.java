@@ -240,7 +240,19 @@ public final class QaViews {
             Instant archivedAt, String archiveReason, List<MessageView> messages,
             List<CitationView> sourceSummaries, ContextUsage contextUsage,
             List<SiblingNavigation> siblings, GenerationCapabilitiesView generationOptionsCapabilities,
+            UUID recoveryOperationId, String recoveryConfirmation,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String generatedTitle) {
+        public SessionSnapshot(UUID sessionId, OriginView origin, String historyRevision,
+            String throughSeq, UUID tailAnswerVersionId, ActiveGenerationView activeGeneration,
+            Instant archivedAt, String archiveReason, List<MessageView> messages,
+            List<CitationView> sourceSummaries, ContextUsage contextUsage,
+            List<SiblingNavigation> siblings, GenerationCapabilitiesView generationOptionsCapabilities,
             UUID recoveryOperationId, String recoveryConfirmation) {
+            this(sessionId, origin, historyRevision, throughSeq, tailAnswerVersionId, activeGeneration,
+                    archivedAt, archiveReason, messages, sourceSummaries, contextUsage, siblings,
+                    generationOptionsCapabilities, recoveryOperationId, recoveryConfirmation, null);
+        }
+
         public SessionSnapshot {
             if (recoveryConfirmation != null && !"CONFIRMED".equals(recoveryConfirmation)
                     && !"PENDING".equals(recoveryConfirmation)) {

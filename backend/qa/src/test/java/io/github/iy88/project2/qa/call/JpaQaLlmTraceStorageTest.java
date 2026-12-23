@@ -39,7 +39,7 @@ class JpaQaLlmTraceStorageTest {
         JpaQaLlmTrace trace = trace(db);
         UUID messageId = UUID.randomUUID();
 
-        trace.recordPlanOutputMessageInTx(messageId, "plan-body", "plan-thinking",
+        trace.recordAuxiliaryOutputMessageInTx("PLAN", messageId, "plan-body", "plan-thinking",
                 QaPorts.OutputStatus.PARTIAL, NOW.minusSeconds(2));
         MessageRow row = db.messages.get(messageId);
         assertThat(row.source).isEqualTo("PLAN_OUTPUT");
@@ -57,11 +57,11 @@ class JpaQaLlmTraceStorageTest {
             assertThat(message.thinking()).isEqualTo("plan-thinking");
         });
 
-        trace.recordPlanOutputMessageInTx(messageId, "plan-body", "plan-thinking",
+        trace.recordAuxiliaryOutputMessageInTx("PLAN", messageId, "plan-body", "plan-thinking",
                 QaPorts.OutputStatus.PARTIAL, NOW.minusSeconds(2));
         assertThat(db.messages).hasSize(1);
         assertThat(db.statements).noneMatch(statement -> statement.sql.contains("source_refs"));
-        assertThatThrownBy(() -> trace.recordPlanOutputMessageInTx(messageId, "changed", null,
+        assertThatThrownBy(() -> trace.recordAuxiliaryOutputMessageInTx("PLAN", messageId, "changed", null,
                 QaPorts.OutputStatus.PARTIAL, NOW))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("MESSAGE_IMMUTABLE_CONFLICT");

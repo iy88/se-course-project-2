@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 
 /**
  * Exposes QA session state mutations and reads to the model generation slice. The mutation
@@ -21,6 +22,7 @@ import java.util.UUID;
  */
 @Service
 public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPort {
+    private final ApplicationEventPublisher events;
     private final QaRepository repo;
     private final QaSnapshotAssembler snapshots;
     private final QaPorts.ContentReader contentReader;
@@ -29,7 +31,8 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
 
     public QaSessionPorts(QaRepository repo, QaSnapshotAssembler snapshots,
             QaPorts.ContentReader contentReader, QaPorts.Attachments attachments,
-            QaPorts.FrozenGenerationReader frozenGenerationReader) {
+            QaPorts.FrozenGenerationReader frozenGenerationReader, ApplicationEventPublisher events) {
+        this.events = events;
         this.repo = repo;
         this.snapshots = snapshots;
         this.contentReader = contentReader;
@@ -103,6 +106,10 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
         answer.failureCode = "FAILED".equals(terminalState) ? failureCode : null;
         answer.endedAt = now;
         session.advanceHistory(now);
+        if ("COMPLETED".equals(terminalState) && session.generatedTitle == null
+                && answer.versionNo == 1) {
+            events.publishEvent(new QaSessionTitles.Request(session.id, generationId, answerVersionId));
+        }
     }
 
     @Override

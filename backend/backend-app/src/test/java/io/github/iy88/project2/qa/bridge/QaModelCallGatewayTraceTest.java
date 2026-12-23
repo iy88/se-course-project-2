@@ -47,6 +47,32 @@ class QaModelCallGatewayTraceTest {
             QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
 
     @Test
+    void titleUsesItsOwnBudgetedCallAndDoesNotBindToTheAnswerOutput() {
+        var trace = new FakeTrace();
+        var calls = new FakeCalls();
+        var provider = new FakeProvider(trace.events);
+        provider.generationReply = new GenerationProvider.GenerationResult("title-req", "stop",
+                GenerationProvider.Usage.EMPTY, "低通滤波原理");
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace,
+                new RecordingTransactions(trace), CLOCK);
+        var ctx = context("title");
+        var request = new io.github.iy88.project2.qa.QaSessionTitles.Request(
+                ctx.sessionId(), ctx.generationId(), ctx.answerVersionId());
+        var input = new io.github.iy88.project2.qa.QaSessionTitles.Input(
+                request, ctx.actorId(), ctx.questionVersionId(), "什么是低通滤波", "保留低频");
+        assertThat(gateway.title(input, () -> { })).isEqualTo("低通滤波原理");
+        var call = calls.calls.getFirst();
+        assertThat(call.purpose()).isEqualTo(ModelUsagePort.Purpose.QA_TITLE);
+        assertThat(call.stage()).isEqualTo("TITLE");
+        assertThat(call.requestKey()).isEqualTo("qa:title:" + ctx.sessionId());
+        assertThat(call.estimatedTokens()).isGreaterThan(64);
+        assertThat(provider.generationRequest.maxOutputTokens()).isEqualTo(64);
+        assertThat(provider.generationRequest.messages()).hasSize(2)
+                .allSatisfy(message -> assertThat(message.images()).isEmpty());
+        assertThat(trace.readCall(calls.invocationCallId).orElseThrow().stage()).isEqualTo("TITLE");
+    }
+
+    @Test
     void planLinksActualInvocationIdOrderedInputsAndIndependentOutput() {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
@@ -841,7 +867,7 @@ class QaModelCallGatewayTraceTest {
         }
 
         @Override
-        public void recordPlanOutputMessageInTx(UUID messageId, String content, String thinking,
+        public void recordAuxiliaryOutputMessageInTx(String stage, UUID messageId, String content, String thinking,
                 QaPorts.OutputStatus outputStatus, Instant createdAt) {
             events.add("trace.planMessage");
             QaPorts.LlmMessage message = new QaPorts.LlmMessage(messageId, "ASSISTANT",

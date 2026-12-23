@@ -64,6 +64,30 @@ class QaFlowIT {
     }
 
     @Test
+    void modelTitleOnlyAppliesToTheFirstCompletedTurnAndPreservesHistory() {
+        var session = createDirect(fixture.service);
+        var first = ask(session.sessionId(), "解释低通滤波", null, "0");
+        var titles = fixture.context.getBean(QaSessionTitles.class);
+        var request = new QaSessionTitles.Request(session.sessionId(), UUID.randomUUID(), first.answerVersionId());
+        assertThat(titles.load(request)).isEmpty();
+        fixture.complete(session.sessionId(), first.answerVersionId(), "COMPLETED", null);
+        fixture.content.put(first.answerVersionId(), "不应发送", "低通滤波保留低频。", List.of());
+        var input = titles.load(request).orElseThrow();
+        assertThat(input.answer()).isEqualTo("低通滤波保留低频。");
+        assertThat(titles.current(input)).isTrue();
+        titles.save(input, "第一行\n第二行");
+        assertThat(fixture.service.listSessions(OWNER, 1, 20).items().getFirst().title()).isEqualTo("解释低通滤波");
+        titles.save(input, "标题：低通滤波原理");
+        titles.save(input, "重复结果");
+        assertThat(titles.current(input)).isFalse();
+        assertThat(titles.load(request)).isEmpty();
+        assertThat(fixture.service.listSessions(OWNER, 1, 20).items().getFirst().title()).isEqualTo("低通滤波原理");
+        var snapshot = fixture.service.getSession(OWNER, session.sessionId(), null);
+        assertThat(snapshot.generatedTitle()).isEqualTo("低通滤波原理");
+        assertThat(snapshot.historyRevision()).isEqualTo("2");
+    }
+
+    @Test
     void createsSessionsAndValidatesOriginsAndOwnership() {
         QaSessionService service = fixture.service;
         QaViews.SessionSnapshot empty = createDirect(service);
