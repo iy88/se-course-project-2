@@ -4,72 +4,49 @@
   min-width: 0;
 }
 
-.qa-file-input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
 .qa-attachment-picker-tools {
+  z-index: 1;
+  position: absolute;
+  inset-inline-start: 0.6rem;
+  bottom: 0.45rem;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.65rem;
 }
 
-.qa-attach-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 2.25rem;
-  padding: 0.35rem 0.7rem;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: var(--surface);
+.qa-attachment-picker-tools .qa-attach-button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
   color: var(--ink-soft);
-  font-size: 0.84rem;
-  font-weight: 600;
+}
+
+.qa-tool-hint.qa-attachment-hint {
+  max-width: min(27rem, 100vw - 4rem);
+  text-wrap: balance;
+}
+
+.qa-attach-button svg {
+  width: 20px;
+  height: 20px;
+}
+
+.qa-attachment-picker-tools .qa-attach-button:is(:hover, :focus-visible):not(:disabled) {
   cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    color 0.15s ease,
-    background 0.15s ease;
-}
-
-.qa-attach-button:hover {
-  border-color: var(--brand);
-  color: var(--brand-strong);
   background: var(--brand-50);
+  color: var(--brand-strong);
 }
 
-.qa-attach-button:focus-visible,
 .qa-attachment-open:focus-visible,
 .qa-attachment-remove:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
 
-.qa-attach-button.is-disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-.qa-attachment-hint {
-  color: var(--muted);
-  font-size: 0.76rem;
-  line-height: 1.5;
-}
-
 .qa-selected-attachments,
 .qa-upload-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(12rem, 25dvh);
+  overflow-y: auto;
   gap: 0.45rem;
   list-style: none;
   margin: 0;
@@ -241,10 +218,6 @@
 }
 
 @media (max-width: 640px) {
-  .qa-attachment-hint {
-    flex-basis: 100%;
-  }
-
   .qa-attachment-card {
     align-items: flex-start;
     flex-wrap: wrap;

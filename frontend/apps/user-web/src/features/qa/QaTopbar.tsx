@@ -1,7 +1,8 @@
+import { NavigationIcon } from "@project2/ui/shell";
+import { useQaSource } from "./QaSource";
 import { PanelLeftIcon } from "./icons";
 import { QaIconButton } from "./message-components";
 import type { QaSessionSnapshot } from "./types";
-import { originDetail, originHref, originTitle } from "./workspace-utils";
 
 export function QaTopbar({
   snapshot,
@@ -14,7 +15,7 @@ export function QaTopbar({
   onToggleHistory: () => void;
   onOpenMobileHistory: () => void;
 }) {
-  const sourceHref = originHref(snapshot?.origin);
+  const source = useQaSource();
   const toggleLabel = historyCollapsed ? "展开历史侧栏" : "收起历史侧栏";
   return (
     <header className="qa-topbar">
@@ -36,19 +37,24 @@ export function QaTopbar({
           <PanelLeftIcon />
         </QaIconButton>
         <div className="qa-topbar-title">
-          <h1>{snapshot ? originTitle(snapshot.origin) : "问答"}</h1>
-          {snapshot ? (
+          <h1>{snapshot && source ? source.title : "问答"}</h1>
+          {snapshot && source ? (
             <p className="qa-origin-line">
-              {originDetail(snapshot.origin)}
-              {sourceHref ? (
-                <a href={sourceHref} className="qa-origin-link">
-                  查看来源
-                </a>
-              ) : null}
+              {source.label}
+              {snapshot.origin.type !== "COURSE" && snapshot.origin.titleSnapshots?.courseTitle
+                ? ` · ${snapshot.origin.titleSnapshots.courseTitle}`
+                : null}
             </p>
           ) : null}
+          {snapshot && !source ? <p className="qa-origin-line">直接提问，不限定课程</p> : null}
         </div>
       </div>
+      {source?.href ? (
+        <a className="qa-origin-link" href={source.href}>
+          <NavigationIcon name="back" />
+          {source.backLabel}
+        </a>
+      ) : null}
     </header>
   );
 }

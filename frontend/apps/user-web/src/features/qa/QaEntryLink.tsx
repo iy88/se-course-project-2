@@ -1,68 +1,48 @@
-import { qaEntryHref, type QaRouteSearch } from "@project2/api-client";
-import "./qa-entries.css";
+import { qaEntryHref } from "@project2/api-client";
 
-type Props = {
-  courseId?: string;
-  sectionId?: string;
-  materialVersionId?: string;
-  label?: string;
-  className?: string;
-};
-
-function defaultLabel(courseId?: string, sectionId?: string, materialVersionId?: string): string {
-  if (materialVersionId) return "就本资料提问";
-  if (sectionId) return "就本节提问";
-  if (courseId) return "就本课程提问";
-  return "进入问答";
+function QuestionIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M21 11.5a9 9 0 0 1-9 9 10 10 0 0 1-4.1-.95L3 21l1.45-4.9A9 9 0 1 1 21 11.5Z" />
+      <path d="M9.6 9a2.45 2.45 0 1 1 3.75 2.06C12.35 11.7 12 12 12 13m0 3h.01" />
+    </svg>
+  );
 }
 
-/**
- * Shared entry link for course, section and material surfaces. The destination is always built by
- * the shared QA route builder so origin identifiers stay aligned with QA-01.
- */
-export function QaEntryLink({
-  courseId,
-  sectionId,
-  materialVersionId,
-  label,
-  className = "button button-secondary qa-entry-link",
-}: Props) {
-  const search: QaRouteSearch = {
-    ...(courseId ? { courseId } : {}),
-    ...(sectionId ? { sectionId } : {}),
-    ...(materialVersionId ? { materialVersionId } : {}),
-  };
+export function QaEntryLink({ courseId, sectionId }: { courseId: string; sectionId?: string }) {
   return (
-    <a href={qaEntryHref(search)} className={className} data-qa-entry="true">
-      {label ?? defaultLabel(courseId, sectionId, materialVersionId)}
+    <a
+      href={qaEntryHref({ courseId, sectionId })}
+      className="reading-action reading-question"
+      aria-label={sectionId ? "就本节提问" : "就本课程提问"}
+      data-qa-entry="true"
+    >
+      <QuestionIcon />
     </a>
   );
 }
 
-/**
- * Button variant for surfaces whose own visual contract reserves anchors for opening the
- * material. Navigation still goes through the shared QA entry route builder.
- */
+// Material references reserve anchors for opening the underlying file.
 export function QaEntryButton({
   courseId,
   sectionId,
   materialVersionId,
-  label,
-  className = "button button-secondary button-sm qa-entry-link",
-}: Props) {
-  const search: QaRouteSearch = {
-    ...(courseId ? { courseId } : {}),
-    ...(sectionId ? { sectionId } : {}),
-    ...(materialVersionId ? { materialVersionId } : {}),
-  };
+}: {
+  courseId: string;
+  sectionId: string;
+  materialVersionId: string;
+}) {
   return (
     <button
       type="button"
-      className={className}
+      className="reading-action reading-question"
+      aria-label="就本资料提问"
       data-qa-entry="true"
-      onClick={() => window.location.assign(qaEntryHref(search))}
+      onClick={() =>
+        window.location.assign(qaEntryHref({ courseId, sectionId, materialVersionId }))
+      }
     >
-      {label ?? defaultLabel(courseId, sectionId, materialVersionId)}
+      <QuestionIcon />
     </button>
   );
 }

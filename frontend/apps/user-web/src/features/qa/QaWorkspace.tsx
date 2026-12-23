@@ -5,6 +5,7 @@ import { useQaAssistantRuntime } from "./assistant-runtime";
 import type { QaComponents } from "./component-types";
 import { useMyQuota } from "../account/quota";
 import { QaHistorySidebar } from "./QaHistorySidebar";
+import { QaSourceProvider } from "./QaSource";
 import { QaMainColumn } from "./QaMainColumn";
 import type { QaCreateSessionRequest } from "./types";
 import { useComposerActions } from "./useComposerActions";
@@ -19,6 +20,7 @@ export type QaWorkspaceProps = {
   identity: Identity;
   initialSessionId: string | null;
   initialOrigin?: QaCreateSessionRequest;
+  sourceSectionId?: string;
   components: QaComponents;
 };
 
@@ -84,6 +86,7 @@ export function QaWorkspace({
   identity,
   initialSessionId,
   initialOrigin,
+  sourceSectionId,
   components,
 }: QaWorkspaceProps) {
   const state = useQaWorkspaceState(identity, initialSessionId, initialOrigin);
@@ -137,30 +140,37 @@ export function QaWorkspace({
         }
       />
       <AssistantRuntimeProvider runtime={runtime}>
-        <QaMainColumn
-          snapshot={snapshot}
-          newSession={newSession}
-          historyCollapsed={ui.historyCollapsed}
-          onToggleHistory={() => ui.setHistoryCollapsed((value) => !value)}
-          onOpenMobileHistory={ui.openMobileHistory}
-          notice={notice}
-          actionError={actionError}
-          reconnectAvailable={readOnly}
-          onReconnect={() => gateway.conversation.reload()}
-          onDismissNotice={() => setNotice(null)}
-          onDismissError={() => setActionError(null)}
-          messageArea={buildMessageAreaProps(
-            gateway,
-            composer,
-            actions,
-            components,
-            generating,
-            loadingSession,
-            ui.openCitation,
-          )}
-          archived={archived}
-          composer={buildComposerProps(gateway, composer, components, generating, loadingSession)}
-        />
+        <QaSourceProvider
+          identity={identity}
+          entry={initialSessionId ? undefined : initialOrigin}
+          sourceSectionId={sourceSectionId}
+          origin={snapshot?.origin}
+        >
+          <QaMainColumn
+            snapshot={snapshot}
+            newSession={newSession}
+            historyCollapsed={ui.historyCollapsed}
+            onToggleHistory={() => ui.setHistoryCollapsed((value) => !value)}
+            onOpenMobileHistory={ui.openMobileHistory}
+            notice={notice}
+            actionError={actionError}
+            reconnectAvailable={readOnly}
+            onReconnect={() => gateway.conversation.reload()}
+            onDismissNotice={() => setNotice(null)}
+            onDismissError={() => setActionError(null)}
+            messageArea={buildMessageAreaProps(
+              gateway,
+              composer,
+              actions,
+              components,
+              generating,
+              loadingSession,
+              ui.openCitation,
+            )}
+            archived={archived}
+            composer={buildComposerProps(gateway, composer, components, generating, loadingSession)}
+          />
+        </QaSourceProvider>
       </AssistantRuntimeProvider>
       <QaWorkspaceOverlays
         gateway={gateway}

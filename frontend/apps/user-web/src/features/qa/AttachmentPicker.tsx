@@ -1,43 +1,16 @@
-import { useEffect, useId, useState, type ChangeEvent } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { AttachmentPickerProps } from "@project2/api-client";
+import { attachmentAccept, attachmentFormats, supportsAttachment } from "./attachment-upload-flow";
+import { PaperclipIcon } from "./icons";
+import { useAttachmentDrop } from "./useAttachmentDrop";
 import { AttachmentCard } from "./AttachmentCard";
 import { useAttachmentUploads, type PendingUpload } from "./useAttachmentUploads";
 import "./qa-attachments.css";
 
-const ACCEPTED_FILES = [
-  ".pdf",
-  ".docx",
-  ".pptx",
-  ".xlsx",
-  ".txt",
-  ".md",
-  ".csv",
-  ".png",
-  ".jpg",
-  ".jpeg",
-  "application/pdf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "text/plain",
-  "text/markdown",
-  "text/csv",
-  "image/png",
-  "image/jpeg",
-].join(",");
-
-function PaperclipIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
-      <path
-        d="M20.5 11.5 12 20a5.2 5.2 0 0 1-7.4-7.4l8.7-8.7a3.5 3.5 0 0 1 5 5l-8.7 8.7a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+function formatLimit(bytes: number) {
+  if (bytes % (1024 * 1024) === 0) return `${bytes / (1024 * 1024)} MiB`;
+  if (bytes % 1024 === 0) return `${bytes / 1024} KiB`;
+  return `${bytes.toLocaleString()} B`;
 }
 
 function PendingUploadItem({
@@ -99,13 +72,16 @@ function PendingUploadItem({
  */
 export function AttachmentPicker({
   sessionId,
+  attachmentLimits,
   disabled,
   value,
   onChange,
   onBusyChange,
   ensureSession,
 }: AttachmentPickerProps) {
-  const inputId = useId();
+  const hintId = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [fileError, setFileError] = useState("");
   const [createdSessionId, setCreatedSessionId] = useState<string | null>(null);
   useEffect(() => {
     if (sessionId) setCreatedSessionId(null);
@@ -126,36 +102,71 @@ export function AttachmentPicker({
     ensureSession: ensure,
   });
 
-  function onFiles(event: ChangeEvent<HTMLInputElement>) {
-    const files = event.target.files ? [...event.target.files] : [];
-    event.target.value = "";
-    if (files.length > 0) void uploads.startFiles(files);
+  const unavailable = disabled || uploads.busy;
+  function addFiles(files: File[]) {
+    if (unavailable || !files.length) return;
+    const accepted = files.filter(supportsAttachment);
+    if (attachmentLimits) {
+      const { maxCount, maxBytes } = attachmentLimits;
+      if (value.length + uploads.pending.length + accepted.length > maxCount) {
+        setFileError(`每次提问最多添加 ${maxCount} 个附件，请减少文件数量后重试。`);
+        return;
+      }
+      if (accepted.some((file) => file.size > maxBytes)) {
+        setFileError(`单个附件不能超过 ${formatLimit(maxBytes)}，请重新选择文件。`);
+        return;
+      }
+    }
+    setFileError(
+      accepted.length === files.length ? "" : `已跳过不支持的文件。支持 ${attachmentFormats}。`,
+    );
+    if (accepted.length) void uploads.startFiles(accepted);
   }
+  useAttachmentDrop(input, addFiles);
 
   return (
     <div className="qa-attachment-picker">
       <div className="qa-attachment-picker-tools">
         <input
-          id={inputId}
+          ref={input}
           type="file"
-          className="qa-file-input"
-          accept={ACCEPTED_FILES}
+          hidden
+          accept={attachmentAccept}
           multiple
-          disabled={disabled || uploads.busy}
-          onChange={onFiles}
+          disabled={unavailable}
+          onChange={(event) => {
+            const files = Array.from(event.currentTarget.files ?? []);
+            event.currentTarget.value = "";
+            addFiles(files);
+          }}
         />
-        <label
-          htmlFor={inputId}
-          className={`qa-attach-button${disabled || uploads.busy ? " is-disabled" : ""}`}
-          title={disabled ? "当前不能添加附件" : uploads.busy ? "正在上传…" : "添加附件"}
+        <button
+          type="button"
+          className="qa-icon-button qa-attach-button"
+          aria-label="添加附件"
+          aria-describedby={hintId}
+          disabled={unavailable}
+          onClick={() => input.current?.click()}
         >
           <PaperclipIcon />
-          <span>{uploads.busy ? "正在上传…" : "添加附件"}</span>
-        </label>
-        <span className="qa-attachment-hint">
-          PDF、Word／PPT／Excel（docx／pptx／xlsx）、文本或图片；确认完成后才可发送。
+        </button>
+        <span className="qa-tool-hint qa-attachment-hint" id={hintId} role="tooltip">
+          上传文档或图片
+          {attachmentLimits
+            ? `（最多 ${attachmentLimits.maxCount} 个，每个不超过 ${formatLimit(attachmentLimits.maxBytes)}）`
+            : null}
+          <br />
+          {attachmentFormats}
         </span>
       </div>
+      {fileError ? (
+        <p className="qa-upload-error" role="alert">
+          {fileError}{" "}
+          <button className="link-button" type="button" onClick={() => setFileError("")}>
+            关闭
+          </button>
+        </p>
+      ) : null}
 
       {value.length > 0 ? (
         <div className="qa-selected-attachments" aria-label="已选附件">

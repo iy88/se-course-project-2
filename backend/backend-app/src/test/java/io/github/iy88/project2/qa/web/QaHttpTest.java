@@ -23,6 +23,7 @@ import io.github.iy88.project2.http.PaginationLimits;
 import io.github.iy88.project2.http.RequestCorrelation;
 import io.github.iy88.project2.qa.QaArchivedFailure;
 import io.github.iy88.project2.qa.QaFailure;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaSessionService;
 import io.github.iy88.project2.qa.QaSessionService.CreateSessionCommand;
 import io.github.iy88.project2.qa.QaSessionService.GenerationBase;
@@ -30,6 +31,8 @@ import io.github.iy88.project2.qa.QaSessionService.GenerationCommand;
 import io.github.iy88.project2.qa.QaSessionService.SessionDeletion;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
+import io.github.iy88.project2.qa.attachment.QaAttachmentPorts;
+import io.github.iy88.project2.qa.attachment.QaAttachmentService;
 
 import jakarta.servlet.http.Cookie;
 import java.time.Instant;
@@ -63,7 +66,13 @@ class QaHttpTest {
     void setUp() {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
-        mvc = MockMvcBuilders.standaloneSetup(new QaController(service, new PaginationLimits(100)))
+        var attachments = mock(QaAttachmentPorts.class);
+        var uploads = mock(QaAttachmentService.class);
+        when(attachments.maxCount()).thenReturn(3);
+        when(uploads.maxBytes()).thenReturn(8192L);
+        var capabilities = new QaCapabilitiesController(QaGenerationOptions.Policy.dashScopeVerified(),
+                attachments, uploads);
+        mvc = MockMvcBuilders.standaloneSetup(new QaController(service, new PaginationLimits(100)), capabilities)
                 .setControllerAdvice(new QaErrorAdvice(), new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
@@ -73,6 +82,17 @@ class QaHttpTest {
                 new SessionAccess.Identity(UUID.randomUUID(), AccessLevel.PENDING_TEACHER)));
         when(sessions.matchesSessionCsrf("student", "csrf")).thenReturn(true);
         when(sessions.matchesSessionCsrf("pending", "csrf")).thenReturn(true);
+    }
+
+    @Test
+    void capabilitiesRequireLoginAndReflectTheActivePolicyAndLimits() throws Exception {
+        String path = "/api/v1/qa/capabilities";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized());
+        mvc.perform(get(path).cookie(session("student"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.generationOptionsCapabilities.queryRewriteEnabledSupported").value(true))
+                .andExpect(jsonPath("$.generationOptionsCapabilities.supportedThinkingLevels.length()").value(4))
+                .andExpect(jsonPath("$.attachmentLimits.maxCount").value(3))
+                .andExpect(jsonPath("$.attachmentLimits.maxBytes").value(8192));
     }
 
     @Test

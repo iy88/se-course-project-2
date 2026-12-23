@@ -21,6 +21,7 @@ const shanghaiTime = new Intl.DateTimeFormat("zh-CN", {
 });
 const credits = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12 });
 const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
+const usagePercent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
 const stateLabels: Record<string, string> = {
   UNSTARTED: "尚未开始",
   ACTIVE: "使用中",
@@ -145,8 +146,16 @@ export function QuotaIndicator({ view, admin, loading, failed, onRefresh }: Indi
       <div className="quota-compact-row">
         <h2>调用额度</h2>
         {onRefresh ? (
-          <button className="link-button" type="button" disabled={loading} onClick={onRefresh}>
-            刷新额度
+          <button
+            className="qa-icon-button"
+            type="button"
+            disabled={loading}
+            onClick={onRefresh}
+            aria-label="刷新额度"
+            title="刷新额度"
+            aria-busy={loading}
+          >
+            <NavigationIcon name="refresh" />
           </button>
         ) : null}
       </div>
@@ -168,7 +177,7 @@ export function AccountQuotaPanel({ identity }: { identity: Identity }) {
         <div>
           <h2 id="account-quota-title">模型调用额度</h2>
           <p className="muted account-note">
-            实际 Token 用量按模型费率折算为 credits。窗口从首次取得出站授权时开始计时。
+            额度按 Token 用量折算为 credits。请求处理期间会预留额度。
           </p>
         </div>
         {query.data && !query.isError ? (
@@ -230,8 +239,9 @@ function QuotaMeter({
   showsReset: boolean;
   resetAt: Date | null;
 }) {
-  const remaining = quotaFraction(window, "remainingCost");
-  const remainingLabel = remaining === null ? "剩余比例未知" : `剩余 ${percent.format(remaining)}`;
+  const used = quotaFraction(window, "settledCost");
+  const amount = creditText(window?.settledCost);
+  const usage = used === null ? amount : `${amount}（${usagePercent.format(used)}）`;
   return (
     <div className="quota-meter">
       <div className="quota-meter-caption">
@@ -239,23 +249,26 @@ function QuotaMeter({
           <span>额度暂被占用，稍后重试。</span>
         ) : showsReset ? (
           <span>
-            重置时间{" "}
             {resetAt ? (
-              <time dateTime={resetAt.toISOString()}>{shanghaiTime.format(resetAt)}</time>
+              <>
+                北京时间{" "}
+                <time dateTime={resetAt.toISOString()}>{shanghaiTime.format(resetAt)}</time> 重置
+              </>
             ) : (
-              "未知"
+              "重置时间未知"
             )}
-            {resetAt ? <span className="quota-timezone">（Asia/Shanghai）</span> : null}
           </span>
         ) : null}
-        <span className="quota-remaining-label">{remainingLabel}</span>
+        <span className="quota-used">
+          已用 <strong>{usage}</strong>
+        </span>
       </div>
-      {remaining !== null ? (
+      {used !== null ? (
         <progress
           className="quota-progress"
-          aria-label={`${label}剩余比例`}
-          aria-valuetext={remainingLabel}
-          value={remaining}
+          aria-label={`${label}已用比例`}
+          aria-valuetext={`已用 ${usage}`}
+          value={Math.min(1, used)}
           max={1}
         />
       ) : null}
@@ -295,10 +308,6 @@ function QuotaWindowCard({ label, window }: { label: string; window?: QuotaWindo
         <div>
           <dt>额度上限</dt>
           <dd>{creditText(window?.limit)}</dd>
-        </div>
-        <div>
-          <dt>已结算</dt>
-          <dd>{creditText(window?.settledCost)}</dd>
         </div>
       </dl>
       {state === "UNSTARTED" ? (

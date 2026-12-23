@@ -28,6 +28,15 @@ export function CopyIcon() {
   );
 }
 
+export function QueryRewriteIcon() {
+  return (
+    <Icon size={20}>
+      <path d="M12 3.4A7.5 7.5 0 1 0 17 11M14.8 15.8 21 22" />
+      <path d="m9 11 .6-3 6.4-6.4A1.7 1.7 0 0 1 18.4 4L12 10.4 9 11Z" />
+    </Icon>
+  );
+}
+
 export function RefreshIcon() {
   return (
     <Icon>

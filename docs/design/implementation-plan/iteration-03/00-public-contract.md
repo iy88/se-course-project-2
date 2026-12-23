@@ -18,6 +18,7 @@
 
 | ID | method/path | owner | 输入 / 成功 |
 |---|---|---|---|
+| QA-14 | GET /qa/capabilities | 01 | 登录后返回当前模型的 generationOptionsCapabilities 和附件限制 attachmentLimits（每问 maxCount、单文件 maxBytes），不创建会话 |
 | QA-01 | POST /qa/sessions | 01 | origin + courseId?/sectionId?/materialVersionId?（按入口必填，禁止无关字段）；201 SessionSnapshot；来源服务核验 |
 | QA-02 | POST /qa/sessions/{sessionId}/generations | 01 | GenerationRequest → 202 GenerationAccepted |
 | QA-03 | GET /qa/sessions/{sessionId}/events | 03 | Last-Event-ID 可选；200 text/event-stream |

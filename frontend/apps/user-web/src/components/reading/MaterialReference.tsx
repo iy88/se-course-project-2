@@ -1,7 +1,8 @@
 import { sectionReferenceHref } from "@project2/api-client";
-import { useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import type { SectionMaterialReference } from "../../reading/api";
 import { materialLabel } from "../../reading/labels";
+import { ReadingFeedbackButton } from "./ReadingHeader";
 import { QaEntryButton } from "../../features/qa/QaEntryLink";
 
 const denialMessages: Record<string, string> = {
@@ -93,47 +94,57 @@ function ReferenceFailure({
   );
 }
 
-function ReferenceOpenLink({ href, label }: { href: string; label: string }) {
+function ReferenceActions({
+  courseId,
+  sectionId,
+  versionId,
+  onFeedback,
+  downloadHref,
+}: {
+  courseId: string;
+  sectionId: string;
+  versionId?: string;
+  onFeedback?: () => void;
+  downloadHref?: string;
+}) {
+  if (!versionId && !downloadHref) return null;
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="reading-reference-open"
-      aria-label={`打开资料（${label}）`}
-    >
-      打开资料（{label}）
-    </a>
-  );
-}
-
-function ReferenceFeedbackButton({ onFeedback }: { onFeedback?: () => void }) {
-  if (!onFeedback) return null;
-  return (
-    <button type="button" className="link-button reading-reference-feedback" onClick={onFeedback}>
-      反馈资料内容
-    </button>
+    <div className="reading-actions">
+      {downloadHref ? (
+        <a
+          href={downloadHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="reading-action reading-reference-open"
+          aria-label="打开资料（下载）"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+          </svg>
+        </a>
+      ) : null}
+      {versionId ? (
+        <QaEntryButton courseId={courseId} sectionId={sectionId} materialVersionId={versionId} />
+      ) : null}
+      {onFeedback ? <ReadingFeedbackButton label="反馈资料内容" onClick={onFeedback} /> : null}
+    </div>
   );
 }
 
 function ImageReference({
-  courseId,
   reference,
   label,
   href,
   attempt,
   onError,
-  onFeedback,
-  qaVersionId,
+  actions,
 }: {
-  courseId: string;
   reference: SectionMaterialReference;
   label: string;
   href: string;
   attempt: number;
   onError: () => void;
-  onFeedback?: () => void;
-  qaVersionId?: string;
+  actions: ReactNode;
 }) {
   return (
     <figure
@@ -149,12 +160,7 @@ function ImageReference({
         alt={`资料图片：${label}`}
         onError={onError}
       />
-      <ReferenceFeedbackButton onFeedback={onFeedback} />
-      {qaVersionId ? (
-        <div className="qa-entry-row">
-          <QaEntryButton courseId={courseId} materialVersionId={qaVersionId} />
-        </div>
-      ) : null}
+      {actions}
     </figure>
   );
 }
@@ -172,23 +178,19 @@ function pdfFrameFailure(event: SyntheticEvent<HTMLIFrameElement>): string | und
 }
 
 function PdfReference({
-  courseId,
   reference,
   label,
   href,
   attempt,
   onFailure,
-  onFeedback,
-  qaVersionId,
+  actions,
 }: {
-  courseId: string;
   reference: SectionMaterialReference;
   label: string;
   href: string;
   attempt: number;
   onFailure: (message: string) => void;
-  onFeedback?: () => void;
-  qaVersionId?: string;
+  actions: ReactNode;
 }) {
   const inspectFrame = (event: SyntheticEvent<HTMLIFrameElement>) => {
     const failure = pdfFrameFailure(event);
@@ -209,32 +211,19 @@ function PdfReference({
         onLoad={inspectFrame}
         onError={() => onFailure(denialMessage(undefined))}
       />
-      <ReferenceFeedbackButton onFeedback={onFeedback} />
-      {qaVersionId ? (
-        <div className="qa-entry-row">
-          <QaEntryButton courseId={courseId} materialVersionId={qaVersionId} />
-        </div>
-      ) : null}
+      {actions}
     </figure>
   );
 }
 
 function DownloadReference({
-  courseId,
   reference,
-  label,
   title,
-  href,
-  onFeedback,
-  qaVersionId,
+  actions,
 }: {
-  courseId: string;
   reference: SectionMaterialReference;
-  label: string;
   title: string;
-  href: string;
-  onFeedback?: () => void;
-  qaVersionId?: string;
+  actions: ReactNode;
 }) {
   return (
     <div
@@ -244,13 +233,7 @@ function DownloadReference({
       data-reference-id={reference.referenceId}
     >
       <span className="reading-reference-label">{title}</span>
-      <ReferenceOpenLink href={href} label={label} />
-      <ReferenceFeedbackButton onFeedback={onFeedback} />
-      {qaVersionId ? (
-        <div className="qa-entry-row">
-          <QaEntryButton courseId={courseId} materialVersionId={qaVersionId} />
-        </div>
-      ) : null}
+      {actions}
     </div>
   );
 }
@@ -312,17 +295,25 @@ export function MaterialReference({
     return <ReferenceFailure reference={reference} message={failure} onRetry={retry} />;
   }
 
+  const actions = (
+    <ReferenceActions
+      courseId={courseId}
+      sectionId={sectionId}
+      versionId={versionId}
+      onFeedback={startFeedback}
+      downloadHref={reference.displayMode === "DOWNLOAD" ? href : undefined}
+    />
+  );
+
   if (reference.displayMode === "IMAGE") {
     return (
       <ImageReference
-        courseId={courseId}
         reference={reference}
         label={label}
         href={href}
         attempt={attempt}
         onError={() => setFailure("资料暂时无法打开，可能已撤下或当前版本已更新。")}
-        onFeedback={startFeedback}
-        qaVersionId={versionId}
+        actions={actions}
       />
     );
   }
@@ -330,28 +321,21 @@ export function MaterialReference({
   if (reference.displayMode === "PDF") {
     return (
       <PdfReference
-        courseId={courseId}
         reference={reference}
         label={label}
         href={href}
         attempt={attempt}
         onFailure={setFailure}
-        onFeedback={startFeedback}
-        qaVersionId={versionId}
+        actions={actions}
       />
     );
   }
 
-  const downloadTitle = reference.materialName?.trim() || label;
   return (
     <DownloadReference
-      courseId={courseId}
       reference={reference}
-      label={label}
-      title={downloadTitle}
-      href={href}
-      onFeedback={startFeedback}
-      qaVersionId={versionId}
+      title={reference.materialName?.trim() || label}
+      actions={actions}
     />
   );
 }

@@ -14,7 +14,6 @@ export function useComposerOptions(
   const [internalOptions, setInternalOptions] = useState<QaGenerationOptionsDraft>(
     defaultGenerationOptionsDraft,
   );
-  const [optionsOpen, setOptionsOpen] = useState(false);
   const effectiveOptions = normalizeOptionsForCapabilities(
     options ?? internalOptions,
     capabilities,
@@ -26,5 +25,5 @@ export function useComposerOptions(
     onOptionsChange?.(normalized);
   }
 
-  return { optionsOpen, setOptionsOpen, effectiveOptions, updateOptions };
+  return { effectiveOptions, updateOptions };
 }

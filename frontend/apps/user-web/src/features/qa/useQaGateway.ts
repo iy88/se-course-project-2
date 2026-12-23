@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { protectedQueryKey, type Identity } from "../../identity";
 import { api } from "../../api";
@@ -13,6 +13,12 @@ export function useQaGateway(
   setActionError: (message: string | null) => void,
 ) {
   const queryClient = useQueryClient();
+  const settings = useQuery({
+    queryKey: protectedQueryKey(identity, "qa", "capabilities"),
+    queryFn: ({ signal }) => api.qa.getCapabilities(signal),
+    staleTime: 60_000,
+    retry: 1,
+  });
   const [createdSessionId, setCreatedSessionId] = useState<string | null>(null);
   const activeSessionId = initialSessionId ?? createdSessionId;
   const activeSessionRef = useRef<string | null>(activeSessionId);
@@ -66,6 +72,11 @@ export function useQaGateway(
     activeSessionId,
     conversation,
     snapshot: conversation.snapshot,
+    capabilities:
+      conversation.snapshot?.generationOptionsCapabilities ??
+      settings.data?.generationOptionsCapabilities ??
+      null,
+    attachmentLimits: settings.data?.attachmentLimits,
     ensureSession,
     refreshSnapshot,
     invalidateHistory,

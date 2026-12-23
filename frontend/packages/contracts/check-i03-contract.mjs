@@ -163,6 +163,7 @@ function designCase(id) {
 
 // ---- Operation inventory and freeze metadata ----
 const newOperations = [
+  ["QA-14", "get", "/qa/capabilities", "getQaCapabilities", 200, "QaCapabilities"],
   ["QA-01", "post", "/qa/sessions", "createQaSession", 201, "SessionSnapshot"],
   [
     "QA-02",
@@ -639,6 +640,14 @@ assertMatches(
   schemas.QaGenerationCapabilities,
   fx.snapshot.generationOptionsCapabilities,
 );
+assertMatches("QA-14 composer settings", schemas.QaCapabilities, {
+  generationOptionsCapabilities: fx.snapshot.generationOptionsCapabilities,
+  attachmentLimits: { maxCount: 20, maxBytes: 104857600 },
+});
+assertRejects("QA-14 invalid attachment limits", schemas.QaCapabilities, {
+  generationOptionsCapabilities: fx.snapshot.generationOptionsCapabilities,
+  attachmentLimits: { maxCount: 0, maxBytes: 104857600 },
+});
 assertMatches(
   "QA-13 snapshot recovery projection",
   schemas.SessionSnapshot,

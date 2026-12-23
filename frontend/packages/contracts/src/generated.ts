@@ -1996,6 +1996,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/qa/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-14 read QA composer capabilities
+         * @description Read model options and per-question attachment limits without creating a session.
+         */
+        get: operations["getQaCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/qa/sessions": {
         parameters: {
             query?: never;
@@ -4466,6 +4486,14 @@ export interface components {
             requested: components["schemas"]["QaRequestedGenerationOptions"];
             effective: components["schemas"]["QaEffectiveGenerationOptions"];
             version: string;
+        };
+        QaCapabilities: {
+            generationOptionsCapabilities: components["schemas"]["QaGenerationCapabilities"];
+            attachmentLimits: {
+                maxCount: number;
+                /** Format: int64 */
+                maxBytes: number;
+            };
         };
         QaGenerationCapabilities: {
             queryRewriteEnabledSupported: boolean;
@@ -9446,6 +9474,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getQaCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaCapabilities"];
                 };
             };
             401: components["responses"]["Unauthorized"];

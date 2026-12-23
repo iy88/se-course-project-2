@@ -1,5 +1,5 @@
 import { ApiError } from "@project2/api-client";
-import { useRef, useId, useState, type FormEvent } from "react";
+import { useRef, useId, useState, useLayoutEffect, type FormEvent, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { feedbackErrorMessage } from "../../messages";
 import {
@@ -108,60 +108,98 @@ export function FeedbackForm({ target, title, onDismiss, onSubmitted }: Props) {
     }
   }
 
-  if (existing || result)
-    return (
+  const panel =
+    existing || result ? (
       <FeedbackReceipt
         feedbackId={existing ?? result?.feedbackId ?? ""}
         duplicate={Boolean(existing)}
         title={title}
         onDismiss={onDismiss}
       />
+    ) : (
+      <section className="feedback-panel" aria-labelledby={titleId}>
+        <h3 id={titleId}>{title}</h3>
+        <form className="form feedback-form" onSubmit={handleSubmit}>
+          {target.targetType === "material" ? (
+            <p className="muted">请先打开资料，再提交纠错。</p>
+          ) : null}
+          <div className="field feedback-field">
+            <label htmlFor={`${titleId}-description`}>反馈说明</label>
+            <textarea
+              id={`${titleId}-description`}
+              disabled={submitting}
+              value={description}
+              rows={5}
+              aria-describedby={counterId}
+              aria-invalid={length > MAX_DESCRIPTION}
+              onChange={(event) => {
+                setDescription(event.target.value);
+                setError(null);
+              }}
+            />
+            <p id={counterId} className="muted feedback-counter">
+              {length}/{MAX_DESCRIPTION} 字
+            </p>
+          </div>
+          {error ? (
+            <p className="notice notice-error" role="alert">
+              {error}
+            </p>
+          ) : null}
+          <div className="feedback-actions">
+            <button type="submit" className="button button-sm" disabled={submitting}>
+              {submitting ? "正在提交…" : "提交反馈"}
+            </button>
+            <button
+              type="button"
+              className="button button-secondary button-sm"
+              onClick={onDismiss}
+              disabled={submitting}
+            >
+              取消
+            </button>
+          </div>
+        </form>
+      </section>
     );
+  // The QA workspace already owns a dialog for answers and citations.
+  if (target.targetType === "answer" || target.targetType === "citation") return panel;
   return (
-    <section className="feedback-panel" aria-labelledby={titleId}>
-      <h3 id={titleId}>{title}</h3>
-      <form className="form feedback-form" onSubmit={handleSubmit}>
-        {target.targetType === "material" ? (
-          <p className="muted">请先打开资料，再提交纠错。</p>
-        ) : null}
-        <div className="field feedback-field">
-          <label htmlFor={`${titleId}-description`}>反馈说明</label>
-          <textarea
-            id={`${titleId}-description`}
-            disabled={submitting}
-            value={description}
-            rows={5}
-            aria-describedby={counterId}
-            aria-invalid={length > MAX_DESCRIPTION}
-            onChange={(event) => {
-              setDescription(event.target.value);
-              setError(null);
-            }}
-          />
-          <p id={counterId} className="muted feedback-counter">
-            {length}/{MAX_DESCRIPTION} 字
-          </p>
-        </div>
-        {error ? (
-          <p className="notice notice-error" role="alert">
-            {error}
-          </p>
-        ) : null}
-        <div className="feedback-actions">
-          <button type="submit" className="button button-sm" disabled={submitting}>
-            {submitting ? "正在提交…" : "提交反馈"}
-          </button>
-          <button
-            type="button"
-            className="button button-secondary button-sm"
-            onClick={onDismiss}
-            disabled={submitting}
-          >
-            取消
-          </button>
-        </div>
-      </form>
-    </section>
+    <ReadingFeedbackDialog title={title} busy={submitting} onDismiss={onDismiss}>
+      {panel}
+    </ReadingFeedbackDialog>
+  );
+}
+
+function ReadingFeedbackDialog({
+  title,
+  busy,
+  onDismiss,
+  children,
+}: {
+  title: string;
+  busy: boolean;
+  onDismiss: () => void;
+  children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="reading-feedback-dialog"
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) onDismiss();
+      }}
+    >
+      {children}
+    </dialog>
   );
 }
 

@@ -40,6 +40,8 @@ function revision(value: string): string {
 /** QA-01/QA-02/QA-05 transport methods; writes rely on the shared cookie CSRF mode. */
 export function qaMethods(request: QaRequest) {
   return {
+    getCapabilities: (signal?: AbortSignal) =>
+      request<Schemas["QaCapabilities"]>("/qa/capabilities", { signal }),
     listSessions: (query?: { page?: number; size?: number }, signal?: AbortSignal) =>
       request<QaSessionPage>("/qa/sessions", { query, signal }),
     createSession: (body: QaCreateSessionBody, signal?: AbortSignal) =>

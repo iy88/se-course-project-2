@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { createReadingDouble, READING_IDS } from "./support/fake-reading-api.mjs";
 import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 import {
   QA_IDS,
@@ -763,4 +764,266 @@ test("千条长历史仅挂载视口消息并滚动到最新", async ({ page }) 
       scroll.evaluate((element) => element.scrollHeight > element.clientHeight * 20),
     )
     .toBe(true);
+});
+
+test("新对话的输入框、附件提示与额度刷新不创建会话", async ({ page }) => {
+  const { qa } = await setup(page);
+  await page.goto("/qa");
+  const editor = page.getByRole("textbox", { name: "输入问题" });
+  await editor.focus();
+  await expect(editor).toHaveCSS("outline-style", "none");
+  const attach = page.getByRole("button", { name: "添加附件" });
+  const hint = page.locator(".qa-attachment-hint");
+  await expect(hint).toBeHidden();
+  await attach.hover();
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText("最多 20 个，每个不超过 100 MiB");
+  await expect(hint).toContainText("PDF、DOCX、PPTX、XLSX、TXT、MD、CSV、PNG、JPG、JPEG");
+  await editor.focus();
+  await page.mouse.move(0, 0);
+  await page.keyboard.press("Shift+Tab");
+  await expect(attach).toBeFocused();
+  await expect(hint).toBeVisible();
+  const chooser = page.waitForEvent("filechooser");
+  await attach.click();
+  expect((await chooser).isMultiple()).toBe(true);
+  const refresh = page.getByRole("button", { name: "刷新额度" });
+  await expect(refresh.locator("svg")).toBeVisible();
+  const refreshed = page.waitForResponse("**/api/v1/account/llm-quota");
+  await refresh.click();
+  await refreshed;
+  await page.getByRole("button", { name: /生成选项/ }).click();
+  await expect(page.getByRole("slider")).toBeVisible();
+  await expect(page.getByRole("switch", { name: "查询改写" })).not.toBeChecked();
+  await editor.click();
+  await expect(page.getByRole("group", { name: "生成选项" })).toBeHidden();
+  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
+});
+
+test("新会话可预设思考和查询改写，点击附件不丢失首问选项", async ({ page }) => {
+  const { qa } = await setup(page);
+  await page.goto("/qa");
+  await page.getByRole("button", { name: /生成选项/ }).click();
+  await page.getByRole("slider", { name: "思考强度" }).press("End");
+  const rewrite = page.getByRole("switch", { name: "查询改写" });
+  await rewrite.hover();
+  await expect(page.getByRole("tooltip")).toContainText("额外消耗额度");
+  await rewrite.click();
+  await expect(rewrite).toBeChecked();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "添加附件" }).click();
+  await (await chooser).setFiles([]);
+  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
+  await page.getByRole("textbox", { name: "输入问题" }).fill("如何理解低通滤波？");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect
+    .poll(() => qa.state.requests.find((item) => item.body?.operation === "ASK")?.body.options)
+    .toEqual({ queryRewriteEnabled: true, thinkingLevel: "HIGH" });
+});
+
+test("选择和拖入文件均按服务端限额校验，超限不建会话", async ({ page }) => {
+  const { qa } = await setup(page);
+  await page.route("**/qa/capabilities", (route) =>
+    route.fulfill({
+      json: { attachmentLimits: { maxCount: 1, maxBytes: 4 } },
+    }),
+  );
+  await page.goto("/qa");
+  const attach = page.getByRole("button", { name: "添加附件" });
+  await attach.hover();
+  await expect(page.getByRole("tooltip")).toContainText("最多 1 个，每个不超过 4 B");
+  const chooser = page.waitForEvent("filechooser");
+  await attach.click();
+  await (
+    await chooser
+  ).setFiles({ name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("12345") });
+  await expect(page.getByRole("alert")).toContainText("单个附件不能超过 4 B");
+  const transfer = await page.evaluateHandle(() => {
+    const dt = new DataTransfer();
+    for (const name of ["a.txt", "b.txt"]) dt.items.add(new File(["1234"], name));
+    return dt;
+  });
+  await page
+    .getByRole("textbox", { name: "输入问题" })
+    .dispatchEvent("drop", { dataTransfer: transfer });
+  await expect(page.getByRole("alert")).toContainText("最多添加 1 个附件");
+  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
+});
+
+test("生成选项浮在按钮上方，不撑高输入框，只提交支持的档位", async ({ page }) => {
+  const { qa } = await setup(page);
+  qa.seedSession(
+    completedSnapshot({
+      generationOptionsCapabilities: {
+        queryRewriteEnabledSupported: true,
+        queryRewriteEnabledDefault: false,
+        supportedThinkingLevels: ["LOW", "HIGH"],
+        defaultThinkingLevel: "PROVIDER_DEFAULT",
+        optionsVersion: "qa-generation-options-v1",
+      },
+    }),
+  );
+  await page.goto(`/qa/${QA_IDS.session}`);
+  const editor = page.getByRole("textbox", { name: "输入问题" });
+  await editor.fill("请再举个例子");
+  const trigger = page.getByRole("button", { name: /生成选项/ });
+  const form = page.getByRole("form", { name: "提问输入区" });
+  const panel = page.getByRole("group", { name: "生成选项" });
+  const slider = page.getByRole("slider", { name: "思考强度" });
+  const box = await form.boundingBox();
+  await trigger.click();
+  await expect(panel).toBeVisible();
+  const expanded = await form.boundingBox();
+  expect(expanded.height).toBeCloseTo(box.height, 0);
+  const popover = await panel.boundingBox();
+  expect(popover.width).toBeLessThan(300);
+  const context = await form.locator(".qa-context-ring").boundingBox();
+  const preview = await form.locator(".qa-preview-toggle").boundingBox();
+  const toggle = await trigger.boundingBox();
+  expect(popover.y + popover.height).toBeLessThan(toggle.y);
+  expect(popover.x + popover.width).toBeCloseTo(toggle.x + toggle.width, 0);
+  expect(context.x).toBeLessThan(toggle.x);
+  expect(preview.x).toBeGreaterThan(toggle.x);
+  await expect(panel.getByRole("button", { name: "中", exact: true })).toHaveCount(0);
+  await slider.press("End");
+  await expect(slider).toHaveAttribute("aria-valuetext", "高");
+  await page.getByRole("button", { name: "恢复默认设置" }).click();
+  await expect(slider).toHaveAttribute("aria-valuetext", "默认");
+  await panel.getByRole("button", { name: "低", exact: true }).click();
+  await page.getByRole("switch", { name: "查询改写" }).click();
+  await page.setViewportSize({ width: 320, height: 600 });
+  const bounds = await panel.boundingBox();
+  expect(bounds.x).toBeGreaterThan(0);
+  expect(bounds.x + bounds.width).toBeLessThan(320);
+  expect(bounds.y + bounds.height).toBeLessThan((await trigger.boundingBox()).y);
+  await page.getByRole("switch", { name: "查询改写" }).hover();
+  const tip = await panel.getByRole("tooltip").boundingBox();
+  expect(tip.x).toBeGreaterThanOrEqual(0);
+  expect(tip.x + tip.width).toBeLessThanOrEqual(320);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toContainText("低");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect
+    .poll(() => qa.state.requests.find((item) => item.body?.operation === "ASK")?.body.options)
+    .toEqual({ queryRewriteEnabled: true, thinkingLevel: "LOW" });
+});
+
+test("输入区拖入文件会校验类型，上传确认前阻止重复添加和发送", async ({ page }) => {
+  const { qa } = await setup(page);
+  await page.goto("/qa");
+  const editor = page.getByRole("textbox", { name: "输入问题" });
+  await editor.fill("请对照资料回答");
+  const form = page.getByRole("form", { name: "提问输入区" });
+  const transfer = await page.evaluateHandle(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(["sample"], "notes.pdf", { type: "application/pdf" }));
+    dt.items.add(new File(["image"], "photo.jpg", { type: "image/jpeg" }));
+    return dt;
+  });
+  const unsupported = await page.evaluateHandle(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(["sample"], "archive.zip", { type: "application/zip" }));
+    return dt;
+  });
+  const hint = form.locator(".qa-attachment-hint");
+  await form.getByRole("button", { name: "添加附件" }).hover();
+  await expect(hint).toBeVisible();
+  await editor.dispatchEvent("dragenter", { dataTransfer: transfer });
+  await expect(form).toHaveClass(/is-dropping/);
+  await expect(hint).toBeHidden();
+  await editor.dispatchEvent("dragleave", { dataTransfer: transfer });
+  await expect(form).not.toHaveClass(/is-dropping/);
+  await editor.dispatchEvent("drop", { dataTransfer: unsupported });
+  await expect(form.getByRole("alert")).toContainText("已跳过不支持的文件");
+  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
+  const release = qa.holdUpload();
+  await editor.dispatchEvent("dragover", { dataTransfer: transfer });
+  await editor.dispatchEvent("drop", { dataTransfer: transfer });
+  await expect(form).not.toHaveClass(/is-dropping/);
+  await expect(form.getByRole("button", { name: "添加附件" })).toBeDisabled();
+  await expect(form.getByRole("button", { name: "附件上传中…" })).toBeDisabled();
+  await form.dispatchEvent("drop", { dataTransfer: transfer });
+  release();
+  await expect(form.locator(".qa-selected-attachments")).toContainText("notes.pdf");
+  await expect(form.locator(".qa-selected-attachments")).toContainText("photo.jpg");
+  await expect(editor).toHaveValue("请对照资料回答");
+  await expect(form.getByRole("button", { name: "发送", exact: true })).toBeEnabled();
+  expect(
+    qa.state.requests.filter(
+      (item) => item.method === "POST" && item.pathname.endsWith("/attachments/uploads"),
+    ),
+  ).toHaveLength(2);
+  await transfer.dispose();
+  await unsupported.dispose();
+});
+
+test("课程和小节问答在首条消息前显示来源，刷新保留来源，新建问答清除来源", async ({ page }) => {
+  const { qa } = await setup(page);
+  const reading = createReadingDouble();
+  await reading.attach(page);
+  const course = READING_IDS.courseId;
+  const section = READING_IDS.sections.concept;
+  const welcome = page.locator(".qa-welcome");
+  await page.goto(`/qa?courseId=${course}`);
+  await expect(welcome).toContainText("课程问答");
+  await expect(welcome.getByRole("heading")).toHaveText("数据结构示例课");
+  await expect(page.getByRole("link", { name: "返回课程" })).toHaveAttribute(
+    "href",
+    `/courses/${course}`,
+  );
+  await page.goto(`/qa?courseId=${course}&sectionId=${section}`);
+  await expect(welcome).toContainText("小节问答");
+  await expect(welcome.getByRole("heading")).toHaveText("1.2 第一个概念");
+  await page.reload();
+  await expect(welcome).toContainText("数据结构示例课");
+  await expect(page.getByRole("link", { name: "返回小节" })).toHaveAttribute(
+    "href",
+    `/courses/${course}/sections/${section}`,
+  );
+  await page.getByRole("link", { name: "新建问答" }).click();
+  await expect(welcome.getByRole("heading")).toHaveText("有什么可以帮你？");
+  await expect(page.locator(".qa-origin-link")).toHaveCount(0);
+  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
+  expect(reading.visitCalls).toHaveLength(0);
+});
+
+test("资料问答校验所在小节和版本，首问只发送资料来源，后续采用会话标题", async ({ page }) => {
+  const { qa } = await setup(page);
+  const reading = createReadingDouble();
+  await reading.attach(page);
+  const courseId = READING_IDS.courseId;
+  const sectionId = READING_IDS.sections.concept;
+  const materialVersionId = READING_IDS.materialVersions.image;
+  const entry = `/qa?courseId=${courseId}&sectionId=${sectionId}&materialVersionId=`;
+  await page.goto(entry + READING_IDS.materialVersions.pdf);
+  const welcome = page.locator(".qa-welcome");
+  await expect(welcome).toContainText("暂时无法显示来源名称");
+  await expect(page.getByRole("link", { name: "返回小节" })).toHaveCount(0);
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto(entry + materialVersionId);
+  await expect(welcome.getByRole("heading")).toHaveText("示意图");
+  await expect(welcome).toContainText("资料问答");
+  await expect(welcome).toContainText("1.2 第一个概念");
+  await expect(welcome).toContainText("数据结构示例课");
+  await expect(page.getByRole("link", { name: "返回小节" })).toHaveAttribute(
+    "href",
+    `/courses/${courseId}/sections/${sectionId}`,
+  );
+  expect(reading.materialOpenRequests).toHaveLength(0);
+  expect(reading.visitCalls).toHaveLength(0);
+  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
+  await page.getByRole("textbox", { name: "输入问题" }).fill("请解释图中的标记");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.locator(".qa-topbar h1")).toHaveText("示例资料");
+  await expect(page.getByRole("link", { name: "返回小节" })).toHaveAttribute(
+    "href",
+    `/courses/${courseId}/sections/${sectionId}`,
+  );
+  expect(
+    qa.state.requests.find(
+      (item) => item.method === "POST" && item.pathname === "/api/v1/qa/sessions",
+    ).body,
+  ).toEqual({ origin: "MATERIAL", courseId, materialVersionId });
 });

@@ -560,4 +560,8 @@ public class QaAttachmentService {
     }
 
     private record Validated(UUID requestId, String filename, String mediaType, long sizeBytes, String checksum) { }
+
+    public long maxBytes() {
+        return maxBytes;
+    }
 }

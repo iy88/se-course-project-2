@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import type { CourseSectionBody, SectionMaterialReference } from "../../reading/api";
 import type { MarkdownRenderer } from "../../reading/types";
-import { ReadingHeader } from "./ReadingHeader";
+import { QaEntryLink } from "../../features/qa/QaEntryLink";
+import { ReadingFeedbackButton, ReadingHeader } from "./ReadingHeader";
 import { ReadingLink } from "./ReadingLink";
 
 type Mode = "optimistic" | "direct" | "validated";
@@ -26,27 +27,22 @@ export function SectionArticle({
   onFeedbackSection,
   onFeedbackChapter,
 }: Props) {
-  const actions =
-    onFeedbackSection || onFeedbackChapter ? (
-      <>
-        {onFeedbackSection ? (
-          <button type="button" className="link-button" onClick={onFeedbackSection}>
-            反馈本节内容
-          </button>
-        ) : null}
-        {onFeedbackChapter ? (
-          <button type="button" className="link-button" onClick={onFeedbackChapter}>
-            反馈本章信息
-          </button>
-        ) : null}
-      </>
-    ) : undefined;
   return (
     <article className="reading-section" data-reading-state={mode}>
       <ReadingHeader
         eyebrow={body.chapterTitle || undefined}
         title={body.title}
-        actions={actions}
+        onFeedbackChapter={onFeedbackChapter}
+        actions={
+          mode !== "optimistic" ? (
+            <>
+              <QaEntryLink courseId={courseId} sectionId={body.sectionId} />
+              {onFeedbackSection ? (
+                <ReadingFeedbackButton label="反馈本节内容" onClick={onFeedbackSection} />
+              ) : null}
+            </>
+          ) : undefined
+        }
       />
       {mode === "optimistic" ? (
         <p className="notice" role="status">

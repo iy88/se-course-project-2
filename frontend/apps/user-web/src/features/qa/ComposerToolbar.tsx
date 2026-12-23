@@ -16,7 +16,7 @@ function sendLabel(
 }
 
 export function ComposerToolbar({
-  attachmentPicker,
+  generationOptions,
   preview,
   onTogglePreview,
   streamStatus,
@@ -26,10 +26,8 @@ export function ComposerToolbar({
   generating,
   attachmentBusy,
   canSubmit,
-  optionsOpen,
-  onToggleOptions,
 }: {
-  attachmentPicker: ReactNode;
+  generationOptions: ReactNode;
   preview: boolean;
   onTogglePreview: () => void;
   streamStatus: QaSseStatus;
@@ -39,23 +37,17 @@ export function ComposerToolbar({
   generating: boolean;
   attachmentBusy: boolean;
   canSubmit: boolean;
-  optionsOpen?: boolean;
-  onToggleOptions?: () => void;
 }) {
   const label = sendLabel(editing, sending, generating, attachmentBusy);
   return (
     <div className="qa-composer-toolbar">
-      <div className="qa-composer-attachments">{attachmentPicker}</div>
-      {onToggleOptions ? (
-        <button
-          type="button"
-          className={`qa-option-toggle${optionsOpen ? " is-active" : ""}`}
-          aria-expanded={optionsOpen}
-          onClick={onToggleOptions}
-        >
-          生成选项
-        </button>
+      {streamStatus === "reconnecting" ? (
+        <span className="qa-stream-hint" role="status">
+          连接中断，正在重连…
+        </span>
       ) : null}
+      <ContextRing usage={contextUsage} />
+      {generationOptions}
       <button
         type="button"
         className={`qa-icon-button qa-preview-toggle${preview ? " is-active" : ""}`}
@@ -66,13 +58,6 @@ export function ComposerToolbar({
       >
         <EyeIcon />
       </button>
-      <span className="qa-composer-spacer" />
-      {streamStatus === "reconnecting" ? (
-        <span className="qa-stream-hint" role="status">
-          连接中断，正在重连…
-        </span>
-      ) : null}
-      <ContextRing usage={contextUsage} />
       <button
         type="submit"
         className={`qa-send-button${canSubmit ? " is-ready" : ""}`}

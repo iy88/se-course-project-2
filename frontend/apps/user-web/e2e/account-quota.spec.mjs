@@ -83,18 +83,22 @@ test("shows independent rolling windows, exhausted state, Shanghai reset time, a
   const fiveHour = windowCard(page, "5 小时滚动额度");
   await expect(sevenDay.getByText("已用完", { exact: true })).toBeVisible();
   await expect(sevenDay.locator(".quota-available strong")).toHaveText("0 credits");
-  await expect(sevenDay.getByRole("progressbar")).toHaveAttribute("value", "0");
-  await expect(sevenDay).toContainText("剩余 0%");
+  await expect(sevenDay.getByRole("progressbar")).toHaveAttribute("value", "1");
+  await expect(sevenDay.locator(".quota-used")).toHaveText("已用 10 credits（100%）");
   await expect(sevenDay).not.toContainText("在途占用");
   await expect(sevenDay).toContainText("额度上限");
   await expect(sevenDay).toContainText("10 credits");
   await expect(sevenDay.locator("time")).toHaveAttribute("datetime", "2026-12-17T01:00:00.000Z");
   await expect(sevenDay.locator("time")).toHaveText("2026年12月17日 09:00");
-  await expect(sevenDay).toContainText("Asia/Shanghai");
+  await expect(sevenDay).toContainText("北京时间");
 
   await expect(fiveHour.getByText("暂被占用", { exact: true })).toBeVisible();
   await expect(fiveHour.locator(".quota-available strong")).toHaveText("0 credits");
   await expect(fiveHour).toContainText("5 credits");
+  await expect(
+    fiveHour.getByRole("progressbar", { name: "5 小时滚动额度已用比例" }),
+  ).toHaveAttribute("value", "0.8");
+  await expect(fiveHour.locator(".quota-used")).toHaveText("已用 4 credits（80%）");
   await expect(fiveHour).toContainText("额度暂被占用，稍后重试。");
   await expect(fiveHour.locator("time")).toHaveCount(0);
   expect(requests).toHaveLength(1);
@@ -103,10 +107,56 @@ test("shows independent rolling windows, exhausted state, Shanghai reset time, a
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect(sevenDay.getByText("使用中", { exact: true })).toBeVisible();
   await expect(sevenDay.locator(".quota-available strong")).toHaveText("5 credits");
-  await expect(sevenDay.getByRole("progressbar")).toHaveAttribute("value", "0.5");
-  await expect(sevenDay).toContainText("剩余 50%");
+  await expect(sevenDay.getByRole("progressbar")).toHaveAttribute("value", "0.4");
+  await expect(sevenDay.locator(".quota-used")).toHaveText("已用 4 credits（40%）");
   await expect(sevenDay.locator("time")).toHaveText("2026年12月24日 09:00");
   expect(requests).toHaveLength(2);
+});
+
+test("shows precise usage at the right of each meter without overflowing on mobile", async ({
+  page,
+}) => {
+  const server = createAccountDouble();
+  server.signInAs("student@example.test");
+  await server.attach(page);
+  const active = {
+    quotaWindowState: "ACTIVE",
+    windowStartedAt: "2026-12-11T01:00:00Z",
+    windowEndsAt: "2026-12-11T06:00:00Z",
+  };
+  await page.route("**/api/v1/account/llm-quota", (route) =>
+    route.fulfill({
+      json: quotaView(
+        studentId,
+        windowView({
+          ...active,
+          limit: 20000,
+          settledCost: 18455.08,
+          remainingCost: 1544.92,
+          windowEndsAt: "2026-12-18T01:00:00Z",
+        }),
+        windowView({ ...active, limit: 1250, settledCost: 62.5, remainingCost: 1187.5 }),
+      ),
+    }),
+  );
+  await page.goto("/account");
+  const weekly = windowCard(page, "7 天滚动额度");
+  await expect(weekly.locator(".quota-used")).toHaveText("已用 18,455.08 credits（92.28%）");
+  await expect(weekly.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuetext",
+    "已用 18,455.08 credits（92.28%）",
+  );
+  await expect(windowCard(page, "5 小时滚动额度").getByRole("progressbar")).toHaveAttribute(
+    "value",
+    "0.05",
+  );
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const amount = await weekly.locator(".quota-used").boundingBox();
+    const bar = await weekly.getByRole("progressbar").boundingBox();
+    expect(amount.x + amount.width).toBeCloseTo(bar.x + bar.width, 0);
+    expect(await weekly.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
 });
 
 test("shows loading, unstarted windows without reset timestamps, and unknown instead of zero", async ({
@@ -123,6 +173,7 @@ test("shows loading, unstarted windows without reset timestamps, and unknown ins
     await gate;
     const unknownSevenDay = windowView({
       limit: 10,
+      settledCost: null,
       remainingCost: null,
     });
     const unstartedFiveHour = windowView({ limit: 5, remainingCost: 5 });
@@ -136,6 +187,9 @@ test("shows loading, unstarted windows without reset timestamps, and unknown ins
   const fiveHour = windowCard(page, "5 小时滚动额度");
   await expect(sevenDay.getByText("尚未开始", { exact: true })).toBeVisible();
   await expect(sevenDay.locator(".quota-available strong")).toHaveText("未知");
+  await expect(sevenDay.locator(".quota-used")).toHaveText("已用 未知");
+  await expect(sevenDay.getByRole("progressbar")).toHaveCount(0);
+  await expect(fiveHour.getByRole("progressbar")).toHaveAttribute("value", "0");
   await expect(sevenDay.locator(".quota-available")).not.toContainText("0 credits");
   await expect(sevenDay).toContainText("10 credits");
   await expect(fiveHour.getByText("尚未开始", { exact: true })).toBeVisible();

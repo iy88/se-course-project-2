@@ -1,3 +1,4 @@
+import { useQaSource } from "./QaSource";
 import type { KeyboardEvent, RefObject } from "react";
 import { QaMarkdown } from "./markdown";
 
@@ -18,6 +19,7 @@ export function ComposerInput({
   onDraftChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
+  const source = useQaSource();
   if (preview) {
     return (
       <div className="qa-composer-preview" aria-label="草稿预览">
@@ -32,7 +34,7 @@ export function ComposerInput({
       rows={1}
       aria-label="输入问题"
       title="Enter 发送，Shift + Enter 换行"
-      placeholder={editing ? "修改你的问题…" : "输入问题…"}
+      placeholder={editing ? "修改你的问题…" : (source?.example ?? "输入问题…")}
       value={draft}
       disabled={disabled}
       onChange={(event) => onDraftChange(event.target.value)}

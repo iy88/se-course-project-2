@@ -47,10 +47,11 @@ export function QaPage({
   }
   return (
     <QaWorkspace
-      key={sessionId ?? "new"}
+      key={sessionId ?? JSON.stringify(search)}
       identity={identity}
       initialSessionId={sessionId}
       initialOrigin={initialOrigin}
+      sourceSectionId={search.sectionId}
       components={components}
     />
   );

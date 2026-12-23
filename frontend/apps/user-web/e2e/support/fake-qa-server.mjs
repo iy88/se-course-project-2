@@ -9,6 +9,7 @@ import {
 } from "./fake-qa-fixtures.mjs";
 
 const ROUTES = [
+  ["GET", /^\/api\/v1\/qa\/capabilities$/u, "capabilities"],
   ["GET", /^\/api\/v1\/qa\/sessions$/u, "listSessions"],
   ["POST", /^\/api\/v1\/qa\/sessions$/u, "createSession"],
   ["GET", /^\/api\/v1\/qa\/sessions\/([^/]+)\/events$/u, "streamEvents"],
@@ -256,6 +257,19 @@ class QaFakeServer {
       return this[handler]({ route, request, url, match, body });
     }
     return json(route, 404, { code: "QA_NOT_FOUND", message: "对象不存在或不可见。" });
+  }
+
+  capabilities({ route }) {
+    return json(route, 200, {
+      generationOptionsCapabilities: {
+        queryRewriteEnabledSupported: true,
+        queryRewriteEnabledDefault: false,
+        supportedThinkingLevels: ["LOW", "MEDIUM", "HIGH", "OFF"],
+        defaultThinkingLevel: "PROVIDER_DEFAULT",
+        optionsVersion: "qa-generation-options-v1",
+      },
+      attachmentLimits: { maxCount: 20, maxBytes: 104857600 },
+    });
   }
 
   listSessions({ route, url }) {

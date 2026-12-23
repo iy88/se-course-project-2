@@ -5,7 +5,8 @@ import type {
   QaGenerationOptionsDraft,
 } from "@project2/api-client";
 import { ComposerInput } from "./ComposerInput";
-import { ComposerEditingBanner, ComposerOptionsPanel } from "./ComposerPanels";
+import { ComposerEditingBanner } from "./ComposerPanels";
+import { QaGenerationOptionsControl } from "./QaGenerationOptionsControl";
 import { ComposerToolbar } from "./ComposerToolbar";
 import type { QaComponents } from "./component-types";
 import type { QaAttachmentView, QaContextUsage, QaSseStatus } from "./types";
@@ -23,6 +24,7 @@ export type QaComposerProps = {
   onCancelEdit: () => void;
   attachments: QaAttachmentView[];
   onAttachmentsChange: (value: QaAttachmentView[]) => void;
+  attachmentLimits?: AttachmentPickerProps["attachmentLimits"];
   attachmentBusy: boolean;
   onAttachmentBusyChange: (busy: boolean) => void;
   ensureSession?: () => Promise<string>;
@@ -61,6 +63,7 @@ export function QaComposer({
   onCancelEdit,
   attachments,
   onAttachmentsChange,
+  attachmentLimits,
   attachmentBusy,
   onAttachmentBusyChange,
   ensureSession,
@@ -75,7 +78,7 @@ export function QaComposer({
 }: QaComposerProps) {
   const AttachmentPicker = components.AttachmentPicker;
   const editor = useComposerEditor(draft, editing);
-  const { optionsOpen, setOptionsOpen, effectiveOptions, updateOptions } = useComposerOptions(
+  const { effectiveOptions, updateOptions } = useComposerOptions(
     options,
     onOptionsChange,
     capabilities,
@@ -106,6 +109,7 @@ export function QaComposer({
     sessionId,
     disabled: disabled || sending || generating,
     value: attachments,
+    attachmentLimits,
     onChange: onAttachmentsChange,
     onBusyChange: onAttachmentBusyChange,
     ensureSession,
@@ -120,6 +124,7 @@ export function QaComposer({
       ) : null}
       <div className={`qa-composer-box${editing ? " is-editing" : ""}`}>
         {editing ? <ComposerEditingBanner onCancelEdit={onCancelEdit} /> : null}
+        <AttachmentPicker {...pickerProps} />
         <ComposerInput
           draft={draft}
           preview={editor.preview}
@@ -129,15 +134,15 @@ export function QaComposer({
           onDraftChange={onDraftChange}
           onKeyDown={handleKeyDown}
         />
-        <ComposerOptionsPanel
-          open={optionsOpen}
-          value={effectiveOptions}
-          capabilities={capabilities}
-          disabled={disabled || sending || generating}
-          onChange={updateOptions}
-        />
         <ComposerToolbar
-          attachmentPicker={<AttachmentPicker {...pickerProps} />}
+          generationOptions={
+            <QaGenerationOptionsControl
+              value={effectiveOptions}
+              capabilities={capabilities}
+              disabled={disabled || sending || generating}
+              onChange={updateOptions}
+            />
+          }
           preview={editor.preview}
           onTogglePreview={editor.togglePreview}
           streamStatus={streamStatus}
@@ -147,8 +152,6 @@ export function QaComposer({
           generating={generating}
           attachmentBusy={attachmentBusy}
           canSubmit={canSubmit}
-          optionsOpen={optionsOpen}
-          onToggleOptions={() => setOptionsOpen((open) => !open)}
         />
       </div>
     </form>

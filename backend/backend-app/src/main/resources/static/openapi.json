@@ -9198,6 +9198,49 @@
         "x-iteration": "I02"
       }
     },
+    "/qa/capabilities": {
+      "get": {
+        "operationId": "getQaCapabilities",
+        "summary": "QA-14 read QA composer capabilities",
+        "description": "Read model options and per-question attachment limits without creating a session.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "planned",
+        "x-iteration": "I03",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaCapabilities"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
     "/qa/sessions": {
       "post": {
         "operationId": "createQaSession",
@@ -19686,6 +19729,39 @@
           }
         },
         "additionalProperties": false
+      },
+      "QaCapabilities": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "generationOptionsCapabilities",
+          "attachmentLimits"
+        ],
+        "properties": {
+          "generationOptionsCapabilities": {
+            "$ref": "#/components/schemas/QaGenerationCapabilities"
+          },
+          "attachmentLimits": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "maxCount",
+              "maxBytes"
+            ],
+            "properties": {
+              "maxCount": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "maxBytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1
+              }
+            }
+          }
+        }
       },
       "QaGenerationCapabilities": {
         "type": "object",

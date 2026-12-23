@@ -21,7 +21,7 @@
   border: 0;
 }
 
-.qa-workspace :focus-visible {
+.qa-workspace :focus-visible:not(.qa-composer-textarea) {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
@@ -250,9 +250,20 @@
   justify-content: space-between;
   gap: 0.75rem;
   min-height: 52px;
-  padding: 0.45rem var(--qa-gutter);
+  padding: 0.45rem var(--qa-gutter) 0.55rem;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
+}
+
+.qa-topbar .qa-icon-button {
+  inline-size: 38px;
+  block-size: 38px;
+  color: var(--ink-soft);
+}
+
+.qa-topbar .qa-icon-button svg {
+  width: 22px;
+  height: 22px;
 }
 
 .qa-topbar-left {
@@ -277,18 +288,44 @@
 }
 
 .qa-origin-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 0.76rem;
 }
 
-.qa-origin-link {
+.qa-origin-link,
+.qa-source-tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 0.35rem;
+  padding: 0.35rem 0.7rem;
   color: var(--brand-strong);
+  font-size: 0.85rem;
   font-weight: 600;
+}
+
+.qa-source-tag {
+  border-radius: 999px;
+  background: var(--brand-50);
+}
+
+.qa-origin-link {
+  border-radius: 8px;
   text-decoration: none;
+  white-space: nowrap;
+}
+
+.qa-origin-link:is(:hover, :focus-visible) {
+  background: var(--brand-50);
+}
+
+.qa-origin-link .navigation-icon,
+.qa-source-tag .navigation-icon {
+  width: 1.05rem;
+  height: 1.05rem;
 }
 
 .qa-topbar .qa-mobile-history-trigger {
@@ -406,6 +443,13 @@
   text-align: center;
 }
 
+.qa-welcome h2,
+.qa-welcome-lead {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
 .qa-welcome h2 {
   font-size: clamp(1.55rem, 1.25rem + 1vw, 2rem);
   font-weight: 650;
@@ -415,6 +459,19 @@
 .qa-welcome-lead {
   color: var(--muted);
   font-size: 0.95rem;
+}
+
+.qa-source-path span + span::before {
+  content: " · ";
+}
+
+@media (max-width: 600px) {
+  .qa-source-path span {
+    display: block;
+  }
+  .qa-source-path span + span::before {
+    content: none;
+  }
 }
 
 .qa-welcome-compact {
@@ -860,7 +917,29 @@
   margin: 0;
 }
 
+.qa-tool-hint {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 0.45rem);
+  left: 0;
+  z-index: 40;
+  width: max-content;
+  max-width: min(22rem, 100vw - 4.5rem);
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: 0.8rem;
+  line-height: 1.6;
+  pointer-events: none;
+}
+
+.qa-composer:not(.is-dropping) .qa-icon-button:is(:hover, :focus-visible) + .qa-tool-hint {
+  display: block;
+}
+
 .qa-composer-box {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
@@ -888,9 +967,13 @@
   font-size: 0.8rem;
 }
 
+.qa-composer-preview,
+.qa-composer-textarea {
+  min-height: 4.5rem;
+}
+
 .qa-composer-textarea {
   width: 100%;
-  min-height: 26px;
   max-height: 200px;
   padding: 0.25rem 0.2rem;
   border: 0;
@@ -910,23 +993,29 @@
 }
 
 .qa-composer-toolbar {
+  container-type: inline-size;
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 0.2rem;
   flex-wrap: wrap;
-  padding-top: 0.1rem;
+  align-items: center;
+  justify-content: flex-end;
+  gap: clamp(0.1rem, 0.6vw, 0.45rem);
+  padding-top: 0.25rem;
 }
 
-.qa-composer-attachments {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-
-.qa-composer-spacer {
-  flex: 1 1 auto;
+.qa-composer.is-dropping .qa-composer-box::after {
+  content: "松开以上传附件";
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  border: 2px dashed var(--brand);
+  border-radius: inherit;
+  background: #f0f6ff;
+  color: var(--brand-strong);
+  font-weight: 600;
 }
 
 .qa-stream-hint {
@@ -974,37 +1063,6 @@
 
 /* ---------- attachments ---------- */
 
-.qa-attachment-picker {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-  position: relative;
-}
-
-.qa-selected-attachments,
-.qa-upload-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.qa-selected-attachments li,
-.qa-upload-list li {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.15rem 0.45rem;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: #f5f7fa;
-  font-size: 0.75rem;
-}
-
 .qa-attachment-name {
   max-width: 200px;
   overflow: hidden;
@@ -1026,23 +1084,6 @@
   margin: 0;
   color: var(--danger);
   font-size: 0.78rem;
-}
-
-.qa-file-input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.qa-attach-button {
-  cursor: pointer;
-}
-
-.qa-attach-button.is-disabled {
-  opacity: 0.5;
-  pointer-events: none;
 }
 
 .qa-attachment-card {
@@ -1082,7 +1123,7 @@
 /* ---------- context ring ---------- */
 
 .qa-context-ring-wrap {
-  position: relative;
+  margin-inline-start: 2.25rem;
   display: inline-flex;
   align-items: center;
 }
@@ -1123,7 +1164,7 @@
 
 .qa-context-tooltip {
   position: absolute;
-  right: 0;
+  right: min(10rem, max(0px, 100% - 260px));
   bottom: calc(100% + 0.5rem);
   z-index: 40;
   display: none;
@@ -1419,7 +1460,7 @@
 /* ---------- new-session focus ---------- */
 
 .qa-main.is-new-session .qa-thread {
-  justify-content: center;
+  justify-content: safe center;
   gap: 1.25rem;
   padding: 1rem var(--qa-gutter) max(2rem, 8vh);
   overflow-y: auto;
@@ -1488,7 +1529,7 @@
 
   .qa-topbar {
     min-height: 48px;
-    padding: 0.4rem 0.75rem;
+    padding: 0.4rem 0.75rem 0.4rem 0.35rem;
   }
 
   .qa-message-scroll {

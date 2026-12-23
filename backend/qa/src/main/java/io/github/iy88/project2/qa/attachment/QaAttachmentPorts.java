@@ -199,4 +199,8 @@ public class QaAttachmentPorts implements QaPorts.Attachments {
         }
         return locked;
     }
+
+    public int maxCount() {
+        return maxCount;
+    }
 }

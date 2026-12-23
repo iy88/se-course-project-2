@@ -1,5 +1,8 @@
 import { useRef, useState } from "react";
-import { defaultGenerationOptionsDraft } from "@project2/api-client";
+import {
+  defaultGenerationOptionsDraft,
+  normalizeOptionsForCapabilities,
+} from "@project2/api-client";
 import { performRegenerate, performSubmit } from "./composer-actions";
 import type { QaAttachmentView, QaUserMessage } from "./types";
 import type { EditingDraft } from "./workspace-requests";
@@ -24,7 +27,7 @@ export function useComposerActions(
 
   function runtime() {
     return {
-      options,
+      options: normalizeOptionsForCapabilities(options, gateway.capabilities),
       draft,
       editing,
       attachments,

@@ -1,17 +1,41 @@
+import { NavigationIcon } from "@project2/ui/shell";
+import { useQaSource } from "./QaSource";
 import { qaErrorMessage } from "./api";
 import type { QaSessionSnapshot } from "./types";
 import { ArchiveReason } from "./workspace-utils";
 
 export function QaWelcome({ emptySession }: { emptySession: boolean }) {
+  const source = useQaSource();
   return (
     <section
       className={`qa-welcome${emptySession ? " qa-welcome-compact" : ""}`}
       aria-label={emptySession ? "空会话" : "新会话"}
     >
-      <h2>有什么可以帮你？</h2>
-      <p className="qa-welcome-lead">
-        {emptySession ? "输入问题开始问答。" : "从课程资料提问，回答会标注引用来源，便于核对原文。"}
-      </p>
+      {source ? (
+        <>
+          <span className="qa-source-tag">
+            <NavigationIcon name={source.icon} />
+            {source.label}
+          </span>
+          <h2>{source.title}</h2>
+          {source.detail.length > 0 ? (
+            <p className="qa-welcome-lead qa-source-path">
+              {source.detail.map((text, index) => (
+                <span key={index}>{text}</span>
+              ))}
+            </p>
+          ) : null}
+        </>
+      ) : (
+        <>
+          <h2>有什么可以帮你？</h2>
+          <p className="qa-welcome-lead">
+            {emptySession
+              ? "输入问题开始问答。"
+              : "从课程资料提问，回答会标注引用来源，便于核对原文。"}
+          </p>
+        </>
+      )}
     </section>
   );
 }

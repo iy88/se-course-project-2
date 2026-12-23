@@ -16,35 +16,10 @@ export function useMediaQuery(query: string): boolean {
   return matches;
 }
 
-export function originTitle(origin: QaOrigin | undefined | null): string {
-  if (!origin) return "问答";
-  if (origin.type === "COURSE") return origin.titleSnapshots?.courseTitle || "课程问答";
-  if (origin.type === "SECTION") {
-    return origin.titleSnapshots?.sectionTitle || origin.titleSnapshots?.courseTitle || "章节问答";
-  }
-  if (origin.type === "MATERIAL") return origin.titleSnapshots?.materialTitle || "资料问答";
-  return "问答";
-}
-
-export function originDetail(origin: QaOrigin | undefined | null): string {
-  if (!origin) return "";
-  const snapshots = origin.titleSnapshots;
-  if (origin.type === "COURSE") return "课程问答";
-  if (origin.type === "SECTION") {
-    return snapshots?.courseTitle ? `来源：${snapshots.courseTitle}` : "章节问答";
-  }
-  if (origin.type === "MATERIAL") {
-    return [snapshots?.courseTitle ? `来源：${snapshots.courseTitle}` : "", "资料问答"]
-      .filter(Boolean)
-      .join(" · ");
-  }
-  return "直接提问，不限定课程";
-}
-
 export function originHref(origin: QaOrigin | undefined | null): string | null {
   if (!origin?.courseId) return null;
   try {
-    if (origin.type === "SECTION" && origin.sectionId) {
+    if (origin.sectionId) {
       return courseHref(origin.courseId, origin.sectionId);
     }
     return courseHref(origin.courseId);

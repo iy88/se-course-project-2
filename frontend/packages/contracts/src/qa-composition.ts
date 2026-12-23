@@ -40,6 +40,7 @@ export type QaSseQueryUsageUpdatedData = Schemas["QaSseQueryUsageUpdatedData"];
 export type QaQuotaView = Schemas["MyLlmQuotaView"];
 
 export type AttachmentPickerProps = {
+  attachmentLimits?: Schemas["QaCapabilities"]["attachmentLimits"];
   sessionId: string | null;
   disabled: boolean;
   value: QaAttachmentView[];

@@ -70,6 +70,7 @@ export function buildComposerProps(
     components,
     options: composer.options,
     onOptionsChange: composer.setOptions,
-    capabilities: gateway.snapshot?.generationOptionsCapabilities ?? null,
+    capabilities: gateway.capabilities,
+    attachmentLimits: gateway.attachmentLimits,
   };
 }

@@ -124,7 +124,7 @@ export function ProfileSettings({
 }) {
   const query = useAccountProfile(identity.accountId, accountApi);
   return (
-    <section className="panel account-panel" aria-labelledby="profile-title">
+    <section className="panel account-panel profile-panel" aria-labelledby="profile-title">
       <h2 id="profile-title">账号资料</h2>
       {query.isPending ? (
         <p className="muted" role="status">
@@ -177,6 +177,7 @@ function ProfileActions({
   accountApi: AccountApi;
   onIdentityChanged: () => void;
 }) {
+  const [editing, setEditing] = useState(false);
   const [name, setName] = useState(profile.displayName);
   const [file, setFile] = useState<File>();
   const [stage, setStage] = useState("");
@@ -224,46 +225,66 @@ function ProfileActions({
 
   return (
     <>
-      <AvatarControls
-        profile={profile}
-        identity={identity}
-        accountApi={accountApi}
-        busy={action.busy}
-        onSelect={selectAvatar}
-        onRemove={removeAvatar}
-      />
+      <div className="profile-summary">
+        <AvatarControls
+          profile={profile}
+          identity={identity}
+          accountApi={accountApi}
+          busy={action.busy}
+          onSelect={selectAvatar}
+          onRemove={removeAvatar}
+        />
+        <button
+          type="button"
+          className="button button-secondary button-sm"
+          aria-expanded={editing}
+          aria-controls="profile-name-form"
+          disabled={action.busy}
+          onClick={() => {
+            setName(profile.displayName);
+            setEditing(!editing);
+          }}
+        >
+          {editing ? "取消修改" : "修改昵称"}
+        </button>
+      </div>
       {file ? (
         <ImageCropper file={file} onConfirm={uploadCropped} onCancel={() => setFile(undefined)} />
       ) : null}
-      <form
-        className="form"
-        onSubmit={(event) => {
-          const { values } = submitValues(event);
-          void action.run(async () => {
-            const updated = await accountApi.updateProfile({
-              displayName: displayName(value(values, "displayName")),
-              expectedRevision: profile.revision,
-            });
-            save(updated);
-            return "昵称已更新。";
-          }, refreshAfterConflict);
-        }}
-      >
-        <Field
-          label="昵称"
-          name="displayName"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          disabled={action.busy}
-          required
-        />
-        <button
-          className="button account-inline-button"
-          disabled={action.busy || name.trim() === profile.displayName}
-        >
-          保存昵称
-        </button>
-      </form>
+      <div id="profile-name-form" hidden={!editing}>
+        {editing ? (
+          <form
+            className="form profile-name-form"
+            onSubmit={(event) => {
+              const { values } = submitValues(event);
+              void action.run(async () => {
+                const updated = await accountApi.updateProfile({
+                  displayName: displayName(value(values, "displayName")),
+                  expectedRevision: profile.revision,
+                });
+                save(updated);
+                setEditing(false);
+                return "昵称已更新。";
+              }, refreshAfterConflict);
+            }}
+          >
+            <Field
+              label="昵称"
+              name="displayName"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              disabled={action.busy}
+              required
+            />
+            <button
+              className="button account-inline-button"
+              disabled={action.busy || name.trim() === profile.displayName}
+            >
+              保存昵称
+            </button>
+          </form>
+        ) : null}
+      </div>
       {stage ? <p role="status">{stage}</p> : null}
     </>
   );

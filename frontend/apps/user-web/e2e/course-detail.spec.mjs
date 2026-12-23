@@ -23,7 +23,12 @@ async function attachDoubles(page) {
   return { account, discovery };
 }
 
-test("anonymous discovery card opens the course detail guard as 403", async ({ page }) => {
+async function expectLogin(page, target) {
+  await expect(page).toHaveURL(`/login?redirect=${encodeURIComponent(target)}`);
+  await expect(page.getByRole("heading", { name: "登录", level: 1 })).toBeVisible();
+}
+
+test("an anonymous discovery card click goes straight to login", async ({ page }) => {
   await attachDoubles(page);
   const details = collectDetailRequests(page);
 
@@ -31,47 +36,59 @@ test("anonymous discovery card opens the course detail guard as 403", async ({ p
   const group = page.locator(".discovery-group").filter({ hasText: "计算机科学" });
   await group.locator(".course-card-link").first().click();
 
-  await expect(page).toHaveURL(new RegExp(`/courses/${courseId}$`));
-  await expect(page.getByText("403", { exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "登录后可查看课程详情" })).toBeVisible();
-  await expect(
-    page.locator(".forbidden-card").getByRole("link", { name: "登录", exact: true }),
-  ).toHaveAttribute("href", `/login?redirect=${encodeURIComponent(`/courses/${courseId}`)}`);
-  await expect(
-    page.locator(".forbidden-card").getByRole("link", { name: "返回课程列表" }),
-  ).toHaveAttribute("href", "/courses");
+  await expectLogin(page, `/courses/${courseId}`);
   expect(details).toHaveLength(0);
 });
 
-test("anonymous course login preserves the requested course and returns to it after sign-in", async ({
-  page,
-}) => {
+const coursePath = `/courses/${READING_IDS.courseId}`;
+const sectionPath = `${coursePath}/sections/${READING_IDS.sections.concept}`;
+
+for (const [target, title] of [
+  [coursePath, "数据结构示例课"],
+  [sectionPath, "1.2 第一个概念"],
+]) {
+  test(`anonymous access returns to ${title} after sign-in`, async ({ page }) => {
+    await attachDoubles(page);
+    const reading = createReadingDouble();
+    await reading.attach(page);
+    const details = collectDetailRequests(page);
+
+    await page.goto(target);
+    await expectLogin(page, target);
+    expect(details).toHaveLength(0);
+
+    await page.getByLabel("邮箱").fill("student@example.test");
+    await page.getByLabel("密码").fill("mock-pass-1234");
+    await page.getByRole("button", { name: "登录", exact: true }).click();
+
+    await expect(page).toHaveURL(target);
+    await expect(page.getByRole("heading", { name: title, level: 1 })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "课程目录" })).toBeVisible();
+    if (target === coursePath) {
+      await expect(page.getByRole("link", { name: "开始学习" })).toBeVisible();
+    }
+    await expect.poll(() => details.length).toBeGreaterThan(0);
+    await expect.poll(() => reading.visitCalls.length).toBe(1);
+  });
+
+  test(`an expired session on ${title} keeps the reading target`, async ({ page }) => {
+    const { account } = await attachDoubles(page);
+    account.signInAs("student@example.test");
+    await createReadingDouble().attach(page);
+    await page.route(`**/api/v1${target}`, (route) =>
+      route.fulfill({
+        status: 401,
+        json: { code: "AUTHENTICATION_REQUIRED", message: "需要登录。" },
+      }),
+    );
+
+    await page.goto(target);
+    await expectLogin(page, target);
+  });
+}
+
+test("an invalid course address stays on the not-found page", async ({ page }) => {
   await attachDoubles(page);
-  const reading = createReadingDouble();
-  await reading.attach(page);
-  const details = collectDetailRequests(page);
-  const coursePath = `/courses/${READING_IDS.courseId}`;
-
-  await page.goto(coursePath);
-  const loginLink = page
-    .locator(".forbidden-card")
-    .getByRole("link", { name: "登录", exact: true });
-  await expect(loginLink).toHaveAttribute(
-    "href",
-    `/login?redirect=${encodeURIComponent(coursePath)}`,
-  );
-  expect(details).toHaveLength(0);
-
-  await loginLink.click();
-  await expect(page).toHaveURL(/\/login\?redirect=/u);
-  await page.getByLabel("邮箱").fill("student@example.test");
-  await page.getByLabel("密码").fill("mock-pass-1234");
-  await page.getByRole("button", { name: "登录", exact: true }).click();
-
-  await expect(page).toHaveURL(new RegExp(`${coursePath}$`, "u"));
-  await expect(page.getByRole("heading", { name: "数据结构示例课", level: 1 })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "课程目录" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "开始学习" })).toBeVisible();
-  await expect.poll(() => details.length).toBeGreaterThan(0);
-  await expect.poll(() => reading.visitCalls.length).toBe(1);
+  await page.goto("/courses/not-a-course");
+  await expect(page.getByRole("heading", { name: "页面未找到" })).toBeVisible();
 });

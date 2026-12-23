@@ -56,25 +56,31 @@ type UploadContext = {
   fail: (message: string) => void;
 };
 
+const attachmentTypes = new Map([
+  [".pdf", "application/pdf"],
+  [".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  [".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  [".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  [".txt", "text/plain"],
+  [".md", "text/markdown"],
+  [".csv", "text/csv"],
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+]);
+const mediaTypes = new Set(attachmentTypes.values());
+export const attachmentAccept = [...attachmentTypes.keys(), ...mediaTypes].join(",");
+export const attachmentFormats = [...attachmentTypes.keys()]
+  .map((ext) => ext.slice(1).toUpperCase())
+  .join("、");
+
 function mediaTypeOf(file: File): string {
-  if (file.type.trim() !== "") return file.type;
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith(".pdf")) return "application/pdf";
-  if (lower.endsWith(".docx")) {
-    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-  }
-  if (lower.endsWith(".pptx")) {
-    return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
-  }
-  if (lower.endsWith(".xlsx")) {
-    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-  }
-  if (lower.endsWith(".png")) return "image/png";
-  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
-  if (lower.endsWith(".md")) return "text/markdown";
-  if (lower.endsWith(".csv")) return "text/csv";
-  if (lower.endsWith(".txt")) return "text/plain";
-  return "application/octet-stream";
+  const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+  return file.type.trim() || attachmentTypes.get(ext) || "application/octet-stream";
+}
+
+export function supportsAttachment(file: File) {
+  return mediaTypes.has(mediaTypeOf(file));
 }
 
 async function sha256Hex(file: File): Promise<string> {
