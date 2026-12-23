@@ -1,4 +1,5 @@
 //! Run from loadtest/ via ./cli. No credentials pass through this process.
+mod quota;
 mod runtime;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -310,7 +311,7 @@ fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
     serde_json::from_slice(&fs::read(dir.join("model-attempts.json"))?)?;
   let prepared: u64 = attempts
     .iter()
-    .filter(|row| row["outcome"] == "PREPARED")
+    .filter(|row| row["outcome"] == "PREPARED" && row["ended"] != true)
     .filter_map(|row| row["calls"].as_u64())
     .sum();
   let reserved = attempts
@@ -318,24 +319,31 @@ fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
     .any(|row| row["reservation_status"] == "RESERVED");
   let accounted = prepared == 0 && !reserved;
   let checked = match opts.fault {
-    Fault::MidStream | Fault::GenerationTimeout => Some(timeout_receipts(&attempts, opts.fault)?),
+    Fault::MidStream | Fault::GenerationTimeout if accounted => {
+      Some(quota::verify(dir, opts.fault))
+    }
     _ => None,
-  };
+  }
+  .transpose();
+  let complete = accounted
+    && checked
+      .as_ref()
+      .is_ok_and(|count| count.is_none_or(|n| n == injections));
   fs::write(
     dir.join("audit.json"),
     serde_json::to_vec_pretty(&json!({
       "fault":opts.fault.label(), "injections":injections, "prepared_model_attempts":prepared,
-      "accounting_complete":accounted, "verified_timeout_receipts":checked
+      "accounting_complete":complete, "verified_timeout_receipts":checked.as_ref().ok().copied().flatten()
     }))?,
   )?;
   ensure!(
     accounted,
     "unfinished model attempts or reservations; see model-attempts.json"
   );
-  if let Some(verified) = checked {
+  if let Some(verified) = checked.context("quota reconciliation failed; see quota-audit.json")? {
     ensure!(
       verified == injections,
-      "timeout usage or budget mismatch; see model-attempts.json"
+      "timeout count mismatch; see quota-audit.json"
     );
   }
   if opts.fault != Fault::None {
@@ -346,61 +354,6 @@ fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
     ensure!(injections > 0, "configured fault was never triggered");
   }
   Ok(())
-}
-
-// Compare persisted aggregates against the exact recorded prefix, never the full answer.
-fn timeout_receipts(rows: &[serde_json::Value], fault: Fault) -> Result<u64> {
-  let tape: serde_json::Value =
-    serde_json::from_slice(&fs::read("resources/replay/profile.json")?)?;
-  let first = tape["answer"]["chunks"]
-    .as_array()
-    .and_then(|chunks| {
-      chunks
-        .iter()
-        .find(|c| c["text"].as_str().is_some_and(|t| !t.is_empty()))
-    })
-    .context("missing answer prefix")?;
-  let input = first["usage"]["inputTokens"]
-    .as_u64()
-    .context("missing input usage")?;
-  let output = first["usage"]["outputTokens"]
-    .as_u64()
-    .context("missing output usage")?;
-  let mut verified = 0;
-  for row in rows {
-    if row["purpose"] != "QA_GENERATION"
-      || row["outcome"] != "UNKNOWN"
-      || row["reserved_cost"].as_f64() != Some(0.0)
-    {
-      continue;
-    }
-    let count = row["calls"].as_u64().context("missing call count")?;
-    let matches = match fault {
-      Fault::MidStream => {
-        row["error_code"] == "GENERATION_IDLE_TIMEOUT"
-          && row["reservation_status"] == "SETTLED"
-          && row["usage_state"] == "ACTUAL"
-          && row["replay_receipts"] == count
-          && row["usage_receipts"] == count
-          && row["tokens_in"] == input * count
-          && row["tokens_out"] == output * count
-      }
-      Fault::GenerationTimeout => {
-        row["error_code"] == "GENERATION_FIRST_RESPONSE_TIMEOUT"
-          && row["reservation_status"] == "RELEASED"
-          && row["usage_state"] == "UNKNOWN"
-          && row["settled_cost"].as_f64() == Some(0.0)
-          && row["usage_receipts"] == 0
-          && row["tokens_in"].is_null()
-          && row["tokens_out"].is_null()
-      }
-      _ => false,
-    };
-    if matches {
-      verified += count;
-    }
-  }
-  Ok(verified)
 }
 
 fn fixture(action: &str, dir: &Path, n: u32) -> std::process::Command {
@@ -549,16 +502,20 @@ mod tests {
     let report: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("audit.json"))?)?;
     assert_eq!(report["injections"], 2);
     assert_eq!(report["accounting_complete"], false);
-    let mut row = json!({"purpose":"QA_GENERATION", "outcome":"UNKNOWN", "calls":2,
-      "error_code":"GENERATION_FIRST_RESPONSE_TIMEOUT", "reservation_status":"RELEASED",
-      "usage_state":"UNKNOWN", "reserved_cost":0, "settled_cost":0, "usage_receipts":0});
     fs::write(
       dir.join("model-attempts.json"),
-      serde_json::to_vec(&[&row])?,
+      br#"[{"outcome":"UNKNOWN","calls":2}]"#,
+    )?;
+    assert!(audit_run(&dir, &opts).is_err());
+    let failed: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("audit.json"))?)?;
+    assert_eq!(failed["accounting_complete"], false);
+    quota::tests::write_timeout_report(&dir)?;
+    audit_run(&dir, &opts)?;
+    fs::write(
+      dir.join("model-attempts.json"),
+      br#"[{"outcome":"UNKNOWN","calls":2},{"outcome":"PREPARED","ended":true,"reservation_status":"RELEASED","calls":1}]"#,
     )?;
     audit_run(&dir, &opts)?;
-    row["settled_cost"] = json!(1);
-    assert_eq!(timeout_receipts(&[row], Fault::GenerationTimeout)?, 0);
     fs::remove_file(dir.join("injections-1.json"))?;
     assert!(audit_run(&dir, &opts).is_err());
     for entry in fs::read_dir(&dir)? {

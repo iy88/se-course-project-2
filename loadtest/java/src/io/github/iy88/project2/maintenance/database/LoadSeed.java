@@ -93,7 +93,7 @@ public final class LoadSeed {
                              AND o.available_at > now() AND g.state IN ('COMPLETED','FAILED')),
                           (SELECT count(*) FROM public.qa_title_task WHERE ended_at IS NULL),
                           (SELECT count(*) FROM public.model_attempt a JOIN public.account u ON u.id=a.account_id
-                           WHERE a.outcome='PREPARED' AND u.email_normalized LIKE 'load-%@example.test')
+                           WHERE a.outcome='PREPARED' AND a.ended_at IS NULL AND u.email_normalized LIKE 'load-%@example.test')
                         """)) {
                     rows.next();
                     var sample = new java.util.LinkedHashMap<String, Object>(Map.of("elapsed_ms", elapsed, "published_courses", rows.getLong(1),
@@ -119,21 +119,23 @@ public final class LoadSeed {
             Files.writeString(target, JSON.writeValueAsString(samples));
             if (drain) {
                 var attempts = jdbc.queryForList("""
-                        SELECT a.purpose, a.outcome, a.error_code, b.reservation_status, b.usage_state, count(*) AS calls,
+                        SELECT a.purpose, a.outcome, a.error_code, b.reservation_status, b.usage_state,
+                            a.outbound_state, a.ended_at IS NOT NULL AS ended, count(*) AS calls,
                             count(a.total_tokens) AS usage_receipts, sum(a.tokens_in) AS tokens_in,
                             sum(a.tokens_out) AS tokens_out, sum(b.reserved_cost) AS reserved_cost,
                             sum(b.settled_cost) AS settled_cost,
                             count(*) FILTER (WHERE a.provider_request_id LIKE 'replay-%') AS replay_receipts,
-                            coalesce(sum(a.total_tokens),0) AS simulated_tokens,
+                            sum(a.total_tokens) AS simulated_tokens,
                             percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_ms
                         FROM public.model_attempt a
                         LEFT JOIN public.account_llm_budget_reservation b ON b.attempt_id=a.call_id
                         WHERE a.account_id IN
                             (SELECT id FROM public.account WHERE email_normalized LIKE 'load-%@example.test')
                             OR a.purpose IN ('COURSE_INDEX','MATERIAL_INDEX')
-                        GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5
+                        GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2, 3, 4, 5, 6, 7
                         """);
                 Files.writeString(directory.resolve("model-attempts.json"), JSON.writeValueAsString(attempts));
+                writeQuotaAudit();
                 if (attempts.isEmpty()) throw new IllegalStateException("Missing replay evidence");
                 for (var row : attempts) {
                     if ("SUCCEEDED".equals(row.get("outcome")) && !row.get("calls").equals(row.get("replay_receipts"))) {
@@ -142,6 +144,37 @@ public final class LoadSeed {
                 }
             }
         }
+    }
+
+    // Preserve SQL NULL and export integer units of 10^-12 credit to avoid floating-point comparisons.
+    private void writeQuotaAudit() throws Exception {
+        var calls = jdbc.queryForList("""
+                SELECT a.call_id, a.account_id, a.purpose, a.outcome, a.error_code,
+                       a.outbound_state, a.sent_at IS NOT NULL AS sent, a.ended_at IS NOT NULL AS ended,
+                       a.provider_request_id LIKE 'replay-%' AS replay, a.tokens_in, a.tokens_out,
+                       a.total_tokens, a.cache_hit_input_tokens,
+                       (a.input_credit_rate * 1000000)::bigint AS input_rate,
+                       (a.output_credit_rate * 1000000)::bigint AS output_rate,
+                       (a.cache_hit_credit_rate * 1000000)::bigint AS cache_rate,
+                       (a.actual_cost * 1e12)::bigint AS actual, b.reservation_status, b.usage_state,
+                       (b.reserved_cost * 1e12)::bigint AS reserved, (b.settled_cost * 1e12)::bigint AS settled,
+                       b.seven_day_window_id, b.five_hour_window_id
+                FROM public.model_attempt a
+                JOIN public.account u ON u.id=a.account_id
+                LEFT JOIN public.account_llm_budget_reservation b
+                  ON b.attempt_id=a.call_id AND b.account_id=a.account_id AND b.reservation_id=a.budget_reservation_id
+                WHERE u.email_normalized LIKE 'load-%@example.test' AND u.role='STUDENT'
+                ORDER BY a.call_id
+                """);
+        var windows = jdbc.queryForList("""
+                SELECT w.window_id, w.account_id, w.window_type, (w.reserved_cost * 1e12)::bigint AS reserved,
+                       (w.settled_cost * 1e12)::bigint AS settled
+                FROM public.account_llm_quota_window w JOIN public.account u ON u.id=w.account_id
+                WHERE u.email_normalized LIKE 'load-%@example.test' AND u.role='STUDENT'
+                ORDER BY w.window_id
+                """);
+        Files.writeString(directory.resolve("quota-audit.json"),
+                JSON.writeValueAsString(Map.of("calls", calls, "windows", windows)));
     }
 
     public static void main(String[] args) {
