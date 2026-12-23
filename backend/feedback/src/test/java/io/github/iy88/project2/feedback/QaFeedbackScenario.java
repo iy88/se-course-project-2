@@ -124,7 +124,7 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
                 feedbackId)).isOne();
         reads++;
         var part = new Part("p", "MATERIAL", "示例回答", List.of(citation));
-        var source = new Citation(citation, material, version, file, "示例资料", List.of(new Locator("p1", 1, 4)));
+        var source = new Citation(citation, material, version, file, "示例资料", List.of(new Locator("p1", 1, 4)), 1);
         return new ReadOnlyEvidence(feedbackId, question, "示例问题", answer, List.of(part), List.of(source));
     }
 

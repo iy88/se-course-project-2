@@ -28,6 +28,7 @@
     "test": "node --test test"
   },
   "dependencies": {
+    "@project2/contracts": "workspace:*",
     "katex": "0.19.1",
     "mermaid": "13.0.0",
     "shiki": "4.7.0",

@@ -22,7 +22,7 @@ public interface QaFeedbackEvidence {
     record Part(String partId, String kind, String markdown, List<UUID> citationIds) { }
 
     record Citation(UUID citationId, UUID materialId, UUID materialVersionId, UUID materialFileId,
-            String titleSnapshot, List<Locator> locators) { }
+            String titleSnapshot, List<Locator> locators, Integer ordinal) { }
 
     record Locator(String unitRef, Integer start, Integer end) { }
 }

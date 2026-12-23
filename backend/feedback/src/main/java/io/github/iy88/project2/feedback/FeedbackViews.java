@@ -50,7 +50,7 @@ public final class FeedbackViews {
 
     public record CitationEvidence(UUID versionId, String targetType, UUID targetId, String label, UUID fileId,
             List<FeedbackRelatedMaterial> relatedMaterials, UUID questionVersionId, UUID answerVersionId,
-            UUID citationId, String text)
+            UUID citationId, String text, Integer ordinal)
             implements Evidence { }
 
     public record FeedbackEvidence(UUID versionId, String targetType, UUID targetId, String label, UUID fileId,

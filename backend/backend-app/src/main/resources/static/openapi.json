@@ -19012,6 +19012,11 @@
               }
             ]
           },
+          "ordinal": {
+            "description": "Frozen ordinal of this authorized citation within its answer version.",
+            "type": ["integer", "null"],
+            "minimum": 1
+          },
           "citationId": {
             "anyOf": [
               {

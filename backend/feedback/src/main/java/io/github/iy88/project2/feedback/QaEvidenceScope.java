@@ -140,7 +140,7 @@ public class QaEvidenceScope {
             var material = new FeedbackViews.FeedbackRelatedMaterial(citation.materialId(), citation.materialVersionId());
             evidence.add(new FeedbackViews.CitationEvidence(citation.materialVersionId(), "citation", citation.citationId(),
                     citation.titleSnapshot(), citation.materialFileId(), List.of(material),
-                    data.questionVersionId(), data.answerVersionId(), citation.citationId(), null));
+                    data.questionVersionId(), data.answerVersionId(), citation.citationId(), null, citation.ordinal()));
         }
         if (!citations.isEmpty()) {
             throw new FeedbackFailure(403, "FB-4403", "证据与当前反馈不匹配。");

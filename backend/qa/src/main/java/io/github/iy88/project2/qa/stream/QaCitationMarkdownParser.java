@@ -7,7 +7,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Incremental parser for the model citation protocol: an independent {@code [cite:1,2]} line
+ * Incremental parser for the model citation protocol: a {@code [cite:1,2]} line or sentence suffix
  * after a body paragraph declares that paragraph's citation numbers. Paragraphs are buffered
  * until their boundary or citation line so the emitted part kind and citation order are final
  * before the first visible delta.
@@ -28,6 +28,7 @@ public final class QaCitationMarkdownParser {
     private final List<String> paragraphLines = new ArrayList<>();
     private final List<String> paragraphTokens = new ArrayList<>();
     private Fence fence;
+    private boolean math;
     private boolean pendingCr;
     private boolean blankAfterParagraph;
     private boolean markerAfterParagraph;
@@ -56,6 +57,7 @@ public final class QaCitationMarkdownParser {
             flushParagraph();
         }
         fence = null;
+        math = false;
     }
 
     /** Returns marker numbers when the line is a syntactically valid independent marker line. */
@@ -103,6 +105,21 @@ public final class QaCitationMarkdownParser {
             }
             return;
         }
+        String trimmed = current.strip();
+        if (math || trimmed.startsWith("$$")) {
+            math = math ? !trimmed.endsWith("$$") : trimmed.length() == 2 || !trimmed.endsWith("$$");
+            handleTextLine(current);
+            return;
+        }
+        int marker = current.lastIndexOf("[cite:");
+        if (marker > 0 && sentenceEndsBefore(current, marker)) {
+            List<String> suffix = parseMarkerNumbers(current.substring(marker));
+            if (suffix != null && suffix.stream().noneMatch(token -> token.startsWith("0"))) {
+                handleTextLine(current.substring(0, marker).stripTrailing());
+                handleMarker(suffix);
+                return;
+            }
+        }
         List<String> tokens = parseMarkerNumbers(current);
         if (tokens != null) {
             handleMarker(tokens);
@@ -113,6 +130,16 @@ public final class QaCitationMarkdownParser {
             return;
         }
         handleTextLine(current);
+    }
+
+    private static boolean sentenceEndsBefore(String current, int marker) {
+        String body = current.substring(0, marker).strip();
+        if (body.isEmpty() || "。！？.!?".indexOf(body.charAt(body.length() - 1)) < 0) {
+            return false;
+        }
+        return ">#|-+*".indexOf(body.charAt(0)) < 0 && !body.contains("|")
+                && !body.contains("\u0060") && !body.contains("$") && !body.contains("\\")
+                && !body.matches("[0-9]+[.)]\\s.*");
     }
 
     private void handleMarker(List<String> tokens) {
@@ -133,7 +160,7 @@ public final class QaCitationMarkdownParser {
         if (!paragraphLines.isEmpty() && (blankAfterParagraph || markerAfterParagraph)) {
             flushParagraph();
         }
-        Fence opening = openingFence(current);
+        Fence opening = math ? null : openingFence(current);
         if (opening != null) {
             fence = opening;
         }

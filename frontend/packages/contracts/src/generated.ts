@@ -4331,6 +4331,8 @@ export interface components {
             relatedMaterials: components["schemas"]["FeedbackRelatedMaterial"][];
             questionVersionId?: string | null;
             answerVersionId?: string | null;
+            /** @description Frozen ordinal of this authorized citation within its answer version. */
+            ordinal?: number | null;
             citationId?: string | null;
             /** @description Question or raw answer CONTENT text only for authorized handlers; never THINKING, planning, attachments or unrelated citations. */
             text?: string | null;

@@ -110,7 +110,7 @@ final class FeedbackQaEvidenceAdapter implements QaFeedbackEvidence {
         }
         return new QaFeedbackEvidence.Citation(view.citationId(), view.materialId(),
                 view.materialVersionId(), view.materialFileId(), view.titleSnapshot(),
-                locators(view.locators()));
+                locators(view.locators()), view.ordinal());
     }
 
     private static List<QaFeedbackEvidence.Locator> locators(List<QaViews.LocatorView> locators) {

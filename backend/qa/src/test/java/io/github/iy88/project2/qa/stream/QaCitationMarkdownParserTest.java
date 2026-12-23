@@ -57,6 +57,14 @@ class QaCitationMarkdownParserTest {
     }
 
     @Test
+    void acceptsSentenceSuffixButPreservesExamplesAndMath() {
+        String answer = "测得温差为 4.8℃。[cite:1,2]\n> 示例。[cite:3]\n"
+                + "~~~\n代码。[cite:4]\n~~~\n$$\n公式。[cite:5]\n[cite:6]\n$$\n"
+                + "转义。\\[cite:7]\n行内 [cite:8] 不激活。";
+        assertThat(QaCitationMarkers.citedOrdinals(answer)).containsExactly(1, 2);
+    }
+
+    @Test
     void detectsOnlyIndependentMarkerLines() {
         assertThat(QaCitationMarkdownParser.parseMarkerNumbers("[cite:1,2]")).containsExactly("1", "2");
         assertThat(QaCitationMarkdownParser.parseMarkerNumbers("  [cite:0] \t"))

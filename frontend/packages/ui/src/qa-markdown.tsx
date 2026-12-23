@@ -1,3 +1,4 @@
+import { qaCitationMarkdown } from "@project2/contracts/qa-citations";
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   renderBlocks,
@@ -216,7 +217,11 @@ export function QaMarkdown({
   for (const citation of citations) {
     if (!byOrdinal.has(citation.ordinal)) byOrdinal.set(citation.ordinal, citation);
   }
-  const lines = markdown.replace(/\r\n?/gu, "\n").split("\n");
+  const display =
+    variant === "answer" || variant === "evidence"
+      ? qaCitationMarkdown(markdown, citations)
+      : markdown;
+  const lines = display.replace(/\r\n?/gu, "\n").split("\n");
   const renderers: MarkdownRenderers = {
     renderMath: (expression, display, key) => renderMath(expression, display, key),
     renderCode: (code, language) => <ShikiCode code={code} language={language} />,
