@@ -97,6 +97,37 @@ class FeedbackHttpTest {
     }
 
     @Test
+    void teacherCanReadBothListsAndHandleOwnAssignedFeedback() throws Exception {
+        var level = AccessLevel.TEACHER;
+        UUID id = HANDLER.id();
+        when(sessions.resolve("teacher")).thenReturn(Optional.of(new SessionAccess.Identity(id, level)));
+        when(sessions.matchesSessionCsrf("teacher", "csrf")).thenReturn(true);
+        when(queries.mine(id, null, 1, 20)).thenReturn(new FeedbackViews.FeedbackUserPage(List.of(), 1, 1, 20));
+        when(queries.inbox(id, level, null, 1, 20))
+                .thenReturn(new FeedbackViews.FeedbackInboxPage(List.of(), 1, 1, 20));
+        when(queries.detail(id, level, FEEDBACK)).thenReturn(studentDetail());
+        when(handling.accept(id, level, FEEDBACK, 1L))
+                .thenReturn(new FeedbackViews.FeedbackAccepted("in_progress", HANDLER, 2, Instant.now()));
+        when(handling.conclude(eq(id), eq(level), eq(FEEDBACK), any()))
+                .thenReturn(new FeedbackViews.FeedbackConcluded("replied", conclusion(), HANDLER));
+        String url = "/api/v1/feedbacks/" + FEEDBACK;
+        for (String path : List.of("/api/v1/feedbacks", "/api/v1/feedback-inbox")) {
+            mvc.perform(get(path).cookie(session("teacher"))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(1));
+            mvc.perform(get(url).cookie(session("teacher"))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.assignee.id").value(id.toString()))
+                    .andExpect(jsonPath("$.evidence").doesNotExist());
+        }
+        mvc.perform(post(WRITE_ORIGIN + url + "/acceptance").param("expectedRevision", "1")
+                        .cookie(session("teacher")).header("Origin", ORIGIN).header("X-CSRF-Token", "csrf"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.stage").value("in_progress"));
+        mvc.perform(post(WRITE_ORIGIN + url + "/conclusions")
+                        .cookie(session("teacher")).header("Origin", ORIGIN).header("X-CSRF-Token", "csrf")
+                        .contentType(MediaType.APPLICATION_JSON).content(conclusionBody()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.stage").value("replied"));
+    }
+
+    @Test
     void ownListRejectsUnknownStage() throws Exception {
         when(queries.mine(any(), any(), eq(1), eq(20))).thenReturn(
                 new FeedbackViews.FeedbackUserPage(List.of(), 0, 1, 20));
@@ -181,7 +212,7 @@ class FeedbackHttpTest {
     private static FeedbackViews.StudentFeedbackDetail studentDetail() {
         return new FeedbackViews.StudentFeedbackDetail(FEEDBACK, "course_metadata", "pending", 1, "course",
                 HANDLER, null, null, new FeedbackViews.FeedbackEvidenceSummary(1, null), UUID.randomUUID(),
-                "说明", List.of(), false, List.of(), "物理", List.of(), List.of(), null);
+                "说明", List.of(), false, List.of(), "物理", List.of(), List.of(), null, null);
     }
 
     private static FeedbackViews.FeedbackConclusion conclusion() {

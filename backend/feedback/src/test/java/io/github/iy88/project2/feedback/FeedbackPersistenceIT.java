@@ -142,23 +142,46 @@ class FeedbackPersistenceIT {
                 assertThat(disputed.stage()).isEqualTo("in_progress");
                 assertThat(disputed.disputeCount()).isEqualTo(1);
 
-                Instant now = Instant.now();
-                var snapshot = metrics.snapshot(now.minusSeconds(3600), now.plusSeconds(60));
-                assertThat(snapshot.total()).isEqualTo(1);
-                assertThat(snapshot.inProgress()).isEqualTo(1);
-                assertThat(snapshot.disputeCount()).isEqualTo(1);
-                var statisticsView = statistics.read(now.minusSeconds(3600), now.plusSeconds(60));
-                assertThat(statisticsView.totals().total()).isEqualTo(1);
-                assertThat(statisticsView.daily()).isNotEmpty();
-
+                assertStatistics(metrics, statistics);
                 var jdbc = new JdbcTemplate(source);
                 assertAsiaShanghaiBoundaries(statistics, jdbc, administrator);
                 assertConcurrentSubmissionIsIdempotent(submissions, jdbc, student, course, content);
                 context.getBean(QaFeedbackScenario.class).exercise(context, student, administrator);
+                assertSelfAssignment(submissions, queries, handling, maintainer);
             }
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    private static void assertStatistics(FeedbackMetrics metrics, FeedbackStatistics statistics) {
+        Instant now = Instant.now();
+        var snapshot = metrics.snapshot(now.minusSeconds(3600), now.plusSeconds(60));
+        assertThat(snapshot.total()).isEqualTo(1);
+        assertThat(snapshot.inProgress()).isEqualTo(1);
+        assertThat(snapshot.disputeCount()).isEqualTo(1);
+        var statisticsView = statistics.read(now.minusSeconds(3600), now.plusSeconds(60));
+        assertThat(statisticsView.totals().total()).isEqualTo(1);
+        assertThat(statisticsView.daily()).isNotEmpty();
+    }
+
+    private static void assertSelfAssignment(FeedbackSubmissions submissions, FeedbackQueries queries,
+            FeedbackHandling handling, UUID teacher) {
+        var level = AccessLevel.TEACHER;
+        var request = new FeedbackCommands.SubmitFeedback("course", UUID.randomUUID(), "course_metadata",
+                "本人维护的课程", UUID.randomUUID(), null, List.of());
+        var id = submissions.submit(teacher, level, "self", request).feedbackId();
+        assertThat(queries.mine(teacher, null, 1, 20).items()).anyMatch(item -> item.feedbackId().equals(id));
+        assertThat(queries.inbox(teacher, level, null, 1, 20).items()).anyMatch(item -> item.feedbackId().equals(id));
+        var own = (FeedbackViews.StudentFeedbackDetail) queries.detail(teacher, level, id);
+        assertThat(own.assignee().id()).isEqualTo(teacher);
+        var accepted = handling.accept(teacher, level, id, own.revision());
+        handling.conclude(teacher, level, id, new FeedbackCommands.Conclusion(
+                "已修正", "核对讲义", true, accepted.revision()));
+        var reply = (FeedbackViews.StudentFeedbackDetail) queries.detail(teacher, level, id);
+        assertThat(reply.canDispute()).isTrue();
+        assertThat(handling.dispute(teacher, level, id, new FeedbackCommands.Dispute("仍需更正")).stage())
+                .isEqualTo("in_progress");
     }
 
     private static void assertCandidateRevalidation(FeedbackHandling handling, FeedbackQueries queries,

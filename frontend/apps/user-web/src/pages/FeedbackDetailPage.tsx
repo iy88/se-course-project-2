@@ -20,7 +20,7 @@ import { useFeedbackDetail, useFeedbackIdentity } from "../features/feedback/hoo
 function isTeacherAssignment(value: FeedbackDetail, accountId: string) {
   return (
     value.assignee?.id === accountId &&
-    "evidence" in value &&
+    ("evidence" in value || "materialRevisions" in value) &&
     value.targetType !== "answer" &&
     value.targetType !== "citation"
   );

@@ -70,7 +70,8 @@ public final class FeedbackViews {
             FeedbackAssignee assignee, String transferReason, FeedbackConclusion conclusion,
             FeedbackEvidenceSummary evidenceSummary, UUID targetVersion, String description,
             List<FeedbackDispute> disputes, boolean canDispute, List<FeedbackMaterialRevision> materialRevisions,
-            String targetLabel, List<String> coursePath, List<String> relatedMaterialTitles, FeedbackQuestion qaContext)
+            String targetLabel, List<String> coursePath, List<String> relatedMaterialTitles, FeedbackQuestion qaContext,
+            FeedbackPendingTransfer pendingTransferRequest)
             implements FeedbackDetail { }
 
     public record HandlerFeedbackDetail(UUID feedbackId, String type, String stage, long revision, String targetType,

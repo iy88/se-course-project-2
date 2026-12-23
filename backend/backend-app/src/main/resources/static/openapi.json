@@ -18639,6 +18639,16 @@
               "type": "string"
             }
           },
+          "pendingTransferRequest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackPendingTransfer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "qaContext": {
             "anyOf": [
               {

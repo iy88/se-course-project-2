@@ -4259,6 +4259,7 @@ export interface components {
             targetLabel?: string;
             coursePath?: string[];
             relatedMaterialTitles?: string[];
+            pendingTransferRequest?: components["schemas"]["FeedbackPendingTransfer"] | null;
             qaContext?: components["schemas"]["FeedbackQuestion"] | null;
         };
         HandlerFeedbackDetail: {
