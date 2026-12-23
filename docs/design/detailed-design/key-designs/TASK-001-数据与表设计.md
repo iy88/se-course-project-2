@@ -27,6 +27,8 @@ D0 草案 0.4.6。表名、字段、键、约束、读写事务和迁移验证�
 
 ## 模型执行记录
 
+`model_admission_bootstrap` 以 `admission_kind` 为主键，固定包含 `EMBEDDING`、`GENERATION`、`RERANK` 三类。仅首次启动可将 `initialized_at` 从空更新为数据库时间。应用在专用事务中持有该行锁完成 Redis 原子检查后提交。其他实例无法同时获得同一类的首次授权。初始化不产生调用、预算或用量记录。缺行按已使用处理，不通过 Seed、重启或恢复代次切换补发。
+
 模型模块的 `model_task` 记录业务关联、去重请求 ID、操作、发起主体、`STUDENT_OR_TEACHER / ADMIN_EXEMPT / SYSTEM_EXEMPT` 预算模式、供应商、实际模型配置、输入引用、状态及截止时间，并保存当前 `dispatch_no, execution_epoch, execution_attempt_id, execution_deadline`；按调用方与请求 ID 唯一。`model_task_item` 按任务和子项 ID 唯一；独立子项、尝试及逻辑问题的 ID 均为应用生成的 UUID v4，记录输入顺序、状态、结果引用与本次有效执行关联；待投递时间由公共 Outbox 唯一管理。
 
 `model_attempt` 对每个拟出站尝试记录 `attempt_id`、可空 `account_id`、预算模式、状态、错误、`pricing_version`、估算／实际／未知用量、账号预算 reservation ID、policy revision／reset epoch 指纹、双窗 ID 与供应商请求 ID；原生批量的同一次出站调用可关联多个子项。COM-COST-06 在 PostgreSQL 持久化 `OUTBOUND_AUTHORIZED`、授权时间、`send_before`、可续期的 `lease_expires_at`、授权时的任务执行代次、执行尝试和恢复代次及供应商许可引用。已授权尝试的策略、计价版本和窗口绑定不可变，供应商回执可按原 attempt 单独核销。

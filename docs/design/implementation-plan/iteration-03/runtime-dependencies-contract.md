@@ -11,7 +11,7 @@
 | model.generate | 03 → 03 | taskId,itemId,dispatchNo（规划若用 LLM 同组独立 purpose） |
 | model.completed.qa | 03 → 03 | taskId,businessRef,state,resultRef；当前阶段/任务 |
 | qa.question-accepted.statistics | 01 → 04 | eventId 指向 qa_question_activity；去重 |
-| qa.attachment.cleanup（无分片） | 02 → 02 | payloadRef 为 `attachment:<attachmentId>`／`upload:<uploadId>`／`object:<objectId>`；覆盖票据过期、附件 TTL、会话撤销与孤儿派生对象清理，已缺失对象幂等成功 |
+| qa.attachment.cleanup（无分片） | 02 → 02 | payloadRef 为 `attachment:<attachmentId>`／`upload:<uploadId>`／`object:<objectId>`；覆盖票据过期、附件到期后的提取缓存回收、会话撤销与孤儿派生对象清理。已确认附件自然到期时，OSS 生命周期负责删除原件和派生对象，已缺失对象幂等成功 |
 | notification.inbox（已有） | 04 → 现有通知模块 | intent ID；原事件键/接收快照 |
 
 索引及 I02 Embedding 队列不重复创建。每阶段提交业务状态/结果/下一 Outbox/消费回执后 ACK；重复/过时确认不再发调用，失败按既有重投/死信机制；等待下游不占 delivery。生成 QUEUED→RUNNING→COMPLETED/FAILED，stage ACCEPTED→PLAN（必要时）→QUERY_EMBEDDING→RETRIEVAL→RERANK→PREPARE→GENERATE→TERMINAL；无合格证据可走标注通用知识/资料不足分支，依赖故障不能伪装空命中。每阶段 CAS stageRevision+activeModelTaskId，以当前进度截止时间为准，超时复核完成凭证后成功或失败，不复活；后台自动重试仅明确可重试、未提交且能证明未落盘可见输出、供应商受理非未知；同 answer 新 attempt；迟到旧代次丢弃，显式重试新回答。Model 状态沿 D0 QUEUED/RUNNING/RETRY_WAIT/SUCCEEDED/PARTIAL_FAILED/FAILED。
@@ -30,7 +30,7 @@ Embedding 沿现有 P:{embedding:<group>} 键与 #112 修复，同模型共享�
 
 ## 配置交接（新增键为设计候选，03 一次同步 dev/prod/example/校验）
 
-现有 EMBEDDING_*、APP_LLM_QUOTA_*、REDIS_NAMESPACE、MQ 配置继续。QA_GENERATION_DEADLINE_MS、QA_STREAM_BATCH_MAX_MS/BYTES/ITEMS、QA_STREAM_EVENT_RETENTION_SECONDS、QA_SSE_HEARTBEAT_SECONDS、QA_SSE_LEASE_SECONDS、QA_SSE_MAX_CONNECTIONS_PER_ACCOUNT、QA_SSE_MAX_CONNECTIONS_PER_SESSION（候选）、QA_SSE_RECONNECT_LIMIT_PER_ACCOUNT（候选）、QA_SSE_MAX_PENDING_BYTES、QA_SSE_CATCHUP_LIMIT、QA_ATTACHMENT_TTL_SECONDS、QA_ATTACHMENT_MAX_BYTES/COUNT、QA_MEDIA_MAX_BYTES/COUNT、LLM_MODEL_ID、LLM_CONTEXT_LIMIT_TOKENS、LLM_INPUT_LIMIT_TOKENS、LLM_THINKING_INPUT_LIMIT_TOKENS、LLM_MAX_OUTPUT_TOKENS、RERANK_MODEL_ID、MODEL_QUOTA_GROUP/REQUESTS_PER_MINUTE/TOKENS_PER_MINUTE/MAX_INFLIGHT、MODEL_CALL_TIMEOUT_MS、MODEL_MAX_ATTEMPTS；每种模型可独立配置且共享组一致。模型/限制/容量由最终真实环境与 Q-01 定标，必填生产项不以测试值替代；测试用可控时钟小限额。附件独立 bucket、endpoint、凭证复用现有 adapter 配置命名（核对现有实际 key 再登记，不硬造同义变量）。模型配置、网络 I/O 与业务事务隔离。指标低基数，只输出阶段/结果/耗时/水位/积压，不记录正文、思考、对象键、签名或凭据。**D6**：后续仅集成人可由程序受控加载 `backend/.env.dev` 做最小真实 OSS/百炼验证，隔离合成样例且只清理本次对象；不得把凭据交给代理、CI 或测试替身；本轮无真实外部调用。D7 A-32 选择基线/读视图不新增外部依赖。
+现有 EMBEDDING_*、APP_LLM_QUOTA_*、REDIS_NAMESPACE、MQ 配置继续。QA_GENERATION_DEADLINE_MS、QA_STREAM_BATCH_MAX_MS/BYTES/ITEMS、QA_STREAM_EVENT_RETENTION_SECONDS、QA_SSE_HEARTBEAT_SECONDS、QA_SSE_LEASE_SECONDS、QA_SSE_MAX_CONNECTIONS_PER_ACCOUNT、QA_SSE_MAX_CONNECTIONS_PER_SESSION（候选）、QA_SSE_RECONNECT_LIMIT_PER_ACCOUNT（候选）、QA_SSE_MAX_PENDING_BYTES、QA_SSE_CATCHUP_LIMIT、QA_ATTACHMENT_UPLOAD_WINDOW_SECONDS、QA_ATTACHMENT_UPLOAD_URL_TTL_SECONDS、QA_ATTACHMENT_READ_URL_TTL_SECONDS、QA_ATTACHMENT_MAX_BYTES/COUNT、QA_MEDIA_MAX_BYTES/COUNT、LLM_MODEL_ID、LLM_CONTEXT_LIMIT_TOKENS、LLM_INPUT_LIMIT_TOKENS、LLM_THINKING_INPUT_LIMIT_TOKENS、LLM_MAX_OUTPUT_TOKENS、RERANK_MODEL_ID、MODEL_QUOTA_GROUP/REQUESTS_PER_MINUTE/TOKENS_PER_MINUTE/MAX_INFLIGHT、MODEL_CALL_TIMEOUT_MS、MODEL_MAX_ATTEMPTS；每种模型可独立配置且共享组一致。模型/限制/容量由最终真实环境与 Q-01 定标，必填生产项不以测试值替代；测试用可控时钟小限额。附件独立 bucket、endpoint、凭证复用现有 adapter 配置命名（核对现有实际 key 再登记，不硬造同义变量）。模型配置、网络 I/O 与业务事务隔离。指标低基数，只输出阶段/结果/耗时/水位/积压，不记录正文、思考、对象键、签名或凭据。**D6**：后续仅集成人可由程序受控加载 `backend/.env.dev` 做最小真实 OSS/百炼验证，隔离合成样例且只清理本次对象；不得把凭据交给代理、CI 或测试替身；本轮无真实外部调用。D7 A-32 选择基线/读视图不新增外部依赖。
 
 开发与生产样例以 [qwen3.8-flash 模型规格](https://help.aliyun.com/zh/model-studio/qwen3-8-flash) 为基准。上下文总量为 1,000,000 Token，关闭思考时可输入 991,808 Token，低、中、高档可输入 983,616 Token。旧配置未指定 `LLM_THINKING_INPUT_LIMIT_TOKENS` 时沿用基础输入上限。输出最多 131,072 Token。达到对应输入上限时，关闭档还可请求 8,192 Token，开启档扣除偏差后可请求 16,374 Token。输入按含历史、证据与附件的完整请求保守计量，单条提问仍受检索模型与业务规则约束。
 
@@ -56,4 +56,4 @@ Embedding 沿现有 P:{embedding:<group>} 键与 #112 修复，同模型共享�
 | 正式资料与 QA 附件 | 默认认领 120 秒，提取无进展 5 分钟停止续租 | 短事务认领和提交，事务外读取解析。正式资料在认领、续租、派生图写入授权及提交时锁内核对原恢复代次和 OPEN 闸门。无进展时关闭原消费通道，由 RabbitMQ 回收未确认投递。暂存图清理避开活跃执行，迟到结果不得覆盖新代次 |
 | 搜索索引 | 构建及清理租期和无进展窗口各 15 分钟 | 构建与清理分别校验尝试号。每实例最多两个执行槽，单个执行阻塞后可用另一槽恢复。失联执行实际退出前保留原槽，全部占用时延后认领 |
 
-Redis 连续性保护在新命名空间或状态丢失时会暂停发放许可。复验应分开记录冷启动拒绝与正常问答。部署前用实际数据测量各进程 RSS、数据库连接等待、队列积压和模型限流，按供应商实际配额填写生产配置。
+新库第一次启动时，向量、生成、重排分别使用 V6 的一次性初始化记录。同一类别的实例串行完成首次检查。只有三个 Redis 键全部为空且拿到新库授权时，才能免等待建立连续性。正常重启保留预算、并发和原有隔离截止。已有库更换命名空间、Redis 重启、缺键或损坏时，启动检查或首次请求会建立完整隔离期。默认向量为 71 秒，生成与重排各为 121 秒，重新启动应用不会缩短或重置仍有效的隔离期。部署前用实际数据测量各进程 RSS、数据库连接等待、队列积压和模型限流，按供应商实际配额填写生产配置。
