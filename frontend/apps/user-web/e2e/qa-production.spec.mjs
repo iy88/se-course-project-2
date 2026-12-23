@@ -756,6 +756,29 @@ test("引用块、代码、公式和转义示例不得触发回答引用", async
   await expect(body).toContainText("未绑定。[cite:9]");
 });
 
+test("引用块和列表续行保留标记，空行后的正文才显示角标", async ({ page }) => {
+  const content =
+    "> 城市测温示例\n引文续行 [cite:1]。\n\n- 测点记录示例\n  列表续行 [cite:1]。\n\n两处测点应使用同一高度 [cite:1]。";
+  const snapshot = completedSnapshot({
+    origin: { type: "DIRECT" },
+    messages: [userMessage({ text: "如何核对测点记录中的示例？" }), assistantMessage({ content })],
+    sourceSummaries: [
+      citation(QA_IDS.citation, QA_IDS.answer, {
+        titleSnapshot: "校园测温指南",
+        courseTitleSnapshot: "城市热岛调查",
+        fileNameSnapshot: "guide.pdf",
+      }),
+    ],
+  });
+  await setupProductionQa(page, snapshot, "核对测点记录");
+  await page.goto("/qa/" + QA_IDS.session);
+  const body = page.locator(".qa-answer-body");
+  await expect(body).toContainText("引文续行 [cite:1]。");
+  await expect(body).toContainText("列表续行 [cite:1]。");
+  await expect(body).toContainText("两处测点应使用同一高度。");
+  await expect(body.getByRole("button", { name: "查看引用 1" })).toHaveCount(1);
+});
+
 test("引用按所在行校验，前置标记和含零的编号组保持原文", async ({ page }) => {
   const content = "[cite:1]\n正文。\n[cite:0,1]\n说明。[cite:1]";
   const snapshot = completedSnapshot({

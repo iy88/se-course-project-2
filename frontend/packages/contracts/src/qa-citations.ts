@@ -1,13 +1,38 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
+import { gfmTable } from "micromark-extension-gfm-table";
+
 const FENCE = /^[ \t]*(\x60{3,}|~{3,})(.*)$/u;
 const MARKER = /^[ \t]*\[cite:([1-9][0-9]*(?:,[1-9][0-9]*)*)\][ \t]*$/u;
 
 const TERMINATOR = /([。！？.!?])[ \t]*$/u;
 
+// A continuation can belong to a quote or list even without a prefix.
+// Only direct text of a top-level paragraph can carry a sentence citation.
+function topLevelText(source: string) {
+  if (!source.includes("[cite:")) return new Uint8Array(0);
+  const prose = new Uint8Array(source.length);
+  const document = fromMarkdown(source, {
+    extensions: [gfmTable()],
+    mdastExtensions: [gfmTableFromMarkdown()],
+  });
+  for (const block of document.children) {
+    if (block.type !== "paragraph") continue;
+    for (const inline of block.children) {
+      if (inline.type !== "text") continue;
+      const start = inline.position?.start.offset;
+      const end = inline.position?.end.offset;
+      if (start !== undefined && end !== undefined) prose.fill(1, start, end);
+    }
+  }
+  return prose;
+}
+
 // Only split off a citation at the end of plain prose. Keep the punctuation
 // in the rendered paragraph without changing the saved or copied answer.
-function sentenceSuffix(line: string) {
+function sentenceSuffix(line: string, prose: Uint8Array, offset: number) {
   const index = line.lastIndexOf("[cite:");
-  if (index <= 0) return;
+  if (index <= 0 || !prose[offset + index]) return;
   const body = line.slice(0, index).trimEnd();
   if (!body || /^(?:[>#|+*-]|\d+[.)]\s)/u.test(line.trimStart()) || /[|\\$\x60]/u.test(body))
     return;
@@ -52,14 +77,19 @@ export function qaCitationProjection(content: string, citations?: readonly { ord
   const markerLines = new Set<number>();
   const state: LiteralState = { math: false, fence: undefined };
   let hasBody = false;
-  for (const line of content.split(/\r\n|\r|\n/u)) {
+  const source = content.replace(/\r\n?/gu, "\n");
+  const prose = topLevelText(source);
+  let offset = 0;
+  for (const line of source.split("\n")) {
+    const start = offset;
+    offset += line.length + 1;
     const trimmed = line.trim();
     if (literalBlock(state, line, trimmed)) {
       hasBody = true;
       lines.push(line);
       continue;
     }
-    const suffix = sentenceSuffix(line);
+    const suffix = sentenceSuffix(line, prose, start);
     const marker = suffix?.marker ?? line;
     const numbers = markerNumbers(marker);
     if (!numbers) {

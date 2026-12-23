@@ -84,6 +84,23 @@ class QaCitationMarkdownParserTest {
     }
 
     @Test
+    void ignoresContainerContinuationsAcrossFramesAndResumesAfterBlankLine() {
+        List<Paragraph> paragraphs = new ArrayList<>();
+        QaCitationMarkdownParser parser = new QaCitationMarkdownParser(
+                (markdown, tokens) -> paragraphs.add(new Paragraph(markdown, tokens)));
+        parser.accept("> 引文\r");
+        parser.accept("\n续行 [ci");
+        parser.accept("te:1]。\r\n\r\n- 列表\n  续行 [cite:2]");
+        parser.accept("。\n\n正文 [cite:3]。");
+        parser.flush();
+
+        assertThat(paragraphs).containsExactly(
+                new Paragraph("> 引文\n续行 [cite:1]。", List.of()),
+                new Paragraph("- 列表\n  续行 [cite:2]。", List.of()),
+                new Paragraph("正文。", List.of("3")));
+    }
+
+    @Test
     void matchesSharedBrowserCases() throws IOException {
         try (var reader = new BufferedReader(new InputStreamReader(
                 getClass().getResourceAsStream("/citation-cases.tsv"), StandardCharsets.UTF_8))) {
