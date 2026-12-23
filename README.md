@@ -244,13 +244,15 @@ RabbitMQ 独立集成测试和 PostgreSQL＋RabbitMQ 组合测试使用本机 Br
 
 ## SK-05 共享 API
 
-后端从 `/openapi.json` 提供 OpenAPI 定义。业务端和管理端从各自的 `src/api.ts` 使用同一个 Axios 客户端和生成的类型。新增或修改契约后，从仓库根运行以下命令。
+后端从 `/openapi.json` 提供 OpenAPI 定义。业务端和管理端从各自的 `src/api.ts` 使用同一个 Axios 客户端和生成的类型。
+
+当前契约中的操作统一标为 `x-implementation-status: implemented`。`Project2ApplicationTest` 启动 API 角色，按 HTTP 方法和路径模板双向核对实际发布的 OpenAPI 与 Spring 注册的 `/api/v1` 业务路由，包含 SSE。生产部署和验收进度由 [#121](https://github.com/iy88/se-course-project-2/issues/121) 单独跟踪。新增或修改契约后，从仓库根运行以下命令。
 
 ```bash
 pnpm --dir frontend generate:contracts
 pnpm --dir frontend check:contracts
 pnpm --dir frontend test
-./backend/mvnw -f backend/pom.xml -pl backend-app -am test -Dtest=ApiContractTest -Dsurefire.failIfNoSpecifiedTests=false
+./backend/mvnw -f backend/pom.xml -pl backend-app -am test -Dtest=ApiContractTest,Project2ApplicationTest -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 后端控制器默认要求有效 Session，通过 `@ApiAccess` 声明所需的最低能力或入口上下文校验。业务控制器负责对象级授权。账号模块通过 `SessionAccess` 提供会话与 CSRF 验证，组件缺失或认证依赖中断时受保护请求拒绝访问。生产同源写入所需的 Nginx 转发头和 Tomcat 回环信任配置见[双域 HTTPS 与 API 上游](docs/design/运行与部署说明.md#双域-https-与-api-上游)。

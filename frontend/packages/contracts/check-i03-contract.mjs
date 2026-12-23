@@ -251,7 +251,7 @@ for (const [id, method, path, operationId, status, schemaName] of newOperations)
   assert.equal(operation.operationId, operationId);
   assert.ok(operation.summary?.startsWith(id + " "), id + " summary must identify the contract");
   assert.equal(operation["x-iteration"], "I03", id + " must be tagged I03");
-  assert.equal(operation["x-implementation-status"], "planned", id + " must be planned");
+  assert.equal(operation["x-implementation-status"], "implemented", id + " must be implemented");
   assert.deepEqual(operation.security, [{ session: [] }], id + " must require a session");
   const response = operation.responses[String(status)];
   assert.ok(response, id + " is missing success status " + status);
