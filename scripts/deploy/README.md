@@ -17,14 +17,14 @@
 
 | 角色 | systemd 模板 | 默认实例数 | 回环端口 | 说明 |
 | --- | --- | --- | --- | --- |
-| API | `project2-api@.service` | 2 | `18180`、`18181` | 唯一对外提供业务 API，由 Nginx 上游负载均衡 |
+| API | `project2-api@.service` | 2 | `18180`、`18181` 或 `18182`、`18183` | 唯一对外提供业务 API，由 Nginx 上游负载均衡 |
 | Worker | `project2-worker@.service` | 2 | `18280`、`18281` | 独占异步任务消费；只在本机回环开放健康检查 |
 | Scheduler | `project2-scheduler@.service` | 1（固定） | `18380` | 独占 Spring 定时和数据库锁；只在本机回环开放健康检查 |
 
-- `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT` 写在 `/etc/project2/application.env`，默认均为 2，可分别调整为 1 至 8；Scheduler 固定一个，不提供数量开关。端口按实例序号分配：API 使用 `18180` 起、Worker 使用 `18280` 起、Scheduler 使用 `18380`，最大到 `18187`／`18287`，不能与其它服务重叠。
+- `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT` 写在 `/etc/project2/application.env`，默认均为 2，可分别调整为 1 至 8；Scheduler 固定一个，不提供数量开关。端口按实例序号分配：常规维护发布的 API 使用 `18180` 起、Worker 使用 `18280` 起、Scheduler 使用 `18380`，最大到 `18187`／`18287`，不能与其它服务重叠。
 - 每个进程由 systemd 设置 `APP_ROLE` 和该实例唯一的 `APP_BACKEND_PORT`；`application.env` 只保存应用配置，不写 `APP_ROLE`。systemd 进程环境优先于环境文件中的 `APP_BACKEND_PORT`。
-- 全部实例共用同一个发布目录和同一个 `backend/backend-app.jar`。健康检查统一为回环 `http://127.0.0.1:<port>/readyz`，要求 `status=UP`；只有 API 端口进入 Nginx `project2_api` 上游。
-- 实例数或端口变化通过下一次发布器执行：发布器会停止并禁用旧端口和新端口并集上的所有角色 unit，再按新数量启动并启用目标 unit。
+- 稳定运行时全部实例共用同一个发布目录和同一个 `backend/backend-app.jar`。健康检查统一为回环 `http://127.0.0.1:<port>/readyz`，要求 `status=UP`；只有 API 端口进入 Nginx `project2_api` 上游。
+- 实例数变化走维护窗口，发布器停用旧端口和新端口并集上的所有角色 unit，再按新数量启用目标 unit。双 API 平滑发布需预留 `18180` 至 `18183` 全部回环端口。
 
 ### 单机 20 vCPU、16 GiB 预设
 
@@ -53,8 +53,8 @@
 ## Jenkins 与发布输入
 
 - 由负责人核对要发布的提交，然后在本地执行 `git push gitea main`。在 Jenkins 配置 Pipeline script from SCM：Gitea SSH 仓库 `git@192.168.3.223:iy88/se-course-project-2.git`，分支 `*/main`，脚本 `Jenkinsfile`，凭据 `project2-gitea-readonly`。Jenkinsfile 使用相同的内网地址；Job 不需要另设环境变量。GitHub Actions 独立跑开发检查；Jenkins 不读 GitHub、不查 Actions 状态。
-- 使用 Jenkins 当前可用的 Linux 节点，不要求专用标签。复用 Project1 已注册的 Jenkins Tools：`jdk-27`、`maven-3.10.1`、`node-latest`。Agent 须有 Git、SSH 和 `frontend/package.json` 指定版本的 pnpm；Node 与 `.node-version` 一致。启用 Pipeline、SSH Agent、Generic Webhook Trigger 插件，预先登记 Gitea 与 `ubuntu-pve` 的 SSH 主机密钥。
-- Jenkins 检出任务开始时的 Gitea `main`，前后端并行构建、打包并自动部署；不执行单测、IT 或 E2E。后端执行 Jenkins Tools 提供的 `mvn -Dmaven.test.skip=true clean package`，前端执行冻结锁文件安装及生产构建。两端 SPA、应用和维护 JAR 绑定同一个 Gitea SHA，工作区产物随构建结束清理。
+- 使用 Jenkins 当前可用的 Linux 节点，不要求专用标签。复用 Project1 已注册的 Jenkins Tools：`jdk-27`、`maven-3.10.1`、`node-latest`。Agent 须有 Python 3.12+、Bash、GNU coreutils、Git、SSH 和 `frontend/package.json` 指定版本的 pnpm；Node 与 `.node-version` 一致。启用 Pipeline、SSH Agent、Generic Webhook Trigger 插件，预先登记 Gitea 与 `ubuntu-pve` 的 SSH 主机密钥。
+- Jenkins 检出任务开始时的 Gitea `main`，先运行部署工具的单测和 Shell 语法检查，再并行构建前后端、打包并自动部署。应用单测、IT 与 E2E 留在 GitHub CI。后端执行 Jenkins Tools 提供的 `mvn -Dmaven.test.skip=true clean package`，前端执行冻结锁文件安装及生产构建。两端 SPA、应用和维护 JAR 绑定同一个 Gitea SHA，工作区产物随构建结束清理。
 - 打包脚本同时核对并放入 `scripts/deploy/release-contract.json`（MQ 协议版本、必要队列和新队列清单）；发布器用它与当前活动发布和数据库状态做发布／回退兼容预检。
 - Jenkins 记录实际检出的 SHA，并用 Jenkinsfile 指定的 `deploy@192.168.3.221`（`ubuntu-pve`）和 Jenkins 凭据 `project2-deploy-ssh` 上传同一 SHA 的发布包。任务与目标机分别串行；多次推送时以每次任务实际检出的 `main` 为准。首次初始化完成后，Job 的 **Build Now** 也走同一条发布路径。
 
@@ -82,7 +82,7 @@
 
 ## ubuntu-pve 发布准备
 
-1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd Nginx、curl。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755），并把同目录的 `ReleasePreflight.java` 安装到 `/usr/local/sbin/ReleasePreflight.java`（root 所有、0644，发布预检时以 `project2-maintenance` 身份读取执行）；sudoers 只允许部署账号非交互运行固定入口，人工回退也使用同一固定入口。
+1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd、Nginx、curl、setpriv、pgrep 和 ss。首次建机额外建立同名独立组的非登录系统账号 `project2-probe`，不加入附加组，不授予 sudo 和两份配置的读取权。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755），并把同目录的 `ReleasePreflight.java` 安装到 `/usr/local/sbin/ReleasePreflight.java`（root 所有、0644，发布预检时以 `project2-maintenance` 身份读取执行）；sudoers 只允许部署账号非交互运行固定入口，人工回退也使用同一固定入口。
 2. 创建 root 管理的 `/srv/project2/{releases,slots}`、`/etc/nginx/project2`。沿用 Project1 的 `incoming/` 命名：`/srv/project2/incoming` 归 SSH 发布账号（如 `deploy`）所有，权限 0700；`releases/`、`slots/` 和发布锁由 root 管理。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；应用配置只授权 `project2` 读取，维护配置只授权 `project2-maintenance` 读取。应用配置中补充 `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT`（默认 `2`、`2`），不要写入 `APP_ROLE`。`APP_ROLE` 与每进程 `APP_BACKEND_PORT` 由 systemd unit 注入。检查默认回环端口 `18180`、`18181`、`18280`、`18281`、`18380`（以及调大实例数时的其余端口）未被其他服务占用；Project1 v2 保留 `18081` 和 `18082`。
 3. 将 `systemd/project2-api@.service`、`project2-worker@.service`、`project2-scheduler@.service` 安装到 `/etc/systemd/system/` 并执行 `systemctl daemon-reload`。不需要手工 enable：发布器在每个发布目录就绪后按当前实例数启用目标 unit，并禁用旧 unit。unit 的 `WorkingDirectory` 为 `/srv/project2/slots/<port>`，由发布器原子指向当前发布目录；每个 unit 只设置本角色的 `APP_ROLE` 和 `APP_BACKEND_PORT`，统一使用 `--env-file=/etc/project2/application.env` 和优雅停机。
 4. 配置两台 Nginx 并运行 `nginx -t`。在 Ubuntu 将 `nginx/bootstrap.conf` 分别装到 `/etc/project2/maintenance-nginx.conf` 和 `/etc/nginx/project2/active.conf`（仅首次），再安装 FRP 源站、SPA 与 API 片段；之后的 `active.conf` 由发布器原子生成并写入。
@@ -95,15 +95,50 @@
 
    Jenkins 的数据库步骤固定为 `db migrate`，且每次发布只执行一次。演示 seed 与正式管理员另由运维准备，凭据 manifest 只交给授权人员。
 
+## 编排器与特权执行器
+
+[ADR-09](../../docs/design/decisions/adr/ADR-09-发布编排与宿主权限分离.md) 将发布分成两个进程。Jenkins 只把同一提交的 `orchestrate.py` 放进应用包。固定入口 `project2-release` 由管理员安装，上传账户仍只能请求固定的三参数发布。主机自行计算目标角色、端口与切换模式。发布脚本、Java 预检源码、sudoers 和 Nginx 源站规则不随应用更新。
+
+- 编排器以 `project2-probe` 运行，清空附加组，启用 no-new-privs，使用隔离 Python 和固定环境。它决定启动次序、等待策略和业务冒烟。只用标准输入输出的匿名管道传递协议版本、端口、模式、单步请求及确认。工作进程收不到发布锁和服务凭据。
+- 固定入口持锁，校验包、迁移和队列，逐步检查请求顺序。只能启动指定角色与端口各一次。路径、命令、Nginx 内容由主机决定。主机独立核对 systemd、逐实例就绪、双站首页和匿名 API。越序、超时、提前退出或非零退出均阻止提交。人工回退禁用迁移。
+- 维护 JAR 仍按 `project2-maintenance` 身份执行，应用按 `project2` 身份执行。仍需审核这两个权限范围内的代码。调整特权动作或管道协议需运维单独审核升级。旧包缺少编排器时拒绝切换。
+
+### 已有单进程发布器的一次性升级
+
+仅用于原 `7d632c20` 固定入口、旧发布已归档、未有成功激活记录的首次上线窗口。先暂停发布触发，确认两域名公网维护屏障仍生效。管理员在可信工作站审阅并打包 `install-host.py`、`activate-release.py`、`ReleasePreflight.java` 三个文件，独立记录压缩包 SHA-256。手动将压缩包放到目标机登录用户家目录。先复制到 root 私有目录，核对与工作站记录相同的摘要后再解包。若目标状态不匹配，先查明原因，保留所有现场文件。
+
+```bash
+# Run locally on ubuntu-pve as the operator. Set the reviewed hash first.
+: "${EXPECTED_SHA256:?Set the digest from the trusted workstation}"
+sudo /bin/bash -eu -c '
+  D=$(mktemp -d /root/project2-host-install.XXXXXXXX)
+  install -m 600 "$1" "$D/host.tar.gz"
+  cd "$D"
+  printf "%s  host.tar.gz\n" "$2" | sha256sum --check -
+  tar --no-same-owner -xzf host.tar.gz
+  /usr/bin/python3 -I -B install-host.py
+' bash "$HOME/project2-host.tar.gz" "$EXPECTED_SHA256"
+```
+
+安装工具在同一把发布锁内核验已安装入口的摘要、已有 Java 助手、维护路由、服务、状态文件及备用端口。创建或核对独立账号，实际运行降权管道自检，备份旧入口后原子替换。安装本身不启动业务、不迁移数据、不更改 Nginx 或 sudoers。当前已完成初始化的环境跳过建库和 reset。确认安装成功后，才由负责人按授权推送包含编排器的提交。
+
+## 兼容版本的双 API 平滑切换
+
+1. 首次发布、手动回退、实例数量变动、增加迁移或缺少共存声明时走下节维护流程。旧迁移被修改、MQ 协议冲突、依赖不可用等硬性预检错误仍直接拒绝。两版均为双 API，Worker 数量相同，迁移文件及其摘要、已应用脚本集合、拓扑版本和消息契约都一致时才允许平滑发布。两版 `release-contract.json` 要有相同的 `coexistenceVersion`。若旧页面、新旧 API、共享缓存或消息语义不能交叉使用，必须变更该值，或移除该字段以主动选择维护窗口。
+2. 正常状态在 `18180/18181` 与 `18182/18183` 间交替。确认旧实例和槽位一致、备用端口空闲后记录恢复点。运行一次无新增脚本的迁移校验，连续发出两次 systemd 启动请求，两台 JVM 同时预热，全部就绪前保持旧 API 和页面。默认配置下峰值为 7 个 JVM，堆上限合计约 8.25 GiB，应用池最多 116 个数据库连接。另留非堆、维护、Project1 和中间件余量。
+3. 各站分别将旧版 `static/` 下符合 Rsbuild 十位哈希命名的脚本、样式、字体和图片硬链接到同站新目录。仅补缺失文件，同名内容冲突时中止。反向切换同样保留刚服务过的资源。HTML、Service Worker、源码映射和无版本文件按当前版本提供。两个发布目录须在同一文件系统，连续平滑发布会保留此前哈希资源，在维护窗口按旧页面支持周期评估磁盘与清理需求。一次切换两个 SPA 和全部 API 上游。重载后分别从回环按 Host 取回新发布目录中的临时随机标记，确认读到了新版本，再做业务冒烟。兼容窗口中旧后台继续消费。通过后先停旧 Scheduler 与 Worker，再启动新 Worker 和唯一 Scheduler。接管期间队列处理可能短暂停顿。
+4. 新实例和两站复核通过后记录发布状态。旧 API 禁用自启。每次正反向切流前通过 systemd 确认 Nginx 主进程，以 pgrep 记录其工作进程。所有重载都先等新工作进程接管且旧批次均已退出或进入关闭状态，最多等 10 秒，再开始冒烟。单次命中新页面仍可能处于新旧进程同时接收请求的窗口。平滑发布在停止旧 API 前还要等旧批次全部退出，再逐秒检查旧端口的已建立连接，连续三次空闲才停止。这样仍在接收请求体的旧工作进程可以完成转发。两阶段共用 300 秒期限，共用 Nginx 的其他站点长连接也可能延迟排空。主进程更换、观测异常或超时保留两组 API 和恢复标记，阻止自动重试。所有权交接前的预热失败保留旧路由。切流后、记录成功前失败尝试恢复旧路由和已改变的后台槽位，排空候选后再停。反向重载失败时保留现场。
+5. 发现 `/srv/project2/warm-pending` 时停止自动发布与回退。核对 `active.conf`、`recovery.conf`、两组服务的就绪与连接、slots、后台进程和 `release-state.json`。先确定实际在服务的版本及数据库和消息兼容性，确认恢复方向、旧连接排空和仅一组后台运行后再由管理员收尾。不要直接清理标记。
+
 ## 发布预检、切换与冒烟
 
-发布器入口 `/usr/local/sbin/project2-release <sha> <digest> <upload>` 在 `/srv/project2/release.lock` 上持有非阻塞独占锁，同一目标同时只允许一个发布或回退；检测到维护态残留 `recovery.conf` 时拒绝普通发布并保留恢复槽位。正常发布按以下顺序执行：
+发布器入口 `/usr/local/sbin/project2-release <sha> <digest> <upload>` 在 `/srv/project2/release.lock` 上持有非阻塞独占锁，同一目标同时只允许一个发布或回退；检测到维护态残留 `recovery.conf` 时拒绝普通发布并保留恢复槽位。维护窗口内按以下顺序执行。
 
 1. **预检（不改动线上流量）**：校验 `application.env` 的 `APP_ENV=prod`、实例数和 unit 模板，核对两个服务账号可执行 Java，验证上传包校验和、归档白名单和 revision。以 `project2-maintenance` 身份、借助候选维护 JAR 内的数据库和消息客户端库运行只读预检 `ReleasePreflight.java`：连接数据库验证初始化标记、Flyway 历史无失败、已应用迁移均包含在候选中；连接 RabbitMQ 发布／消费账号验证可用，并检查候选 `release-contract.json` 中必要队列存在。发布器还离线比较候选与当前活动发布的迁移链（已有迁移脚本和校验和不可删改，只能向前新增）及 MQ 协议版本，并用 `/srv/project2/release-state.json` 核对活动发布状态。任何预检失败都在进入维护态前退出，旧实例和旧路由保持服务。
 2. **进入维护态**：有旧发布时先把切流前路由以 fsync 原子写入 `/srv/project2/recovery.conf`，再把 `active.conf` 切成 `maintenance-nginx.conf` 并 `nginx -t && reload`。随后停止并禁用旧端口与新端口并集上的 API、Worker、Scheduler unit，逐一确认 systemd `is-active` 为否，避免旧 Worker 或新旧 Scheduler 重叠。
 3. **迁移与启动**：确认所有目标端口在回环可用后，使用维护账号和候选 `maintenance.jar` 执行 **一次** `db migrate`。随后原子更新目标端口的 `/srv/project2/slots/<port>` 链接到候选发布目录，依次启动全部 Worker、Scheduler、API 实例。
 4. **健康检查**：逐个请求每个实例回环 `/readyz`，JSON `status` 必须为 `UP`；API、Worker、Scheduler 都检查，API 端口同时构成 Nginx 上游。
-5. **切流与冒烟**：原子写入包含全部 API 上游的新 `active.conf` 并 reload，随后通过本机 Nginx（带目标 Host 与受控 FRP 客户端头）冒烟：业务端和管理端根路径及深链（`/courses`、`/accounts`）返回各自 `index.html`；未登录业务端 API 返回 401，管理端 API 返回 401／403；若业务端构建含 `sw.js`，核对业务端 200 且管理端不提供该文件。冒烟通过后启用目标 unit，写入 `previous.conf`、更新 `release-state.json`，最后删除 `recovery.conf`。
+5. **切流与冒烟**：原子写入包含全部 API 上游的新 `active.conf` 并 reload，随后通过本机 Nginx（带目标 Host 与受控 FRP 客户端头）冒烟：业务端和管理端根路径及深链（`/courses`、`/accounts`）返回各自 `index.html`；未登录业务端 API 返回 401，管理端 API 返回 401／403；若业务端构建含 `sw.js`，核对业务端 200 且管理端不提供该文件。仅对含 Nginx 默认 503 标题的响应按每次间隔 250 ms、每个路径最多 5 秒重试。自定义公网维护响应、错误页面和持续 503 仍失败。冒烟通过后启用目标 unit，写入 `previous.conf`、更新 `release-state.json`，最后删除 `recovery.conf`。
 6. **失败处理**：健康检查、Nginx 加载或冒烟失败时保持或切回维护态，停止并禁用候选 unit，不自动启动旧实例或恢复公网路由；`recovery.conf` 与旧发布包保留，按下方回退或前向修复处理。硬中断后先人工核对 `slots/`、`active.conf` 与 `recovery.conf`，不要直接重跑普通发布。
 
 ## I02 发布前重建与恢复
@@ -123,7 +158,7 @@
 - **数据库兼容**：候选发布只能在前一发布迁移链基础上向前新增，不能删除或修改已存在的 Flyway 脚本内容。部署预检读取候选维护 JAR 的嵌套迁移脚本和线上数据库 `flyway_schema_history`；回退要求数据库已应用迁移集合与目标旧发布完全一致，否则拒绝回退并转为前向修复。
 - **MQ 兼容**：发布要求当前 RabbitMQ 发布／消费账号可连接目标 vhost、发布合同声明的队列全部存在，且候选与当前活动发布／状态的 `mqProtocolVersion` 一致；拓扑版本从数据库 `async_runtime_state` 读取并记录到 `release-state.json`。回退要求当前拓扑版本与目标发布记录一致。目标发布记录、协议或拓扑版本缺失时拒绝回退。另要求 `runtime.recover`、`statistics.material-open` 等新队列已清空；预检用消费账号只读查看队列，若只能通过读取消息确认则立即 requeue，不 ACK 消息。
 - **回退命令**：人工确认授权和维护窗口后，由授权操作员运行 `/usr/local/sbin/project2-release rollback`（回退来源优先 `recovery.conf`，否则 `previous.conf`）。命令持有同一发布锁，先做数据库版本、拓扑、MQ 协议、新队列在途工作预检；通过后进入维护态、停止并禁用当前及目标端口并集上的全部 unit、将目标 slots 指向目标发布、启动目标全部角色、逐一健康检查、切回目标路由并冒烟，再启用目标 unit、更新 `release-state.json` 并在成功后删除 `recovery.conf`。回退绝不执行 `db migrate`。预检失败时线上状态不变；执行中失败保持维护态并停止目标候选，需核验现场后重试或前向修复。
-- **不自动回退**：发布失败时旧实例不会自动重启；数据库或 MQ 不兼容时按前向修复或同恢复点恢复处理，不切回旧程序。旧发布包和 `previous.conf` 始终保留供核对。
+- **维护发布不自动回退**：维护发布失败时旧实例不会自动重启；数据库或 MQ 不兼容时按前向修复或同恢复点恢复处理，不切回旧程序。旧发布包和 `previous.conf` 始终保留供核对。
 
 ## 下一次 Demo 更新清单
 
@@ -178,10 +213,10 @@ seed 已完成主课与随附资料的联合送审和批准。若命令失败，
 
 ## 本地验证
 
-部署脚本、路由生成、2+2+1 启停、一次迁移、失败保持维护态、预检拒绝和回退均使用纯替身本地验证，不执行真实部署：
+本地使用临时发布目录、真实打包与子进程管道，服务、权限切换、网络和数据库使用替身。覆盖维护发布、双 API 预热、双向切换、拒绝越权、失败恢复和排空。
 
 ```sh
-python3 -m unittest scripts/deploy/tests/test_release.py
+python3 -B -m unittest discover -s scripts/deploy/tests -v
 ```
 
-发布前仍需在非生产目标按上文完成真实依赖、Nginx、systemd 和权限演练并单独登记证据；纯替身结果不作为真实部署通过依据。
+装有 Nginx 和 pgrep 的本地环境可单独运行 `python3 -B scripts/deploy/tests/nginx_handover.py -v`。测试仅启动临时回环监听器，混合慢请求体、SSE 和短请求，故意模拟 TCP 持续空闲以验证旧工作进程退出条件。发布前仍需在非生产目标单独核实 systemd、真实端口观测、两站资源和权限。
