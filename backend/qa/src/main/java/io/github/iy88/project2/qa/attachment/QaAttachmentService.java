@@ -184,24 +184,20 @@ public class QaAttachmentService {
         QaAttachmentEntity attachment = attachments.findByIdAndSessionId(attachmentId, sessionId)
                 .orElseThrow(QaAttachmentFailure::notFound);
         Instant now = clock.instant();
-        if (!attachment.availableAt(now)) {
-            throw QaAttachmentFailure.attachmentExpired();
-        }
+        requireAvailable(attachment, now);
         QaAttachmentObjectEntity object = objects.findById(attachment.objectId())
-                .orElseThrow(QaAttachmentFailure::attachmentExpired);
+                .orElseThrow(QaAttachmentFailure::attachmentMissing);
         if (object.objectState() != QaAttachmentObjectState.CONFIRMED) {
-            throw QaAttachmentFailure.attachmentExpired();
+            throw QaAttachmentFailure.attachmentMissing();
         }
         QaAttachmentStorage.ObjectMeta meta = lifecycle.probe(object).orElse(null);
         if (meta == null || !storedObjectMatches(attachment, meta)) {
             markMissing(sessionId, attachmentId, clock.instant());
-            throw QaAttachmentFailure.attachmentExpired();
+            throw QaAttachmentFailure.attachmentMissing();
         }
         QaAttachmentEntity current = lifecycle.synchronizeLocked(attachment, meta.expiresAt());
         now = clock.instant();
-        if (!current.availableAt(now)) {
-            throw QaAttachmentFailure.attachmentExpired();
-        }
+        requireAvailable(current, now);
         Instant expiry = current.expiresAt();
         Instant signedExpiry = now.plusSeconds(readUrlTtlSeconds);
         if (expiry != null && signedExpiry.isAfter(expiry)) {
@@ -545,9 +541,19 @@ public class QaAttachmentService {
         }
     }
 
+    private static void requireAvailable(QaAttachmentEntity attachment, Instant now) {
+        if (attachment.objectMissingAt() != null) {
+            throw QaAttachmentFailure.attachmentMissing();
+        }
+        if (!attachment.availableAt(now)) {
+            throw QaAttachmentFailure.attachmentExpired();
+        }
+    }
+
     private static QaViews.AttachmentView view(QaAttachmentEntity attachment, Instant now) {
+        String state = attachment.availableAt(now) ? "AVAILABLE" : "EXPIRED";
         return new QaViews.AttachmentView(attachment.id(), attachment.filename(), attachment.mediaType(),
-                attachment.sizeBytes(), attachment.expiresAt(), attachment.availableAt(now) ? "AVAILABLE" : "EXPIRED");
+                attachment.sizeBytes(), attachment.expiresAt(), attachment.objectMissingAt() == null ? state : "MISSING");
     }
 
     private static <T> T require(T value) {

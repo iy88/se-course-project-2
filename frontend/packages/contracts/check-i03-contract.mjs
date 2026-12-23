@@ -1860,7 +1860,8 @@ assert.equal(fx.dependencyArchiveCases.firstInvalidNewAttachment.archiveUnrelate
 assert.equal(fx.citationOpenCases.sourceUnavailable.code, "SOURCE_UNAVAILABLE");
 assert.equal(fx.citationOpenCases.visitTargetConflict.code, "VISIT_TARGET_CONFLICT");
 assert.equal(fx.citationOpenCases.success.status, 302);
-assert.equal(fx.attachmentOpenCases.expiredOrMissing.code, "ATTACHMENT_EXPIRED");
+assert.equal(fx.attachmentOpenCases.missing.code, "ATTACHMENT_MISSING");
+assert.equal(fx.attachmentOpenCases.expired.code, "ATTACHMENT_EXPIRED");
 assert.equal(fx.attachmentOpenCases.storageUnknown.status, 503);
 assert.equal(fx.attachmentOpenCases.otherOwnerOrUnknown.status, 404);
 assert.equal(fx.deleteRecoveryCases.pending.confirmation, "PENDING");
@@ -1955,7 +1956,11 @@ assert.equal(
   "#/components/schemas/QaThinkingLevel",
 );
 assert.deepEqual(schemas.QaAssistantStatus.enum, ["QUEUED", "RUNNING", "COMPLETED", "FAILED"]);
-assert.deepEqual(schemas.AttachmentView.properties.availability.enum, ["AVAILABLE", "EXPIRED"]);
+assert.deepEqual(schemas.AttachmentView.properties.availability.enum, [
+  "AVAILABLE",
+  "EXPIRED",
+  "MISSING",
+]);
 assert.deepEqual(schemas.CitationView.properties.availability.enum, [
   "AVAILABLE",
   "UNAVAILABLE",

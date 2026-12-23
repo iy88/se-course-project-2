@@ -38,9 +38,11 @@ function AttachmentExpiry({ expired, expiresAt }: { expired: boolean; expiresAt:
  */
 export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: AttachmentCardProps) {
   const [failedPreviewHref, setFailedPreviewHref] = useState<string>();
+  const missing = attachment.availability === "MISSING";
   const expired = useExpired(attachment.expiresAt, attachment.availability === "EXPIRED");
+  const unavailable = expired || missing;
   const href =
-    !expired && sessionId
+    !unavailable && sessionId
       ? qaAttachmentOpenHref({ sessionId, attachmentId: attachment.attachmentId })
       : undefined;
   const previewHref =
@@ -50,7 +52,7 @@ export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: Atta
     <article
       className={`qa-attachment-card${expired ? " is-expired" : ""}`}
       aria-label={`附件 ${attachment.filename}`}
-      data-attachment-available={!expired}
+      data-attachment-available={!unavailable}
     >
       <div className="qa-attachment-card-icon" aria-hidden="true">
         {previewHref ? (
@@ -75,12 +77,12 @@ export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: Atta
           <span>{mediaLabel(attachment.mediaType)}</span>
           <span aria-hidden="true">·</span>
           <span>{formatFileSize(attachment.sizeBytes)}</span>
-          <AttachmentExpiry expired={expired} expiresAt={attachment.expiresAt} />
+          {!missing && <AttachmentExpiry expired={expired} expiresAt={attachment.expiresAt} />}
         </p>
       </div>
       <div className="qa-attachment-card-actions">
-        {expired ? (
-          <span className="qa-attachment-status is-expired">已过期</span>
+        {unavailable ? (
+          <span className="qa-attachment-status is-expired">{missing ? "原件缺失" : "已过期"}</span>
         ) : href ? (
           <a
             href={href}

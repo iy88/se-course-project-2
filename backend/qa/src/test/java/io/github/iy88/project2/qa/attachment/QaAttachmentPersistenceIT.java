@@ -176,6 +176,22 @@ class QaAttachmentPersistenceIT {
     }
 
     @Test
+    void confirmedMissingOriginalIsDistinctFromLifecycleExpiry() {
+        byte[] content = "lost file".getBytes(StandardCharsets.UTF_8);
+        var ticket = begin("lost.txt", "text/plain", content);
+        storage.put("text/plain", content);
+        UUID id = service.confirmUpload(ACTOR, SESSION, ticket.uploadId()).attachmentId();
+        jdbc.update("UPDATE qa_attachment SET object_missing_at = ? WHERE id = ?",
+                java.sql.Timestamp.from(NOW), id);
+        var ports = context.getBean(QaAttachmentPorts.class);
+        var ref = ports.readForSnapshot(ACTOR, SESSION, List.of(id)).getFirst();
+        assertThat(ref.availabilityAt(NOW)).isEqualTo("MISSING");
+        assertThatThrownBy(() -> service.openAttachment(ACTOR, SESSION, id))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("ATTACHMENT_MISSING"));
+    }
+
+    @Test
     void lifecycleMetadataControlsConfirmationReplayAndHistoryAcrossAllMediaTypes() throws IOException {
         var ports = context.getBean(QaAttachmentPorts.class);
         for (var sample : AttachmentSamples.supported()) {

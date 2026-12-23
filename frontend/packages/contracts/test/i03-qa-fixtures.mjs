@@ -251,7 +251,8 @@ export const citationOpenCases = {
 
 export const attachmentOpenCases = {
   success: { status: 302, cacheControl: "private, no-store", locationFormat: "uri" },
-  expiredOrMissing: { status: 410, code: "ATTACHMENT_EXPIRED" },
+  missing: { status: 410, code: "ATTACHMENT_MISSING" },
+  expired: { status: 410, code: "ATTACHMENT_EXPIRED" },
   storageUnknown: { status: 503 },
   otherOwnerOrUnknown: { status: 404 },
 };

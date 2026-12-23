@@ -30,7 +30,7 @@
 | QA-09 | 应用内证据接口 | 01 | 仅当前授权反馈处理方读取最小绑定证据（见下） |
 | QA-10 | POST /qa/sessions/{sessionId}/attachments/uploads | 02 | requestId, filename, fileSpec{mediaType,sizeBytes,checksumAlgorithm,checksum}；201 uploadId,putUrl,requiredHeaders,uploadExpiresAt |
 | QA-11 | POST /qa/sessions/{sessionId}/attachments/uploads/{uploadId}/confirm | 02 | 复核实际对象；200 AttachmentView；重复同结果 |
-| QA-12 | GET /qa/sessions/{sessionId}/attachments/{attachmentId}/open | 02 | 302 短签；410 ATTACHMENT_EXPIRED；存储未知 503；他人 404 |
+| QA-12 | GET /qa/sessions/{sessionId}/attachments/{attachmentId}/open | 02 | 302 短签；410 ATTACHMENT_EXPIRED 或 ATTACHMENT_MISSING；存储未知 503；他人 404 |
 | QA-13 | DELETE /qa/sessions/{sessionId}/messages/{messageId} | 01 | expectedHistoryRevision 查询参数；200 snapshot，已删重放不推进修订；恢复字段见快照 |
 | A-13／A-14（扩展） | GET /admin/accounts、GET /admin/accounts/{accountId} | 04 | 保留基础账号字段，增加额度摘要及策略 revision、全局 reset epoch、有效账号 reset epoch；A-13 增额度筛选及稳定排序，复用分页上限 |
 | A-29 | GET /admin/accounts/{accountId}/llm-quota | 04 | 200 现有 D0 全字段，`accountResetEpoch >= 1` 与 A-13/A-14 同口径 |
@@ -60,7 +60,7 @@ GenerationRequest 为判别联合，各操作可独立携带 `options`：
 
 SessionSnapshot {sessionId,generatedTitle?,origin:{type,courseId?,sectionId?,materialVersionId?,titleSnapshots},historyRevision,throughSeq,tailAnswerVersionId|null,activeGeneration:{answerVersionId,state}|null,archivedAt|null,archiveReason|null,recoveryOperationId?,recoveryConfirmation?,messages[],sourceSummaries[],contextUsage,siblings[],generationOptionsCapabilities}。messages: User{messageId,parentMessageId|null,role:"USER",text,attachments[],createdAt} 或 Assistant{messageId,parentMessageId,role:"ASSISTANT",status,thinking:string|null,content:string,queryTokenUsage,createdAt,endedAt?,failureCode?,generationOptions}。Assistant **不再有 parts[]**；两套原文字段必须同时存在：`thinking` 缺失为 null，`content` 始终字符串；生成中只返回已提交前缀，失败保留已提交思考与正文。回答 status QUEUED/RUNNING/COMPLETED/FAILED；等待重试仍处理中。siblings{messageId,siblingIds[],selectedIndex} 按版本序升序，仅未删除。列表项 {sessionId,title,origin,lastActivityAt,activeGeneration?,archivedAt?}；title 优先显示仍绑定首题的模型短标题。首轮回答成功时同事务登记标题任务，Worker 经 `QA_TITLE` 独立预占、结算并记录原文。尚无结果、任务失败或原首题失效时回退到当前首题的安全纯文本摘要（最多 60 Unicode 码点，纯附件用首文件名）；不新增改名 API。generationOptions 提供 requested、effective 和 version；快照 generationOptionsCapabilities 提供 Rewrite 默认与已验证 Thinking 档位。
 
-AttachmentView {attachmentId,filename,mediaType,sizeBytes,expiresAt|null,availability:AVAILABLE|EXPIRED}。仅使用 OSS 报告的生命周期到期时间，未知时留空。签名异常、空签名和未知存储故障返回 503，可重试。仅到期、撤销或确证缺失返回 410。到期或确证对象缺失一律 EXPIRED，临时存储故障不改写为 EXPIRED。
+AttachmentView {attachmentId,filename,mediaType,sizeBytes,expiresAt|null,availability:AVAILABLE|EXPIRED|MISSING}。仅使用 OSS 报告的生命周期到期时间，未知时留空。签名异常、空签名和未知存储故障返回 503，可重试。仅到期、撤销或确证缺失返回 410。到期或撤销为 EXPIRED，确证原件缺失为 MISSING 并返回 ATTACHMENT_MISSING，临时存储故障不改写为 EXPIRED。
 
 CitationView {citationId,answerVersionId,materialId,materialVersionId,materialFileId,titleSnapshot,fileNameSnapshot,courseTitleSnapshot?,locators:[{unitRef,start?,end?}],availability:AVAILABLE|UNAVAILABLE|UNKNOWN,ordinal}；`ordinal` 是本轮实际发送证据在模型输入中的 1-based 编号，允许稀疏（例如 1、3），同一回答内唯一且稳定。打开按实际权威资格，不在响应提供长期 URL 或裸对象键。`sourceSummaries` 列出这些已发送依据；证据摘录或图预览如需呈现须按当前资格获取，不能仅靠历史来源快照暴露资料正文。首版引用面板只保证名称、定位、状态和打开，不保证额外缩略图 API。
 

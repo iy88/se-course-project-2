@@ -184,7 +184,7 @@ public class QaAttachmentPorts implements QaPorts.Attachments {
 
     private static QaPorts.AttachmentRef ref(QaAttachmentEntity row, Instant now, boolean available) {
         return new QaPorts.AttachmentRef(row.id(), row.filename(), row.mediaType(), row.sizeBytes(),
-                row.expiresAt(), available, row.objectId());
+                row.expiresAt(), available, row.objectId(), row.objectMissingAt() != null);
     }
 
     private Map<UUID, QaAttachmentObjectEntity> lockObjects(Set<UUID> objectIds) {

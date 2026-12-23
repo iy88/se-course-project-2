@@ -31,6 +31,7 @@ const errorMessages: Record<string, string> = {
   QA_CONTEXT_COUNT_UNAVAILABLE: "暂时无法确认上下文用量，请稍后重试。",
   MODEL_BUDGET_EXCEEDED: "模型调用额度已用完，请稍后再试。",
   MODEL_BUDGET_CONCURRENCY_LIMITED: "当前使用人数较多，请稍后重试。",
+  ATTACHMENT_MISSING: "附件原件缺失，请重新上传。",
   ATTACHMENT_EXPIRED: "文件已过期。",
   SOURCE_UNAVAILABLE: "所引用的资料当前不可打开。",
   CSRF_INVALID: "请求未能通过校验，请刷新页面后重试。",

@@ -227,7 +227,7 @@ class QaPathAndAcceptanceIT {
         fixture.attachments.add(sessionId, attachmentId, "draft.pdf", Instant.now().plusSeconds(3600), true);
         fixture.dependencies.newAttachmentStorageMissing = true;
 
-        assertRejectedWithoutWrites(sessionId, 410, "ATTACHMENT_EXPIRED",
+        assertRejectedWithoutWrites(sessionId, 410, "ATTACHMENT_MISSING",
                 new GenerationCommand(UUID.randomUUID(), "ASK", "带附件提问", List.of(attachmentId),
                         new GenerationBase(null, "0"), null));
 

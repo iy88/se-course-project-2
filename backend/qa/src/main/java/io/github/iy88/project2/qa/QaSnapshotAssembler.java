@@ -316,12 +316,10 @@ class QaSnapshotAssembler {
             if (ref == null) {
                 throw QaFailure.unavailable();
             }
-            boolean available = ref.available()
-                    && (ref.expiresAt() == null || ref.expiresAt().isAfter(now));
             result.add(new QaViews.AttachmentView(ref.attachmentId(),
                     ref.filename() == null ? "附件" : ref.filename(),
                     ref.mediaType() == null ? "application/octet-stream" : ref.mediaType(),
-                    ref.sizeBytes(), ref.expiresAt(), available ? "AVAILABLE" : "EXPIRED"));
+                    ref.sizeBytes(), ref.expiresAt(), ref.availabilityAt(now)));
         }
         return result;
     }

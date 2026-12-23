@@ -264,7 +264,7 @@ class QaGenerationService {
             throw QaFailure.unavailable();
         }
         if (stamp.newAttachmentStorageMissing()) {
-            throw new QaFailure(410, "ATTACHMENT_EXPIRED", "文件已过期。");
+            throw new QaFailure(410, "ATTACHMENT_MISSING", "附件原件缺失，请重新上传。");
         }
         QaPorts.DependencyResult result = dependencies.validateLockedDependenciesInTx(set, stamp);
         if (result == null || result.state() == null
@@ -427,6 +427,9 @@ class QaGenerationService {
             QaPorts.AttachmentRef ref = byId.get(id);
             if (ref == null) {
                 throw QaFailure.unavailable();
+            }
+            if (newAttachmentIds.contains(id) && ref.missing()) {
+                throw new QaFailure(410, "ATTACHMENT_MISSING", "附件原件缺失，请重新上传。");
             }
             if (newAttachmentIds.contains(id) && (!ref.available()
                     || (ref.expiresAt() != null && !ref.expiresAt().isAfter(now)))) {

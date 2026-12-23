@@ -2210,7 +2210,7 @@ export interface paths {
         };
         /**
          * QA-12 open QA attachment
-         * @description Redirect to a short-lived GET location for an owned confirmed attachment. Expired or confirmed missing objects return 410 ATTACHMENT_EXPIRED; storage state unknown returns 503; unknown or other users' attachments return 404.
+         * @description Redirect to a short-lived GET location for an owned confirmed attachment. Expired objects return 410 ATTACHMENT_EXPIRED and confirmed missing originals return 410 ATTACHMENT_MISSING; storage state unknown returns 503; unknown or other users' attachments return 404.
          */
         get: operations["openQaAttachment"];
         put?: never;
@@ -4932,7 +4932,7 @@ export interface components {
             /** @description OSS lifecycle expiry when reported. Null means no estimate is available. */
             expiresAt: string | null;
             /** @enum {string} */
-            availability: "AVAILABLE" | "EXPIRED";
+            availability: "AVAILABLE" | "EXPIRED" | "MISSING";
         };
         LLMQuotaRecentReset: {
             /** Format: uuid */
@@ -5051,7 +5051,7 @@ export interface components {
                 "application/json": components["schemas"]["ApiError"];
             };
         };
-        /** @description ATTACHMENT_EXPIRED: the confirmed attachment is expired or its stored object is confirmed missing. Storage state unknown returns 503; unknown or other users' attachments return 404. */
+        /** @description ATTACHMENT_EXPIRED for expiry or revocation, ATTACHMENT_MISSING for confirmed missing originals. Storage state unknown returns 503; unknown or other users' attachments return 404. */
         AttachmentExpired: {
             headers: {
                 "X-Request-Id": components["headers"]["RequestId"];

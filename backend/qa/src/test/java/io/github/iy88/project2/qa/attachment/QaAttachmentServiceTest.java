@@ -445,7 +445,7 @@ class QaAttachmentServiceTest {
     }
 
     @Test
-    void openingMissingObjectBecomesExpiredAndSchedulesCleanup() throws Exception {
+    void openingMissingObjectReportsMissingAndSchedulesCleanup() throws Exception {
         QaAttachmentEntity live = new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", PDF.length, NOW, NOW.plusSeconds(120));
         QaAttachmentObjectEntity object = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf", NOW);
         object.confirm(PDF.length, CHECKSUM, "application/pdf");
@@ -457,7 +457,7 @@ class QaAttachmentServiceTest {
 
         assertThatThrownBy(() -> service.openAttachment(ACTOR, SESSION, ATTACHMENT))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
-                        failure -> assertThat(failure.code()).isEqualTo("ATTACHMENT_EXPIRED"));
+                        failure -> assertThat(failure.code()).isEqualTo("ATTACHMENT_MISSING"));
         assertThat(live.objectMissingAt()).isEqualTo(NOW);
         assertThat(object.objectState()).isEqualTo(QaAttachmentObjectState.DELETED);
         verify(tasks).cleanupAttachment(ATTACHMENT, NOW);
