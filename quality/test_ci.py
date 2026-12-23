@@ -23,7 +23,7 @@ class WorkflowTest(unittest.TestCase):
         cls.coverage = cls.jobs["backend-coverage"]
         cls.shards = load_shards()
 
-    def test_labels_replan_the_same_pr_and_manual_dispatch_runs_everything(self):
+    def test_full_ci_label_controls_scope_and_manual_dispatch_runs_everything(self):
         triggers = self.workflow["on"]
         self.assertIn("workflow_dispatch", triggers)
         self.assertTrue({"opened", "reopened", "synchronize", "labeled", "unlabeled"}
@@ -36,16 +36,29 @@ class WorkflowTest(unittest.TestCase):
             for forced, expected in ((False, set()), (True, AREAS), (False, set())):
                 self.assertEqual(select("pull_request", base, head, force=forced)[0], expected)
 
+    def test_unrelated_labels_cannot_replace_a_pending_run_or_publish_a_gate(self):
+        ignored = "github.event.label.name && github.event.label.name != 'full-ci'"
+        active = "!github.event.label.name || github.event.label.name == 'full-ci'"
+        concurrency = self.workflow["concurrency"]
+        group = " ".join(concurrency["group"].split())
+        self.assertEqual(group, "${{ github.workflow }}-${{ " + ignored +
+                         " && format('label-{0}', github.run_id) || github.event.pull_request.number || github.run_id }}")
+        self.assertEqual(concurrency["cancel-in-progress"],
+                         "${{ github.event_name == 'pull_request' && (" + active + ") }}")
+        self.assertEqual(self.jobs["changes"]["if"], "${{ " + active + " }}")
+        self.assertEqual(self.gate["if"], "always() && (" + active + ")")
+        self.assertEqual(self.gate["name"], "${{ " + ignored + " && 'Ignored PR label' || 'Quality Gate' }}")
+        self.assertIn(ignored + " && 'Ignored PR label' ||", self.workflow["run-name"])
+
     def test_all_required_jobs_are_direct_dependencies(self):
         tests = {f"backend-{name}" for name in self.shards}
         required = tests | {
             "changes", "backend-build", "backend-coverage", "frontend", "frontend-e2e-user",
-            "frontend-e2e-admin", "source-metrics",
+            "frontend-e2e-admin", "quality-tools",
         }
         self.assertEqual(set(self.coverage["needs"]), tests | {"changes"})
         self.assertEqual(set(self.gate["needs"]), required)
         self.assertEqual(set(self.jobs), required | {"quality-gate"})
-        self.assertEqual(self.gate["if"], "always()")
         for name, job in self.jobs.items():
             with self.subTest(job=name):
                 self.assertNotIn("continue-on-error", job)
@@ -53,6 +66,14 @@ class WorkflowTest(unittest.TestCase):
                     self.assertNotIn("continue-on-error", step)
         for app in ("admin", "user"):
             self.assertEqual(self.jobs[f"frontend-e2e-{app}"]["env"]["APP"], f"{app}-web")
+
+    def test_metrics_are_the_only_conditional_tooling_step(self):
+        job = self.jobs["quality-tools"]
+        step, = [s for s in job["steps"] if "if" in s]
+        self.assertEqual(step["id"], "metrics")
+        self.assertEqual(step["run"], "python3 quality/check_metrics.py")
+        self.assertEqual(step["if"], "fromJSON(needs.changes.outputs.scope).metrics")
+        self.assertEqual(job["outputs"]["metrics"], "${{ steps.metrics.outcome }}")
 
     def test_service_dependencies_and_opt_in_suites_match_inventory(self):
         services = {name: set() for name in self.shards}
@@ -90,7 +111,8 @@ class WorkflowTest(unittest.TestCase):
             "workflows": [self.workflow["name"]], "types": ["completed"]}})
         self.assertEqual(cleanup["permissions"], {"actions": "write"})
         job = cleanup["jobs"]["cleanup"]
-        self.assertNotIn("if", job)
+        self.assertEqual(job["if"], "github.event.workflow_run.event != 'pull_request' || "
+                         "github.event.workflow_run.display_title != 'Ignored PR label'")
         step, = job["steps"]
         self.assertNotIn("if", step)
         self.assertNotIn("uses", step)
@@ -102,10 +124,13 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(upload["with"]["retention-days"], "1")
 
     def test_gate_accepts_only_planned_skips_and_rejects_missing_results(self):
-        for selected in (AREAS, {"backend", "metrics"}, {"frontend", "user", "metrics"}, set()):
+        for selected in (AREAS, {"tooling"}, {"frontend", "tooling"}, {"backend", "tooling", "metrics"},
+                         {"frontend", "user", "tooling", "metrics"}, set()):
             scope = {area: area in selected for area in AREAS}
             planned = {job: {"result": "success" if scope[area] else "skipped"}
                        for job, area in job_areas().items()}
+            if scope["tooling"]:
+                planned["quality-tools"]["outputs"] = {"metrics": "success" if scope["metrics"] else "skipped"}
             planned["changes"] = {"result": "success", "outputs": {"scope": json.dumps(scope)}}
             self.assertEqual(reconcile(planned)[1], [])
             for job in planned:
@@ -123,9 +148,14 @@ class WorkflowTest(unittest.TestCase):
                                 reconcile(checks)
                         else:
                             self.assertEqual(reconcile(checks)[1], [job])
+            if scope["tooling"]:
+                for outcome in (None, "failure", "cancelled", "skipped" if scope["metrics"] else "success"):
+                    planned["quality-tools"]["outputs"] = {"metrics": outcome} if outcome else {}
+                    self.assertEqual(reconcile(planned)[1], ["quality-tools"])
             for bad in ("", "null", "{}", json.dumps({**scope, "backend": "false"}),
                         json.dumps({**scope, "user": True, "frontend": False}),
-                        json.dumps({**scope, "backend": True, "metrics": False})):
+                        json.dumps({**scope, "backend": True, "tooling": False}),
+                        json.dumps({**scope, "backend": False, "frontend": False, "metrics": True})):
                 planned["changes"]["outputs"]["scope"] = bad
                 with self.assertRaises(ValueError):
                     reconcile(planned)
@@ -137,7 +167,7 @@ class WorkflowTest(unittest.TestCase):
         paths = b"backend/service/Foo.java\0frontend/apps/admin-web/src/new\nfile.ts\0"
         baseline.return_value = base, "whole PR"
         git.side_effect = [head.encode(), paths]
-        self.assertEqual(select("pull_request", base, head)[0], {"backend", "frontend", "admin", "metrics"})
+        self.assertEqual(select("pull_request", base, head)[0], {"backend", "frontend", "admin", "tooling", "metrics"})
         git.assert_called_with("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--")
 
     @patch("ci_scope.run_git")
