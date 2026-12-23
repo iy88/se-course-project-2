@@ -35,6 +35,16 @@ class DemoQaSeedTest {
     }
 
     @Test
+    void replaysOneTitlePerOriginalQuestionIncludingArchivedAndQuotaExhaustedSessions() throws Exception {
+        var samples = DemoQaAssets.readResponses();
+        assertThat(List.of(samples.section(), samples.guide(), samples.archived(), samples.field5(), samples.field0()))
+                .extracting(DemoQaAssets.Response::generatedTitle)
+                .doesNotHaveDuplicates().allSatisfy(title -> assertThat(title).isNotBlank());
+        assertThat(samples.regen().generatedTitle()).isNull();
+        assertThat(samples.edit().generatedTitle()).isNull();
+    }
+
+    @Test
     void preparesRealOpenableDemoAttachmentsAndSeparatesInvalidMetadata() throws Exception {
         var properties = new Properties();
         properties.setProperty("OSS_PREFIX", "test/demo");

@@ -227,7 +227,7 @@ final class DemoQaSeed {
         insertSession(ctx, session, actor.id(), "COURSE",
                 DemoQaAssets.originJson("COURSE", courseId, null, null, COURSE_TITLE, null, null),
                 courseId, null, null, asked);
-        insertQuestion(ctx, question, session, questionLogical, 1, null, response.question(), asked);
+        insertFirstQuestion(ctx, question, session, questionLogical, response, asked);
         insertAnswer(ctx, answer, session, question, 1, "COMPLETED", null, asked, answered);
         List<CitationRow> citations = insertCapturedResponse(ctx, answerKey, answer, response, null, asked, answered);
         insertGeneration(ctx, session, answerKey, question, answer, actor.id(), actor.roleUpper(), "COMPLETED",
@@ -334,7 +334,7 @@ final class DemoQaSeed {
         UUID question1 = ctx.id("qa-question-version:course:q1:1");
         Instant q1Time = ctx.next();
         Instant q1End = ctx.next();
-        insertQuestion(ctx, question1, sessionId, question1Logical, 1, null, response.question(), q1Time);
+        insertFirstQuestion(ctx, question1, sessionId, question1Logical, response, q1Time);
         UUID answer1 = ctx.id("qa-answer:course:q1:1:1");
         insertAnswer(ctx, answer1, sessionId, question1, 1, "COMPLETED", null, q1Time, q1End);
         ctx.insert("""
@@ -375,7 +375,7 @@ final class DemoQaSeed {
         UUID questionV1 = ctx.id("qa-question-version:branch:q1:1");
         Instant q1Time = ctx.next();
         Instant q1End = ctx.next();
-        insertQuestion(ctx, questionV1, sessionId, questionLogical, 1, null, responses.guide().question(), q1Time);
+        insertFirstQuestion(ctx, questionV1, sessionId, questionLogical, responses.guide(), q1Time);
         UUID answerV1 = ctx.id("qa-answer:branch:q1:1:1");
         insertAnswer(ctx, answerV1, sessionId, questionV1, 1, "COMPLETED", null, q1Time, q1End);
         insertCapturedResponse(ctx, "branch:a1v1", answerV1, responses.guide(),
@@ -414,7 +414,7 @@ final class DemoQaSeed {
         UUID question = ctx.id("qa-question-version:archived:q1:1");
         Instant qTime = ctx.next();
         Instant qEnd = ctx.next();
-        insertQuestion(ctx, question, sessionId, questionLogical, 1, null, response.question(), qTime);
+        insertFirstQuestion(ctx, question, sessionId, questionLogical, response, qTime);
         UUID answer = ctx.id("qa-answer:archived:q1:1:1");
         insertAnswer(ctx, answer, sessionId, question, 1, "COMPLETED", null, qTime, qEnd);
         ctx.insert("""
@@ -606,6 +606,15 @@ final class DemoQaSeed {
         String raw = DemoContext.sha256Hex(targetType + "|" + targetId + "|" + questionVersionId + "|"
                 + answerVersionId + "|" + citations + "|" + materials);
         return DemoContext.sha256Hex(raw);
+    }
+
+    private static void insertFirstQuestion(DemoContext ctx, UUID questionVersionId, UUID sessionId,
+            UUID questionId, DemoQaAssets.Response first, Instant askedAt) {
+        insertQuestion(ctx, questionVersionId, sessionId, questionId, 1, null, first.question(), askedAt);
+        ctx.insert("""
+                UPDATE public.qa_session SET generated_title = ?, title_question_id = ?
+                WHERE id = ?
+                """, first.generatedTitle(), questionVersionId, sessionId);
     }
 
     private static void insertQuestion(DemoContext ctx, UUID questionVersionId, UUID sessionId,

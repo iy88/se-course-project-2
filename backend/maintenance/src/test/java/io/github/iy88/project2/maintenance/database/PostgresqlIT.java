@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -148,7 +149,7 @@ class PostgresqlIT {
                 """, Integer.class) > 0);
     }
 
-    private void assertSeededRows(JdbcTemplate jdbc) {
+    private void assertSeededRows(JdbcTemplate jdbc) throws IOException {
         assertEquals(84, jdbc.queryForObject("SELECT count(*) FROM public.course_content", Integer.class));
         assertEquals(41, jdbc.queryForObject("""
                 SELECT count(DISTINCT cover_object_key) FROM public.course_content
@@ -241,6 +242,7 @@ class PostgresqlIT {
         assertReviewPreviousSnapshots(jdbc);
         assertDemoCourseCatalog(jdbc);
         assertQaSeed(jdbc);
+        assertSeededTitles(jdbc);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
     }
 
@@ -266,6 +268,18 @@ class PostgresqlIT {
                 HAVING count(DISTINCT course.id) >= 4
                 """, String.class);
         assertEquals(categories.stream().sorted().toList(), coveredCategories.stream().sorted().toList());
+    }
+
+    private static void assertSeededTitles(JdbcTemplate jdbc) throws IOException {
+        var samples = DemoQaAssets.readResponses();
+        for (var first : List.of(samples.section(), samples.guide(), samples.archived(),
+                samples.field5(), samples.field0())) {
+            assertEquals(first.generatedTitle(), jdbc.queryForObject("""
+                    SELECT s.generated_title FROM public.qa_session s
+                    JOIN public.qa_question_version q ON q.session_id = s.id AND q.id = s.title_question_id
+                    WHERE q.parent_answer_id IS NULL AND q.version_no = 1 AND q.prompt_markdown = ?
+                    """, String.class, first.question()));
+        }
     }
 
     private void assertQaSeed(JdbcTemplate jdbc) {
