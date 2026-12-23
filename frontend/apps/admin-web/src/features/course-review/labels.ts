@@ -7,6 +7,15 @@ export const reviewTypeLabels: Record<CourseReviewType, string> = {
   OFFLINE: "下线",
 };
 
+const snapshotEvents = new Map([
+  ...Object.entries(reviewTypeLabels),
+  ["CASCADE_OFFLINE", "关联下线"] as const,
+]);
+
+export function snapshotEventLabel(event: string) {
+  return snapshotEvents.get(event) ?? "课程快照";
+}
+
 export const reviewStatusLabels: Record<CourseReviewStatus, string> = {
   OPEN: "待审核",
   APPROVED: "已通过",

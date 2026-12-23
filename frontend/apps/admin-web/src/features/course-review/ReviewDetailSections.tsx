@@ -5,6 +5,7 @@ import {
   publicationProgressLabels,
   reviewStatusLabels,
   reviewTypeLabels,
+  snapshotEventLabel,
   taxonomyStatusLabel,
 } from "./labels";
 import { formatDateTime } from "../../labels";
@@ -220,7 +221,8 @@ export function PreviousSnapshotSection({
       <h3>上一正式快照</h3>
       <details className="review-previous">
         <summary>
-          快照 {previous.snapshotId} · {previous.event} · {formatDateTime(previous.takenAt)}
+          快照 {previous.snapshotId} · {snapshotEventLabel(previous.event)} ·{" "}
+          {formatDateTime(previous.takenAt)}
         </summary>
         <p>
           <strong>{previous.content.name}</strong>

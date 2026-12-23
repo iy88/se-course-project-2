@@ -45,13 +45,13 @@ function MaterialStateText({ material }: { material: CourseDraftMaterialView }) 
         ? "目标版本：—"
         : `目标版本：第 ${material.targetVersionNo} 版`}
       {material.targetVersionStatus
-        ? `（${versionStatusLabels[material.targetVersionStatus] ?? material.targetVersionStatus}）`
+        ? `（${versionStatusLabels[material.targetVersionStatus] ?? "状态待确认"}）`
         : ""}
       {material.targetFileUploadState
-        ? ` · 上传：${uploadStateLabels[material.targetFileUploadState] ?? material.targetFileUploadState}`
+        ? ` · 上传：${uploadStateLabels[material.targetFileUploadState] ?? "状态待确认"}`
         : ""}
       {material.targetFileExtractionState
-        ? ` · 提取：${extractionStateLabels[material.targetFileExtractionState] ?? material.targetFileExtractionState}`
+        ? ` · 提取：${extractionStateLabels[material.targetFileExtractionState] ?? "状态待确认"}`
         : ""}
       {material.fileName ? ` · ${material.fileName}` : ""}
     </p>

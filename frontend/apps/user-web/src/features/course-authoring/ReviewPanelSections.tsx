@@ -151,9 +151,7 @@ export function PrecheckList({
   return (
     <ul className="precheck-list">
       {visible.map((item, index) => (
-        <li key={`${item.code}-${index}`}>
-          <strong>{item.code}</strong>：{item.message}
-        </li>
+        <li key={`${item.code}-${index}`}>{item.message}</li>
       ))}
     </ul>
   );

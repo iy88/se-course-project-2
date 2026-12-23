@@ -649,6 +649,8 @@ test("已下线课程按重新上线送审，不再提交首次上线", async ({
   await page.getByRole("button", { name: "提交重新上线审核" }).click();
   expect((await sent).postDataJSON().type).toBe("REPUBLISH");
   await expect(page.getByText(/待审核申请：重新上线/)).toBeVisible();
+  await expect(page.locator(".precheck-list")).toContainText("资料绑定检查通过。");
+  await expect(page.locator(".precheck-list")).not.toContainText("BINDING_CHECK");
 });
 
 test("已上线课程可提交并撤回下线申请", async ({ page }) => {

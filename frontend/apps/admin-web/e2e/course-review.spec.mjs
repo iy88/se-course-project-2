@@ -175,6 +175,7 @@ test.describe("课程送审差异与原件", () => {
   test("更新上线申请按课程名称识别并展示渲染正文与实际差异", async ({ page }) => {
     const reviews = createCourseReviewDouble();
     reviews.setUpdateScenario();
+    reviews.setPrecheck([{ code: "BINDING_CHECK", message: "资料绑定检查通过。" }]);
     const server = await mockAdminApi(page, { invitations: reviews });
     server.signInAs("ADMIN");
     await page.goto("/courses");
@@ -191,6 +192,11 @@ test.describe("课程送审差异与原件", () => {
     const cover = page.locator('section[aria-label="课程封面对比"]');
     await expect(cover.getByAltText("上一正式快照封面课程封面")).toBeVisible();
     await expect(cover.getByAltText("本次送审封面课程封面")).toBeVisible();
+    await expect(page.locator(".review-precheck")).toContainText("资料绑定检查通过。");
+    await expect(page.locator(".review-previous summary")).toContainText("首次上线");
+    await expect(page.locator("body")).not.toContainText(
+      /FIRST_PUBLISH|BINDING_CHECK|IMAGE|DOWNLOAD/,
+    );
     await expect(diff).toContainText("第二章（新增）");
     await expect(diff).toContainText("新增小节");
     const binding = diff.locator(".review-change").filter({ hasText: "示例讲义" });
