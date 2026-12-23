@@ -64,7 +64,7 @@ public class SemanticRetention {
                   from stale s where b.batch_id in (s.active_batch_id,s.pending_batch_id)
                 )
                 update semantic_compute_state s set active_batch_id=null, pending_batch_id=null,
-                  pending_from_revision=null,pending_to_revision=null,pending_first_dirty_at=null,
+                  pending_recovery_scan=false,pending_from_revision=null,pending_to_revision=null,pending_first_dirty_at=null,
                   pending_last_dirty_at=null,pending_due_at=null,pending_hard_due_at=null
                 from stale old where s.task_type=old.task_type and s.scope_key=old.scope_key
                 """, args);

@@ -18,21 +18,21 @@ import tools.jackson.databind.json.JsonMapper;
 record VectorProjection(SemanticSourcePort source, SemanticCourseCatalogPort catalog, VectorIndex index,
         Corpora corpora, SemanticDirty dirty, SemanticSettings settings, JsonMapper json) {
 
+    private enum SourceStatus {
+        CURRENT, UNAVAILABLE, REPLACED
+    }
+
     PreparedPage prepare(String key, String checkpoint) {
         String gen = source.currentGeneration();
         if (gen == null) {
-            return PageResult::complete;
+            return PageResult::unavailable;
         }
         if ("*".equals(key)) {
             return rebuild(gen, checkpoint);
         }
         UUID course = UUID.fromString(key);
-        try {
-            return checkpoint == null ? freeze(gen, course) : advance(gen, course,
-                    json.readValue(checkpoint, SectionAggregation.class));
-        } catch (SourceManifestUnavailable lost) {
-            return PageResult::discard;
-        }
+        return checkpoint == null ? freeze(gen, course) : advance(gen, course,
+                json.readValue(checkpoint, SectionAggregation.class));
     }
 
     private PreparedPage rebuild(String gen, String checkpoint) {
@@ -52,19 +52,24 @@ record VectorProjection(SemanticSourcePort source, SemanticCourseCatalogPort cat
             }
             corpora.initialize(gen);
             var head = corpora.lock(gen);
-            refresh(gen, head.corpusRevision);
+            dirty.mark(SemanticTaskType.NETWORK, gen, gen, head.corpusRevision);
+            dirty.markRecovery(gen, head.corpusRevision);
             return PageResult.complete();
         };
     }
 
     private PreparedPage freeze(String gen, UUID course) {
-        var manifest = source.freezePublishedVectorManifest(course, gen);
-        if (manifest.isPresent()) {
-            String checkpoint = json.writeValueAsString(new SectionAggregation(manifest.get()));
-            return () -> PageResult.next(checkpoint);
+        try {
+            var manifest = source.freezePublishedVectorManifest(course, gen);
+            if (manifest.isPresent()) {
+                String checkpoint = json.writeValueAsString(new SectionAggregation(manifest.get()));
+                return () -> PageResult.next(checkpoint);
+            }
+        } catch (SourceManifestUnavailable lost) {
+            return () -> pendingResult(generationStatus(gen));
         }
         if (!catalog.readCurrent(List.of(course)).isEmpty()) {
-            return PageResult::discard;
+            return () -> pendingResult(generationStatus(gen));
         }
         return () -> publish(gen, course, null, new SectionAggregation.Result(List.of(), List.of()));
     }
@@ -74,26 +79,32 @@ record VectorProjection(SemanticSourcePort source, SemanticCourseCatalogPort cat
         if (!ref.modelGeneration().equals(gen) || !ref.courseId().equals(course)) {
             return PageResult::discard;
         }
-        var page = source.readFrozenVectorPage(ref, partial.cursor(), settings.batch);
-        var next = partial.accept(page);
-        if (!page.complete()) {
-            String checkpoint = json.writeValueAsString(next);
-            return () -> PageResult.next(checkpoint);
+        try {
+            var page = source.readFrozenVectorPage(ref, partial.cursor(), settings.batch);
+            var next = partial.accept(page);
+            if (!page.complete()) {
+                String checkpoint = json.writeValueAsString(next);
+                return () -> PageResult.next(checkpoint);
+            }
+            var current = catalog.readCurrent(List.of(course)).stream().filter(c ->
+                    c.contentId().equals(ref.contentId()) && c.publicationEpoch() == ref.publicationEpoch()).findFirst();
+            if (current.isEmpty()) {
+                return PageResult::discard;
+            }
+            var output = next.finish(current.get());
+            return () -> publish(gen, course, ref, output);
+        } catch (SourceManifestUnavailable lost) {
+            // A frozen read can fail during repair or because a successor replaced its manifest.
+            return () -> pendingResult(sourceStatus(gen, course, ref));
         }
-        var current = catalog.readCurrent(List.of(course)).stream().filter(c ->
-                c.contentId().equals(ref.contentId()) && c.publicationEpoch() == ref.publicationEpoch()).findFirst();
-        if (current.isEmpty()) {
-            return PageResult::discard;
-        }
-        var output = next.finish(current.get());
-        return () -> publish(gen, course, ref, output);
     }
 
     private PageResult publish(String gen, UUID course, SourceManifestRef ref, SectionAggregation.Result result) {
         corpora.initialize(gen);
         Corpus head = corpora.lock(gen);
-        if (!matchesCurrentPublication(gen, course, ref)) {
-            return PageResult.discard();
+        SourceStatus status = sourceStatus(gen, course, ref);
+        if (status != SourceStatus.CURRENT) {
+            return pendingResult(status);
         }
         var before = index.byCourses(gen, head.corpusRevision, List.of(course));
         if (!before.equals(result.nodes())) {
@@ -103,21 +114,53 @@ record VectorProjection(SemanticSourcePort source, SemanticCourseCatalogPort cat
         return PageResult.complete();
     }
 
-    private boolean matchesCurrentPublication(String gen, UUID course, SourceManifestRef ref) {
-        if (!gen.equals(source.currentGeneration())) {
-            return false;
-        }
-        var current = catalog.readCurrent(List.of(course)).stream().findFirst();
-        if (ref == null && current.isPresent() || ref != null && current.filter(entry ->
-                entry.contentId().equals(ref.contentId()) && entry.publicationEpoch() == ref.publicationEpoch())
-                .isEmpty()) {
-            return false;
+    private SourceStatus sourceStatus(String gen, UUID course, SourceManifestRef ref) {
+        var status = publicationStatus(gen, course, ref);
+        if (status != SourceStatus.CURRENT) {
+            return status;
         }
         try {
-            return Objects.equals(ref, source.freezePublishedVectorManifest(course, gen).orElse(null));
+            var current = source.freezePublishedVectorManifest(course, gen);
+            if (Objects.equals(ref, current.orElse(null))) {
+                return SourceStatus.CURRENT;
+            }
+            if (current.isPresent()) {
+                return SourceStatus.REPLACED;
+            }
         } catch (SourceManifestUnavailable lost) {
-            return false;
+            return recheckUnavailable(gen, course, ref);
         }
+        return recheckUnavailable(gen, course, ref);
+    }
+
+    private SourceStatus recheckUnavailable(String gen, UUID course, SourceManifestRef ref) {
+        // The catalog may have advanced while the source was checking the active scope.
+        return publicationStatus(gen, course, ref) == SourceStatus.REPLACED
+                ? SourceStatus.REPLACED : SourceStatus.UNAVAILABLE;
+    }
+
+    private SourceStatus publicationStatus(String gen, UUID course, SourceManifestRef ref) {
+        var generation = generationStatus(gen);
+        if (generation != SourceStatus.CURRENT) {
+            return generation;
+        }
+        var current = catalog.readCurrent(List.of(course)).stream().findFirst();
+        boolean samePublication = ref == null ? current.isEmpty() : current.filter(entry ->
+                entry.contentId().equals(ref.contentId()) && entry.publicationEpoch() == ref.publicationEpoch())
+                .isPresent();
+        return samePublication ? SourceStatus.CURRENT : SourceStatus.REPLACED;
+    }
+
+    private SourceStatus generationStatus(String gen) {
+        String current = source.currentGeneration();
+        if (current == null) {
+            return SourceStatus.UNAVAILABLE;
+        }
+        return gen.equals(current) ? SourceStatus.CURRENT : SourceStatus.REPLACED;
+    }
+
+    private static PageResult pendingResult(SourceStatus status) {
+        return status == SourceStatus.REPLACED ? PageResult.discard() : PageResult.unavailable();
     }
 
     private void refresh(String gen, long revision) {

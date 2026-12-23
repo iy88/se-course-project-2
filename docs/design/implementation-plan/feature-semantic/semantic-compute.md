@@ -42,7 +42,7 @@ flowchart TD
 
 输入只取当前成功上线、活动 search scope、当前模型代次的 COURSE 向量快照。对每节取 SECTION_BODY 切片，按 locator.sectionId 分组，OUTLINE 仅作为无正文切片时的已有向量回退。没有可用非零有限向量则节点仍可作为结构节点但不参与相似度计算。资料及问答、个人输入不纳入课程向量，防止重复绑定、泄露、污染。零向量/非有限数/维度错误排除并登记，禁止使用随机或虚假向量。
 
-每次 VECTOR_PROJECT 首次读取通过 [冻结来源契约](contracts.md#11-冻结向量来源) 固定 contentId、publicationEpoch、modelGeneration、精确 manifestId/digest/count，先持久化再分页。跨页、重试、Worker 重启只能继续同一 manifest；旧版不可读/失效即丢弃整轮候选与部分聚合 checkpoint，从新活动版本重新登记任务（尚无可用活动来源则等待现有发布/恢复事件唤醒），不可混入新版页。最终发布前核对完整性与当前资格。
+每次 VECTOR_PROJECT 首次读取通过 [冻结来源契约](contracts.md#11-冻结向量来源) 固定 contentId、publicationEpoch、modelGeneration、精确 manifestId/digest/count，先持久化再分页。跨页、重试、Worker 重启只能继续同一 manifest；同一来源暂不可读时按本批次剩余次数与总期限重试，耗尽后停止派发并等待有效事件或恢复重扫。确认来源换代后丢弃整轮候选与部分聚合 checkpoint，从新活动版本重新登记任务，不可混入新版页。最终发布前核对完整性与当前资格。
 
 - 节 s = normalize(avg(normalize(v_i)))。
 - 章仅为分组和聚合中间量，不另建语义节点；章向量由有效节向量等权聚合，课程 c = normalize(avg(有效章向量))。空课程可使用既有课程公开摘要向量（若实际存在且同代）；否则暂不推荐、不构造语义边。

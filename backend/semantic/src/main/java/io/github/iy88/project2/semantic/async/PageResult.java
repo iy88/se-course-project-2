@@ -4,7 +4,7 @@ import java.util.Objects;
 
 public record PageResult(Outcome outcome, String checkpoint) {
     public enum Outcome {
-        NEXT, COMPLETE, DISCARD
+        NEXT, COMPLETE, DISCARD, SOURCE_UNAVAILABLE
     }
 
     public PageResult {
@@ -20,6 +20,10 @@ public record PageResult(Outcome outcome, String checkpoint) {
 
     public static PageResult complete() {
         return new PageResult(Outcome.COMPLETE, null);
+    }
+
+    public static PageResult unavailable() {
+        return new PageResult(Outcome.SOURCE_UNAVAILABLE, null);
     }
 
     public static PageResult discard() {

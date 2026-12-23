@@ -18,6 +18,11 @@ public interface SemanticDirty {
     /** Merges newly committed facts into the pending window in the caller's transaction. */
     void mark(SemanticTaskType type, String scopeKey, String generation, Long corpusRevision);
 
+    /** Registers a complete learner rebuild even if the active corpus revision did not change. */
+    default void markRecovery(String generation, long corpusRevision) {
+        mark(SemanticTaskType.CORPUS, generation, generation, corpusRevision);
+    }
+
     boolean updating(SemanticTaskType type, String scopeKey);
 
     /** Claims a global scan receipt and marks the account in the same transaction as its checkpoint. */

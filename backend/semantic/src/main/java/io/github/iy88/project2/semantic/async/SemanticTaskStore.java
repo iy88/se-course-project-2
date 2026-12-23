@@ -154,6 +154,10 @@ final class SemanticTaskStore {
                 ON CONFLICT (model_generation, corpus_revision, account_id) DO UPDATE
                     SET batch_id = EXCLUDED.batch_id, registered_at = EXCLUDED.registered_at
                     WHERE semantic_recommend_dispatch_receipt.batch_id <> EXCLUDED.batch_id
+                      AND EXISTS (
+                          SELECT 1 FROM public.semantic_compute_batch b
+                          WHERE b.batch_id = EXCLUDED.batch_id AND b.recovery_scan
+                      )
                 """)
                 .setParameter("generation", generation)
                 .setParameter("revision", revision)

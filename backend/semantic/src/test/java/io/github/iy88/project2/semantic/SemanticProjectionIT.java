@@ -221,6 +221,7 @@ class SemanticProjectionIT {
             return after == null || after.toString().compareTo(a.courseId().toString()) < 0 ? List.of(a) : List.of();
         });
         run(SemanticTaskType.VECTOR, "*");
+        verify(dirty).markRecovery(GEN, 2L);
         verify(dirty).mark(SemanticTaskType.VECTOR, b.courseId().toString());
         verify(dirty).mark(SemanticTaskType.VECTOR, a.courseId().toString());
         when(source.freezePublishedVectorManifest(b.courseId(), GEN)).thenReturn(Optional.empty());

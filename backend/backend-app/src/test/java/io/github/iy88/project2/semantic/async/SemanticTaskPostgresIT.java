@@ -44,6 +44,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import org.flywaydb.core.Flyway;
 import org.hibernate.boot.model.naming.PhysicalNamingStrategySnakeCaseImpl;
 import org.hibernate.cfg.Configuration;
@@ -275,7 +276,7 @@ class SemanticTaskPostgresIT {
     }
 
     @Test
-    void rescanningAnUnchangedCorpusRedispatchesPersonalWorkWithoutResettingItsPendingWindow() {
+    void onlyRecoveryRedispatchesAnUnchangedCorpusAndPreservesPersonalPendingWork() {
         String generation = "stable-model";
         long revision = 7;
         UUID learner = UUID.fromString(scope);
@@ -301,18 +302,80 @@ class SemanticTaskPostgresIT {
         var firstPersonal = claim(firstPersonalDelivery, false).attempt();
         var secondScan = claim(deliveryAt(10, corpusRoute), false).attempt();
         assertThat(tx.inTransaction(() -> tasks.commit(secondScan, () -> {
-            assertThat(tasks.dispatchLearner(generation, revision, learner, secondScan.batchId())).isTrue();
+            assertThat(tasks.dispatchLearner(generation, revision, learner, secondScan.batchId())).isFalse();
+            return PageResult.complete();
+        }))).isEqualTo(Settlement.ACK);
+        assertThat(scopeRevision("dirty_revision", scope)).isOne();
+        assertThat(jdbc.queryForObject("SELECT batch_id FROM semantic_recommend_dispatch_receipt",
+                UUID.class)).isEqualTo(firstScan.batchId());
+
+        tx.inTransaction(() -> {
+            tasks.markRecovery(generation, revision);
+            return null;
+        });
+        var recoveryScan = claim(deliveryAt(15, corpusRoute), false).attempt();
+        assertThat(tx.inTransaction(() -> tasks.commit(recoveryScan, () -> {
+            assertThat(tasks.dispatchLearner(generation, revision, learner, recoveryScan.batchId())).isTrue();
+            assertThat(tasks.dispatchLearner(generation, revision, learner, recoveryScan.batchId())).isFalse();
             return PageResult.complete();
         }))).isEqualTo(Settlement.ACK);
         assertThat(jdbc.queryForObject("SELECT batch_id FROM semantic_recommend_dispatch_receipt",
-                UUID.class)).isEqualTo(secondScan.batchId());
+                UUID.class)).isEqualTo(recoveryScan.batchId());
 
         var exhaustedPersonal = claim(firstPersonalDelivery, true).attempt();
         assertThat(commit(firstPersonal, PageResult.complete())).isEqualTo(Settlement.CLOSE);
         assertThat(tx.inTransaction(() -> tasks.retry(exhaustedPersonal))).isEqualTo(Settlement.ACK);
-        assertThat(windowTimestamp("pending_first_dirty_at")).isEqualTo(START.plusSeconds(10));
+        assertThat(windowTimestamp("pending_first_dirty_at")).isEqualTo(START.plusSeconds(15));
         assertThat(scopeRevision("pending_from_revision", scope)).isOne();
-        var replacement = claim(deliveryAt(15, personalRoute), false).attempt();
+        var replacement = claim(deliveryAt(20, personalRoute), false).attempt();
+        assertThat(replacement.capturedTo()).isEqualTo(2);
+        assertThat(commit(replacement, PageResult.complete())).isEqualTo(Settlement.ACK);
+    }
+
+    @Test
+    void unavailableFrozenSourceStopsAtTheAttemptLimitUntilNewFactsArrive() {
+        markAt(0);
+        var initial = claim(deliveryAt(5), false).attempt();
+        assertThat(commit(initial, PageResult.next("{\"frozen\":1}"))).isEqualTo(Settlement.ACK);
+        var failedPage = claim(deliveryAt(5), false).attempt();
+        assertThat(commit(failedPage, PageResult.unavailable())).isEqualTo(Settlement.ACK);
+        var retry = claim(deliveryAt(10), false).attempt();
+        assertThat(retry.batchId()).isEqualTo(initial.batchId());
+        assertThat(retry.checkpoint()).isEqualTo(failedPage.checkpoint());
+        assertThat(jdbc.queryForObject("""
+                SELECT task_deadline_at FROM semantic_compute_batch WHERE batch_id = ?
+                """, OffsetDateTime.class, retry.batchId()).toInstant()).isEqualTo(START.plusSeconds(125));
+        assertThat(commit(retry, PageResult.unavailable())).isEqualTo(Settlement.ACK);
+        assertThat(tasks.networkState(null)).isEqualTo(NetworkState.FAILED);
+        assertThat(revision("processed_revision")).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT last_error_code FROM semantic_compute_batch WHERE batch_id = ?
+                """, String.class, retry.batchId())).isEqualTo("SOURCE_MANIFEST_UNAVAILABLE");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM semantic_compute_batch", Integer.class)).isOne();
+        assertThat(outbox.due(epoch, route(), 10, at(60))).isEmpty();
+
+        markAt(61);
+        var replacement = claim(deliveryAt(66), false).attempt();
+        assertThat(replacement.batchId()).isNotEqualTo(initial.batchId());
+        assertThat(replacement.capturedFrom()).isOne();
+        assertThat(replacement.capturedTo()).isEqualTo(2);
+        assertThat(replacement.checkpoint()).isNull();
+        assertThat(commit(replacement, PageResult.complete())).isEqualTo(Settlement.ACK);
+        assertThat(tasks.networkState(null)).isEqualTo(NetworkState.IDLE);
+    }
+
+    @Test
+    void unavailableFrozenSourceStillDispatchesAnIndependentPendingWindow() {
+        markAt(0);
+        var initial = claim(deliveryAt(5), false).attempt();
+        assertThat(commit(initial, PageResult.unavailable())).isEqualTo(Settlement.ACK);
+        markAt(6);
+        var retry = claim(deliveryAt(10), false).attempt();
+        assertThat(commit(retry, PageResult.unavailable())).isEqualTo(Settlement.ACK);
+        assertThat(windowTimestamp("pending_first_dirty_at")).isEqualTo(START.plusSeconds(6));
+        assertThat(windowTimestamp("pending_hard_due_at")).isEqualTo(START.plusSeconds(21));
+        var replacement = claim(deliveryAt(11), false).attempt();
+        assertThat(replacement.capturedFrom()).isOne();
         assertThat(replacement.capturedTo()).isEqualTo(2);
         assertThat(commit(replacement, PageResult.complete())).isEqualTo(Settlement.ACK);
     }
@@ -353,7 +416,7 @@ class SemanticTaskPostgresIT {
 
     @Test
     @EnabledIf("rabbitAvailable")
-    void watchdogAbortsOriginalChannelAndSecondWorkerSettlesBrokerRedelivery() throws Exception {
+    void watchdogRedeliveryCanExhaustAnUnavailableSourceAndLaterEventsRecover() throws Exception {
         var rabbit = rabbitClient();
         var attempts = new AtomicInteger();
         var firstCommit = new AtomicInteger();
@@ -362,7 +425,8 @@ class SemanticTaskPostgresIT {
         var releaseFirst = new CountDownLatch(1);
         var workerEvents = new SemanticEvents(runtime, receipts, tx, tasks, clock);
         SemanticPageCalculator calculator = (type, key, generation, revision, batch, checkpoint) -> {
-            if (attempts.incrementAndGet() == 1) {
+            int run = attempts.incrementAndGet();
+            if (run == 1) {
                 await(releaseFirst);
                 firstReturned.countDown();
                 return () -> {
@@ -370,10 +434,10 @@ class SemanticTaskPostgresIT {
                     return PageResult.complete();
                 };
             }
-            return () -> {
+            return run == 2 ? () -> {
                 secondCommit.countDown();
-                return PageResult.complete();
-            };
+                return PageResult.unavailable();
+            } : PageResult::complete;
         };
         var processing = new SemanticWorker(tasks, calculator, tx, clock);
         var publisherConnection = new CachingConnectionFactory(rabbitClient());
@@ -391,7 +455,7 @@ class SemanticTaskPostgresIT {
                 at(100);
                 first.start();
                 second.start();
-                publishCourseChanged(publisher);
+                publishCourseChanged(publisher, "first-publication", 0);
                 assertThat(publisher.publishDue(epoch, route(), 10, at(5)).published()).isOne();
                 try {
                     assertThat(secondCommit.await(20, TimeUnit.SECONDS)).isTrue();
@@ -401,12 +465,19 @@ class SemanticTaskPostgresIT {
                     releaseFirst.countDown();
                 }
                 assertThat(firstReturned.await(5, TimeUnit.SECONDS)).isTrue();
+                awaitState(() -> "FAILED".equals(jdbc.queryForObject("""
+                        SELECT compute_batch_status FROM semantic_compute_batch WHERE scope_key = ?
+                        """, String.class, scope)));
+                assertThat(publisher.publishDue(epoch, route(), 10, at(30)).published()).isZero();
+                assertThat(jdbc.queryForObject("""
+                        SELECT execution_epoch FROM semantic_compute_batch WHERE scope_key = ?
+                        """, Long.class, scope)).isEqualTo(2);
+                publishCourseChanged(publisher, "replacement-publication", 31);
+                assertThat(publisher.publishDue(epoch, route(), 10, at(36)).published()).isOne();
+                awaitState(() -> revision("processed_revision") == 2);
             }
             assertThat(firstCommit.get()).isZero();
-            assertThat(revision("processed_revision")).isOne();
-            assertThat(jdbc.queryForObject("""
-                    SELECT execution_epoch FROM semantic_compute_batch WHERE scope_key = ?
-                    """, Long.class, scope)).isEqualTo(2);
+            assertThat(attempts.get()).isEqualTo(3);
             assertThat(channel.queueDeclarePassive(SemanticTopology.taskQueue(SemanticTopology.shard(scope)))
                     .getMessageCount()).isZero();
             deleteSemanticQueues(channel);
@@ -415,20 +486,24 @@ class SemanticTaskPostgresIT {
         }
     }
 
-    private void publishCourseChanged(OutboxPublisher publisher) throws Exception {
+    private void publishCourseChanged(OutboxPublisher publisher, String version, int occurredAt) throws Exception {
         var producer = new SemanticEventOutbox(outbox, runtime);
         tx.inTransaction(() -> {
-            producer.courseChanged(UUID.fromString(scope), "active-version", at(0));
+            producer.courseChanged(UUID.fromString(scope), version, at(occurredAt));
             return null;
         });
         var route = new OutboxRoute(SemanticTopology.EVENT_EXCHANGE, SemanticTopology.COURSE_CHANGED);
         assertThat(publisher.publishDue(epoch, route, 10, clock.instant()).published()).isOne();
 
+        awaitState(() -> tasks.updating(SemanticTaskType.VECTOR, scope));
+    }
+
+    private static void awaitState(BooleanSupplier reached) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (!tasks.updating(SemanticTaskType.VECTOR, scope) && System.nanoTime() < deadline) {
+        while (!reached.getAsBoolean() && System.nanoTime() < deadline) {
             Thread.sleep(20);
         }
-        assertThat(tasks.updating(SemanticTaskType.VECTOR, scope)).isTrue();
+        assertThat(reached.getAsBoolean()).isTrue();
     }
 
     private static boolean rabbitAvailable() {

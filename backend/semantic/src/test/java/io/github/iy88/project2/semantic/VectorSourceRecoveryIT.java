@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -101,15 +102,19 @@ class VectorSourceRecoveryIT {
 
         clearInvocations(dirty);
         when(source.freezePublishedVectorManifest(a.courseId(), GEN)).thenThrow(new SourceManifestUnavailable());
-        assertThat(commit(tx, vectors.prepare(a.courseId().toString(), null))).isEqualTo(PageResult.discard());
+        assertThat(commit(tx, vectors.prepare(a.courseId().toString(), null))).isEqualTo(PageResult.unavailable());
         doReturn(Optional.empty()).when(source).freezePublishedVectorManifest(a.courseId(), GEN);
-        assertThat(commit(tx, vectors.prepare(a.courseId().toString(), null))).isEqualTo(PageResult.discard());
+        assertThat(commit(tx, vectors.prepare(a.courseId().toString(), null))).isEqualTo(PageResult.unavailable());
 
         when(source.freezePublishedVectorManifest(a.courseId(), GEN)).thenReturn(Optional.of(initial));
         var start = commit(tx, vectors.prepare(a.courseId().toString(), null));
         var finalPage = vectors.prepare(a.courseId().toString(), start.checkpoint());
         when(source.freezePublishedVectorManifest(a.courseId(), GEN)).thenThrow(new SourceManifestUnavailable());
-        assertThat(commit(tx, finalPage)).isEqualTo(PageResult.discard());
+        assertThat(commit(tx, finalPage)).isEqualTo(PageResult.unavailable());
+        doReturn(Optional.of(initial)).when(source).freezePublishedVectorManifest(a.courseId(), GEN);
+        doThrow(new SourceManifestUnavailable()).when(source).readFrozenVectorPage(initial, null, 64);
+        assertThat(commit(tx, vectors.prepare(a.courseId().toString(), start.checkpoint())))
+                .isEqualTo(PageResult.unavailable());
         var oldHead = corpora.findById(GEN).orElseThrow();
         assertThat(oldHead.corpusRevision).isEqualTo(2);
         assertThat(oldHead.networkProjectionId).isEqualTo(originalNetwork);
@@ -117,7 +122,26 @@ class VectorSourceRecoveryIT {
         assertThat(similarities(jdbc, originalNetwork)).hasSize(2);
         verifyNoInteractions(dirty);
 
+        var revision = new CourseEntry(a.courseId(), UUID.randomUUID(), 2, a.title(), a.intro(),
+                a.coverUrl(), a.categoryId(), a.categoryName(), a.tagIds(), a.firstPublishedAt(), a.sections());
+        when(catalog.readCurrent(List.of(a.courseId()))).thenReturn(List.of(revision));
+        assertThat(commit(tx, vectors.prepare(a.courseId().toString(), start.checkpoint())))
+                .isEqualTo(PageResult.discard());
+
+        fixture(source, catalog, a, "a1", List.of(0.8f, 0.6f));
+        assertThat(commit(tx, vectors.prepare(a.courseId().toString(), start.checkpoint())))
+                .isEqualTo(PageResult.complete());
+        assertThat(corpora.findById(GEN).orElseThrow().corpusRevision).isEqualTo(2);
+        verifyNoInteractions(dirty);
+
+        doThrow(new SourceManifestUnavailable()).when(source).readFrozenVectorPage(initial, null, 64);
         fixture(source, catalog, a, "a-recovered", List.of(1f, 0f));
+        assertThat(commit(tx, vectors.prepare(a.courseId().toString(), start.checkpoint())))
+                .isEqualTo(PageResult.discard());
+        when(source.currentGeneration()).thenReturn("new-generation");
+        assertThat(commit(tx, vectors.prepare(a.courseId().toString(), start.checkpoint())))
+                .isEqualTo(PageResult.discard());
+        when(source.currentGeneration()).thenReturn(GEN);
         project(vectors, tx, a);
         var recoveredNetwork = UUID.randomUUID();
         assertThat(commit(tx, networks.prepare(GEN, 3, recoveredNetwork, null))).isEqualTo(PageResult.complete());
@@ -140,9 +164,9 @@ class VectorSourceRecoveryIT {
                 GEN, digest, digest, 1, 2);
         doReturn(Optional.of(ref)).when(source).freezePublishedVectorManifest(course.courseId(), GEN);
         var section = course.sections().getFirst();
-        when(source.readFrozenVectorPage(ref, null, 64)).thenReturn(new SourcePage(ref, List.of(new SourceChunk(
-                "body", "SECTION_BODY", new Locator(section.chapterId(), section.sectionId()), digest, embedding)),
-                null, true));
+        var page = new SourcePage(ref, List.of(new SourceChunk("body", "SECTION_BODY",
+                new Locator(section.chapterId(), section.sectionId()), digest, embedding)), null, true);
+        doReturn(page).when(source).readFrozenVectorPage(ref, null, 64);
         return ref;
     }
 

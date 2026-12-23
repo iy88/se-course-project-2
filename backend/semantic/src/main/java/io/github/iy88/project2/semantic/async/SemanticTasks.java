@@ -15,6 +15,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 public final class SemanticTasks implements SemanticDirty {
+    private static final String SOURCE_UNAVAILABLE = "SOURCE_MANIFEST_UNAVAILABLE";
     public enum Settlement {
         ACK, DEFER, CLOSE
     }
@@ -57,6 +58,16 @@ public final class SemanticTasks implements SemanticDirty {
 
     @Override
     public void mark(SemanticTaskType type, String scopeKey, String generation, Long corpusRevision) {
+        mark(type, scopeKey, generation, corpusRevision, false);
+    }
+
+    @Override
+    public void markRecovery(String generation, long corpusRevision) {
+        mark(SemanticTaskType.CORPUS, generation, generation, corpusRevision, true);
+    }
+
+    private void mark(SemanticTaskType type, String scopeKey, String generation, Long corpusRevision,
+            boolean recoveryScan) {
         if (!settings.enabled()) {
             return;
         }
@@ -70,6 +81,7 @@ public final class SemanticTasks implements SemanticDirty {
             invalidatePriorEpoch(scope, epoch);
         }
         scope.target(generation, corpusRevision);
+        scope.pendingRecoveryScan |= recoveryScan;
         scope.dirtyRevision++;
         updatePending(scope, clock.instant());
     }
@@ -178,7 +190,8 @@ public final class SemanticTasks implements SemanticDirty {
             return new Claim(Settlement.DEFER, null);
         }
         if (!mayAttempt(batch, now)) {
-            fail(scope, batch, now, "EXECUTION_LIMIT");
+            fail(scope, batch, now, SOURCE_UNAVAILABLE.equals(batch.lastErrorCode)
+                    ? SOURCE_UNAVAILABLE : "EXECUTION_LIMIT");
             return new Claim(Settlement.ACK, null);
         }
         return null;
@@ -206,6 +219,7 @@ public final class SemanticTasks implements SemanticDirty {
             case COMPLETE -> finish(scope, batch, now);
             case DISCARD -> discard(scope, batch, now);
             case NEXT -> continuePage(batch, result.checkpoint(), now);
+            case SOURCE_UNAVAILABLE -> retryOrFail(scope, batch, now, SOURCE_UNAVAILABLE);
         }
         store.flush();
         checkDeadline(attempt);
@@ -223,7 +237,13 @@ public final class SemanticTasks implements SemanticDirty {
             return Settlement.CLOSE;
         }
         checkDeadline(attempt);
-        Instant now = clock.instant();
+        retryOrFail(scope, batch, clock.instant(), "PAGE_FAILED");
+        store.flush();
+        checkDeadline(attempt);
+        return Settlement.ACK;
+    }
+
+    private void retryOrFail(SemanticScope scope, SemanticBatch batch, Instant now, String cause) {
         long delay = switch (batch.attemptCount) {
             case 1 -> 5;
             case 2 -> 30;
@@ -232,15 +252,12 @@ public final class SemanticTasks implements SemanticDirty {
         Instant retryAt = now.plusSeconds(delay);
         if (mayAttempt(batch, retryAt)) {
             batch.computeBatchStatus = BatchStatus.RETRY_WAIT;
-            batch.lastErrorCode = "PAGE_FAILED";
+            batch.lastErrorCode = cause;
             batch.retryAt = retryAt;
             store.dispatch(batch, retryAt);
         } else {
-            fail(scope, batch, now, "PAGE_FAILED");
+            fail(scope, batch, now, cause);
         }
-        store.flush();
-        checkDeadline(attempt);
-        return Settlement.ACK;
     }
 
     private static boolean owns(SemanticScope scope, SemanticBatch batch, Attempt attempt) {
@@ -266,6 +283,7 @@ public final class SemanticTasks implements SemanticDirty {
 
     private void finish(SemanticScope scope, SemanticBatch batch, Instant now) {
         batch.computeBatchStatus = BatchStatus.SUCCEEDED;
+        batch.lastErrorCode = null;
         batch.checkpoint = null;
         scope.processedRevision = batch.capturedToRevision;
         scope.activeBatchId = null;
@@ -275,8 +293,9 @@ public final class SemanticTasks implements SemanticDirty {
     private void discard(SemanticScope scope, SemanticBatch batch, Instant now) {
         batch.computeBatchStatus = BatchStatus.DISCARDED;
         batch.checkpoint = null;
-        batch.lastErrorCode = "SOURCE_MANIFEST_UNAVAILABLE";
+        batch.lastErrorCode = "SOURCE_MANIFEST_CHANGED";
         scope.activeBatchId = null;
+        scope.pendingRecoveryScan |= batch.recoveryScan;
         if (scope.pendingBatchId == null) {
             updatePending(scope, now);
         } else {
@@ -287,6 +306,7 @@ public final class SemanticTasks implements SemanticDirty {
 
     private void continuePage(SemanticBatch batch, String checkpoint, Instant now) {
         batch.computeBatchStatus = BatchStatus.READY;
+        batch.lastErrorCode = null;
         batch.checkpoint = checkpoint;
         batch.retryAt = now;
         batch.attemptCount = 0;
@@ -300,6 +320,7 @@ public final class SemanticTasks implements SemanticDirty {
         scope.activeBatchId = null;
         store.deadLetter(batch, now);
         if (scope.pendingBatchId != null) {
+            scope.pendingRecoveryScan |= batch.recoveryScan;
             scope.pendingFromRevision = scope.processedRevision + 1;
         }
         dispatchPending(scope, now);

@@ -29,6 +29,7 @@ class SemanticScope {
     long processedRevision;
     UUID activeBatchId;
     UUID pendingBatchId;
+    boolean pendingRecoveryScan;
     Long pendingFromRevision;
     Long pendingToRevision;
     Instant pendingFirstDirtyAt;
@@ -61,6 +62,7 @@ class SemanticScope {
         batch.windowHardDueAt = pendingHardDueAt;
         batch.corpusGeneration = desiredCorpusGeneration;
         batch.corpusRevision = desiredCorpusRevision;
+        batch.recoveryScan = pendingRecoveryScan;
         batch.taskDeadlineAt = now.plus(taskTimeout);
         activeBatchId = pendingBatchId;
         clearPending();
@@ -68,6 +70,7 @@ class SemanticScope {
 
     void clearPending() {
         pendingBatchId = null;
+        pendingRecoveryScan = false;
         pendingFromRevision = null;
         pendingToRevision = null;
         pendingFirstDirtyAt = null;

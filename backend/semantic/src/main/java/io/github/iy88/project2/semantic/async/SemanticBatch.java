@@ -35,6 +35,7 @@ class SemanticBatch {
     Instant windowHardDueAt;
     String corpusGeneration;
     Long corpusRevision;
+    boolean recoveryScan;
     int dispatchNo;
     long executionEpoch;
     UUID executionAttemptId;
