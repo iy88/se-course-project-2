@@ -2,6 +2,7 @@ package io.github.iy88.project2;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess;
+import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
@@ -66,6 +67,8 @@ class Project2ApplicationTest {
     @MockitoBean(answers = Answers.RETURNS_DEEP_STUBS)
     StatefulRedisConnection<String, String> redisConnection;
 
+    @MockitoBean
+    RedisAdmissionContinuity.Bootstrap admissionBootstrap;
 
     @MockitoBean
     SessionAccess sessions;

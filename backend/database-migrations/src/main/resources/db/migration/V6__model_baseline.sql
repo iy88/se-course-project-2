@@ -1,6 +1,15 @@
 -- Model tasks, attempts, completion receipts and execution/usage facts.
 -- Existing I02 embedding rows remain readable through the retained model_attempt columns.
 
+-- One startup authorization per configured role, consumed once for the entire database.
+CREATE TABLE public.model_admission_bootstrap (
+    admission_kind text PRIMARY KEY CHECK (admission_kind IN ('EMBEDDING', 'GENERATION', 'RERANK')),
+    initialized_at timestamptz
+);
+
+INSERT INTO public.model_admission_bootstrap (admission_kind)
+VALUES ('EMBEDDING'), ('GENERATION'), ('RERANK');
+
 CREATE TABLE public.model_task (
     id uuid PRIMARY KEY,
     caller text NOT NULL CHECK (btrim(caller) <> ''),

@@ -33,6 +33,7 @@ import io.github.iy88.project2.search.query.CourseSearchService;
 import io.github.iy88.project2.search.query.EvidenceSearchService;
 import io.github.iy88.project2.search.query.RedisSearchSnapshotStore;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
+import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Clock;
 import org.springframework.context.ApplicationEventPublisher;
@@ -178,13 +179,16 @@ public class SearchInfrastructureConfiguration {
 
     @Bean
     EmbeddingAdmissionPort embeddingAdmission(EmbeddingSettings settings,
-            StatefulRedisConnection<String, String> connection, Environment environment) {
+            StatefulRedisConnection<String, String> connection, Environment environment,
+            RedisAdmissionContinuity.Bootstrap bootstrap) {
         String namespace = required(environment, "REDIS_NAMESPACE");
         var admission = new EmbeddingAdmissionSettings(required(environment, "EMBEDDING_QUOTA_GROUP"),
                 integer(environment, "EMBEDDING_REQUESTS_PER_MINUTE"),
                 longInteger(environment, "EMBEDDING_INPUT_UNITS_PER_MINUTE"),
                 integer(environment, "EMBEDDING_MAX_IN_FLIGHT"), settings.callTimeoutMillis());
-        return new RedisEmbeddingAdmission(connection.sync(), namespace, admission);
+        var limiter = new RedisEmbeddingAdmission(connection.sync(), namespace, admission);
+        limiter.initialize(bootstrap);
+        return limiter;
     }
 
     @Bean

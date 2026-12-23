@@ -334,6 +334,7 @@ backend-app	failsafe	io.github.iy88.project2.qa.async.QaModelStageElasticsearchI
 backend-app	failsafe	io.github.iy88.project2.qa.attachment.QaAttachmentOssIT	it-search	oss	0	1	1
 backend-app	failsafe	io.github.iy88.project2.qa.bridge.DashScopeLiveIT	it-search	dashscope	0	5	5
 backend-app	failsafe	io.github.iy88.project2.qa.call.QaLlmTracePersistenceIT	it-postgres-2	postgres	14.04	2	0
+backend-app	failsafe	io.github.iy88.project2.qa.execution.ModelAdmissionBootstrapIT	it-redis	postgres,redis	-	-	-
 backend-app	failsafe	io.github.iy88.project2.qa.execution.RedisModelProviderLimiterIT	it-redis	redis	2.553	8	0
 backend-app	failsafe	io.github.iy88.project2.qa.messaging.GenerationEventChainIT	it-messaging	postgres,redis,rabbitmq	9.235	1	0
 backend-app	failsafe	io.github.iy88.project2.qa.messaging.GenerationOutboxPostgresIT	it-postgres-2	postgres	0.681	1	0

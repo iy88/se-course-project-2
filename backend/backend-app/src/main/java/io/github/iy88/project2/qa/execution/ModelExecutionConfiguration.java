@@ -10,6 +10,7 @@ import io.github.iy88.project2.model.ModelTaskService;
 import io.github.iy88.project2.model.ModelTaskStore;
 import io.github.iy88.project2.model.QaModelCallService;
 import io.github.iy88.project2.model.QaModelCalls;
+import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 import io.lettuce.core.api.StatefulRedisConnection;
 
 import jakarta.persistence.EntityManager;
@@ -50,17 +51,20 @@ class ModelExecutionConfiguration {
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     ModelProviderLimiter modelProviderLimiter(StatefulRedisConnection<String, String> redis,
-            Environment env) {
+            Environment env, GenerationProvider provider, RedisAdmissionContinuity.Bootstrap bootstrap) {
         String namespace = env.getRequiredProperty("REDIS_NAMESPACE");
         if (namespace.isBlank()) {
             throw new IllegalArgumentException("REDIS_NAMESPACE must be configured");
         }
-        return new RedisModelProviderLimiter(redis.sync(), namespace,
+        var limiter = new RedisModelProviderLimiter(redis.sync(), namespace,
                 env.getRequiredProperty("MODEL_QUOTA_GROUP"),
                 env.getRequiredProperty("MODEL_REQUESTS_PER_MINUTE", Integer.class),
                 env.getRequiredProperty("MODEL_TOKENS_PER_MINUTE", Long.class),
                 env.getRequiredProperty("MODEL_MAX_INFLIGHT", Integer.class),
                 lease(env).toMillis());
+        limiter.initialize(bootstrap, provider.provider(), env.getRequiredProperty("DASHSCOPE_GENERAL_MODEL"),
+                env.getRequiredProperty("DASHSCOPE_RERANKER_MODEL"));
+        return limiter;
     }
 
     @Bean
