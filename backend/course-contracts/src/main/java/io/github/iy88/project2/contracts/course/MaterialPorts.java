@@ -61,59 +61,34 @@ public interface MaterialPorts {
 
     LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId);
 
-    default CreatedForDraft createForDraft(UUID actorId, boolean admin, String name, String versionNote,
-            FileInput file, UUID requestId, Instant now) {
-        throw new UnsupportedOperationException("Material draft creation is not available.");
-    }
+    CreatedForDraft createForDraft(UUID actorId, boolean admin, String name, String versionNote,
+            FileInput file, UUID requestId, Instant now);
 
-    default List<DraftMaterial> inspectDraftMaterials(UUID actorId, boolean admin, List<UUID> materialIds) {
-        throw new UnsupportedOperationException("Material draft inspection is not available.");
-    }
+    List<DraftMaterial> inspectDraftMaterials(UUID actorId, boolean admin, List<UUID> materialIds);
 
-    default FrozenJointMaterial freezeForJointReview(UUID actorId, boolean admin, UUID reviewRequestId,
-            JointMaterialRef ref, Instant now) {
-        throw new UnsupportedOperationException("Joint material freeze is not available.");
-    }
+    FrozenJointMaterial freezeForJointReview(UUID actorId, boolean admin, UUID reviewRequestId,
+            JointMaterialRef ref, Instant now);
 
-    default List<JointMaterialState> inspectJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs) {
-        throw new UnsupportedOperationException("Joint material inspection is not available.");
-    }
+    List<JointMaterialState> inspectJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs);
 
-    default void approveJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, UUID reviewerId,
-            String reviewerRole, Instant now) {
-        throw new UnsupportedOperationException("Joint material approval is not available.");
-    }
+    void approveJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, UUID reviewerId,
+            String reviewerRole, Instant now);
 
-    default void rejectJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, UUID reviewerId,
-            String reviewerRole, String reason, Instant now) {
-        throw new UnsupportedOperationException("Joint material rejection is not available.");
-    }
+    void rejectJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, UUID reviewerId,
+            String reviewerRole, String reason, Instant now);
 
-    default void withdrawJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, String reason,
-            Instant now) {
-        throw new UnsupportedOperationException("Joint material withdrawal is not available.");
-    }
-
-    default JointActivationCheck lockJointMaterialsForActivation(UUID reviewRequestId,
-            List<JointMaterialRef> refs, Instant now) {
-        return lockJointMaterialsForActivation(reviewRequestId, refs, List.of(), now);
-    }
+    void withdrawJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, String reason,
+            Instant now);
 
     // Locks the joint candidates and every bound activation target material in one global-order
     // pass before any course lock is taken, including targets that do not join the review.
-    default JointActivationCheck lockJointMaterialsForActivation(UUID reviewRequestId,
-            List<JointMaterialRef> refs, List<ActivationTarget> activationTargets, Instant now) {
-        throw new UnsupportedOperationException("Joint material activation check is not available.");
-    }
+    JointActivationCheck lockJointMaterialsForActivation(UUID reviewRequestId,
+            List<JointMaterialRef> refs, List<ActivationTarget> activationTargets, Instant now);
 
-    default String activateJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, Instant now) {
-        throw new UnsupportedOperationException("Joint material activation is not available.");
-    }
+    String activateJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, Instant now);
 
-    default void invalidateJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, String reason,
-            Instant now) {
-        throw new UnsupportedOperationException("Joint material invalidation is not available.");
-    }
+    void invalidateJointMaterials(UUID reviewRequestId, List<JointMaterialRef> refs, String reason,
+            Instant now);
 
     ConfirmedOriginal resolvePublished(CoursePorts.Subject viewer, CoursePorts.SectionReference reference);
 

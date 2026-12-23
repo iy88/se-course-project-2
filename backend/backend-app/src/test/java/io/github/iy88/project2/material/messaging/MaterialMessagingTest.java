@@ -20,7 +20,6 @@ import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.material.upload.MaterialCleanups;
-import io.github.iy88.project2.material.upload.MaterialObjectEntity;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 
 import java.time.Clock;
@@ -69,17 +68,31 @@ class MaterialMessagingTest {
                 MaterialTasks.PRODUCER, MaterialTasks.EXTRACTION_TYPE, versionId, 1, versionId,
                 MaterialTasks.EXCHANGE, MaterialTasks.EXTRACT_ROUTING_KEY, 2, versionId + ":1", null, null);
 
+        when(extractions.run(versionId, 1, EPOCH, NOW)).thenReturn(true);
+
         DeliveryDisposition disposition = messaging.processExtraction(received(envelope));
 
         assertEquals(DeliveryDisposition.PROCESSED, disposition);
-        verify(extractions).run(versionId, 1, NOW);
+        verify(extractions).run(versionId, 1, EPOCH, NOW);
         verify(receipts).complete(any());
+    }
+
+    @Test
+    void aRunningAttemptDefersDeliveryWithoutCompletingItsReceipt() {
+        UUID versionId = UUID.randomUUID();
+        MessageEnvelope envelope = new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK, "1",
+                MaterialTasks.PRODUCER, MaterialTasks.EXTRACTION_TYPE, versionId, 1, versionId,
+                MaterialTasks.EXCHANGE, MaterialTasks.EXTRACT_ROUTING_KEY, 1, versionId + ":0", null, null);
+
+        assertEquals(DeliveryDisposition.DEFERRED, messaging.processExtraction(received(envelope)));
+        verify(extractions).run(versionId, 0, EPOCH, NOW);
+        verify(receipts, never()).claim(any(), any());
     }
 
     @Test
     void aDuplicateReceiptDoesNotRunExtractionAgain() {
         UUID versionId = UUID.randomUUID();
-        when(receipts.claim(any(), any())).thenReturn(false);
+        when(receipts.completed(any())).thenReturn(true);
         MessageEnvelope envelope = new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK, "1",
                 MaterialTasks.PRODUCER, MaterialTasks.EXTRACTION_TYPE, versionId, 1, versionId,
                 MaterialTasks.EXCHANGE, MaterialTasks.EXTRACT_ROUTING_KEY, 1, versionId + ":0", null, null);
@@ -87,7 +100,7 @@ class MaterialMessagingTest {
         DeliveryDisposition disposition = messaging.processExtraction(received(envelope));
 
         assertEquals(DeliveryDisposition.DUPLICATE, disposition);
-        verify(extractions, never()).run(any(), anyInt(), any());
+        verify(extractions, never()).run(any(), anyInt(), any(), any());
     }
 
     @Test
@@ -103,26 +116,25 @@ class MaterialMessagingTest {
                 MaterialTasks.EXCHANGE, MaterialTasks.EXTRACT_ROUTING_KEY, 1, versionId + ":0", null, null);
         ReceivedMessage wrongId = new ReceivedMessage(UUID.randomUUID(), false, codec.encode(valid));
         assertEquals(DeliveryDisposition.STALE, messaging.processExtraction(wrongId));
-        verify(extractions, never()).run(any(), anyInt(), any());
+        verify(extractions, never()).run(any(), anyInt(), any(), any());
     }
 
     @Test
-    void cleanupDeletesTheStoredObjectOnlyWhileItIsPending() throws Exception {
+    void cleanupDeletesTheStoredObjectOnlyAfterClaimingIt() throws Exception {
         UUID objectId = UUID.randomUUID();
-        MaterialObjectEntity object = new MaterialObjectEntity(objectId, "project2/dev/material/original/object",
-                "application/pdf", NOW);
-        object.cleanupPending();
-        when(cleanups.find(objectId)).thenReturn(Optional.of(object));
+        String objectKey = "project2/dev/material/original/object";
+        var deletion = new MaterialCleanups.Deletion(objectId, objectKey, false, false);
+        when(cleanups.claim(objectId, objectKey, NOW)).thenReturn(Optional.of(deletion));
         MessageEnvelope envelope = new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK, "1",
                 MaterialTasks.PRODUCER, MaterialTasks.CLEANUP_TYPE, objectId, 1, objectId,
                 MaterialTasks.EXCHANGE, MaterialTasks.CLEANUP_ROUTING_KEY, 1,
-                objectId + ":project2/dev/material/original/object", null, null);
+                objectId + ":" + objectKey, null, null);
 
         DeliveryDisposition disposition = messaging.processCleanup(received(envelope));
 
         assertEquals(DeliveryDisposition.PROCESSED, disposition);
-        verify(cleanups).delete(object);
-        verify(cleanups).markDeleted(objectId);
+        verify(cleanups).delete(deletion);
+        verify(cleanups).markDeleted(deletion, NOW);
     }
 
     @Test

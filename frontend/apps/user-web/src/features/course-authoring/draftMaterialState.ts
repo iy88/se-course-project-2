@@ -7,7 +7,7 @@ const activeTargetVersionStatuses = new Set([
   "PUBLICATION_FAILED",
 ]);
 
-export type DraftMaterialReviewGroup = "joint" | "reused" | "blocked";
+export type DraftMaterialReviewGroup = "joint" | "submitted" | "reused" | "blocked";
 
 function targetVersionLabel(material: CourseDraftMaterialView): string {
   return material.targetVersionNo === null
@@ -31,6 +31,7 @@ function editingBlockReason(material: CourseDraftMaterialView): string | null {
 /** Mirrors the server joint-review prerequisites so blockers match submit-time rejections. */
 export function draftMaterialBlockReason(material: CourseDraftMaterialView): string | null {
   const status = material.targetVersionStatus;
+  if (material.inCurrentReview) return null;
   if (status === "AVAILABLE") {
     return null;
   }
@@ -56,6 +57,7 @@ export function draftMaterialBlockReason(material: CourseDraftMaterialView): str
 export function draftMaterialReviewGroup(
   material: CourseDraftMaterialView,
 ): DraftMaterialReviewGroup {
+  if (material.inCurrentReview) return "submitted";
   if (draftMaterialBlockReason(material) !== null) {
     return "blocked";
   }
@@ -65,6 +67,7 @@ export function draftMaterialReviewGroup(
 export function groupDraftMaterials(materials: readonly CourseDraftMaterialView[]) {
   const groups: Record<DraftMaterialReviewGroup, CourseDraftMaterialView[]> = {
     joint: [],
+    submitted: [],
     reused: [],
     blocked: [],
   };

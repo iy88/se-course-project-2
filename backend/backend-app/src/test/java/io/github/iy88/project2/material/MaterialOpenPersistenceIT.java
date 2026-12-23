@@ -179,7 +179,8 @@ class MaterialOpenPersistenceIT {
         UUID nextFile = UUID.randomUUID();
         replaceAvailableWith(nextVersion, nextFile, "v2.pdf");
 
-        String url = access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW);
+        String url = access.openReference(ACTOR, AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null,
+                null, NOW);
 
         assertEquals("https://signed.example/object", url);
         assertEquals(1, count("SELECT count(*) FROM public.material_open_fact"));
@@ -285,7 +286,7 @@ class MaterialOpenPersistenceIT {
         });
 
         MaterialFailure failure = assertThrows(MaterialFailure.class, () -> access.openReference(ACTOR,
-                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW));
+                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW));
 
         assertEquals("MATERIAL_NOT_PUBLIC", failure.code());
         assertEquals(0, count("SELECT count(*) FROM public.material_open_fact"));
@@ -304,7 +305,7 @@ class MaterialOpenPersistenceIT {
         });
 
         MaterialFailure failure = assertThrows(MaterialFailure.class, () -> access.openReference(ACTOR,
-                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, NOW));
+                AccessLevel.STUDENT, COURSE, CONTENT, SECTION, REFERENCE, null, null, NOW));
 
         assertEquals("MATERIAL_VERSION_SUPERSEDED", failure.code());
         assertEquals(0, count("SELECT count(*) FROM public.material_open_fact"));

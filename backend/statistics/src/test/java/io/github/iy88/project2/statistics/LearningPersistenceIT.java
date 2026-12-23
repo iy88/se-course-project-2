@@ -85,7 +85,7 @@ class LearningPersistenceIT {
             var materialTitles = mock(LearningPorts.MaterialRecordTitles.class);
             when(materialTitles.readCurrentTitles(any(), anyList())).thenReturn(Map.of(material, "讲义.pdf"));
 
-            try (var context = context(source, courses, facts, titles, materialTitles)) {
+            try (var context = context(source, courses, facts, titles, materialTitles, section::equals)) {
                 var visits = context.getBean(LearningVisits.class);
                 var counts = context.getBean(CourseStudentCounts.class);
                 var statistics = context.getBean(LearningStatistics.class);
@@ -119,12 +119,11 @@ class LearningPersistenceIT {
                         .isInstanceOfSatisfying(LearningFailure.class,
                                 failure -> assertThat(failure.code()).isEqualTo("SECTION_NOT_FOUND"));
 
-                assertThat(counts.courseCount(course).items().getFirst().studentCount()).isEqualTo(1);
-                assertThat(counts.sectionCounts(List.of(section)).items().getFirst().studentCount()).isEqualTo(1);
-                assertThat(counts.getCourseCounts(List.of(course)).items().getFirst().studentCount()).isEqualTo(1);
+                assertPublishedCourseCounts(counts, course, section);
 
                 assertThat(projector.projectNextBatch()).isEqualTo(new MaterialOpenProjector.BatchResult(true, 1));
                 assertThat(projector.projectNextBatch()).isEqualTo(new MaterialOpenProjector.BatchResult(false, 0));
+                assertThat(statistics.materialCount(student, material).studentVisits()).isEqualTo(1);
 
                 Instant to = Instant.now().plusSeconds(60);
                 var overview = statistics.overview(to.minusSeconds(3600), to);
@@ -139,6 +138,7 @@ class LearningPersistenceIT {
                 assertThat(object.daily()).isNotEmpty();
 
                 assertAsiaShanghaiBoundaries(statistics, jdbc, course, content, section);
+                assertQuestions(context.getBean(QuestionActivityProjector.class), statistics, jdbc);
 
                 assertRecentCourses(recentCourses, student, pendingTeacher, administrator, section);
                 var latest = onlyCourse(recentBrowsing.read(student, 20, null, Instant.now()));
@@ -202,6 +202,72 @@ class LearningPersistenceIT {
         assertThat(page.items()).hasSize(1);
         assertThat(page.items().getFirst().items()).hasSize(1);
         return page.items().getFirst().items().getFirst();
+    }
+
+    private static void assertQuestions(QuestionActivityProjector projector, LearningStatistics statistics,
+            JdbcTemplate jdbc) throws Exception {
+        var midnight = Instant.parse("2025-02-01T16:00:00Z");
+        UUID student = UUID.randomUUID();
+        UUID session = UUID.randomUUID();
+        UUID question = UUID.randomUUID();
+        UUID questionVersion = UUID.randomUUID();
+        var ask = new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), student,
+                "STUDENT", true, session, question, questionVersion, null, null, null, midnight);
+        seedQuestionActivity(jdbc, ask);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var start = new CountDownLatch(1);
+            List<Future<Boolean>> results = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                results.add(pool.submit(() -> {
+                    start.await();
+                    return projector.consume(ask);
+                }));
+            }
+            start.countDown();
+            assertThat(List.of(results.getFirst().get(), results.getLast().get())).containsExactlyInAnyOrder(true, false);
+        }
+        assertThat(projector.consume(new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), student,
+                "STUDENT", true, session, question, UUID.randomUUID(), null, null, null, midnight.plusSeconds(1)))).isFalse();
+        for (AccessLevel role : AccessLevel.values()) {
+            assertThat(projector.consume(new QuestionActivityPort.QuestionActivity(UUID.randomUUID(), student,
+                    role.name(), role != AccessLevel.STUDENT, session, UUID.randomUUID(), UUID.randomUUID(),
+                    null, null, null, midnight))).isFalse();
+        }
+        jdbc.update("""
+                INSERT INTO public.material_open_projection
+                    (event_id, account_id, counts_as_student, occurred_at, material_id, source)
+                VALUES (?, ?, true, ?, ?, 'DIRECT_LINK')
+                """, UUID.randomUUID(), UUID.randomUUID(), midnight.minusSeconds(1).atOffset(ZoneOffset.UTC),
+                UUID.randomUUID());
+        var summary = statistics.overview(midnight.minusSeconds(2), midnight.plusSeconds(2));
+        assertThat(summary.activeStudents()).isEqualTo(2);
+        assertThat(summary.questionCount()).isOne();
+        assertThat(summary.courseVisits()).isZero();
+        assertThat(summary.sectionVisits()).isZero();
+        assertThat(summary.materialVisits()).isOne();
+        assertThat(summary.daily()).extracting(LearningViews.DailyLearning::questionCount).containsExactly(0L, 1L);
+        assertThat(statistics.overview(midnight.minusSeconds(1), midnight).questionCount()).isZero();
+        assertThat(statistics.overview(midnight.plusSeconds(2), midnight.plusSeconds(3)).daily()).isEmpty();
+    }
+
+    private static void seedQuestionActivity(JdbcTemplate jdbc, QuestionActivityPort.QuestionActivity ask) {
+        var occurredAt = OffsetDateTime.ofInstant(ask.occurredAt(), ZoneOffset.UTC);
+        jdbc.update("""
+                INSERT INTO public.qa_session (id, owner_id, origin_type, origin_snapshot, last_activity_at)
+                VALUES (?, ?, 'DIRECT', jsonb_build_object('type','DIRECT','titleSnapshots','{}'::jsonb), ?)
+                """, ask.sessionId(), ask.actorId(), occurredAt);
+        jdbc.update("""
+                INSERT INTO public.qa_question_version
+                    (id, session_id, question_id, version_no, prompt_markdown, created_at)
+                VALUES (?, ?, ?, 1, 'synthetic question', ?)
+                """, ask.questionVersionId(), ask.sessionId(), ask.questionId(), occurredAt);
+        jdbc.update("""
+                INSERT INTO public.qa_question_activity
+                    (event_id, actor_id, actor_role_snapshot, counts_as_student, session_id,
+                     question_id, question_version_id, occurred_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, ask.eventId(), ask.actorId(), ask.actorRoleSnapshot(), ask.countsAsStudent(),
+                ask.sessionId(), ask.questionId(), ask.questionVersionId(), occurredAt);
     }
 
     private static void assertAsiaShanghaiBoundaries(LearningStatistics statistics, JdbcTemplate jdbc,
@@ -270,9 +336,16 @@ class LearningPersistenceIT {
                 Integer.class, visitId)).isEqualTo(1);
     }
 
+    private static void assertPublishedCourseCounts(CourseStudentCounts counts, UUID course, UUID section) {
+        assertThat(counts.courseCount(course).items().getFirst().studentCount()).isEqualTo(1);
+        assertThat(counts.sectionCounts(List.of(section)).items().getFirst().studentCount()).isEqualTo(1);
+        assertThat(counts.sectionCount(section).studentVisits()).isEqualTo(1);
+        assertThat(counts.getCourseCounts(List.of(course)).items().getFirst().studentCount()).isEqualTo(1);
+    }
+
     private static AnnotationConfigApplicationContext context(PGSimpleDataSource source, CoursePorts courses,
             LearningPorts.MaterialOpenFacts facts, LearningPorts.CourseRecordTitles titles,
-            LearningPorts.MaterialRecordTitles materialTitles) {
+            LearningPorts.MaterialRecordTitles materialTitles, LearningPorts.PublishedSections publishedSections) {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("learning-it", Map.of(
                 "spring.flyway.enabled", "false",
@@ -283,8 +356,9 @@ class LearningPersistenceIT {
         context.registerBean(LearningPorts.MaterialOpenFacts.class, () -> facts);
         context.registerBean(LearningPorts.CourseRecordTitles.class, () -> titles);
         context.registerBean(LearningPorts.MaterialRecordTitles.class, () -> materialTitles);
+        context.registerBean(LearningPorts.PublishedSections.class, () -> publishedSections);
         context.register(JpaIntegrationConfiguration.class, LearningRepository.class, LearningVisitStore.class, LearningVisits.class,
-                CourseStudentCounts.class, LearningStatistics.class, MaterialOpenProjector.class,
+                CourseStudentCounts.class, LearningStatistics.class, MaterialOpenProjector.class, QuestionActivityProjector.class,
                 RecentCourses.class, RecentBrowsing.class);
         context.refresh();
         return context;

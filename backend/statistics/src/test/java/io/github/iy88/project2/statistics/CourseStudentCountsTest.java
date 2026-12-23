@@ -6,6 +6,7 @@ import io.github.iy88.project2.contracts.course.LearningPorts;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -18,7 +19,8 @@ import org.junit.jupiter.api.Test;
 class CourseStudentCountsTest {
     private final LearningRepository repository = mock(LearningRepository.class);
     private final CoursePorts courses = mock(CoursePorts.class);
-    private final CourseStudentCounts counts = new CourseStudentCounts(repository, courses);
+    private final LearningPorts.PublishedSections sections = mock(LearningPorts.PublishedSections.class);
+    private final CourseStudentCounts counts = new CourseStudentCounts(repository, courses, sections);
 
     @Test
     void batchCountsKeepRequestedOrderAndZeroForUnvisitedCourses() {
@@ -57,5 +59,18 @@ class CourseStudentCountsTest {
 
         assertThat(result.items()).containsExactly(new LearningViews.SectionCount(section, 2L));
         assertThat(result.asOf()).isBefore(Instant.now().plusSeconds(1));
+    }
+
+    @Test
+    void sectionCountRequiresCurrentPublishedSection() {
+        UUID section = UUID.randomUUID();
+        assertThatThrownBy(() -> counts.sectionCount(section))
+                .isInstanceOfSatisfying(LearningFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
+        verifyNoInteractions(repository);
+
+        when(sections.isPublished(section)).thenReturn(true);
+        assertThat(counts.sectionCount(section).studentVisits()).isZero();
+        when(repository.sectionStudentCount(section)).thenReturn(2L);
+        assertThat(counts.sectionCount(section).studentVisits()).isEqualTo(2);
     }
 }

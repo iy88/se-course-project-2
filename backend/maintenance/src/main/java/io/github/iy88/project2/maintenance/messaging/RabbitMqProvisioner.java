@@ -2,6 +2,7 @@ package io.github.iy88.project2.maintenance.messaging;
 
 import io.github.iy88.project2.account.kernel.IdentityChangeContract;
 import io.github.iy88.project2.maintenance.config.MessagingSettings;
+import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 
 import java.io.IOException;
 import java.net.InetAddress;
@@ -93,6 +94,8 @@ public final class RabbitMqProvisioner {
         bindQueue("project2.task", "project2.task.statistics.material-open", "statistics.material-open");
         putQueue("project2.task.material.cleanup");
         bindQueue("project2.task", "project2.task.material.cleanup", "material.cleanup");
+        putQueue("project2.task.qa.attachment.cleanup");
+        bindQueue("project2.task", "project2.task.qa.attachment.cleanup", "qa.attachment.cleanup");
         putQueue("project2.task.course.search");
         bindQueue("project2.task", "project2.task.course.search", "course.search");
         putQueue("project2.task.qa.index.write");
@@ -106,6 +109,15 @@ public final class RabbitMqProvisioner {
         for (IdentityChangeContract.Consumer consumer : IdentityChangeContract.CONSUMERS) {
             putQueue(consumer.queue());
             bindQueue("project2.event", consumer.queue(), consumer.routingKey());
+        }
+        QaGenerationTopology qaTopology = new QaGenerationTopology(settings.qaShardCount());
+        for (QaGenerationTopology.Binding binding : qaTopology.taskBindings()) {
+            putQueue(binding.queue());
+            bindQueue(binding.exchange(), binding.queue(), binding.routingKey());
+        }
+        for (QaGenerationTopology.Binding binding : qaTopology.eventBindings()) {
+            putQueue(binding.queue());
+            bindQueue(binding.exchange(), binding.queue(), binding.routingKey());
         }
         putPermissions(settings.publisherUsername(), NONE, ALLOWED_EXCHANGES, NONE);
         putPermissions(settings.consumerUsername(), NONE, NONE, ALLOWED_QUEUES);

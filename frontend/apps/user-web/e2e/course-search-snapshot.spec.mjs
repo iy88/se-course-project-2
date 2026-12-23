@@ -168,3 +168,54 @@ test("a superseded page response cannot replace the next search", async ({ page 
   await expect(firstTitle).toHaveText(`${pagedKeyword}专题 60`);
   expect(searches).toHaveLength(3);
 });
+
+for (const [name, signedIn, url, width] of [
+  ["登录课程目录", true, "/courses", 1280],
+  ["公开课程目录", false, "/courses", 390],
+  ["关键词搜索", true, keywordUrl, 1280],
+]) {
+  test(`${name}刷新后首次翻页和返回时保持滚动位置`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const account = createAccountDouble();
+    if (signedIn) account.signInAs("student@example.test");
+    await account.attach(page);
+    await createDiscoveryDouble({ catalogue: cataloguePages(36) }).attach(page);
+    const firstTitle = page.locator(".course-card-title").first();
+    const pager = page.getByRole("navigation", { name: "课程分页" });
+    await page.goto(url);
+    await expect(pager).toBeVisible();
+    await page.reload();
+    await expect(firstTitle).toHaveText(`${pagedKeyword}专题 1`);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    const position = () => page.evaluate(() => window.scrollY);
+    const before = await position();
+    expect(before).toBeGreaterThan(100);
+
+    const endpoint = signedIn ? "**/api/v1/courses?**" : "**/api/v1/public/courses?**";
+    const gate = Promise.withResolvers();
+    await page.route(
+      endpoint,
+      async (route) => {
+        await gate.promise;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    const request = page.waitForRequest(endpoint);
+    await pager.getByRole("button", { name: "第 2 页" }).click();
+    await request;
+    try {
+      expect(await position()).toBe(before);
+      await expect(pager).toBeInViewport();
+      await expect(page.locator(".course-grid")).toHaveAttribute("aria-busy", "true");
+    } finally {
+      gate.resolve();
+    }
+    await expect(firstTitle).toHaveText(`${pagedKeyword}专题 13`);
+    await expect(pager.locator('[aria-current="page"]')).toHaveText("2");
+    expect(await position()).toBe(before);
+    await pager.getByRole("button", { name: "上一页" }).click();
+    await expect(firstTitle).toHaveText(`${pagedKeyword}专题 1`);
+    expect(await position()).toBe(before);
+  });
+}

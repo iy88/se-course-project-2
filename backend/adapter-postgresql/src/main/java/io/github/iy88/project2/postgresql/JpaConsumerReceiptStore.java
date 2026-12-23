@@ -19,6 +19,20 @@ public class JpaConsumerReceiptStore implements ConsumerReceiptStore {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public boolean completed(ConsumerReceiptKey key) {
+        return entities.createQuery("""
+                SELECT COUNT(receipt) FROM EventConsumerReceiptEntity receipt
+                WHERE receipt.id.eventOrTaskId = :eventOrTaskId
+                  AND receipt.id.consumerName = :consumerName AND receipt.id.scopeKey = :scopeKey
+                  AND receipt.receiptState = 'COMPLETED'
+                """, Long.class)
+                .setParameter("eventOrTaskId", key.eventOrTaskId())
+                .setParameter("consumerName", key.consumerName())
+                .setParameter("scopeKey", key.scopeKey()).getSingleResult() > 0;
+    }
+
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean claim(ConsumerReceiptKey key, Instant claimedAt) {
         requireTransaction();

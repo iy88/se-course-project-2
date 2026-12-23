@@ -2,6 +2,7 @@ package io.github.iy88.project2.search;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
@@ -15,6 +16,8 @@ import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import io.github.iy88.project2.search.embedding.JpaModelCallRepository;
 import io.github.iy88.project2.search.embedding.ModelCallRepository;
 import io.github.iy88.project2.search.embedding.ModelUsageService;
+import io.github.iy88.project2.search.evidence.EvidenceSnapshotStore;
+import io.github.iy88.project2.search.evidence.JdbcEvidenceSnapshotStore;
 import io.github.iy88.project2.search.index.GenerationRollover;
 import io.github.iy88.project2.search.index.GenerationRolloverStore;
 import io.github.iy88.project2.search.index.IndexExecutionStore;
@@ -27,8 +30,10 @@ import io.github.iy88.project2.search.index.ProjectionWriter;
 import io.github.iy88.project2.search.index.SnapshotStore;
 import io.github.iy88.project2.search.query.CourseDiscoveryService;
 import io.github.iy88.project2.search.query.CourseSearchService;
+import io.github.iy88.project2.search.query.EvidenceSearchService;
 import io.github.iy88.project2.search.query.RedisSearchSnapshotStore;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
+import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Clock;
 import org.springframework.context.ApplicationEventPublisher;
@@ -80,6 +85,11 @@ public class SearchInfrastructureConfiguration {
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     SnapshotStore snapshotStore(JdbcTemplate jdbc) {
         return new SnapshotStore(jdbc);
+    }
+
+    @Bean
+    EvidenceSnapshotStore evidenceSnapshotStore(JdbcTemplate jdbc) {
+        return new JdbcEvidenceSnapshotStore(jdbc);
     }
 
     @Bean
@@ -136,6 +146,13 @@ public class SearchInfrastructureConfiguration {
     }
 
     @Bean
+    EvidenceSearchPort evidenceSearchPort(CoursePorts courses, MaterialPorts materials,
+            SearchProjection projection, IndexGenerationStore generations, IndexExecutionStore scopes,
+            EvidenceSnapshotStore snapshots) {
+        return new EvidenceSearchService(courses, materials, projection, generations, scopes, snapshots);
+    }
+
+    @Bean
     SearchSnapshotStore searchSnapshotStore(StatefulRedisConnection<String, String> connection,
             Environment environment) {
         return new RedisSearchSnapshotStore(connection.sync(), required(environment, "REDIS_NAMESPACE"));
@@ -162,13 +179,16 @@ public class SearchInfrastructureConfiguration {
 
     @Bean
     EmbeddingAdmissionPort embeddingAdmission(EmbeddingSettings settings,
-            StatefulRedisConnection<String, String> connection, Environment environment) {
+            StatefulRedisConnection<String, String> connection, Environment environment,
+            RedisAdmissionContinuity.Bootstrap bootstrap) {
         String namespace = required(environment, "REDIS_NAMESPACE");
         var admission = new EmbeddingAdmissionSettings(required(environment, "EMBEDDING_QUOTA_GROUP"),
                 integer(environment, "EMBEDDING_REQUESTS_PER_MINUTE"),
                 longInteger(environment, "EMBEDDING_INPUT_UNITS_PER_MINUTE"),
                 integer(environment, "EMBEDDING_MAX_IN_FLIGHT"), settings.callTimeoutMillis());
-        return new RedisEmbeddingAdmission(connection.sync(), namespace, admission);
+        var limiter = new RedisEmbeddingAdmission(connection.sync(), namespace, admission);
+        limiter.initialize(bootstrap);
+        return limiter;
     }
 
     @Bean

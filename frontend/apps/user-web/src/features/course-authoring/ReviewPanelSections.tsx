@@ -45,7 +45,7 @@ export function ReviewStatusSummary({
       ) : (
         <div className="detail-row">
           <dt>上线状态</dt>
-          <dd>尚未上线</dd>
+          <dd>{draft.previouslyPublished ? "已下线" : "尚未上线"}</dd>
         </div>
       )}
       <div className="detail-row">
@@ -151,9 +151,7 @@ export function PrecheckList({
   return (
     <ul className="precheck-list">
       {visible.map((item, index) => (
-        <li key={`${item.code}-${index}`}>
-          <strong>{item.code}</strong>：{item.message}
-        </li>
+        <li key={`${item.code}-${index}`}>{item.message}</li>
       ))}
     </ul>
   );

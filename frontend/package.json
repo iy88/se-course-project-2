@@ -6,7 +6,7 @@
     "typecheck": "pnpm --recursive run typecheck",
     "generate:contracts": "pnpm --filter @project2/contracts generate",
     "check:contracts": "pnpm --filter @project2/contracts check:contracts",
-    "test": "pnpm --filter @project2/api-client test",
+    "test": "pnpm --filter @project2/api-client --filter @project2/ui test",
     "lint": "oxlint --deny-warnings .",
     "format:check": "oxfmt --check .",
     "format": "oxfmt --write .",

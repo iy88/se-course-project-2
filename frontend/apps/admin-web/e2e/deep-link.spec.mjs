@@ -25,7 +25,7 @@ test.describe("登录后恢复原管理深链", () => {
     await signIn(page, { navigate: false });
 
     await expect(page.getByRole("heading", { name: "账号详情" })).toBeVisible();
-    await expect(page.getByText("student@example.test")).toBeVisible();
+    await expect(page.getByText("student@example.test", { exact: true })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`/accounts/${server.accountIds.student}$`));
   });
 

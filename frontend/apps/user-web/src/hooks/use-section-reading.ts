@@ -1,5 +1,4 @@
-import { ApiError, courseHref } from "@project2/api-client";
-import { useRouter } from "@tanstack/react-router";
+import { ApiError } from "@project2/api-client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   isPrefetchTooLarge,
@@ -7,12 +6,7 @@ import {
   validateCachedSection,
   type CourseSectionBody,
 } from "../reading/api";
-import {
-  clearCourseCache,
-  clearReadingCaches,
-  getCachedSection,
-  storeCachedSection,
-} from "../reading/section-cache";
+import { clearCourseCache, getCachedSection, storeCachedSection } from "../reading/section-cache";
 
 export type SectionReadingState =
   | { status: "loading" }
@@ -40,7 +34,6 @@ type Options = {
  */
 export function useSectionReading(options: Options) {
   const { courseId, sectionId, contentId, contentResolved } = options;
-  const router = useRouter();
   const routeKey = `${courseId}:${sectionId}:${contentId ?? ""}:${contentResolved ? "1" : "0"}`;
   const [entry, setEntry] = useState<{ key: string; state: SectionReadingState }>({
     key: routeKey,
@@ -68,15 +61,6 @@ export function useSectionReading(options: Options) {
 
     const fail = (error: unknown) => {
       if (!isCurrent()) return;
-      if (error instanceof ApiError && error.status === 401) {
-        clearReadingCaches();
-        setState({ status: "failed", error });
-        void router.navigate({
-          to: "/login",
-          search: { redirect: courseHref(courseId, sectionId) },
-        });
-        return;
-      }
       if (error instanceof ApiError && error.status === 404) {
         clearCourseCache(courseId);
         setState({ status: "removed" });
@@ -132,7 +116,7 @@ export function useSectionReading(options: Options) {
       active = false;
       controller.abort();
     };
-  }, [courseId, sectionId, contentId, contentResolved, attempt, router, routeKey]);
+  }, [courseId, sectionId, contentId, contentResolved, attempt, routeKey]);
 
   const state: SectionReadingState = entry.key === routeKey ? entry.state : { status: "loading" };
   return { state, retry };

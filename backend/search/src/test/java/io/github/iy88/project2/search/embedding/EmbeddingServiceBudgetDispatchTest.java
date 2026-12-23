@@ -332,10 +332,7 @@ class EmbeddingServiceBudgetDispatchTest {
             if (original == null || original.outcome() != ModelUsagePort.Outcome.PREPARED) {
                 return;
             }
-            calls.put(callId, new ModelCall(original.callId(), original.provider(), original.model(),
-                    original.operation(), original.purpose(), original.startedAt(), outcome, latencyMs,
-                    original.inputCount(), dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
-                    errorCode, original.retryOfCallId(), original.requestKey()));
+            calls.put(callId, new ModelCall(original.callId(), original.provider(), original.model(), original.operation(), original.purpose(), original.startedAt(), outcome, latencyMs, original.inputCount(), dimensions, tokensIn, tokensOut, totalTokens, providerRequestId, errorCode, original.retryOfCallId(), original.requestKey(), null, null, (outcome == ModelUsagePort.Outcome.PREPARED ? null : original.startedAt()), null));
         }
 
         @Override
@@ -344,10 +341,7 @@ class EmbeddingServiceBudgetDispatchTest {
             if (original == null || original.outcome() != ModelUsagePort.Outcome.PREPARED) {
                 return;
             }
-            calls.put(callId, new ModelCall(original.callId(), original.provider(), original.model(),
-                    original.operation(), original.purpose(), original.startedAt(), original.outcome(), latencyMs,
-                    original.inputCount(), null, null, null, null, null, errorCode, original.retryOfCallId(),
-                    original.requestKey()));
+            calls.put(callId, new ModelCall(original.callId(), original.provider(), original.model(), original.operation(), original.purpose(), original.startedAt(), original.outcome(), latencyMs, original.inputCount(), null, null, null, null, null, errorCode, original.retryOfCallId(), original.requestKey(), null, null, (original.outcome() == ModelUsagePort.Outcome.PREPARED ? null : original.startedAt()), null));
         }
 
         @Override
@@ -370,7 +364,7 @@ class EmbeddingServiceBudgetDispatchTest {
 
         @Override
         public ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter) {
-            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L);
         }
 
         @Override

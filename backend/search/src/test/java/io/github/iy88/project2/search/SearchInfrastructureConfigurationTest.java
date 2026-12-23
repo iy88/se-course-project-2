@@ -15,6 +15,7 @@ import io.github.iy88.project2.search.index.IndexExecutionStore;
 import io.github.iy88.project2.search.index.IndexWorker;
 import io.github.iy88.project2.search.index.IndexWorkScheduler;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
+import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
@@ -83,6 +84,7 @@ class SearchInfrastructureConfigurationTest {
                 .withBean(CoursePorts.class, () -> mock(CoursePorts.class))
                 .withBean(MaterialPorts.class, () -> mock(MaterialPorts.class))
                 .withBean(LearningPorts.CourseCounts.class, () -> mock(LearningPorts.CourseCounts.class))
+                .withBean(RedisAdmissionContinuity.Bootstrap.class, () -> mock(RedisAdmissionContinuity.Bootstrap.class))
                 .withBean(StatefulRedisConnection.class, () -> mock(StatefulRedisConnection.class, RETURNS_DEEP_STUBS))
                 .withPropertyValues(settings);
     }

@@ -7,6 +7,8 @@ import io.github.iy88.project2.oss.OssConnection;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -41,9 +43,10 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
         String secret = required(environment, "OSS_ACCESS_KEY_SECRET");
         bucket = required(environment, "OSS_MATERIAL_BUCKET");
         prefix = required(environment, "OSS_PREFIX");
-        client = OssConnection.open(region, endpoint, id, secret);
+        var timeouts = OssConnection.Timeouts.fromProperties(environment::getProperty);
+        client = OssConnection.open(region, endpoint, id, secret, List.of(), timeouts);
         String browserEndpoint = "https://oss-" + region + ".aliyuncs.com";
-        signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"));
+        signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"), timeouts);
     }
 
     private static String required(Environment environment, String key) {
@@ -83,8 +86,32 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
 
     @Override
     public String signGet(String objectKey, Instant expiresAt) {
+        return signRead(objectKey, null, expiresAt);
+    }
+
+    @Override
+    public String signDownload(String objectKey, String fileName, Instant expiresAt) {
+        return signRead(objectKey, downloadDisposition(fileName), expiresAt);
+    }
+
+    static String downloadDisposition(String fileName) {
+        String name = fileName.replaceAll("[\\p{Cc}\\p{Cf}/\\\\\"]", "_").strip();
+        if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+            name = "download";
+        }
+        String fallback = name.replaceAll("[^A-Za-z0-9._ -]", "_");
+        String encoded = URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20")
+                .replace("*", "%2A");
+        return "attachment; filename=\"" + fallback + "\"; filename*=UTF-8''" + encoded;
+    }
+
+    private String signRead(String objectKey, String disposition, Instant expiresAt) {
         try {
-            var request = GetObjectRequest.newBuilder().bucket(bucket).key(objectKey).build();
+            var builder = GetObjectRequest.newBuilder().bucket(bucket).key(objectKey);
+            if (disposition != null) {
+                builder.responseContentDisposition(disposition);
+            }
+            var request = builder.build();
             return signer.presign(request, PresignOptions.newBuilder().expiration(expiresAt).build()).url();
         } catch (RuntimeException unavailable) {
             throw MaterialFailure.unavailable("Material storage is temporarily unavailable.");
@@ -132,6 +159,18 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
             throw new PermanentExtractionException("The original object size does not match the confirmed size.");
         }
         return data;
+    }
+
+    @Override
+    public void put(String objectKey, String mediaType, byte[] content) throws IOException {
+        try {
+            client.putObject(PutObjectRequest.newBuilder().bucket(bucket).key(objectKey)
+                    .contentType(mediaType).contentLength(content.length)
+                    .body(com.aliyun.sdk.service.oss2.transport.BinaryData.fromBytes(content))
+                    .forbidOverwrite(true).build());
+        } catch (RuntimeException failure) {
+            throw new IOException("Material storage put failed.");
+        }
     }
 
     @Override

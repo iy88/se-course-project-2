@@ -17,7 +17,7 @@ class FeedbackMaterialScopeTest {
     private final FeedbackMaterialScope scope = new FeedbackMaterialScope(feedbacks);
 
     @Test
-    void matchesTheFeedbackMaterialTarget() {
+    void rejectsTargetIdWithoutBoundMaterial() {
         UUID feedbackId = UUID.randomUUID();
         UUID materialId = UUID.randomUUID();
         FeedbackEntity feedback = mock(FeedbackEntity.class);
@@ -25,7 +25,7 @@ class FeedbackMaterialScopeTest {
         when(feedback.targetType()).thenReturn(FeedbackPorts.TargetType.MATERIAL);
         when(feedback.targetId()).thenReturn(materialId);
 
-        assertThat(scope.allowsMaterial(feedbackId, materialId)).isTrue();
+        assertThat(scope.allowsMaterial(feedbackId, materialId)).isFalse();
         assertThat(scope.allowsMaterial(feedbackId, UUID.randomUUID())).isFalse();
     }
 

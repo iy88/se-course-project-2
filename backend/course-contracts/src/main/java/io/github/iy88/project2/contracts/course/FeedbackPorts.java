@@ -26,6 +26,12 @@ public interface FeedbackPorts {
         Evidence resolve(CoursePorts.Subject actor, Target target, List<RelatedMaterial> requestedMaterials);
     }
 
+    record TargetDescription(List<String> coursePath, List<String> relatedMaterialTitles) { }
+
+    interface TargetDescriptions {
+        TargetDescription describe(Target target, List<UUID> materialIds);
+    }
+
     interface FeedbackScope {
         boolean allowsMaterial(UUID feedbackId, UUID materialId);
     }

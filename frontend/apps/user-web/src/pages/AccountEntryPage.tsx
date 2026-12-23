@@ -52,7 +52,7 @@ export function AccountEntryPage({ mode, redirectTo }: Props) {
     });
   }
   return (
-    <AccountCard heading={text[mode]} returnToLogin={{ redirect: redirectTo }}>
+    <AccountCard heading={{ ...text[mode], redirect: redirectTo }}>
       {entry.isPending ? (
         <LoadingScreen label="正在准备邮箱验证…" />
       ) : entry.isError ? (

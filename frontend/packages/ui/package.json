@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./account-picker": "./src/account-picker.tsx",
     "./not-found-page": "./src/not-found-page.tsx",
     "./notifications": "./src/notifications.tsx",
     "./notification-badge": "./src/notification-badge.tsx",
     "./notification-inbox": "./src/notification-inbox.tsx",
     "./maintenance-types": "./src/maintenance-types.ts",
+    "./feedback-labels": "./src/feedback-labels.ts",
     "./maintenance-labels": "./src/maintenance-labels.ts",
     "./maintenance-queue": "./src/maintenance-queue.tsx",
     "./maintenance-detail": "./src/maintenance-detail.tsx",
@@ -18,15 +20,23 @@
     "./site-footer": "./src/site-footer.tsx",
     "./publication-failure": "./src/publication-failure.ts",
     "./course-markdown": "./src/course-markdown.tsx",
-    "./course-markdown.css": "./src/course-markdown.css"
+    "./course-markdown.css": "./src/course-markdown.css",
+    "./qa-markdown": "./src/qa-markdown.tsx",
+    "./qa-markdown.css": "./src/qa-markdown.css"
   },
   "scripts": {
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "test": "node --test test"
   },
   "dependencies": {
+    "@project2/contracts": "workspace:*",
+    "katex": "0.19.1",
+    "mermaid": "13.0.0",
+    "shiki": "4.7.0",
     "sonner": "2.0.8"
   },
   "devDependencies": {
+    "@types/katex": "0.16.8",
     "@types/react": "19.3.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",

@@ -38,13 +38,20 @@ final class DemoCoverSeed {
         for (Definition definition : DEFINITIONS) {
             byte[] bytes = readAsset(definition.fileName());
             validateJpeg(bytes, definition.fileName());
-            UUID courseId = ctx.id("course:" + definition.courseKey());
-            UUID uploadId = ctx.id("course-cover-upload:" + definition.courseKey());
-            String objectKey = prefix + "/course-cover/" + courseId + "/" + uploadId + ".jpg";
-            ctx.covers.put(definition.courseKey(), new DemoContext.CoverRef(objectKey, "image/jpeg"));
-            assets.add(new Asset(objectKey, bytes));
+            assets.add(prepareCover(ctx, prefix, definition.courseKey(), bytes));
+            for (String courseKey : DemoCourseCatalog.courseKeysUsingCover(definition.courseKey())) {
+                assets.add(prepareCover(ctx, prefix, courseKey, bytes));
+            }
         }
         return new Prepared(List.copyOf(assets));
+    }
+
+    private static Asset prepareCover(DemoContext ctx, String prefix, String courseKey, byte[] bytes) {
+        UUID courseId = ctx.id("course:" + courseKey);
+        UUID uploadId = ctx.id("course-cover-upload:" + courseKey);
+        String objectKey = prefix + "/course-cover/" + courseId + "/" + uploadId + ".jpg";
+        ctx.covers.put(courseKey, new DemoContext.CoverRef(objectKey, "image/jpeg"));
+        return new Asset(objectKey, bytes);
     }
 
     static void upload(DemoContext ctx, Prepared prepared) throws IOException {

@@ -21,10 +21,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class CourseStudentCounts implements LearningPorts.CourseCounts {
     private final LearningRepository repository;
     private final CoursePorts courses;
+    private final LearningPorts.PublishedSections publishedSections;
 
-    public CourseStudentCounts(LearningRepository repository, CoursePorts courses) {
+    public CourseStudentCounts(LearningRepository repository, CoursePorts courses,
+            LearningPorts.PublishedSections publishedSections) {
         this.repository = repository;
         this.courses = courses;
+        this.publishedSections = publishedSections;
     }
 
     @Override
@@ -48,7 +51,14 @@ public class CourseStudentCounts implements LearningPorts.CourseCounts {
                 List.of(new LearningViews.CourseStudentCount(courseId, repository.courseStudentCount(courseId))));
     }
 
-    /** ST-03. Section visibility is resolved by the course slice; only confirmed visits are counted. */
+    @Transactional(readOnly = true)
+    public LearningViews.StudentVisitCount sectionCount(UUID sectionId) {
+        if (!publishedSections.isPublished(sectionId)) {
+            throw new LearningFailure(404, "SECTION_NOT_FOUND", "Section not found.");
+        }
+        return new LearningViews.StudentVisitCount(repository.sectionStudentCount(sectionId), Instant.now());
+    }
+
     @Transactional(readOnly = true)
     public LearningViews.SectionStudentCounts sectionCounts(List<UUID> sectionIds) {
         Map<UUID, Long> counts = repository.sectionStudentCounts(new HashSet<>(sectionIds));

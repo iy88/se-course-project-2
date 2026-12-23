@@ -65,6 +65,16 @@ const adminApplication = {
   },
 } satisfies Schema["AdminTeacherApplicationView"];
 const adminAccount = {
+  quotaSummary: {
+    quotaMode: "STUDENT_OR_TEACHER",
+    quotaState: "FIVE_HOUR_EXHAUSTED",
+    policyRevision: 1,
+    globalResetEpoch: 1,
+    accountResetEpoch: 1,
+    lastConsumedAt: createdAt,
+    sevenDay: { ...quotaWindow, reservedCost: 1 },
+    fiveHour: { ...llmQuota.fiveHour, reservedCost: 0 },
+  },
   ...account,
   hasAvatar: false,
   updatedAt: createdAt,

@@ -1,15 +1,12 @@
 import {
   courseDetailRoute,
-  courseHref,
   courseSectionRoute,
   parseCourseReadingPath,
 } from "@project2/api-client";
 import type { ComponentType } from "react";
-import { createRoute, redirect } from "@tanstack/react-router";
+import { createRoute } from "@tanstack/react-router";
 import { UserNotFound } from "../components/UserNotFound";
-import { canEnter, identityQuery } from "../identity";
-import { ForbiddenPage } from "../pages/ForbiddenPage";
-import { useSessionState } from "../session";
+import { sessionIdentity, useSessionState } from "../session";
 import { requireEntry } from "./guards";
 import { rootRoute, RouteFailure } from "./root-route";
 
@@ -25,26 +22,11 @@ function CourseDetailView({
   courseId: string;
   CoursePage: CourseReading["CoursePage"] | undefined;
 }) {
-  const session = useSessionState();
-  if (parseCourseReadingPath(`/courses/${courseId}`)?.courseId !== courseId) {
+  const identity = sessionIdentity(useSessionState());
+  if (!CoursePage || parseCourseReadingPath(`/courses/${courseId}`)?.courseId !== courseId) {
     return <UserNotFound />;
   }
-  // AppShell owns the loading and retry states for the protected route.
-  if (session.status !== "ready") {
-    return null;
-  }
-  if (session.identity === null) {
-    return (
-      <ForbiddenPage
-        variant="course"
-        loginRedirect={CoursePage ? courseHref(courseId) : undefined}
-      />
-    );
-  }
-  if (!CoursePage) {
-    return <UserNotFound />;
-  }
-  return <CoursePage courseId={courseId} />;
+  return identity ? <CoursePage courseId={courseId} /> : null;
 }
 
 function createCourseDetailRoute(CoursePage?: CourseReading["CoursePage"]) {
@@ -53,12 +35,8 @@ function createCourseDetailRoute(CoursePage?: CourseReading["CoursePage"]) {
     path: courseDetailRoute,
     staticData: { courseReadingMounted: Boolean(CoursePage) },
     beforeLoad: async ({ context, location }) => {
-      if (!parseCourseReadingPath(location.pathname)) {
-        return;
-      }
-      const identity = await context.queryClient.ensureQueryData(identityQuery);
-      if (identity && !canEnter(identity, "/dashboard")) {
-        throw redirect({ to: "/forbidden" });
+      if (CoursePage && parseCourseReadingPath(location.pathname)) {
+        await requireEntry(context.queryClient, location.pathname, "/dashboard");
       }
     },
     component: () => (

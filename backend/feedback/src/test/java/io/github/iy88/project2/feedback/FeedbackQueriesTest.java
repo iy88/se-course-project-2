@@ -29,13 +29,15 @@ class FeedbackQueriesTest {
 
     private final FeedbackRepository feedbacks = mock(FeedbackRepository.class);
     private final FeedbackPorts.MaterialRevisions revisions = mock(FeedbackPorts.MaterialRevisions.class);
-    private final FeedbackQueries queries = new FeedbackQueries(feedbacks, revisions);
+    private final QaEvidenceScope scope = new QaEvidenceScope(feedbacks, () -> java.util.Set.of(MAINTAINER));
+    private final FeedbackQueries queries = new FeedbackQueries(feedbacks, revisions, Optional.empty(), scope,
+            (target, materials) -> new FeedbackPorts.TargetDescription(List.of("物理", "测量"), List.of()));
     private FeedbackEntity feedback;
 
     @BeforeEach
     void setUp() {
         feedback = FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
+                new SubmissionDetails(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
                         "本节示例与课程表述不一致", Instant.now()),
                 new FeedbackViews.FeedbackAssignee(MAINTAINER, "李老师", "teacher"), null,
                 FeedbackDigests.sha256("v1"), "submit-key-1", FeedbackDigests.sha256("payload"));
@@ -45,11 +47,19 @@ class FeedbackQueriesTest {
     }
 
     @Test
+    void qaEvidenceRequiresAnExistingQaBindingEvenForAnAssignedAdministrator() {
+        assertThat(scope.canReadEvidence(feedback.id(), MAINTAINER)).isFalse();
+        assertThat(scope.canReadEvidence(UUID.randomUUID(), MAINTAINER)).isFalse();
+        assertThat(scope.canReadEvidence(null, MAINTAINER)).isFalse();
+        assertThat(scope.canReadEvidence(feedback.id(), null)).isFalse();
+    }
+
+    @Test
     void hidesFeedbackFromAnAccountWithoutAViewingRole() {
         assertThatThrownBy(() -> queries.detail(STRANGER, AccessLevel.STUDENT, feedback.id()))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(404);
-                    assertThat(failure.code()).isEqualTo("FEEDBACK_NOT_FOUND");
+                    assertThat(failure.code()).isEqualTo("FB-4404");
                 });
     }
 
@@ -70,6 +80,8 @@ class FeedbackQueriesTest {
         var student = (FeedbackViews.StudentFeedbackDetail) detail;
         assertThat(student.stage()).isEqualTo("pending");
         assertThat(student.targetType()).isEqualTo("section");
+        assertThat(student.targetLabel()).isEqualTo("第一节");
+        assertThat(student.coursePath()).containsExactly("物理", "测量");
         assertThat(student.canDispute()).isFalse();
         assertThat(student.evidenceSummary().count()).isEqualTo(2);
         assertThat(student.materialRevisions()).singleElement().satisfies(revision -> {
@@ -83,7 +95,7 @@ class FeedbackQueriesTest {
         assertThatThrownBy(() -> queries.inbox(SUBMITTER, AccessLevel.PENDING_TEACHER, null, 1, 20))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(403);
-                    assertThat(failure.code()).isEqualTo("FEEDBACK_FORBIDDEN");
+                    assertThat(failure.code()).isEqualTo("FB-4403");
                 });
         verify(revisions, org.mockito.Mockito.never()).studentVisibleRevisions(
                 org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
@@ -94,7 +106,7 @@ class FeedbackQueriesTest {
         UUID material = UUID.randomUUID();
         UUID version = UUID.randomUUID();
         FeedbackEntity materialFeedback = FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(SUBMITTER,
+                new SubmissionDetails(SUBMITTER,
                         new FeedbackPorts.Target(FeedbackPorts.TargetType.MATERIAL, version, null, null),
                         "资料", null, FeedbackType.MATERIAL_CONTENT, "资料内容有误", Instant.now()),
                 new FeedbackViews.FeedbackAssignee(MAINTAINER, "李老师", "teacher"), null,

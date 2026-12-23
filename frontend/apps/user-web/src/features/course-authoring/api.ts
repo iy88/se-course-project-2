@@ -5,6 +5,7 @@ import type {
   MaterialVersionCreated,
   MaterialVersionView,
 } from "@project2/api-client/material";
+import { UPLOAD_CONFIRM_TIMEOUT_MS } from "@project2/api-client/object-upload";
 import { api } from "../../api";
 
 export type CourseAuthoringPage = components["schemas"]["CourseAuthoringPage"];
@@ -73,12 +74,6 @@ export const courseAuthoringApi = {
       headers: { "Idempotency-Key": idempotencyKey },
     });
   },
-  confirmMaterialUpload(fileId: string, uploadId: string) {
-    return api.request<ConfirmedMaterialUpload>(`/material-files/${segment(fileId)}/confirm`, {
-      method: "POST",
-      body: { uploadId },
-    });
-  },
   createMaterialVersion(
     materialId: string,
     body: components["schemas"]["MaterialVersionCreateRequest"],
@@ -107,6 +102,7 @@ export const courseAuthoringApi = {
     return api.request<CourseDraftRevision>(`/courses/${segment(courseId)}/draft/cover`, {
       method: "PUT",
       body,
+      ...(body.uploadId === null ? {} : { timeout: UPLOAD_CONFIRM_TIMEOUT_MS }),
     });
   },
   saveDraftStructure(courseId: string, body: CourseDraftStructureUpdate) {

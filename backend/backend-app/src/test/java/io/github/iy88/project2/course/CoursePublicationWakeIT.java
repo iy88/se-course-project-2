@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
-import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.IndexMessageCodec;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
@@ -243,7 +242,7 @@ class CoursePublicationWakeIT {
                 return false;
             }
         });
-        context.registerBean(MaterialPorts.class, () -> new UnsupportedMaterialPorts());
+        context.registerBean(MaterialPorts.class, () -> mock(MaterialPorts.class));
         context.registerBean(MaterialPorts.CourseActivation.class,
                 () -> (MaterialPorts.CourseActivation) targets -> Optional.of(List.of()));
         context.refresh();
@@ -308,29 +307,6 @@ class CoursePublicationWakeIT {
         @Override
         public void retire(RetiredScope retiredScope) {
             throw new UnsupportedOperationException();
-        }
-    }
-
-    static final class UnsupportedMaterialPorts implements MaterialPorts {
-        @Override
-        public LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public ConfirmedOriginal resolvePublished(CoursePorts.Subject viewer,
-                CoursePorts.SectionReference reference) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public FrozenMaterial frozenForIndex(PublicationPort.ExecutionKey execution) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public List<ActiveMaterial> activeProjection(List<UUID> materialIds) {
-            return List.of();
         }
     }
 

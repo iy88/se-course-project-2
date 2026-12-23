@@ -51,18 +51,23 @@ export function CourseSearchResults({
 
   return (
     <>
-      {summary || notice ? (
-        <div className="search-summary">
-          {summary ? <span>{summary}</span> : null}
-          {notice}
-        </div>
-      ) : null}
-      <ul className="course-grid">
+      {summary ? <div className="search-summary">{summary}</div> : null}
+      <ul
+        className="course-grid"
+        aria-busy={results.isPlaceholderData}
+        inert={results.isPlaceholderData}
+      >
         {items.map((course) => (
           <CourseCard course={course} key={course.courseId} />
         ))}
       </ul>
-      <SearchPagination page={page} lastPage={lastPage} onSelect={onSelect} />
+      {notice}
+      <SearchPagination
+        page={page}
+        lastPage={lastPage}
+        busy={results.isPlaceholderData}
+        onSelect={onSelect}
+      />
     </>
   );
 }
@@ -86,10 +91,12 @@ function SearchError({ error, onRetry }: { error: unknown; onRetry: () => void }
 }
 
 function SearchPagination({
+  busy,
   page,
   lastPage,
   onSelect,
 }: {
+  busy: boolean;
   page: number;
   lastPage: number;
   onSelect: (page: number) => void;
@@ -101,7 +108,7 @@ function SearchPagination({
       <button
         type="button"
         aria-label="上一页"
-        disabled={page <= 1}
+        disabled={busy || page <= 1}
         onClick={() => onSelect(page - 1)}
       >
         <svg aria-hidden="true" viewBox="0 0 20 20">
@@ -114,6 +121,7 @@ function SearchPagination({
           <button
             type="button"
             key={target}
+            disabled={busy}
             aria-label={`第 ${target} 页`}
             aria-current={target === page ? "page" : undefined}
             onClick={() => onSelect(target)}
@@ -125,7 +133,7 @@ function SearchPagination({
       <button
         type="button"
         aria-label="下一页"
-        disabled={page >= lastPage}
+        disabled={busy || page >= lastPage}
         onClick={() => onSelect(page + 1)}
       >
         <svg aria-hidden="true" viewBox="0 0 20 20">

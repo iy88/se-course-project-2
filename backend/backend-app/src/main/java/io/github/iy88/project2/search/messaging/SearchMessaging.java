@@ -43,11 +43,6 @@ public final class SearchMessaging implements QueueSubscriptionSource, AutoClose
     private final int prefetch;
 
     public SearchMessaging(PublicationPort publications, RuntimeStateStore runtime,
-            CachingConnectionFactory connection, Runnable wake) {
-        this(publications, runtime, connection, wake, 2, 8);
-    }
-
-    SearchMessaging(PublicationPort publications, RuntimeStateStore runtime,
             CachingConnectionFactory connection, Runnable wake, int concurrency, int prefetch) {
         this.connection = connection;
         this.concurrency = concurrency;

@@ -103,9 +103,7 @@ function PrecheckList({ items }: { items: NonNullable<CourseReviewRequestView["p
   return (
     <ul className="review-precheck">
       {visible.map((item, index) => (
-        <li key={`${item.code}-${index}`}>
-          <strong>{item.code}</strong>：{item.message}
-        </li>
+        <li key={`${item.code}-${index}`}>{item.message}</li>
       ))}
     </ul>
   );

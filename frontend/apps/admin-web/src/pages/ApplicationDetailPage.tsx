@@ -213,17 +213,17 @@ export function ApplicationDetailPage({ applicationId }: { applicationId: string
   const pending = value.applicationStatus === "PENDING";
   return (
     <section className="panel">
-      <div className="panel-heading">
-        <h2>申请详情</h2>
+      <div className="back-heading">
         <Link
           to="/teacher-applications"
           search={{ page: 1, size: 20, sort: "submittedAt,asc" }}
-          className="navigation-icon-link back-link"
+          className="back-link"
           aria-label="返回申请列表"
           title="返回申请列表"
         >
           <NavigationIcon name="back" />
         </Link>
+        <h2>申请详情</h2>
       </div>
       <ApplicationFacts application={value} />
       {needsRefresh ? (

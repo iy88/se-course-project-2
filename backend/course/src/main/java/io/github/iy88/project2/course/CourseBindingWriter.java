@@ -72,7 +72,8 @@ final class CourseBindingWriter {
                 continue;
             }
             CourseBindingEntity binding = entry.getValue();
-            if ("SECTION".equals(binding.targetType) && repo.hasSectionReferences(contentId, binding.targetId)) {
+            if ("SECTION".equals(binding.targetType) && repo.references(contentId, binding.targetId).stream()
+                    .anyMatch(reference -> binding.materialId.equals(reference.materialId))) {
                 throw CourseFailure.conflict("BINDING_STILL_REFERENCED",
                         "The binding is still used by a section reference.",
                         Map.of("bindingId", binding.id, "materialId", binding.materialId));

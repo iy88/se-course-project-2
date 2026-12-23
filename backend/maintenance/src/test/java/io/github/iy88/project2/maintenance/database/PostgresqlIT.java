@@ -9,12 +9,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -25,7 +27,11 @@ import java.util.concurrent.TimeUnit;
 import io.github.iy88.project2.account.kernel.AccountPasswordHash;
 import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
 import io.github.iy88.project2.postgresql.PostgresNotificationListener;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import com.aliyun.sdk.service.oss2.OSSClient;
+import com.aliyun.sdk.service.oss2.models.HeadObjectRequest;
+import com.aliyun.sdk.service.oss2.models.HeadObjectResult;
+import com.aliyun.sdk.service.oss2.models.PutObjectRequest;
 import io.github.iy88.project2.oss.OssConnection;
 import org.mockito.Mockito;
 import org.flywaydb.core.api.exception.FlywayValidateException;
@@ -71,13 +77,35 @@ class PostgresqlIT {
         assertAsyncRuntimeInitialization(production, jdbc);
         jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
         try (var oss = Mockito.mockStatic(OssConnection.class)) {
-            var client = Mockito.mock(OSSClient.class);
+            var client = demoOssClient();
             oss.when(() -> OssConnection.open("cn-test", "https://oss-cn-test.aliyuncs.com", "test", "test"))
                     .thenReturn(client);
             assertAccountSetup(production, settings, jdbc, owner);
             assertSeededRows(jdbc);
             assertSeededNotifications(jdbc);
         }
+    }
+
+    private static OSSClient demoOssClient() {
+        var client = Mockito.mock(OSSClient.class);
+        var objects = new HashMap<String, HeadObjectResult>();
+        Mockito.when(client.putObject(Mockito.any(PutObjectRequest.class))).thenAnswer(call -> {
+            PutObjectRequest request = call.getArgument(0);
+            var head = Mockito.mock(HeadObjectResult.class);
+            Mockito.when(head.contentLength()).thenReturn(request.contentLength().longValue());
+            Mockito.when(head.contentType()).thenReturn(request.contentType());
+            if (request.bucket().equals("test-qa") && request.contentType().equals("application/pdf")) {
+                Mockito.when(head.expiration()).thenReturn(
+                        "expiry-date=\"Thu, 01 Jan 2099 00:00:00 GMT\", rule-id=\"qa-demo\"");
+            }
+            objects.put(request.bucket() + "/" + request.key(), head);
+            return null;
+        });
+        Mockito.when(client.headObject(Mockito.any(HeadObjectRequest.class))).thenAnswer(call -> {
+            HeadObjectRequest request = call.getArgument(0);
+            return objects.get(request.bucket() + "/" + request.key());
+        });
+        return client;
     }
 
     private static void assertSeededNotifications(JdbcTemplate jdbc) {
@@ -108,15 +136,26 @@ class PostgresqlIT {
                   AND recipient.email_normalized = 'student@example.test'
                   AND notification.recipient_id = feedback.submitter_id
                 """, Integer.class) > 0);
+        assertTrue(jdbc.queryForObject("""
+                SELECT count(*) FROM public.notification notification
+                JOIN public.notification_outbox intent ON intent.id = notification.outbox_id
+                JOIN public.feedback feedback ON feedback.feedback_id = intent.subject_id
+                JOIN public.account recipient ON recipient.id = notification.recipient_id
+                WHERE intent.event_type = 'FEEDBACK_REPLIED'
+                  AND feedback.target_type = 'ANSWER'
+                  AND feedback.feedback_type = 'ANSWER_ERROR'
+                  AND recipient.email_normalized = 'student@example.test'
+                  AND notification.recipient_id = feedback.submitter_id
+                """, Integer.class) > 0);
     }
 
-    private void assertSeededRows(JdbcTemplate jdbc) {
-        assertEquals(20, jdbc.queryForObject("SELECT count(*) FROM public.course_content", Integer.class));
-        assertEquals(9, jdbc.queryForObject("""
+    private void assertSeededRows(JdbcTemplate jdbc) throws IOException {
+        assertEquals(84, jdbc.queryForObject("SELECT count(*) FROM public.course_content", Integer.class));
+        assertEquals(41, jdbc.queryForObject("""
                 SELECT count(DISTINCT cover_object_key) FROM public.course_content
                 WHERE cover_object_key IS NOT NULL AND cover_media_type = 'image/jpeg'
                 """, Integer.class));
-        assertEquals(20, jdbc.queryForObject("""
+        assertEquals(84, jdbc.queryForObject("""
                 SELECT count(*) FROM public.course_content
                 WHERE cover_object_key LIKE 'test/demo/course-cover/%' AND cover_media_type = 'image/jpeg'
                 """, Integer.class));
@@ -139,7 +178,7 @@ class PostgresqlIT {
                 """, Integer.class));
         assertEquals(9, jdbc.queryForObject(
                 "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'qa.index.write'", Integer.class));
-        assertEquals(3, jdbc.queryForObject(
+        assertEquals(35, jdbc.queryForObject(
                 "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'course.search'", Integer.class));
         assertEquals(0, jdbc.queryForObject(
                 "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'material.extract'", Integer.class));
@@ -201,7 +240,355 @@ class PostgresqlIT {
                 """, Integer.class));
         assertJointMainCourseSeed(jdbc);
         assertReviewPreviousSnapshots(jdbc);
+        assertDemoCourseCatalog(jdbc);
+        assertQaSeed(jdbc);
+        assertSeededTitles(jdbc);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
+    }
+
+    private static void assertDemoCourseCatalog(JdbcTemplate jdbc) {
+        List<String> categories = List.of("自然地理", "城乡规划", "大气科学", "生态学", "水文学", "环境史",
+                "地理信息科学", "环境监测");
+        List<String> coveredCategories = jdbc.queryForList("""
+                SELECT category.name
+                FROM public.course_category category
+                JOIN public.course_content candidate ON candidate.category_id = category.id
+                JOIN public.course course ON course.id = candidate.course_id
+                JOIN public.course_review_request review ON review.publication_content_id = candidate.id
+                JOIN public.course_publication publication ON publication.content_id = candidate.id
+                JOIN public.async_outbox task ON task.event_or_task_id = candidate.id
+                WHERE category.status = 'ACTIVE' AND review.type = 'FIRST_PUBLISH' AND review.status = 'APPROVED'
+                  AND course.publication_status = 'PENDING_PUBLICATION' AND course.current_published_content_id IS NULL
+                  AND publication.status = 'PENDING' AND publication.receipt_checked_at IS NULL
+                  AND task.routing_key = 'course.search' AND task.publish_state = 'PENDING'
+                  AND candidate.cover_object_key IS NOT NULL AND candidate.cover_media_type = 'image/jpeg'
+                  AND EXISTS (SELECT 1 FROM public.course_section section
+                             WHERE section.content_id = candidate.id AND length(btrim(section.body_markdown)) >= 80)
+                GROUP BY category.id, category.name
+                HAVING count(DISTINCT course.id) >= 4
+                """, String.class);
+        assertEquals(categories.stream().sorted().toList(), coveredCategories.stream().sorted().toList());
+    }
+
+    private static void assertSeededTitles(JdbcTemplate jdbc) throws IOException {
+        var samples = DemoQaAssets.readResponses();
+        for (var first : List.of(samples.section(), samples.guide(), samples.archived(),
+                samples.field5(), samples.field0())) {
+            assertEquals(first.generatedTitle(), jdbc.queryForObject("""
+                    SELECT s.generated_title FROM public.qa_session s
+                    JOIN public.qa_question_version q ON q.session_id = s.id AND q.id = s.title_question_id
+                    WHERE q.parent_answer_id IS NULL AND q.version_no = 1 AND q.prompt_markdown = ?
+                    """, String.class, first.question()));
+        }
+    }
+
+    private void assertQaSeed(JdbcTemplate jdbc) {
+        UUID student = jdbc.queryForObject(
+                "SELECT id FROM public.account WHERE email_normalized = 'student@example.test'", UUID.class);
+        assertEquals(5, jdbc.queryForObject("SELECT count(*) FROM public.qa_session", Integer.class));
+        assertEquals(3, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_session
+                WHERE owner_id = ? AND deleted_at IS NULL
+                """, Integer.class, student));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_session
+                WHERE origin_type = 'SECTION' AND archived_at IS NULL AND history_revision = 2
+                  AND active_answer_id IS NOT NULL
+                """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_session session
+                JOIN public.qa_answer_version answer ON answer.id = session.active_answer_id
+                JOIN public.qa_llm_message message ON message.answer_version_id = answer.id
+                WHERE session.origin_type = 'SECTION' AND answer.state = 'FAILED'
+                  AND answer.failure_code = 'QA_GENERATION_FAILED'
+                  AND message.message_status = 'FAILED'
+                  AND message.content LIKE '如果林下读数缺失，%还需要结合'
+                """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_session
+                WHERE origin_type = 'MATERIAL' AND archived_at IS NULL AND history_revision = 3
+                  AND course_id IS NOT NULL AND material_version_id IS NOT NULL AND section_id IS NULL
+                """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_session
+                WHERE origin_type = 'DIRECT' AND history_revision = 2
+                  AND archived_at IS NOT NULL AND archive_reason = 'ATTACHMENT_UNAVAILABLE'
+                  AND course_id IS NULL AND section_id IS NULL AND material_version_id IS NULL
+                """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_session
+                WHERE deleted_at IS NOT NULL OR origin_snapshot->>'type' <> origin_type
+                """, Integer.class));
+
+        assertEquals(7, jdbc.queryForObject("SELECT count(*) FROM public.qa_question_version", Integer.class));
+        assertEquals(8, jdbc.queryForObject("SELECT count(*) FROM public.qa_answer_version", Integer.class));
+        assertEquals(7, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_answer_version
+                WHERE state = 'COMPLETED' AND failure_code IS NULL AND ended_at IS NOT NULL
+                """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_answer_version
+                WHERE state = 'FAILED' AND failure_code = 'QA_GENERATION_FAILED' AND ended_at IS NOT NULL
+                """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_answer_version WHERE state IN ('QUEUED', 'RUNNING')
+                """, Integer.class));
+        assertEquals(8, jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_message", Integer.class));
+        assertEquals(8, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_llm_message message
+                JOIN public.qa_answer_version answer ON answer.id = message.answer_version_id
+                WHERE message.message_id = message.answer_version_id
+                  AND message.role = 'ASSISTANT' AND message.source = 'ASSISTANT_OUTPUT'
+                  AND message.sealed_at IS NOT NULL
+                  AND message.message_status = answer.state
+                  AND message.answer_version_id = answer.id
+                """, Integer.class));
+        assertGenerations(jdbc, student);
+        assertCourseEntryOwnership(jdbc);
+    }
+
+    private static void assertCourseEntryOwnership(JdbcTemplate jdbc) {
+        assertEquals(List.of("field0@example.test", "field5@example.test"), jdbc.queryForList("""
+                SELECT owner.email_normalized FROM public.qa_session session
+                JOIN public.account owner ON owner.id = session.owner_id
+                JOIN public.qa_generation generation ON generation.session_id = session.id
+                    AND generation.actor_id = owner.id AND generation.answer_version_id = session.active_answer_id
+                JOIN public.qa_question_activity activity ON activity.session_id = session.id
+                    AND activity.actor_id = owner.id AND activity.question_version_id = generation.question_version_id
+                LEFT JOIN public.student_question_projection projection ON projection.event_id = activity.event_id
+                WHERE session.origin_type = 'COURSE' AND session.course_id = activity.course_id
+                  AND session.history_revision = 1 AND session.archived_at IS NULL
+                  AND session.section_id IS NULL AND session.material_version_id IS NULL
+                  AND generation.state = 'COMPLETED' AND generation.access_level = activity.actor_role_snapshot
+                  AND ((owner.email_normalized = 'field0@example.test' AND generation.access_level = 'TEACHER'
+                          AND NOT activity.counts_as_student AND projection.event_id IS NULL)
+                    OR (owner.email_normalized = 'field5@example.test' AND generation.access_level = 'STUDENT'
+                          AND activity.counts_as_student AND projection.account_id = owner.id))
+                ORDER BY owner.email_normalized
+                """, String.class));
+    }
+
+    private void assertGenerations(JdbcTemplate jdbc, UUID student) {
+        assertEquals(8, jdbc.queryForObject("SELECT count(*) FROM public.qa_generation", Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_generation WHERE state IN ('QUEUED', 'RUNNING')
+                """, Integer.class));
+        assertEquals(8, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_generation
+                WHERE stage = 'TERMINAL' AND ended_at IS NOT NULL
+                  AND requested_query_rewrite_enabled = false AND requested_thinking_level IS NULL
+                  AND effective_query_rewrite_enabled = false
+                  AND effective_thinking_level = 'MEDIUM'
+                  AND options_version = 'qa-generation-options-v2'
+                  AND options_fingerprint = ?
+                """, Integer.class, QaGenerationOptions.fingerprint(QaGenerationOptions.Request.defaults(),
+                        new QaGenerationOptions.Effective(false, "MEDIUM"), "qa-generation-options-v2")));
+        assertEquals(10, jdbc.queryForObject("SELECT count(*) FROM public.qa_generation_context", Integer.class));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM public.qa_generation_context WHERE question_version_id IS NULL AND answer_version_id IS NULL",
+                Integer.class));
+        assertEquals(6, jdbc.queryForObject("SELECT count(*) FROM public.qa_question_activity", Integer.class));
+        assertEquals(4, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_question_activity
+                WHERE actor_id = ? AND actor_role_snapshot = 'STUDENT' AND counts_as_student
+                """, Integer.class, student));
+        assertEquals(5, jdbc.queryForObject("SELECT count(*) FROM public.student_question_projection",
+                Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.student_question_projection projection
+                JOIN public.qa_question_activity activity ON activity.event_id = projection.event_id
+                WHERE projection.session_id <> activity.session_id
+                   OR projection.question_id <> activity.question_id
+                   OR projection.account_id <> activity.actor_id
+                """, Integer.class));
+
+        assertCitationsAndAttachments(jdbc, student);
+    }
+
+    private void assertCitationsAndAttachments(JdbcTemplate jdbc, UUID student) {
+        assertEquals(8, jdbc.queryForObject("SELECT count(*) FROM public.qa_citation", Integer.class));
+        assertEquals(8, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_citation citation
+                JOIN public.material_file file ON file.id = citation.material_file_id
+                JOIN public.material_version version ON version.id = citation.material_version_id
+                WHERE file.version_id = citation.material_version_id
+                  AND version.material_id = citation.material_id
+                  AND citation.ordinal IS NOT NULL
+                  AND citation.course_title_snapshot = '城市热岛调查：从校园出发'
+                """, Integer.class));
+        assertEquals(7, jdbc.queryForObject("SELECT count(*) FROM public.qa_answer_basis", Integer.class));
+        assertEquals(5, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_llm_message message
+                JOIN public.qa_answer_version answer ON answer.id = message.answer_version_id
+                WHERE answer.state = 'COMPLETED' AND position('[cite:' in message.content) > 0
+                """, Integer.class));
+
+        assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM public.qa_attachment_object", Integer.class));
+        assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM public.qa_attachment", Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_attachment
+                WHERE filename = ? AND expires_at = TIMESTAMPTZ '2099-01-01 00:00:00+00'
+                """, Integer.class, DemoQaSeed.ATTACHMENT_PDF_FILENAME));
+        assertNull(jdbc.queryForObject("""
+                SELECT expires_at FROM public.qa_attachment WHERE filename = ?
+                """, java.sql.Timestamp.class, DemoQaSeed.ATTACHMENT_IMAGE_FILENAME));
+        assertEquals(4, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_attachment_upload WHERE confirmed_attachment_id IS NOT NULL
+                """, Integer.class));
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_attachment attachment
+                JOIN public.qa_attachment_object object ON object.id = attachment.object_id
+                WHERE object.object_state = 'CONFIRMED' AND object.checksum IS NOT NULL
+                  AND object.size_bytes = attachment.size_bytes
+                  AND attachment.object_missing_at IS NULL
+                  AND (attachment.expires_at IS NULL OR attachment.expires_at > statement_timestamp())
+                """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_attachment attachment
+                JOIN public.qa_attachment_object object ON object.id = attachment.object_id
+                WHERE object.object_state = 'CONFIRMED' AND attachment.object_missing_at IS NULL
+                  AND attachment.expires_at < statement_timestamp()
+                """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_attachment attachment
+                JOIN public.qa_attachment_object object ON object.id = attachment.object_id
+                WHERE object.object_state = 'DELETED' AND attachment.object_missing_at IS NOT NULL
+                  AND (attachment.expires_at IS NULL OR attachment.expires_at > statement_timestamp())
+                """, Integer.class));
+        assertEquals(4, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_question_attachment
+                """, Integer.class));
+        assertEquals(4, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_attachment_object
+                WHERE immutable_key LIKE 'test/demo/qa/attachment/original/%'
+                  AND checksum ~ '^[0-9a-f]{64}$'
+                """, Integer.class));
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_attachment_extraction WHERE extraction_status = 'READY'
+                """, Integer.class));
+        assertTrue(jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_attachment_text_segment
+                JOIN public.qa_attachment_extraction extraction ON extraction.id = extraction_id
+                WHERE extraction.extraction_status = 'READY'
+                """, Integer.class) > 0);
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_attachment_image
+                WHERE kind = 'ORIGINAL' AND unit_ref = 'file=qa-demo-observation-chart.png'
+                  AND media_type = 'image/png'
+                """, Integer.class));
+
+        assertFeedbackAndQuota(jdbc, student);
+    }
+
+    private void assertFeedbackAndQuota(JdbcTemplate jdbc, UUID student) {
+        assertEquals(4, jdbc.queryForObject("""
+                SELECT count(*) FROM public.feedback WHERE target_type IN ('ANSWER', 'CITATION')
+                """, Integer.class));
+        assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM public.qa_feedback_evidence", Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.feedback feedback
+                JOIN public.qa_feedback_evidence evidence ON evidence.feedback_id = feedback.feedback_id
+                WHERE feedback.target_type = 'ANSWER' AND feedback.feedback_type = 'ANSWER_ERROR'
+                  AND feedback.feedback_stage = 'REPLIED' AND feedback.assignee_role = 'admin'
+                  AND feedback.conclusion_need_revision = false
+                  AND array_length(feedback.qa_citation_ids, 1) = 2
+                  AND jsonb_array_length(evidence.citation_ids) = 2
+                """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.feedback
+                WHERE target_type = 'CITATION' AND feedback_type = 'CITATION_ISSUE'
+                  AND feedback_stage = 'PENDING' AND assignee_id IS NULL
+                  AND transfer_reason = 'ADMIN_QUEUE' AND initial_transfer_reason = 'ADMIN_QUEUE'
+                """, Integer.class));
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.feedback
+                WHERE target_type = 'CITATION' AND feedback_type = 'CITATION_ISSUE'
+                  AND feedback_stage = 'IN_PROGRESS' AND assignee_role = 'admin'
+                """, Integer.class));
+        assertEquals(13, jdbc.queryForObject("""
+                SELECT count(*) FROM public.feedback_event event
+                JOIN public.feedback feedback ON feedback.feedback_id = event.feedback_id
+                WHERE feedback.target_type IN ('ANSWER', 'CITATION')
+                """, Integer.class));
+        assertDisputedCourseAnswer(jdbc);
+
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.account_llm_quota_state WHERE account_id = ?
+                """, Integer.class, student));
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT count(*) FROM public.account_llm_quota_state state
+                JOIN public.account_llm_quota_window w
+                  ON w.window_id IN (state.seven_day_window_id, state.five_hour_window_id)
+                WHERE state.account_id = ? AND w.account_id = state.account_id
+                  AND w.window_start <= statement_timestamp()
+                  AND w.window_end > statement_timestamp()
+                  AND w.settled_cost > 0 AND w.settled_cost < w.cost_limit
+                  AND w.reserved_cost = 0
+                """, Integer.class, student));
+        assertEquals(3, jdbc.queryForObject("""
+                SELECT count(*) FROM public.account_llm_quota_window
+                WHERE window_type = 'SEVEN_DAY' AND window_end - window_start = interval '168 hours'
+                """, Integer.class));
+        assertEquals(3, jdbc.queryForObject("""
+                SELECT count(*) FROM public.account_llm_quota_window
+                WHERE window_type = 'FIVE_HOUR' AND window_end - window_start = interval '5 hours'
+                """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.account_llm_budget_reservation
+                """, Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_call", Integer.class));
+        assertDemoQuotaStates(jdbc);
+    }
+
+    private static void assertDisputedCourseAnswer(JdbcTemplate jdbc) {
+        assertEquals(1, jdbc.queryForObject("""
+                SELECT count(*) FROM public.feedback feedback
+                JOIN public.account submitter ON submitter.id = feedback.submitter_id
+                JOIN public.qa_feedback_evidence evidence ON evidence.feedback_id = feedback.feedback_id
+                JOIN public.qa_session session ON session.id = evidence.session_id
+                JOIN public.feedback_event event ON event.feedback_id = feedback.feedback_id
+                  AND event.event_revision = feedback.feedback_revision
+                WHERE submitter.email_normalized = 'field5@example.test' AND session.owner_id = submitter.id
+                  AND feedback.target_type = 'ANSWER' AND session.active_answer_id = feedback.target_id
+                  AND feedback.target_id = evidence.answer_version_id AND jsonb_array_length(evidence.citation_ids) = 1
+                  AND feedback.feedback_stage = 'IN_PROGRESS' AND feedback.assignee_id IS NULL
+                  AND feedback.transfer_reason = 'DISPUTE_ESCALATED' AND feedback.concluded_at IS NOT NULL
+                  AND event.event_type = 'DISPUTED' AND event.actor_id = submitter.id AND event.event_note IS NOT NULL
+                  AND event.from_stage = 'REPLIED' AND event.to_stage = feedback.feedback_stage
+                  AND EXISTS (SELECT 1 FROM public.notification notification
+                              JOIN public.notification_outbox intent ON intent.id = notification.outbox_id
+                              JOIN public.account recipient ON recipient.id = notification.recipient_id
+                              WHERE intent.subject_type = 'FEEDBACK' AND intent.subject_id = feedback.feedback_id
+                                AND intent.event_type = 'FEEDBACK_DISPUTED' AND recipient.role = 'ADMIN')
+                """, Integer.class));
+    }
+
+    private static void assertDemoQuotaStates(JdbcTemplate jdbc) {
+        assertEquals(List.of("field0@example.test", "field5@example.test", "student@example.test"), jdbc.queryForList("""
+                SELECT account.email_normalized
+                FROM public.account account
+                JOIN public.account_llm_quota_state state ON state.account_id = account.id
+                JOIN public.account_llm_quota_consumption consumption ON consumption.id = account.id
+                JOIN public.account_llm_quota_window weekly ON weekly.window_id = state.seven_day_window_id
+                JOIN public.account_llm_quota_window short_window ON short_window.window_id = state.five_hour_window_id
+                WHERE weekly.account_id = account.id AND short_window.account_id = account.id
+                  AND weekly.reserved_cost = 0 AND short_window.reserved_cost = 0
+                  AND state.last_used_at IS NULL AND consumption.last_consumed_at IS NULL
+                  AND short_window.window_start >= weekly.window_start + interval '5 hours'
+                  AND short_window.window_start <= statement_timestamp() AND short_window.window_end < weekly.window_end
+                  AND weekly.window_end > statement_timestamp() AND short_window.window_end > statement_timestamp()
+                  AND weekly.settled_cost >= short_window.settled_cost
+                  AND ((account.email_normalized = 'field0@example.test'
+                        AND weekly.settled_cost = weekly.cost_limit * 0.20
+                        AND short_window.settled_cost = LEAST(weekly.settled_cost, short_window.cost_limit * 0.35))
+                    OR (account.email_normalized = 'field5@example.test'
+                        AND weekly.settled_cost = GREATEST(weekly.cost_limit * 0.40, short_window.cost_limit)
+                        AND short_window.settled_cost = short_window.cost_limit)
+                    OR (account.email_normalized = 'student@example.test'
+                        AND weekly.settled_cost = weekly.cost_limit * 0.10
+                        AND short_window.settled_cost = LEAST(weekly.settled_cost, short_window.cost_limit * 0.05)))
+                ORDER BY account.email_normalized
+                """, String.class));
     }
 
     private void assertReviewPreviousSnapshots(JdbcTemplate jdbc) {
@@ -409,17 +796,21 @@ class PostgresqlIT {
         if (Files.getFileStore(manifest).supportsFileAttributeView("posix")) {
             assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(manifest));
         }
+        var expiryBefore = jdbc.queryForList("SELECT id, expires_at FROM public.qa_attachment ORDER BY id");
         List<Map<String, Object>> snapshotsBefore = List.of(
                 countByState(jdbc, "public.material_extraction", "extraction_status"),
                 countByState(jdbc, "public.material_extraction_block", "unit_type"),
                 countByState(jdbc, "public.async_outbox", "routing_key"),
-                countByState(jdbc, "public.search_index_attempt", "kind"));
+                countByState(jdbc, "public.search_index_attempt", "kind"),
+                qaSeedSnapshot(jdbc));
         assertEquals("No new demo accounts; existing credentials unchanged", runDemoSeed(production));
+        assertEquals(expiryBefore, jdbc.queryForList("SELECT id, expires_at FROM public.qa_attachment ORDER BY id"));
         assertEquals(snapshotsBefore, List.of(
                 countByState(jdbc, "public.material_extraction", "extraction_status"),
                 countByState(jdbc, "public.material_extraction_block", "unit_type"),
                 countByState(jdbc, "public.async_outbox", "routing_key"),
-                countByState(jdbc, "public.search_index_attempt", "kind")));
+                countByState(jdbc, "public.search_index_attempt", "kind"),
+                qaSeedSnapshot(jdbc)));
         try (var files = Files.list(manifest.getParent())) {
             assertEquals(List.of(manifest), files.toList());
         }
@@ -447,7 +838,12 @@ class PostgresqlIT {
         for (String table : List.of("account", "course", "course_content", "course_review_request",
                 "course_review_material", "course_publication", "material", "material_version", "material_review",
                 "material_extraction", "async_outbox", "search_index_attempt", "notification_outbox",
-                "notification")) {
+                "notification", "qa_session", "qa_question_version", "qa_answer_version",
+                "qa_question_attachment", "qa_question_activity", "qa_feedback_evidence", "qa_generation",
+                "qa_generation_context", "qa_llm_message", "qa_citation", "qa_answer_basis",
+                "qa_attachment_object", "qa_attachment", "qa_attachment_upload", "qa_attachment_extraction",
+                "qa_attachment_text_segment", "qa_attachment_image", "feedback", "feedback_event",
+                "student_question_projection", "account_llm_quota_state", "account_llm_quota_window")) {
             assertEquals(0, owner.queryForObject("SELECT count(*) FROM public." + table, Integer.class),
                     "A failed seed must roll back " + table);
         }
@@ -464,6 +860,20 @@ class PostgresqlIT {
         for (var row : jdbc.queryForList("SELECT " + column + " AS state, count(*) AS total FROM " + table
                 + " GROUP BY " + column)) {
             counts.put(String.valueOf(row.get("state")), row.get("total"));
+        }
+        return counts;
+    }
+
+    private static Map<String, Object> qaSeedSnapshot(JdbcTemplate jdbc) {
+        var counts = new java.util.TreeMap<String, Object>();
+        for (String table : List.of("qa_session", "qa_question_version", "qa_answer_version",
+                "qa_llm_message", "qa_generation", "qa_generation_context", "qa_question_activity",
+                "student_question_projection", "qa_citation", "qa_answer_basis", "qa_attachment_object",
+                "qa_attachment", "qa_attachment_upload", "qa_attachment_extraction",
+                "qa_attachment_text_segment", "qa_attachment_image", "qa_question_attachment",
+                "qa_feedback_evidence", "feedback", "feedback_event", "notification_outbox",
+                "notification", "account_llm_quota_state", "account_llm_quota_window")) {
+            counts.put(table, jdbc.queryForObject("SELECT count(*) FROM public." + table, Integer.class));
         }
         return counts;
     }
@@ -487,6 +897,9 @@ class PostgresqlIT {
         properties.setProperty("OSS_ENDPOINT", "https://oss-cn-test.aliyuncs.com");
         properties.setProperty("OSS_ACCESS_KEY_ID", "test");
         properties.setProperty("OSS_ACCESS_KEY_SECRET", "test");
+        properties.setProperty("APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT", "20");
+        properties.setProperty("APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT", "30");
+        properties.setProperty("APP_LLM_QUOTA_PRICING_VERSION", "test-pricing");
         Path file = directory.resolve(".env.maintenance");
         try (var writer = Files.newBufferedWriter(file)) {
             properties.store(writer, null);

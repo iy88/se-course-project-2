@@ -26,8 +26,11 @@ public final class LearningViews {
     public record SectionStudentCounts(Instant asOf, List<SectionCount> items) {
     }
 
+    public record StudentVisitCount(long studentVisits, Instant asOf) {
+    }
+
     public record DailyLearning(Instant bucketFrom, Instant bucketTo, long activeStudents, long courseVisits,
-            long sectionVisits, long materialVisits) {
+            long sectionVisits, long materialVisits, long questionCount) {
     }
 
     public record DailyObjectVisits(Instant bucketFrom, Instant bucketTo, long visits) {
@@ -35,7 +38,7 @@ public final class LearningViews {
 
     /** Overview totals with Asia/Shanghai daily buckets for fact days; each bucket intersects the requested window. */
     public record LearningOverview(long activeStudents, long courseVisits, long sectionVisits, long materialVisits,
-            Instant from, Instant to, Instant asOf, List<DailyLearning> daily) {
+            long questionCount, Instant from, Instant to, Instant asOf, List<DailyLearning> daily) {
     }
 
     public record ObjectStatistics(String objectType, UUID objectId, long studentsTotal, long visitsInPeriod,

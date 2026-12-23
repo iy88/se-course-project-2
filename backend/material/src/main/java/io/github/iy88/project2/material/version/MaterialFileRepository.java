@@ -1,11 +1,15 @@
 package io.github.iy88.project2.material.version;
 
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -72,6 +76,26 @@ public class MaterialFileRepository {
                 .setParameter("available", MaterialVersionStatus.AVAILABLE)
                 .setParameter("confirmed", MaterialUploadState.CONFIRMED)
                 .getResultList();
+    }
+
+    /** Exact confirmed file identities with an available version and an existing original object. */
+    public Map<CitationSource, String> openableCitationFiles(Collection<UUID> versionIds) {
+        var rows = em.createQuery("""
+                SELECT m.id, v.id, f.id, f.fileName
+                FROM MaterialFileEntity f, MaterialVersionEntity v, MaterialEntity m, MaterialObjectEntity o
+                WHERE f.versionId = v.id AND v.materialId = m.id AND f.objectId = o.id
+                  AND v.id IN :versionIds AND v.versionStatus = :available
+                  AND f.uploadState = :confirmed
+                """, Object[].class)
+                .setParameter("versionIds", versionIds)
+                .setParameter("available", MaterialVersionStatus.AVAILABLE)
+                .setParameter("confirmed", MaterialUploadState.CONFIRMED)
+                .getResultList();
+        Map<CitationSource, String> names = new HashMap<>();
+        for (Object[] row : rows) {
+            names.put(new CitationSource((UUID) row[0], (UUID) row[1], (UUID) row[2]), (String) row[3]);
+        }
+        return Map.copyOf(names);
     }
 
     public List<MaterialFileEntity> byVersion(UUID versionId) {

@@ -25,11 +25,6 @@ class ReadinessController {
     private final StatefulRedisConnection<String, String> redisConnection;
     private final List<RoleReadiness> roleReadiness;
 
-    ReadinessController(RuntimeReadiness readiness, DataSource dataSource,
-            StatefulRedisConnection<String, String> redisConnection) {
-        this(readiness, dataSource, redisConnection, List.of());
-    }
-
     @Autowired
     ReadinessController(RuntimeReadiness readiness, DataSource dataSource,
             StatefulRedisConnection<String, String> redisConnection, List<RoleReadiness> roleReadiness) {

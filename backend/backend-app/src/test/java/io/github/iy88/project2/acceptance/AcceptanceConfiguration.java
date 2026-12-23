@@ -14,8 +14,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-// TODO(#78, #79): Remove the test-only CoursePorts and MaterialPorts beans after the integrated
-// provider modules expose their production implementations for the acceptance environment.
 @Configuration(proxyBeanMethods = false)
 @Profile("acceptance")
 public class AcceptanceConfiguration {
@@ -31,7 +29,7 @@ public class AcceptanceConfiguration {
 
     @Bean
     MaterialPorts acceptanceMaterialPorts(AcceptanceFixtureStore store) {
-        return new AcceptanceMaterialPorts(store);
+        return AcceptanceMaterialPorts.create(store);
     }
 
     @Bean

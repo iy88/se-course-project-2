@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ModelUsageFilters } from "../api";
+import type { ModelUsageFilters } from "../model-usage-api";
 import { DailyTrendChart, type TrendSeries } from "../components/DailyTrendChart";
 import { ModelCallSection } from "../components/ModelCallSection";
 import { ModelUsageFilterForm } from "../components/ModelUsageFilterForm";

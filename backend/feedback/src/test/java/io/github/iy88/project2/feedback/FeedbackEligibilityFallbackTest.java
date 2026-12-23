@@ -122,7 +122,7 @@ class FeedbackEligibilityFallbackTest {
         assertThatThrownBy(() -> handling.reevaluateAssigneeEligibility(MAINTAINER, NOW))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(503);
-                    assertThat(failure.code()).isEqualTo("FEEDBACK_UNAVAILABLE");
+                    assertThat(failure.code()).isEqualTo("FB-4503");
                 });
         verify(registration, never()).register(any());
     }
@@ -165,7 +165,7 @@ class FeedbackEligibilityFallbackTest {
 
         assertThatThrownBy(() -> handling.accept(MAINTAINER, AccessLevel.TEACHER, feedback.id(), 1L))
                 .isInstanceOfSatisfying(FeedbackFailure.class,
-                        failure -> assertThat(failure.code()).isEqualTo("FEEDBACK_FORBIDDEN"));
+                        failure -> assertThat(failure.code()).isEqualTo("FB-4403"));
         verify(repo, never()).addEvent(any());
     }
 
@@ -173,7 +173,7 @@ class FeedbackEligibilityFallbackTest {
         FeedbackViews.FeedbackAssignee assignee = new FeedbackViews.FeedbackAssignee(assigneeId, "处理人",
                 assigneeRole);
         return FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
+                new SubmissionDetails(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
                         "内容不一致", NOW.minusSeconds(60)),
                 assignee, null, FeedbackDigests.sha256("v1"), "submit-key", FeedbackDigests.sha256("payload"));
     }

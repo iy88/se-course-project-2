@@ -1,4 +1,3 @@
-import { materialSettings } from "../../../../../material-settings";
 import { uploadAndConfirmMaterial, type MaterialUploadTicket } from "@project2/api-client/material";
 
 function readWithProgress(file: File, onProgress: (percent: number) => void): Promise<ArrayBuffer> {
@@ -45,8 +44,5 @@ export async function uploadAndConfirmObject(
     onConfirming?: () => void;
   } = {},
 ): Promise<void> {
-  await uploadAndConfirmMaterial(ticket, file, confirm, {
-    idleTimeoutMs: materialSettings.uploadTimeoutMs,
-    ...options,
-  });
+  await uploadAndConfirmMaterial(ticket, file, confirm, options);
 }

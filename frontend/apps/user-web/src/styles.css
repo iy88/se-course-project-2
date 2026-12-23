@@ -77,13 +77,6 @@ a {
   gap: 0.4rem;
 }
 
-.feedback-detail-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-}
-
 .lead {
   max-width: 60ch;
   color: var(--muted);

@@ -1,11 +1,11 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Link } from "@tanstack/react-router";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Pagination } from "../components/Pagination";
 import { RefreshButton } from "../components/RefreshButton";
-import { SortButtons, type SortState } from "../components/SortButtons";
+import { SortButtons } from "../components/SortButtons";
 import { EmptyState, LoadingScreen } from "../components/StatusPanel";
 import { AccountAvatar } from "../components/Avatar";
-import { useAccounts, type AccountPage } from "../hooks/use-accounts";
+import type { AccountPage } from "../hooks/use-accounts";
 import {
   accountStatusLabels,
   fieldLabels,
@@ -16,15 +16,30 @@ import {
 import { apiErrorMessage } from "../messages";
 import { pageSizes, type AccountSearch } from "../search";
 
+import { quotaLabels, quotaStates, type Change, type QuotaSelection } from "../features/quota/api";
+import { QuotaDialog } from "../features/quota/QuotaDialog";
+import { SummaryCells } from "../features/quota/Usage";
+import {
+  selectedChange,
+  summaryBaseline,
+  useAccountDirectory,
+  type AccountRow,
+  type LocalSort,
+  type SortField,
+} from "./account-directory";
 const roleOptions = ["STUDENT", "TEACHER", "ADMIN"] as const;
 const qualificationOptions = ["NONE", "PENDING", "APPROVED", "REJECTED"] as const;
 const accountStatusOptions = ["ENABLED", "DISABLED"] as const;
 
 type FilterValues = Pick<
   AccountSearch,
-  "query" | "role" | "teacherQualificationStatus" | "accountStatus"
+  | "query"
+  | "role"
+  | "teacherQualificationStatus"
+  | "accountStatus"
+  | "quotaState"
+  | "hasActiveQuotaWindow"
 >;
-
 function textField(value: FormDataEntryValue | null): string | undefined {
   const text = typeof value === "string" ? value.trim() : "";
   return text === "" ? undefined : text;
@@ -60,6 +75,11 @@ function AccountFilterForm({
         data.get("teacherQualificationStatus"),
         qualificationOptions,
       ),
+      quotaState: selectField(data.get("quotaState"), quotaStates),
+      hasActiveQuotaWindow: selectField(data.get("hasActiveQuotaWindow"), [
+        "true",
+        "false",
+      ] as const),
       accountStatus: selectField(data.get("accountStatus"), accountStatusOptions),
     });
   }
@@ -68,7 +88,7 @@ function AccountFilterForm({
     <form className="filters" key={JSON.stringify(search)} onSubmit={submit}>
       <label className="field">
         <span>昵称或邮箱</span>
-        <input name="query" defaultValue={search.query ?? ""} />
+        <input minLength={2} name="query" defaultValue={search.query ?? ""} />
       </label>
       <label className="field">
         <span>角色</span>
@@ -106,6 +126,7 @@ function AccountFilterForm({
           ))}
         </select>
       </label>
+      <QuotaFilters search={search} />
       <div className="filters-actions">
         <button type="submit" className="button button-primary">
           查询
@@ -117,21 +138,6 @@ function AccountFilterForm({
       <RefreshButton onClick={onRefresh} />
     </form>
   );
-}
-
-type SortField = "displayName" | "createdAt";
-type LocalSort = SortState<SortField>;
-
-function parseSort(value?: string): LocalSort | undefined {
-  const [field, direction] = value?.split(",") ?? [];
-  return (field === "displayName" || field === "createdAt") &&
-    (direction === "asc" || direction === "desc")
-    ? { field, direction }
-    : undefined;
-}
-
-function sortToken(sort: LocalSort | undefined): AccountSearch["sort"] {
-  return sort ? (`${sort.field},${sort.direction}` as AccountSearch["sort"]) : undefined;
 }
 
 function ariaSort(sort: LocalSort | undefined, field: SortField) {
@@ -149,6 +155,7 @@ function AccountTableHead({
   return (
     <thead>
       <tr>
+        <th scope="col">选择</th>
         <th scope="col" aria-sort={ariaSort(sort, "displayName")}>
           <SortButtons
             field="displayName"
@@ -157,10 +164,22 @@ function AccountTableHead({
             onSort={onSort}
           />
         </th>
-        <th scope="col">{fieldLabels.email}</th>
+
         <th scope="col">{fieldLabels.role}</th>
-        <th scope="col">{fieldLabels.teacherQualificationStatus}</th>
+
         <th scope="col">{fieldLabels.accountStatus}</th>
+        <th scope="col">额度状态</th>
+        {(
+          [
+            ["fiveHourUsed", "5 小时"],
+            ["sevenDayUsed", "7 天"],
+            ["lastActivityAt", "最近使用"],
+          ] as const
+        ).map(([field, label]) => (
+          <th key={field} scope="col" aria-sort={ariaSort(sort, field)}>
+            <SortButtons field={field} label={label} sort={sort} onSort={onSort} />
+          </th>
+        ))}
         <th scope="col" aria-sort={ariaSort(sort, "createdAt")}>
           <SortButtons
             field="createdAt"
@@ -175,33 +194,75 @@ function AccountTableHead({
   );
 }
 
-function AccountTableBody({ items }: { items: AccountPage["items"] }) {
+type Selection = {
+  selected: ReadonlySet<string>;
+  toggle: (account: AccountRow) => void;
+  open: (change: Change) => void;
+};
+function AccountTableBody({
+  items,
+  selected,
+  toggle,
+  open,
+}: Selection & { items: AccountPage["items"] }) {
   return (
     <tbody>
-      {items.map((account) => (
-        <tr key={account.accountId}>
-          <td>
-            <span className="identity-cell">
-              <AccountAvatar account={account} />
-              <span>{account.displayName}</span>
-            </span>
-          </td>
-          <td>{account.email}</td>
-          <td>{roleLabels[account.role]}</td>
-          <td>{qualificationLabels[account.teacherQualificationStatus]}</td>
-          <td>{accountStatusLabels[account.accountStatus]}</td>
-          <td>{formatDateTime(account.createdAt)}</td>
-          <td>
-            <Link
-              to="/accounts/$accountId"
-              params={{ accountId: account.accountId }}
-              className="link-button"
-            >
-              详情
-            </Link>
-          </td>
-        </tr>
-      ))}
+      {items.map((account) => {
+        const checked = selected.has(account.accountId);
+        const baseline = summaryBaseline(account);
+        const resetChange = selectedChange(account);
+        return (
+          <tr key={account.accountId}>
+            <td data-field="选择">
+              <input
+                type="checkbox"
+                aria-label={`选择 ${account.email}`}
+                disabled={
+                  !checked && (account.role === "ADMIN" || !baseline || selected.size >= 100)
+                }
+                checked={checked}
+                onChange={() => toggle(account)}
+              />
+            </td>
+            <td data-field="账号">
+              <span className="identity-cell">
+                <AccountAvatar account={account} />
+                <span>{account.displayName}</span>
+              </span>
+              <small>{account.email}</small>
+            </td>
+            <td data-field="角色与资格">
+              {roleLabels[account.role]}
+              <small>{qualificationLabels[account.teacherQualificationStatus]}</small>
+            </td>
+            <td data-field="账号状态">{accountStatusLabels[account.accountStatus]}</td>
+            <SummaryCells summary={account.quotaSummary} />
+            <td data-field="创建时间">{formatDateTime(account.createdAt)}</td>
+            <td data-field="操作">
+              <div className="budget-actions">
+                <Link
+                  to="/accounts/$accountId"
+                  params={{ accountId: account.accountId }}
+                  className="link-button"
+                >
+                  详情
+                </Link>
+                {account.role !== "ADMIN" ? (
+                  <button
+                    className="link-button"
+                    type="button"
+                    disabled={!resetChange}
+                    title={resetChange ? undefined : "额度基线不可用"}
+                    onClick={() => resetChange && open(resetChange)}
+                  >
+                    重置额度
+                  </button>
+                ) : null}
+              </div>
+            </td>
+          </tr>
+        );
+      })}
     </tbody>
   );
 }
@@ -212,28 +273,18 @@ function AccountRows({
   onSort,
   onPage,
   onSize,
-}: {
+  ...selection
+}: Selection & {
   page: AccountPage;
   sort?: LocalSort;
   onSort: (next?: LocalSort) => void;
   onPage: (next: number) => void;
   onSize: (next: number) => void;
 }) {
-  const items = useMemo(() => {
-    if (!sort) return page.items;
-    return [...page.items].sort((left, right) => {
-      const compared =
-        sort.field === "createdAt"
-          ? Date.parse(left.createdAt) - Date.parse(right.createdAt)
-          : left.displayName.localeCompare(right.displayName, "zh-CN");
-      const directed = sort.direction === "asc" ? compared : -compared;
-      return directed || left.accountId.localeCompare(right.accountId);
-    });
-  }, [page.items, sort]);
   return (
     <>
       <div
-        className="table-scroll"
+        className="table-scroll budget-list"
         role="region"
         aria-labelledby="accounts-table-caption"
         tabIndex={0}
@@ -243,7 +294,7 @@ function AccountRows({
             账号列表
           </caption>
           <AccountTableHead sort={sort} onSort={onSort} />
-          <AccountTableBody items={items} />
+          <AccountTableBody items={page.items} {...selection} />
         </table>
       </div>
       <Pagination
@@ -251,7 +302,7 @@ function AccountRows({
         size={page.size}
         total={page.total}
         onPage={onPage}
-        sizes={pageSizes}
+        sizes={[...pageSizes, 100]}
         onSize={onSize}
       />
     </>
@@ -259,90 +310,222 @@ function AccountRows({
 }
 
 export function AccountsPage({ search }: { search: AccountSearch }) {
-  const navigate = useNavigate();
-  const [sort, setSort] = useState(() => parseSort(search.sort));
-  const [querySearch, setQuerySearch] = useState<AccountSearch>(() => ({ ...search }));
-  const [requestRevision, setRequestRevision] = useState(0);
-  const latestSearch = useRef(search);
-  // Local sorting updates the address without changing the query already loaded from the server.
-  const queryScope = JSON.stringify({
-    page: search.page,
+  const [selection, setSelection] = useState<QuotaSelection | null>(null);
+  const viewKey = JSON.stringify({
     size: search.size,
+    sort: search.sort,
     query: search.query,
     role: search.role,
     teacherQualificationStatus: search.teacherQualificationStatus,
     accountStatus: search.accountStatus,
+    quotaState: search.quotaState,
+    hasActiveQuotaWindow: search.hasActiveQuotaWindow,
   });
-  const accounts = useAccounts({ ...querySearch, requestRevision });
+  const previousView = useRef(viewKey);
   useEffect(() => {
-    latestSearch.current = search;
-  }, [search]);
-  useEffect(() => setSort(parseSort(search.sort)), [search.sort]);
-  useEffect(() => setQuerySearch({ ...latestSearch.current }), [queryScope]);
-  const go = (next: Partial<AccountSearch>) =>
-    void navigate({
-      to: "/accounts",
-      search: { ...search, sort: sortToken(sort), ...next },
-    });
-  const refresh = () => {
-    const next = { ...search, sort: sortToken(sort) };
-    setQuerySearch(next);
-    setRequestRevision((revision) => revision + 1);
-    void navigate({ to: "/accounts", search: next });
-  };
-  const changeSort = (next?: LocalSort) => {
-    setSort(next);
-    const url = new URL(window.location.href);
-    const token = sortToken(next);
-    if (token) {
-      url.searchParams.set("sort", token);
-    } else {
-      url.searchParams.delete("sort");
+    if (previousView.current !== viewKey) {
+      previousView.current = viewKey;
+      setSelection(null);
     }
-    window.history.replaceState(window.history.state, "", url);
-  };
-
+  }, [viewKey]);
   return (
-    <section className="panel">
-      <div className="panel-heading">
-        <h2>账号</h2>
-      </div>
-      <p className="panel-hint">按昵称或邮箱、角色、教师资格和账号状态筛选。</p>
+    <AccountDirectory
+      key={JSON.stringify(search)}
+      search={search}
+      selection={selection}
+      setSelection={setSelection}
+    />
+  );
+}
+function DirectoryNotices({ directory }: { directory: ReturnType<typeof useAccountDirectory> }) {
+  return (
+    <>
+      {directory.receipt ? (
+        <p role="status" className="notice">
+          {directory.receipt}
+        </p>
+      ) : null}
+      {directory.baselineNotice ? (
+        <p role="alert" className="notice notice-error">
+          {directory.baselineNotice}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function AccountDirectory({
+  search,
+  selection,
+  setSelection,
+}: {
+  search: AccountSearch;
+  selection: QuotaSelection | null;
+  setSelection: (next: QuotaSelection | null) => void;
+}) {
+  const directory = useAccountDirectory(search, selection, setSelection);
+  return (
+    <section className="panel budget-panel">
+      <DirectoryHeader setChange={directory.setChange} /> <DirectoryNotices directory={directory} />
+      {directory.change ? (
+        <QuotaDialog
+          targets={
+            directory.change.scope === "SELECTED"
+              ? directory.change.selectedAccounts.map(({ accountId }) =>
+                  directory.labelFor(accountId),
+                )
+              : []
+          }
+          onStale={() => {
+            directory.setChange(undefined);
+            directory.refresh();
+          }}
+          change={directory.change}
+          onClose={() => directory.setChange(undefined)}
+          onSuccess={(message) => {
+            directory.setReceipt(message);
+            directory.setBaselineNotice("");
+            setSelection(null);
+            directory.setChange(undefined);
+          }}
+        />
+      ) : null}
       <AccountFilterForm
         search={search}
-        onApply={(values) => go({ ...values, page: 1 })}
+        onApply={(values) => directory.go({ ...values, page: 1 })}
         onReset={() =>
-          go({
+          directory.go({
             page: 1,
             query: undefined,
             role: undefined,
             teacherQualificationStatus: undefined,
             accountStatus: undefined,
+            quotaState: undefined,
+            hasActiveQuotaWindow: undefined,
           })
         }
-        onRefresh={refresh}
+        onRefresh={directory.refresh}
       />
-      {accounts.isPending ? <LoadingScreen label="正在加载账号…" /> : null}
-      {accounts.isError ? (
+      <SelectionToolbar
+        selection={selection}
+        disabled={directory.accounts.isFetching || directory.accounts.isError}
+        setChange={directory.setChange}
+      />{" "}
+      {directory.accounts.isPending ? <LoadingScreen label="正在加载账号…" /> : null}
+      {directory.accounts.isError ? (
         <div className="notice notice-error" role="alert">
-          {apiErrorMessage(accounts.error, "账号列表加载失败，请重试。")}
-          <button type="button" className="link-button" onClick={() => void accounts.refetch()}>
+          {apiErrorMessage(directory.accounts.error, "账号列表加载失败，请重试。")}
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => void directory.accounts.refetch()}
+          >
             重试
           </button>
         </div>
       ) : null}
-      {accounts.data && accounts.data.items.length === 0 ? (
+      {!directory.accounts.isError &&
+      directory.accounts.data &&
+      directory.accounts.data.items.length === 0 ? (
         <EmptyState>没有符合条件的账号。</EmptyState>
       ) : null}
-      {accounts.data && accounts.data.items.length > 0 ? (
+      {!directory.accounts.isError &&
+      directory.accounts.data &&
+      directory.accounts.data.items.length > 0 ? (
         <AccountRows
-          page={accounts.data}
-          sort={sort}
-          onSort={changeSort}
-          onPage={(page) => go({ page })}
-          onSize={(size) => go({ page: 1, size })}
+          selected={directory.selected}
+          toggle={directory.toggle}
+          open={directory.setChange}
+          page={directory.accounts.data}
+          sort={directory.sort}
+          onSort={directory.changeSort}
+          onPage={(page) => directory.go({ page })}
+          onSize={(size) => directory.go({ page: 1, size })}
         />
       ) : null}
     </section>
+  );
+}
+
+function QuotaFilters({ search }: { search: AccountSearch }) {
+  return (
+    <>
+      <label className="field">
+        额度状态
+        <select name="quotaState" defaultValue={search.quotaState ?? ""}>
+          <option value="">全部</option>
+          {quotaStates.map((v) => (
+            <option key={v} value={v}>
+              {quotaLabels[v]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        活动窗口
+        <select name="hasActiveQuotaWindow" defaultValue={search.hasActiveQuotaWindow ?? ""}>
+          <option value="">全部</option>
+          <option value="true">有活动窗口</option>
+          <option value="false">无活动窗口</option>
+        </select>
+      </label>
+    </>
+  );
+}
+
+function DirectoryHeader({ setChange }: { setChange: (change: Change) => void }) {
+  return (
+    <div className="panel-heading">
+      <h2>账号</h2>
+      <div className="budget-actions">
+        <button type="button" className="button" onClick={() => setChange({ scope: "POLICY" })}>
+          额度策略
+        </button>
+        <button type="button" className="button" onClick={() => setChange({ scope: "ALL" })}>
+          重置全部额度
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SelectionToolbar({
+  selection,
+  disabled,
+  setChange,
+}: {
+  selection: QuotaSelection | null;
+  disabled: boolean;
+  setChange: (change: Change) => void;
+}) {
+  const accounts = selection?.accounts ?? [];
+  return (
+    <div className="budget-toolbar">
+      <span className="panel-hint">
+        已选 {accounts.length} 人 · 最多 100 人
+        {selection
+          ? ` · 策略版本 ${selection.expectedPolicyRevision} · 全局重置代次 ${selection.expectedGlobalResetEpoch}`
+          : ""}
+      </span>
+      <button
+        className="button"
+        type="button"
+        disabled={!accounts.length || disabled}
+        onClick={() =>
+          selection &&
+          setChange({
+            scope: "SELECTED",
+            selectedAccounts: accounts.map(({ accountId, expectedAccountResetEpoch }) => ({
+              accountId,
+              expectedAccountResetEpoch,
+            })),
+            expectedPolicyRevision: selection.expectedPolicyRevision,
+            expectedGlobalResetEpoch: selection.expectedGlobalResetEpoch,
+          })
+        }
+      >
+        重置所选额度
+      </button>
+    </div>
   );
 }

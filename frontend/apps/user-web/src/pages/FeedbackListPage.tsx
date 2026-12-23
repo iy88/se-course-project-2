@@ -71,7 +71,8 @@ function FeedbackListItems({ items }: { items: readonly FeedbackListItem[] }) {
   );
 }
 
-function FeedbackListPagination({
+export function FeedbackListPagination({
+  label = "我的反馈分页",
   page,
   displayedPage,
   pageCount,
@@ -79,13 +80,14 @@ function FeedbackListPagination({
   setPage,
 }: {
   page: number;
+  label?: string;
   displayedPage: number;
   pageCount: number;
   total: number;
   setPage: Dispatch<SetStateAction<number>>;
 }) {
   return (
-    <nav className="notification-pagination" aria-label="我的反馈分页">
+    <nav className="notification-pagination" aria-label={label}>
       <button
         type="button"
         className="button button-secondary button-sm"
@@ -132,7 +134,7 @@ export function FeedbackListPage() {
     <section className="page">
       <header className="page-head">
         <h1>我的反馈</h1>
-        <p className="lead">查看本人提交的课程与资料反馈进展、处理结论和异议记录。</p>
+        <p className="lead">查看本人提交的课程、资料与问答反馈进展、处理结论和异议记录。</p>
       </header>
       <div className="panel">
         <div className="panel-heading">

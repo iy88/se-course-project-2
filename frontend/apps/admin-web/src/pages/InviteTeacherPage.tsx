@@ -251,17 +251,17 @@ export function InviteTeacherPage({ search }: { search: InvitationSearch }) {
 
   return (
     <section className="panel">
-      <div className="panel-heading">
-        <h2>邀请教师</h2>
+      <div className="back-heading">
         <Link
           to="/teacher-applications"
           search={{ page: 1, size: 20, sort: "submittedAt,asc" }}
-          className="navigation-icon-link back-link"
+          className="back-link"
           aria-label="返回申请列表"
           title="返回申请列表"
         >
           <NavigationIcon name="back" />
         </Link>
+        <h2>邀请教师</h2>
       </div>
       <form className="filters" onSubmit={submit}>
         <label className="field field-wide">

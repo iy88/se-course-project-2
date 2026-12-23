@@ -10,7 +10,6 @@ import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.material.upload.MaterialCleanups;
-import io.github.iy88.project2.material.upload.MaterialObjectEntity;
 import io.github.iy88.project2.rabbitmq.RabbitPushConsumer;
 import io.github.iy88.project2.rabbitmq.ReceivedMessage;
 import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
@@ -18,8 +17,6 @@ import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 import java.io.IOException;
 import java.time.Clock;
 import java.util.Map;
-import java.util.Optional;
-import java.util.UUID;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -72,8 +69,8 @@ public final class MaterialMessaging implements QueueSubscriptionSource, AutoClo
         if (extractionContainer != null) {
             return;
         }
-        extractionContainer = pushConsumer.start(MaterialTasks.EXTRACT_QUEUE, limits.extractionConcurrency(),
-                limits.extractionPrefetch(), this::processExtraction);
+        extractionContainer = pushConsumer.startGuarded(MaterialTasks.EXTRACT_QUEUE, limits.extractionConcurrency(),
+                limits.extractionPrefetch(), MaterialExtractions.NO_PROGRESS_TIMEOUT, this::processExtraction);
         cleanupContainer = pushConsumer.start(MaterialTasks.CLEANUP_QUEUE, limits.cleanupConcurrency(),
                 limits.cleanupPrefetch(), this::processCleanup);
     }
@@ -88,8 +85,8 @@ public final class MaterialMessaging implements QueueSubscriptionSource, AutoClo
         if (attempt < 0) {
             return DeliveryDisposition.STALE;
         }
-        return consumer.consumeOnce(envelope, "material.extraction", Integer.toString(attempt), clock.instant(),
-                () -> extractions.run(envelope.sourceId(), attempt, clock.instant()));
+        return consumer.consumeDurable(envelope, "material.extraction", Integer.toString(attempt), clock.instant(),
+                () -> extractions.run(envelope.sourceId(), attempt, envelope.recoveryEpoch(), clock.instant()));
     }
 
     DeliveryDisposition processCleanup(ReceivedMessage message) {
@@ -99,22 +96,29 @@ public final class MaterialMessaging implements QueueSubscriptionSource, AutoClo
                 || !envelope.payloadRef().startsWith(envelope.sourceId() + ":")) {
             return DeliveryDisposition.STALE;
         }
-        return consumer.consumeOnce(envelope, "material.cleanup", "root", clock.instant(),
-                () -> deleteObject(envelope.sourceId()));
+        return consumer.consumeCleanup(envelope, "material.cleanup", Integer.toString(envelope.dispatchNo()),
+                clock.instant(), () -> cleanObject(envelope));
     }
 
-    private void deleteObject(UUID objectId) {
-        Optional<MaterialObjectEntity> object = cleanups.find(objectId)
-                .filter(candidate -> "CLEANUP_PENDING".equals(candidate.objectStatus()));
-        if (object.isEmpty()) {
-            return;
+    private boolean cleanObject(MessageEnvelope envelope) {
+        String objectKey = envelope.payloadRef().substring(envelope.sourceId().toString().length() + 1);
+        var deletion = cleanups.claim(envelope.sourceId(), objectKey, clock.instant());
+        if (deletion.isPresent()) {
+            if (deletion.get().waitingForWriter()) {
+                return false;
+            }
+            deleteObject(deletion.get());
         }
+        return true;
+    }
+
+    private void deleteObject(MaterialCleanups.Deletion deletion) {
         try {
-            cleanups.delete(object.get());
+            cleanups.delete(deletion);
         } catch (IOException failure) {
             throw new IllegalStateException("Material object cleanup will retry", failure);
         }
-        cleanups.markDeleted(objectId);
+        cleanups.markDeleted(deletion, clock.instant());
     }
 
     private MessageEnvelope decode(ReceivedMessage message) {

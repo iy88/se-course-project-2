@@ -27,13 +27,14 @@ class AccountQuotaConfiguration {
                 Operation.EMBEDDING, modelRates(environment, "EMBEDDING", false),
                 Operation.RERANK, modelRates(environment, "RERANKER", false),
                 Operation.GENERATION, modelRates(environment, "GENERAL", true));
+        String pricingVersion = environment.getProperty("APP_LLM_QUOTA_PRICING_VERSION");
         return new AccountQuotaService(jdbc, transactions, request -> {
             ModelRates model = prices.get(request.operation());
             if ("dashscope".equals(request.provider()) && request.model().equals(model.modelId())) {
                 return model.rates();
             }
             return request.operation() == Operation.GENERATION ? ModelCosting.GENERATION : ModelCosting.INPUT_ONLY;
-        });
+        }, pricingVersion == null ? null : pricingVersion.trim());
     }
 
     private static ModelRates modelRates(Environment environment, String role, boolean generation) {

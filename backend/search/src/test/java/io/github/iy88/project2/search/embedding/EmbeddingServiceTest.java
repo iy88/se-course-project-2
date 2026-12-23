@@ -344,10 +344,7 @@ class EmbeddingServiceTest {
                 Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
                 String errorCode) {
             var original = prepared.getLast();
-            finished = new ModelCall(original.callId(), original.provider(), original.model(),
-                    original.operation(), original.purpose(), original.startedAt(), outcome, latencyMs,
-                    original.inputCount(), dimensions, tokensIn, tokensOut, totalTokens, providerRequestId,
-                    errorCode, original.retryOfCallId(), original.requestKey());
+            finished = new ModelCall(original.callId(), original.provider(), original.model(), original.operation(), original.purpose(), original.startedAt(), outcome, latencyMs, original.inputCount(), dimensions, tokensIn, tokensOut, totalTokens, providerRequestId, errorCode, original.retryOfCallId(), original.requestKey(), null, null, (outcome == ModelUsagePort.Outcome.PREPARED ? null : original.startedAt()), null);
         }
 
         @Override
@@ -367,7 +364,7 @@ class EmbeddingServiceTest {
 
         @Override
         public ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter) {
-            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L);
         }
 
         @Override

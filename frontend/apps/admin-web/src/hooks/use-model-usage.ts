@@ -1,6 +1,11 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, type ModelCallQuery, type ModelUsageFilters, type ModelUsageSummary } from "../api";
+import {
+  modelUsage,
+  type ModelCallQuery,
+  type ModelUsageFilters,
+  type ModelUsageSummary,
+} from "../model-usage-api";
 import { protectedQueryKey } from "../identity";
 import {
   defaultWindow,
@@ -47,7 +52,7 @@ export function modelCallPageQueryKey(query: ModelCallQuery, requestRevision: nu
 export function useModelUsageSummary(filters: ModelUsageFilters, requestRevision: number) {
   return useQuery({
     queryKey: modelUsageSummaryQueryKey(filters, requestRevision),
-    queryFn: () => api.adminModelUsage.summary(submittedModelUsageFilters(filters)),
+    queryFn: () => modelUsage.summary(submittedModelUsageFilters(filters)),
     retry: false,
   });
 }
@@ -56,7 +61,7 @@ export function useModelCalls(query: ModelCallQuery, requestRevision: number) {
   return useQuery({
     queryKey: modelCallPageQueryKey(query, requestRevision),
     queryFn: () =>
-      api.adminModelUsage.calls({
+      modelUsage.calls({
         ...submittedModelUsageFilters(query),
         page: query.page,
         size: query.size,
@@ -74,7 +79,7 @@ export function useModelOptions(filters: ModelUsageFilters, requestRevision: num
   const window = { from: filters.from, to: filters.to };
   return useQuery<ModelUsageSummary>({
     queryKey: modelUsageSummaryQueryKey(window, requestRevision),
-    queryFn: () => api.adminModelUsage.summary(window),
+    queryFn: () => modelUsage.summary(window),
     retry: false,
   });
 }

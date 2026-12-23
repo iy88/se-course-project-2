@@ -103,6 +103,11 @@ export const modelCallOutcomeLabels: Record<ModelCallOutcome, string> = {
 };
 
 export const modelCallPurposeLabels: Record<ModelCallPurpose, string> = {
+  QA_TITLE: "会话标题",
+  QA_PLAN: "检索规划",
+  QA_QUERY: "问答检索",
+  QA_RERANK: "证据重排",
+  QA_GENERATION: "回答生成",
   SEARCH_QUERY: "搜索查询",
   COURSE_INDEX: "课程索引",
   MATERIAL_INDEX: "资料索引",
@@ -120,11 +125,13 @@ export const feedbackStageLabels: Record<FeedbackStage, string> = {
   replied: "已回复",
 };
 
-export const feedbackTargetLabels: Record<FeedbackTargetType, string> = {
+export const feedbackTargetLabels: Record<FeedbackTargetType | "answer" | "citation", string> = {
   course: "课程",
   chapter: "章",
   section: "节",
   material: "资料",
+  answer: "回答",
+  citation: "引用",
 };
 
 const feedbackTypeLabels: Record<string, string> = {
@@ -132,6 +139,8 @@ const feedbackTypeLabels: Record<string, string> = {
   chapter_metadata: "章信息",
   section_content: "节内容",
   material_content: "资料内容",
+  answer_error: "回答错误",
+  citation_issue: "引用问题",
 };
 
 const handlerRoleLabels: Record<string, string> = {

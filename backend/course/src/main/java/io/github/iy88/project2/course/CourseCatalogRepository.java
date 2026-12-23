@@ -56,6 +56,24 @@ abstract class CourseCatalogRepository {
                 """, CoursePublicRow.class).setParameter("materialIds", materialIds).getResultList();
     }
 
+    List<UUID> publiclyBoundMaterials(Collection<UUID> materialIds) {
+        return em.createQuery("""
+                SELECT DISTINCT b.materialId
+                FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
+                JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
+                JOIN CourseBindingEntity b ON b.contentId = p.id
+                WHERE b.targetType = 'SECTION' AND b.materialId IN :materialIds
+                """, UUID.class).setParameter("materialIds", materialIds).getResultList();
+    }
+
+    boolean isPublishedSection(UUID sectionId) {
+        return !em.createQuery("""
+                SELECT s.sectionId
+                FROM CourseSectionEntity s JOIN CourseEntity c ON c.currentPublishedContentId = s.contentId
+                WHERE s.sectionId = :sectionId
+                """, UUID.class).setParameter("sectionId", sectionId).setMaxResults(1).getResultList().isEmpty();
+    }
+
     Collection<UUID> contentIdsOf(List<UUID> courseIds) {
         if (courseIds.isEmpty()) {
             return List.of();

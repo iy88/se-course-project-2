@@ -79,6 +79,12 @@ public class FeedbackController {
         return queries.detail(identity.accountId(), identity.accessLevel(), feedbackId);
     }
 
+    @GetMapping(FEEDBACK + "/assignment-candidates")
+    List<FeedbackViews.AssignmentCandidate> assignmentCandidates(@RequestAttribute(ApiAccess.IDENTITY) Identity identity,
+            @PathVariable UUID feedbackId) {
+        return handling.assignmentCandidates(identity.accountId(), identity.accessLevel(), feedbackId);
+    }
+
     @PostMapping(FEEDBACK + "/assignment")
     FeedbackViews.FeedbackAssignmentResult assign(@RequestAttribute(ApiAccess.IDENTITY) Identity identity,
             @PathVariable UUID feedbackId,
@@ -149,6 +155,9 @@ public class FeedbackController {
     private static List<FeedbackCommands.RelatedMaterial> materials(List<RelatedMaterial> relatedMaterials) {
         if (relatedMaterials == null) {
             return List.of();
+        }
+        if (relatedMaterials.stream().anyMatch(java.util.Objects::isNull)) {
+            throw FeedbackFailure.input("relatedMaterials");
         }
         return relatedMaterials.stream()
                 .map(material -> new FeedbackCommands.RelatedMaterial(material.materialId(),

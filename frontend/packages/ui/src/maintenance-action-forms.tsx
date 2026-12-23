@@ -1,3 +1,4 @@
+import { AccountPicker, type AccountSearch, type AccountOption } from "./account-picker";
 import { useState, type FormEvent } from "react";
 import type { MaintenanceActionRunner } from "./maintenance-action-controller";
 import {
@@ -9,82 +10,13 @@ import {
 } from "./maintenance-action-payload";
 import type { MaintenanceItem } from "./maintenance-types";
 
-export type MaintenanceAccountOption = { accountId: string; displayName: string };
-
-export type MaintenanceTargetOptions = {
-  teachers?: readonly MaintenanceAccountOption[];
-  teachersLoading?: boolean;
-  teachersError?: boolean;
-  teachersRetry?: () => void;
-  maintainers?: readonly MaintenanceAccountOption[];
-  maintainersLoading?: boolean;
-  maintainersError?: boolean;
-  maintainersRetry?: () => void;
-};
-
-function TargetPicker({
-  selectLabel,
-  options,
-  loading,
-  loadFailed,
-  retry,
-  value,
-  onChange,
-  disabled,
-}: {
-  selectLabel: string;
-  options: readonly MaintenanceAccountOption[];
-  loading?: boolean;
-  loadFailed?: boolean;
-  retry?: () => void;
-  value: string;
-  onChange: (value: string) => void;
-  disabled: boolean;
-}) {
-  if (loading) {
-    return (
-      <p className="panel-hint" role="status">
-        正在加载可选账号…
-      </p>
-    );
-  }
-  if (loadFailed) {
-    return (
-      <div className="notice notice-error" role="alert">
-        <span>可选账号列表加载失败。</span>
-        {retry ? (
-          <button type="button" className="link-button" onClick={retry}>
-            重试
-          </button>
-        ) : null}
-      </div>
-    );
-  }
-  if (options.length === 0) {
-    return <p className="panel-hint">暂无可选账号。</p>;
-  }
-  return (
-    <label className="field">
-      <span>{selectLabel}</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)} disabled={disabled}>
-        <option value="">请选择</option>
-        {options.map((option) => (
-          <option key={option.accountId} value={option.accountId}>
-            {option.displayName}（{option.accountId}）
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
+export type MaintenanceTargetOptions = { searchTeachers: AccountSearch };
 
 function TargetActionForm({
   heading,
   selectLabel,
   options,
-  loading,
-  loadFailed,
-  retry,
+  search,
   value,
   onChange,
   disabled,
@@ -95,10 +27,8 @@ function TargetActionForm({
 }: {
   heading: string;
   selectLabel: string;
-  options: readonly MaintenanceAccountOption[];
-  loading?: boolean;
-  loadFailed?: boolean;
-  retry?: () => void;
+  options?: readonly AccountOption[];
+  search?: AccountSearch;
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
@@ -107,7 +37,8 @@ function TargetActionForm({
   busyLabel: string;
   onSubmit: () => void;
 }) {
-  const unavailable = disabled || loading === true || loadFailed === true || options.length === 0;
+  const unavailable =
+    disabled || !value || (!search && !options?.some((option) => option.accountId === value));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -117,12 +48,9 @@ function TargetActionForm({
   return (
     <form className="form maintenance-action-form" onSubmit={submit}>
       <h4>{heading}</h4>
-      <TargetPicker
-        selectLabel={selectLabel}
-        options={options}
-        loading={loading}
-        loadFailed={loadFailed}
-        retry={retry}
+      <AccountPicker
+        label={selectLabel}
+        {...(search ? { search } : { options: options ?? [] })}
         value={value}
         onChange={onChange}
         disabled={disabled}
@@ -194,7 +122,6 @@ export function AssignActionForm({
   runner: MaintenanceActionRunner;
 }) {
   const [target, setTarget] = useState("");
-  const options = targets?.teachers ?? [];
 
   function submit() {
     if (target === "") {
@@ -210,10 +137,7 @@ export function AssignActionForm({
     <TargetActionForm
       heading="管理员指派"
       selectLabel="指派教师"
-      options={options}
-      loading={targets?.teachersLoading}
-      loadFailed={targets?.teachersError}
-      retry={targets?.teachersRetry}
+      search={targets?.searchTeachers}
       value={target}
       onChange={setTarget}
       disabled={runner.disabled}
@@ -299,17 +223,26 @@ export function CompleteActionForm({
 
 export function TransferRequestForm({
   item,
-  targets,
   runner,
 }: {
   item: MaintenanceItem;
-  targets?: MaintenanceTargetOptions;
   runner: MaintenanceActionRunner;
 }) {
   const [target, setTarget] = useState("");
-  const maintainers = (targets?.maintainers ?? []).filter(
+  const maintainers = (item.transferCandidates ?? []).filter(
     (entry) => entry.accountId !== item.assignee?.accountId,
   );
+
+  if (!maintainers.length) {
+    return (
+      <section className="maintenance-action-form">
+        <h4>指定移交</h4>
+        <p className="panel-hint" role="status">
+          本课程暂无其他可接收移交的维护人。
+        </p>
+      </section>
+    );
+  }
 
   function submit() {
     if (target === "") {
@@ -328,9 +261,6 @@ export function TransferRequestForm({
       heading="指定移交"
       selectLabel="目标维护人"
       options={maintainers}
-      loading={targets?.maintainersLoading}
-      loadFailed={targets?.maintainersError}
-      retry={targets?.maintainersRetry}
       value={target}
       onChange={setTarget}
       disabled={runner.disabled}

@@ -500,6 +500,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/feedbacks/{feedbackId}/assignment-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** FB-06 current eligible maintainers for non-QA feedback (admin only) */
+        get: operations["listFeedbackAssignmentCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/feedbacks/{feedbackId}/assignment": {
         parameters: {
             query?: never;
@@ -1351,8 +1368,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * A-13 账号基础列表
-         * @description Account-only I01 projection. No quota fields, quota filters or quota/usage sorting.
+         * A-13 账号列表（含额度摘要）
+         * @description Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker. Each quotaSummary exposes policyRevision, globalResetEpoch and effective accountResetEpoch from the same consistent read view used for SELECTED reset selection; reads never create quota state rows or windows.
          */
         get: operations["listAdminAccounts"];
         put?: never;
@@ -1372,7 +1389,7 @@ export interface paths {
         };
         /**
          * A-14 账号基础详情
-         * @description Only current administrators may call this operation.
+         * @description Administrator only. Includes the base account identity fields and required quotaSummary computed from the current policy and reset generation, including policyRevision, globalResetEpoch and effective accountResetEpoch in the same consistent read view; reads never create quota state rows or windows.
          */
         get: operations["getAdminAccount"];
         put?: never;
@@ -1996,6 +2013,298 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/qa/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-14 read QA composer capabilities
+         * @description Read model options and per-question attachment limits without creating a session.
+         */
+        get: operations["getQaCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-04 list owned QA sessions
+         * @description List the current account's non-deleted sessions that contain at least one question, ordered by lastActivityAt and sessionId descending.
+         */
+        get: operations["listQaSessions"];
+        put?: never;
+        /**
+         * QA-01 create QA session
+         * @description Create an empty owned session for DIRECT, COURSE, SECTION or MATERIAL origin. Origin fields are validated by the source service and frozen on the session.
+         */
+        post: operations["createQaSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-05 read owned QA session snapshot
+         * @description Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose one raw thinking field (null when the provider returned no thinking) and one raw content string. Every assistant message carries its frozen generationOptions, and the snapshot always exposes verified generationOptionsCapabilities for new inputs.
+         */
+        get: operations["getQaSession"];
+        put?: never;
+        post?: never;
+        /**
+         * QA-07 soft-delete owned QA session
+         * @description Soft-delete the current account's session. Active generation returns 409 GENERATION_IN_PROGRESS; repeated deletion is idempotent. The 204 response always carries X-Recovery-Operation-Id and X-Recovery-Confirmation (CONFIRMED or PENDING); PENDING does not mean the business deletion was not committed.
+         */
+        delete: operations["deleteQaSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/generations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * QA-02 accept QA generation
+         * @description Accept ASK, EDIT or REGENERATE as a discriminated request. Optional options are resolved, validated and frozen in the acceptance transaction; changes affect only newly accepted generations. The same session and requestId with the same payload and options is idempotent; a different payload or different options returns REQUEST_ID_REUSED. Unsupported options return 422 QA_MODEL_OPTION_UNSUPPORTED. Active generation conflicts return GENERATION_IN_PROGRESS. Invalid or expired history dependencies archive the session in the same transaction and return 409 SESSION_ARCHIVED with the snapshot without creating new messages, tasks or budget; unknown dependency state returns 503 without archive.
+         */
+        post: operations["acceptQaGeneration"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-03 subscribe QA session SSE
+         * @description Read committed session stream events after Last-Event-ID, rechecking ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. 429 QA_SSE_CONNECTION_LIMITED uses Retry-After. Closing the connection does not cancel generation.
+         */
+        get: operations["streamQaSessionEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/active-answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * QA-06 activate QA answer path
+         * @description Select an owned completed or failed answer version as the active path. The expectedHistoryRevision guards against stale revisions.
+         */
+        put: operations["activateQaAnswer"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/answers/{answerVersionId}/citations/{citationId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-08 open QA citation
+         * @description Authorize the frozen citation against the current material version and file, commit one MATERIAL visit fact, then redirect to the authorized short-lived open location. Missing or no-longer-authorized source returns 409 SOURCE_UNAVAILABLE; reusing a visitId for a different target returns 409 VISIT_TARGET_CONFLICT; refused or failed issuance records no visit fact. The browser follows Location and never calls M-20.
+         */
+        get: operations["openQaCitation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/attachments/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * QA-10 issue QA attachment upload
+         * @description Issue a short-lived direct upload ticket for a temporary attachment bound to the owned session.
+         */
+        post: operations["beginQaAttachmentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/attachments/uploads/{uploadId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * QA-11 confirm QA attachment upload
+         * @description Verify the stored object and return the confirmed attachment view. Retrying with the same upload returns the same attachment id.
+         */
+        post: operations["confirmQaAttachmentUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/attachments/{attachmentId}/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * QA-12 open QA attachment
+         * @description Redirect to a short-lived GET location for an owned confirmed attachment. Expired objects return 410 ATTACHMENT_EXPIRED and confirmed missing originals return 410 ATTACHMENT_MISSING; storage state unknown returns 503; unknown or other users' attachments return 404.
+         */
+        get: operations["openQaAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/qa/sessions/{sessionId}/messages/{messageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * QA-13 delete owned QA user message
+         * @description Soft-delete one owned user question version and all descendants. Replaying the same deletion returns the current snapshot without advancing historyRevision; assistant targets return 422; unknown or other items return 404. The 200 snapshot carries recoveryOperationId and recoveryConfirmation (CONFIRMED or PENDING) for the recovery ledger.
+         */
+        delete: operations["deleteQaUserMessage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/accounts/{accountId}/llm-quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A-29 admin account quota detail
+         * @description Administrator read of one account's quota windows, raw and grouped usage, debt, recent resets and effective reset epochs from a consistent snapshot. Stale policy/global generations project as reset/unstarted without creating windows.
+         */
+        get: operations["getAdminAccountLlmQuota"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/llm-quota-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A-30 read LLM quota policy
+         * @description Administrator read of the singleton LLM quota policy and reset generation. Missing or uninitialized policy returns 503.
+         */
+        get: operations["getLlmQuotaPolicy"];
+        /**
+         * A-31 update LLM quota policy and reset globally
+         * @description Update only the two quota limits, increment the policy revision and global reset epoch, and record a policy reset. expectedRevision must match the current revision or return 409 QUOTA_POLICY_REVISION_CONFLICT; invalid limits or reason return 422 QUOTA_LIMIT_INVALID. The server owns pricingVersion. Supplying it or any unknown field returns 400 INVALID_REQUEST before any policy change or reset. Same Idempotency-Key and payload replays the original stored result without incrementing epochs; same key with a different payload returns 409 IDEMPOTENCY_CONFLICT.
+         */
+        put: operations["updateLlmQuotaPolicy"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/llm-quota-resets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A-32 reset selected or all account quotas
+         * @description Reset quotas for 1-100 selected accounts or all accounts. SELECTED requires selectedAccounts with expectedAccountResetEpoch pairs, expectedPolicyRevision, expectedGlobalResetEpoch and reason; it locks policy then accounts in stable accountId order and rejects the whole batch on stale policy (409 QUOTA_POLICY_REVISION_CONFLICT) or stale/missing/inapplicable selection (409 ACCOUNT_SELECTION_STALE). Idempotency fingerprint covers scope, sorted (accountId, expectedAccountResetEpoch) pairs, expectedPolicyRevision, expectedGlobalResetEpoch and reason; same key and payload replays the stored receipt, same key with a different payload conflicts. ALL preserves confirmation RESET_ALL_USERS and advances only globalResetEpoch. Disabled accounts remain selectable; normal consumption, window expiry, enable/disable and role transitions do not stale a selection. SELECTED advances each selected account reset epoch by one only after all validations pass; conflicts leave no partial reset.
+         */
+        post: operations["resetLlmQuota"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2196,6 +2505,7 @@ export interface components {
             transferId: string;
             /** Format: uuid */
             targetAccountId: string;
+            targetDisplayName: string;
             /** Format: date-time */
             requestedAt?: string;
         };
@@ -2217,6 +2527,7 @@ export interface components {
             progress?: string | null;
             conclusion?: string | null;
             pendingTransfer?: components["schemas"]["CourseMaintenanceTransfer"] | null;
+            transferCandidates: components["schemas"]["AssignmentCandidate"][];
             allowedActions: ("CLAIM" | "ASSIGN_FALLBACK" | "REQUEST_TRANSFER" | "ACCEPT_TRANSFER" | "REJECT_TRANSFER" | "WITHDRAW_TRANSFER" | "RETURN_TO_POOL" | "UPDATE_PROGRESS" | "COMPLETE")[];
             /** Format: date-time */
             createdAt: string;
@@ -2400,6 +2711,7 @@ export interface components {
             chapters: components["schemas"]["CourseDraftChapterView"][];
             bindings: components["schemas"]["CourseDraftBindingView"][];
             materials?: components["schemas"]["CourseDraftMaterialView"][];
+            previouslyPublished: boolean;
             published: {
                 /** Format: uuid */
                 publishedContentId: string;
@@ -2448,6 +2760,7 @@ export interface components {
             bindable: boolean;
             maintainedByActor: boolean;
             shared: boolean;
+            inCurrentReview?: boolean;
             waitingForTargetVersion: boolean;
         };
         CourseMaintainerChanges: {
@@ -2508,7 +2821,7 @@ export interface components {
             stage: "pending" | "in_progress" | "replied";
             revision: number;
             /** @enum {string} */
-            targetType: "course" | "chapter" | "section" | "material";
+            targetType: "course" | "chapter" | "section" | "material" | "answer" | "citation";
             targetLabel: string;
             /** Format: date-time */
             updatedAt: string;
@@ -2521,6 +2834,8 @@ export interface components {
             /** @enum {string} */
             stage: "pending" | "in_progress";
             targetLabel: string;
+            /** @description Whether this item has a current assignee. A non-null transferReason is a verbatim assignment note when assigned, or a system routing reason when unassigned. */
+            hasAssignee: boolean;
             transferReason: string | null;
             pendingTransferRequest?: components["schemas"]["FeedbackPendingTransfer"] | null;
             revision: number;
@@ -2682,7 +2997,9 @@ export interface components {
                 courseVisits: number;
                 sectionVisits: number;
                 materialVisits: number;
+                questionCount?: number;
             }[];
+            questionCount?: number;
         };
         AdminObjectStatistics: {
             /** @enum {string} */
@@ -2743,6 +3060,8 @@ export interface components {
             tokensOut: number;
             totalTokens: number;
             unknownUsage: number;
+            cacheHitInputTokens: number;
+            authorizedUnsentCount: number;
         };
         ContentAccountSummary: {
             /** Format: uuid */
@@ -3265,6 +3584,7 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            quotaSummary: components["schemas"]["AdminAccountQuotaSummary"];
         };
         AccountProfile: {
             /** Format: uuid */
@@ -3755,6 +4075,13 @@ export interface components {
             /** Format: uuid */
             materialVersionId: string;
         };
+        AssignmentCandidate: {
+            /** Format: uuid */
+            accountId: string;
+            displayName: string;
+            /** Format: email */
+            email: string;
+        };
         FeedbackAssignee: {
             /** Format: uuid */
             id: string;
@@ -3775,9 +4102,12 @@ export interface components {
         /** @enum {string} */
         ModelCallOutcome: "PREPARED" | "SUCCEEDED" | "FAILED" | "UNKNOWN";
         /** @enum {string} */
-        ModelCallPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX";
+        ModelCallPurpose: "SEARCH_QUERY" | "COURSE_INDEX" | "MATERIAL_INDEX" | "QA_PLAN" | "QA_QUERY" | "QA_RERANK" | "QA_GENERATION" | "QA_TITLE";
         ModelCallAttempt: {
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Actual provider invocation callId (model_attempt.call_id). Distinct from generationId, business requestId and logical streamAttemptId; each real retry gets a new callId.
+             */
             callId: string;
             provider: string;
             model: string;
@@ -3795,7 +4125,11 @@ export interface components {
             totalTokens: number | null;
             providerRequestId: string | null;
             errorCode: string | null;
+            /** @description Previous actual callId when this attempt is a real retry of a safe failed call; null for first attempts and replays. */
             retryOfCallId: string | null;
+            cacheHitInputTokens: number | null;
+            sentAt: string | null;
+            endedAt: string | null;
         };
         SubmitFeedbackRequest: {
             /** @constant */
@@ -3847,6 +4181,39 @@ export interface components {
             /** Format: uuid */
             courseId: string;
             relatedMaterials?: components["schemas"]["FeedbackRelatedMaterial"][];
+        } | {
+            /** @constant */
+            targetType: "answer";
+            /** Format: uuid */
+            targetId: string;
+            /** @constant */
+            type: "answer_error";
+            description: string;
+        } | {
+            /** @constant */
+            targetType: "citation";
+            /** Format: uuid */
+            targetId: string;
+            /** @constant */
+            type: "citation_issue";
+            description: string;
+        };
+        FeedbackSource: {
+            titleSnapshot: string | null;
+            fileNameSnapshot: string | null;
+            courseTitleSnapshot: string | null;
+            ordinal: number | null;
+            locators: components["schemas"]["QaLocatorView"][];
+        };
+        FeedbackQuestion: {
+            /** Format: uuid */
+            sessionId: string;
+            question: string;
+            answerVersion: number;
+            courseTitle: string | null;
+            sectionTitle: string | null;
+            materialTitle: string | null;
+            citations: components["schemas"]["FeedbackSource"][];
         };
         StudentFeedbackDetail: {
             /** Format: uuid */
@@ -3855,7 +4222,7 @@ export interface components {
             stage: string;
             revision: number;
             /** @enum {string} */
-            targetType: "course" | "chapter" | "section" | "material";
+            targetType: "course" | "chapter" | "section" | "material" | "answer" | "citation";
             assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
@@ -3891,6 +4258,11 @@ export interface components {
                 auditOutcome: string;
                 visibleReasonSummary: string;
             }[];
+            targetLabel?: string;
+            coursePath?: string[];
+            relatedMaterialTitles?: string[];
+            pendingTransferRequest?: components["schemas"]["FeedbackPendingTransfer"] | null;
+            qaContext?: components["schemas"]["FeedbackQuestion"] | null;
         };
         HandlerFeedbackDetail: {
             /** Format: uuid */
@@ -3899,7 +4271,7 @@ export interface components {
             stage: string;
             revision: number;
             /** @enum {string} */
-            targetType: "course" | "chapter" | "section" | "material";
+            targetType: "course" | "chapter" | "section" | "material" | "answer" | "citation";
             assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
@@ -3919,6 +4291,7 @@ export interface components {
             description: string;
             disputes: components["schemas"]["FeedbackDispute"][];
             canDispute: boolean;
+            pendingTransferRequest?: components["schemas"]["FeedbackPendingTransfer"] | null;
             evidence: components["schemas"]["FeedbackEvidence"][];
         };
         FeedbackDetail: components["schemas"]["StudentFeedbackDetail"] | components["schemas"]["HandlerFeedbackDetail"] | {
@@ -3928,7 +4301,7 @@ export interface components {
             stage: string;
             revision: number;
             /** @enum {string} */
-            targetType: "course" | "chapter" | "section" | "material";
+            targetType: "course" | "chapter" | "section" | "material" | "answer" | "citation";
             assignee: components["schemas"]["FeedbackAssignee"] | null;
             transferReason: string | null;
             conclusion: {
@@ -3958,7 +4331,630 @@ export interface components {
             label: string;
             fileId: string | null;
             relatedMaterials: components["schemas"]["FeedbackRelatedMaterial"][];
+            questionVersionId?: string | null;
+            answerVersionId?: string | null;
+            /** @description Frozen ordinal of this authorized citation within its answer version. */
+            ordinal?: number | null;
+            citationId?: string | null;
+            /** @description Question or raw answer CONTENT text only for authorized handlers; never THINKING, planning, attachments or unrelated citations. */
+            text?: string | null;
         };
+        /** @enum {string} */
+        QaOriginType: "DIRECT" | "COURSE" | "SECTION" | "MATERIAL";
+        QaTitleSnapshots: {
+            courseTitle?: string | null;
+            sectionTitle?: string | null;
+            materialTitle?: string | null;
+        };
+        QaOrigin: {
+            type: components["schemas"]["QaOriginType"];
+            courseId?: string | null;
+            sectionId?: string | null;
+            materialVersionId?: string | null;
+            titleSnapshots?: components["schemas"]["QaTitleSnapshots"] | null;
+        };
+        /** @enum {string} */
+        QaUsageFieldStatus: "PENDING" | "KNOWN" | "PARTIAL" | "UNKNOWN";
+        QueryTokenUsage: {
+            inputTokens: number | null;
+            outputTokens: number | null;
+            cacheHitInputTokens: number | null;
+            inputStatus: components["schemas"]["QaUsageFieldStatus"];
+            outputStatus: components["schemas"]["QaUsageFieldStatus"];
+            cacheHitStatus: components["schemas"]["QaUsageFieldStatus"];
+        };
+        /** @enum {string} */
+        QaCountKind: "EXACT" | "UPPER_BOUND" | "UNAVAILABLE";
+        ContextUsage: {
+            usedInputTokens: number | null;
+            contextLimitTokens: number | null;
+            effectiveInputLimitTokens: number | null;
+            /** @description Effective input limit for OFF. When omitted, use effectiveInputLimitTokens. */
+            nonThinkingInputLimitTokens?: number | null;
+            remainingInputTokens: number | null;
+            maxOutputTokens: number | null;
+            countKind: components["schemas"]["QaCountKind"];
+        };
+        QaUserMessage: {
+            /** Format: uuid */
+            messageId: string;
+            parentMessageId: string | null;
+            /** @constant */
+            role: "USER";
+            text: string;
+            attachments: components["schemas"]["AttachmentView"][];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @enum {string} */
+        QaAssistantStatus: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+        QaAssistantMessage: {
+            /** Format: uuid */
+            messageId: string;
+            parentMessageId: string | null;
+            /** @constant */
+            role: "ASSISTANT";
+            status: components["schemas"]["QaAssistantStatus"];
+            /** @description Original THINKING channel text exactly as returned by the model; null when the provider returned no thinking. */
+            thinking: string | null;
+            /** @description Original CONTENT channel Markdown text exactly as returned by the model; empty while not yet received. Do not include THINKING, planning or business notices. */
+            content: string;
+            queryTokenUsage: components["schemas"]["QueryTokenUsage"];
+            /** Format: date-time */
+            createdAt: string;
+            endedAt?: string | null;
+            failureCode?: string | null;
+            generationOptions: components["schemas"]["QaGenerationOptionsView"];
+        };
+        QaMessage: components["schemas"]["QaUserMessage"] | components["schemas"]["QaAssistantMessage"];
+        QaActiveGeneration: {
+            /** Format: uuid */
+            answerVersionId: string;
+            state: string;
+        };
+        QaSiblingNavigation: {
+            /** Format: uuid */
+            messageId: string;
+            siblingIds: string[];
+            selectedIndex: number;
+            siblingAnswerIds?: string[];
+        };
+        QaLocatorView: {
+            unitRef: string;
+            start?: number | null;
+            end?: number | null;
+        };
+        CitationView: {
+            /** Format: uuid */
+            citationId: string;
+            /** Format: uuid */
+            answerVersionId: string;
+            /** Format: uuid */
+            materialId: string;
+            /** Format: uuid */
+            materialVersionId: string;
+            /** Format: uuid */
+            materialFileId: string;
+            titleSnapshot: string;
+            fileNameSnapshot: string;
+            courseTitleSnapshot?: string | null;
+            locators: components["schemas"]["QaLocatorView"][];
+            /**
+             * @description Current availability projection; opening still reauthorizes the frozen version, file and locator.
+             * @enum {string}
+             */
+            availability: "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN";
+            /** @description Stable 1-based citation number frozen for this answer version in the model input. The numbers are unique within the answer and may be sparse. Unmatched numbers grant no access. */
+            ordinal: number;
+        };
+        SessionSnapshot: {
+            /** @description Short model-generated title of the first completed turn, when available. */
+            generatedTitle?: string;
+            /** Format: uuid */
+            sessionId: string;
+            origin: components["schemas"]["QaOrigin"];
+            /** @description Unsigned decimal integer encoded as a string. */
+            historyRevision: string;
+            /** @description Unsigned decimal integer encoded as a string. */
+            throughSeq: string;
+            tailAnswerVersionId: string | null;
+            activeGeneration: components["schemas"]["QaActiveGeneration"] | null;
+            archivedAt: string | null;
+            archiveReason: string | null;
+            messages: components["schemas"]["QaMessage"][];
+            /** @description Full answer-basis citation views for the snapshot path, each with a stable answer-scoped ordinal; finalCitations on terminal events is only the cited subset. */
+            sourceSummaries: components["schemas"]["CitationView"][];
+            contextUsage: components["schemas"]["ContextUsage"];
+            siblings: components["schemas"]["QaSiblingNavigation"][];
+            /** @description Recovery ledger operation id when this snapshot is returned by a recovery-tracked mutation such as QA-13. */
+            recoveryOperationId?: string | null;
+            /** @description CONFIRMED or PENDING for the recovery ledger; PENDING does not mean the business change was not committed and must not trigger a duplicate delete. */
+            recoveryConfirmation?: ("CONFIRMED" | "PENDING") | null;
+            generationOptionsCapabilities: components["schemas"]["QaGenerationCapabilities"];
+        };
+        QaSessionListItem: {
+            /** Format: uuid */
+            sessionId: string;
+            title: string;
+            origin: components["schemas"]["QaOrigin"];
+            /** Format: date-time */
+            lastActivityAt: string;
+            activeGeneration?: components["schemas"]["QaActiveGeneration"] | null;
+            archivedAt?: string | null;
+        };
+        QaSessionPage: {
+            items: components["schemas"]["QaSessionListItem"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        QaCreateSessionRequest: {
+            /** @constant */
+            origin: "DIRECT";
+        } | {
+            /** @constant */
+            origin: "COURSE";
+            /** Format: uuid */
+            courseId: string;
+        } | {
+            /** @constant */
+            origin: "SECTION";
+            /** Format: uuid */
+            courseId: string;
+            /** Format: uuid */
+            sectionId: string;
+        } | {
+            /** @constant */
+            origin: "MATERIAL";
+            /** Format: uuid */
+            materialVersionId: string;
+            /** Format: uuid */
+            courseId?: string;
+        };
+        QaAskBase: {
+            tailAnswerVersionId: string | null;
+            /** @description Unsigned decimal integer encoded as a string. */
+            historyRevision: string;
+        };
+        /** @enum {string} */
+        QaGenerationSync: "CURRENT" | "REFRESH_REQUIRED";
+        /**
+         * @description New requests default to MEDIUM when omitted. Only levels advertised by the configured model are accepted. Unsupported levels return QA_MODEL_OPTION_UNSUPPORTED.
+         * @enum {string}
+         */
+        QaThinkingLevel: "OFF" | "LOW" | "MEDIUM" | "HIGH";
+        /**
+         * @default {
+         *       "queryRewriteEnabled": false,
+         *       "thinkingLevel": "MEDIUM"
+         *     }
+         */
+        QaGenerationOptionsRequest: {
+            /**
+             * @description Enables query rewrite planning before retrieval. Independent from thinkingLevel; defaults to false.
+             * @default false
+             */
+            queryRewriteEnabled: boolean;
+            thinkingLevel?: components["schemas"]["QaThinkingLevel"];
+        };
+        QaRequestedGenerationOptions: {
+            queryRewriteEnabled: boolean;
+            thinkingLevel: components["schemas"]["QaThinkingLevel"] | null;
+        };
+        QaEffectiveGenerationOptions: {
+            queryRewriteEnabled: boolean;
+            /** @description Thinking level frozen when this generation was accepted. */
+            thinkingLevel: components["schemas"]["QaThinkingLevel"];
+        };
+        /** @description Version of the active generation options policy, optionally qualified by the model and runtime configuration. */
+        QaGenerationOptionsVersion: string;
+        QaGenerationOptionsView: {
+            requested: components["schemas"]["QaRequestedGenerationOptions"];
+            effective: components["schemas"]["QaEffectiveGenerationOptions"];
+            version: components["schemas"]["QaGenerationOptionsVersion"];
+        };
+        QaCapabilities: {
+            generationOptionsCapabilities: components["schemas"]["QaGenerationCapabilities"];
+            attachmentLimits: {
+                maxCount: number;
+                /** Format: int64 */
+                maxBytes: number;
+            };
+        };
+        QaGenerationCapabilities: {
+            queryRewriteEnabledSupported: boolean;
+            queryRewriteEnabledDefault: boolean;
+            supportedThinkingLevels: components["schemas"]["QaThinkingLevel"][];
+            /** @description Default for new requests. Selectable levels are restricted to supportedThinkingLevels. */
+            defaultThinkingLevel: components["schemas"]["QaThinkingLevel"];
+            optionsVersion: components["schemas"]["QaGenerationOptionsVersion"];
+        };
+        GenerationRequest: ({
+            /** Format: uuid */
+            requestId: string;
+            /** @constant */
+            operation: "ASK";
+            options?: components["schemas"]["QaGenerationOptionsRequest"];
+            text?: string;
+            attachmentIds?: string[];
+            base: components["schemas"]["QaAskBase"];
+        } | unknown | unknown) | {
+            /** Format: uuid */
+            requestId: string;
+            /** @constant */
+            operation: "EDIT";
+            options?: components["schemas"]["QaGenerationOptionsRequest"];
+            /** Format: uuid */
+            targetMessageId: string;
+            text: string;
+            attachmentIds?: string[];
+        } | {
+            /** Format: uuid */
+            requestId: string;
+            /** @constant */
+            operation: "REGENERATE";
+            options?: components["schemas"]["QaGenerationOptionsRequest"];
+            /** Format: uuid */
+            targetMessageId: string;
+        };
+        GenerationAccepted: {
+            /** Format: uuid */
+            questionVersionId: string;
+            /** Format: uuid */
+            answerVersionId: string;
+            /** @description Unsigned decimal integer encoded as a string. */
+            historyRevision: string;
+            /** Format: uuid */
+            requestId: string;
+            sync: components["schemas"]["QaGenerationSync"];
+            streamUrl: string;
+            snapshot?: components["schemas"]["SessionSnapshot"] | null;
+            generationOptions: components["schemas"]["QaGenerationOptionsView"];
+        };
+        QaActivateAnswerRequest: {
+            /** Format: uuid */
+            answerVersionId: string;
+            /** @description Unsigned decimal integer encoded as a string. */
+            expectedHistoryRevision: string;
+        };
+        QaAttachmentUploadRequest: {
+            /** Format: uuid */
+            requestId: string;
+            filename: string;
+            fileSpec: {
+                mediaType: string;
+                sizeBytes: number;
+                checksumAlgorithm: string;
+                checksum: string;
+            };
+        };
+        QaAttachmentUploadTicket: {
+            /** Format: uuid */
+            uploadId: string;
+            /** Format: uri */
+            putUrl: string;
+            requiredHeaders: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            uploadExpiresAt: string;
+        };
+        /** @description Minimal authorized QA feedback evidence projection: the original question and raw CONTENT answer only, plus only citations bound to this feedback. THINKING, planning input/output, unrelated citations, attachments, object keys, signatures and full session context are excluded. */
+        ReadOnlyEvidence: {
+            contentAuthorized: boolean;
+            evidenceCount: number;
+            questionVersionId: string | null;
+            answerVersionId: string | null;
+            /** @description Bound citation identifiers only; same set as citations. */
+            citationIds: string[];
+            /** @description Original user question text; null when content is not authorized. */
+            questionText: string | null;
+            /** @description Raw answer CONTENT channel text only; never THINKING, planning, business notices, unrelated citations, attachments or full context. */
+            answerText: string | null;
+            /** @description Only citations bound to this feedback, with frozen version, file, locator and stable ordinal. */
+            citations: components["schemas"]["CitationView"][];
+        };
+        /** @enum {string} */
+        QaSseEventName: "snapshot" | "path_changed" | "sources" | "delta" | "completed" | "failed" | "query_usage_updated" | "session_deleted" | "subscription_closed";
+        QaSseSnapshotEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "snapshot";
+            data: components["schemas"]["SessionSnapshot"];
+        };
+        QaSsePathChangedEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "path_changed";
+            data: components["schemas"]["SessionSnapshot"];
+        };
+        /** @description Evidence basis for this answer version sent before the first delta on either channel. addedVersionIds/removedVersionIds describe source-version changes relative to the previous complete selected answer; sourceSummaries lists the actual evidence items sent with stable 1-based ordinals and is not an access grant. */
+        QaSseSourcesData: {
+            /** Format: uuid */
+            answerVersionId: string;
+            /** @description True when addedVersionIds or removedVersionIds differ from the previous complete selected answer. */
+            basisChanged: boolean;
+            addedVersionIds: string[];
+            removedVersionIds: string[];
+            /** @description Actual evidence items sent to the model for this answer version, ordered by stable 1-based ordinal. Reconnect and branch switch restore this full basis. */
+            sourceSummaries: components["schemas"]["CitationView"][];
+        };
+        QaSseSourcesEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "sources";
+            data: components["schemas"]["QaSseSourcesData"];
+        };
+        /** @description Raw incremental append for one answer channel. THINKING and CONTENT are delivered independently and in original character order. */
+        QaSseDeltaData: {
+            /** Format: uuid */
+            answerVersionId: string;
+            channel: components["schemas"]["QaSseDeltaChannel"];
+            /** @description Exact raw text appended to the channel without trimming or newline normalization. */
+            textAppend: string;
+        };
+        QaSseDeltaEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "delta";
+            data: components["schemas"]["QaSseDeltaData"];
+        };
+        /** @description Successful terminal projection. finalCitations is only the effective cited subset of the answer basis, never a replacement for full historical sourceSummaries. */
+        QaSseCompletedData: {
+            /** Format: uuid */
+            answerVersionId: string;
+            /** @constant */
+            state: "COMPLETED";
+            /** @description Unsigned decimal integer encoded as a string. */
+            historyRevision: string;
+            /** @description Actual valid citations referenced in this answer CONTENT; subset of the answer basis. */
+            finalCitations: components["schemas"]["CitationView"][];
+            /** @description Query usage projection for the answer version; late corrections use query_usage_updated. */
+            queryTokenUsage: components["schemas"]["QueryTokenUsage"];
+            /** @description Context usage for the active path after terminal state. */
+            contextUsage: components["schemas"]["ContextUsage"];
+        };
+        QaSseCompletedEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /**
+             * @description Successful answer terminal event.
+             * @constant
+             */
+            event: "completed";
+            data: components["schemas"]["QaSseCompletedData"];
+        };
+        /** @description Failed terminal projection. Committed THINKING/CONTENT prefixes remain visible and finalCitations is only the valid cited subset. */
+        QaSseFailedData: {
+            /** Format: uuid */
+            answerVersionId: string;
+            /** @constant */
+            state: "FAILED";
+            /** @description Unsigned decimal integer encoded as a string. */
+            historyRevision: string;
+            /** @description Actual valid citations referenced in the committed answer CONTENT prefix; subset of the answer basis. */
+            finalCitations: components["schemas"]["CitationView"][];
+            /** @description Query usage projection for the answer version; late corrections use query_usage_updated. */
+            queryTokenUsage: components["schemas"]["QueryTokenUsage"];
+            /** @description Context usage for the active path after terminal state. */
+            contextUsage: components["schemas"]["ContextUsage"];
+            code: string;
+            message: string;
+            retryable: boolean;
+        };
+        QaSseFailedEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /**
+             * @description Failed answer terminal event; committed THINKING/CONTENT prefixes stay visible.
+             * @constant
+             */
+            event: "failed";
+            data: components["schemas"]["QaSseFailedData"];
+        };
+        /** @description Full replacement of queryTokenUsage for the answer version; duplicates and replays replace the same projection without double counting. */
+        QaSseQueryUsageUpdatedData: {
+            /** Format: uuid */
+            answerVersionId: string;
+            queryTokenUsage: components["schemas"]["QueryTokenUsage"];
+        };
+        QaSseQueryUsageUpdatedEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "query_usage_updated";
+            data: components["schemas"]["QaSseQueryUsageUpdatedData"];
+        };
+        QaSseSessionDeletedData: {
+            /** Format: uuid */
+            sessionId?: string;
+        };
+        QaSseSessionDeletedEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "session_deleted";
+            data: components["schemas"]["QaSseSessionDeletedData"];
+        };
+        QaSseSubscriptionClosedEvent: {
+            /** @constant */
+            event: "subscription_closed";
+            data: Record<string, never>;
+        };
+        QaSseEvent: components["schemas"]["QaSseSnapshotEvent"] | components["schemas"]["QaSsePathChangedEvent"] | components["schemas"]["QaSseSourcesEvent"] | components["schemas"]["QaSseDeltaEvent"] | components["schemas"]["QaSseCompletedEvent"] | components["schemas"]["QaSseFailedEvent"] | components["schemas"]["QaSseQueryUsageUpdatedEvent"] | components["schemas"]["QaSseSessionDeletedEvent"] | components["schemas"]["QaSseSubscriptionClosedEvent"];
+        /** @enum {string} */
+        BudgetMode: "STUDENT_OR_TEACHER" | "ADMIN_EXEMPT";
+        /** @enum {string} */
+        AdminQuotaState: "UNSTARTED" | "ACTIVE" | "FIVE_HOUR_EXHAUSTED" | "SEVEN_DAY_EXHAUSTED" | "BOTH_EXHAUSTED" | "DEBT" | "EXEMPT";
+        AdminQuotaWindow: {
+            limit: number;
+            reservedCost: number;
+            settledCost: number;
+            remainingCost: number;
+            windowStartedAt: string | null;
+            windowEndsAt: string | null;
+            quotaWindowState: components["schemas"]["QuotaWindowState"];
+        };
+        QuotaRawUsage: {
+            inputTokens: number | null;
+            outputTokens: number | null;
+            totalTokens: number | null;
+            imageInputs: number | null;
+            embeddingTokens: number | null;
+            rerankQueries: number | null;
+            rerankDocuments: number | null;
+            attempts: number;
+            unknownUsageAttempts: number;
+        };
+        QuotaUsageByStage: {
+            stage: string;
+            attempts: number;
+            settledCost: number;
+            rawUsage: components["schemas"]["QuotaRawUsage"];
+        };
+        QuotaUsageByModel: {
+            modelId: string;
+            pricingVersion: string;
+            attempts: number;
+            settledCost: number;
+            rawUsage: components["schemas"]["QuotaRawUsage"];
+        };
+        LLMQuotaResetReceipt: {
+            /** Format: uuid */
+            resetId: string;
+            /** @enum {string} */
+            scope: "SELECTED" | "ALL";
+            /** @description Number of reset accounts for SELECTED, or the all-account projection (possibly null) for ALL. */
+            affectedAccounts: number | null;
+            globalResetEpoch: number;
+            /** @description New account reset epochs for SELECTED keyed by accountId; omitted for ALL. */
+            accountResetEpochs?: {
+                [key: string]: number;
+            };
+            /** Format: date-time */
+            effectiveAt: string;
+        };
+        AccountQuotaDetail: {
+            /** Format: uuid */
+            accountId: string;
+            quotaMode: components["schemas"]["BudgetMode"];
+            /** @description Policy revision in the same consistent read view. */
+            policyRevision: number;
+            /** @description Policy global reset epoch in the same consistent read view. */
+            globalResetEpoch: number;
+            /** @description Effective account reset epoch for SELECTED selection baseline; unaffected by consumption or window changes. */
+            accountResetEpoch: number;
+            /** @description Account state row version for optimistic display refresh only; changes on consumption and must never be used as the reset selection baseline. */
+            rowVersion: number;
+            sevenDay: components["schemas"]["AdminQuotaWindow"];
+            fiveHour: components["schemas"]["AdminQuotaWindow"];
+            rawUsage: components["schemas"]["QuotaRawUsage"];
+            usageByStage: components["schemas"]["QuotaUsageByStage"][];
+            usageByModel: components["schemas"]["QuotaUsageByModel"][];
+            debtCost: number;
+            lastConsumedAt: string | null;
+            recentResets: components["schemas"]["LLMQuotaRecentReset"][];
+        };
+        LLMQuotaPolicyView: {
+            revision: number;
+            /** @description Positive finite credits limit with at most six decimal places. */
+            sevenDayCostLimit: number;
+            /** @description Positive finite credits limit with at most six decimal places. */
+            fiveHourCostLimit: number;
+            /** @constant */
+            costUnit: "CREDIT";
+            /** @description Version of the server-configured credit rates. */
+            readonly pricingVersion: string;
+            globalResetEpoch: number;
+            /** Format: date-time */
+            updatedAt: string;
+            /** @description Policy editor account, or null when the policy source is BOOTSTRAP_ENV. */
+            updatedBy: {
+                /** Format: uuid */
+                accountId: string;
+                displayName: string;
+            } | null;
+            /** @description Policy source, for example BOOTSTRAP_ENV or ADMIN. */
+            source: string;
+        };
+        LLMQuotaPolicyUpdateRequest: {
+            sevenDayCostLimit: number;
+            fiveHourCostLimit: number;
+            expectedRevision: number;
+            reason: string;
+        };
+        LLMQuotaPolicyUpdateResult: {
+            policy: components["schemas"]["LLMQuotaPolicyView"];
+            globalResetEpoch: number;
+            /** Format: date-time */
+            effectiveAt: string;
+        };
+        /** @description SELECTED requires per-account expected reset epochs plus policy and global baselines; ALL preserves its independent confirmation and does not accept SELECTED baseline fields. */
+        LLMQuotaResetRequest: {
+            /** @constant */
+            scope: "SELECTED";
+            /** @description 1-100 distinct (accountId, expectedAccountResetEpoch) pairs. Duplicate accountId, missing epochs or legacy accountIds are rejected with 422 INPUT_INVALID. */
+            selectedAccounts: {
+                /** Format: uuid */
+                accountId: string;
+                /** @description Expected effective account reset epoch captured with the same selection baseline. */
+                expectedAccountResetEpoch: number;
+            }[];
+            expectedPolicyRevision: number;
+            expectedGlobalResetEpoch: number;
+            reason: string;
+        } | {
+            /** @constant */
+            scope: "ALL";
+            expectedPolicyRevision: number;
+            reason: string;
+            /** @constant */
+            confirmation: "RESET_ALL_USERS";
+        };
+        /** @description Same-read-view quota summary and reset selection baseline for one account; reading never creates windows or state rows. */
+        AdminAccountQuotaSummary: {
+            quotaMode: components["schemas"]["BudgetMode"];
+            quotaState: components["schemas"]["AdminQuotaState"];
+            /** @description Policy revision visible in the same consistent read view. */
+            policyRevision: number;
+            /** @description Policy global reset epoch visible in the same consistent read view. */
+            globalResetEpoch: number;
+            /** @description Effective account reset epoch for SELECTED selection baseline; unaffected by consumption, window expiry, enable/disable or role changes. */
+            accountResetEpoch: number;
+            sevenDay: components["schemas"]["AdminQuotaWindow"];
+            fiveHour: components["schemas"]["AdminQuotaWindow"];
+            lastConsumedAt: string | null;
+        };
+        AttachmentView: {
+            /** Format: uuid */
+            attachmentId: string;
+            filename: string;
+            mediaType: string;
+            sizeBytes: number;
+            /** @description OSS lifecycle expiry when reported. Null means no estimate is available. */
+            expiresAt: string | null;
+            /** @enum {string} */
+            availability: "AVAILABLE" | "EXPIRED" | "MISSING";
+        };
+        LLMQuotaRecentReset: {
+            /** Format: uuid */
+            resetId: string;
+            /** @enum {string} */
+            scope: "SELECTED" | "ALL" | "POLICY";
+            actorId: string | null;
+            reason: string;
+            /** Format: date-time */
+            effectiveAt: string;
+        };
+        /**
+         * @description The two independent raw-text channels of one answer version.
+         * @enum {string}
+         */
+        QaSseDeltaChannel: "THINKING" | "CONTENT";
     };
     responses: {
         /** @description Malformed request */
@@ -4017,7 +5013,7 @@ export interface components {
                 "application/json": components["schemas"]["ApiError"];
             };
         };
-        /** @description MODEL_BUDGET_EXCEEDED when either personal rolling quota window is exhausted (Retry-After is the exhausted window end; the later end when both are exhausted), or MODEL_BUDGET_CONCURRENCY_LIMITED when existing in-flight reservations fill a window. Only a signed-in student or teacher shared-cache miss owner is charged; blank, cached, paginated, admin, anonymous and system calls are exempt. Provider and Elasticsearch failures remain 500 COURSE_SEARCH_UNAVAILABLE. */
+        /** @description MODEL_BUDGET_EXCEEDED when either personal rolling quota window is exhausted (Retry-After is the exhausted window end; the later end when both are exhausted), or MODEL_BUDGET_CONCURRENCY_LIMITED when existing in-flight reservations fill a window. Search and QA share the same account ledger; authorized unsent or failed models never become a second charge. */
         ModelBudgetDenied: {
             headers: {
                 "X-Request-Id": components["headers"]["RequestId"];
@@ -4061,6 +5057,17 @@ export interface components {
                 "application/json": components["schemas"]["ApiError"];
             };
         };
+        /** @description ATTACHMENT_EXPIRED for expiry or revocation, ATTACHMENT_MISSING for confirmed missing originals. Storage state unknown returns 503; unknown or other users' attachments return 404. */
+        AttachmentExpired: {
+            headers: {
+                "X-Request-Id": components["headers"]["RequestId"];
+                "Cache-Control": components["headers"]["NoStore"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiError"];
+            };
+        };
     };
     parameters: {
         Origin: string;
@@ -4082,7 +5089,8 @@ export interface components {
     requestBodies: never;
     headers: {
         RequestId: string;
-        NoStore: string;
+        /** @description Private responses and errors must not be cached. */
+        NoStore: "no-store";
         RetryAfter: number;
         ETag: string;
     };
@@ -5013,6 +6021,42 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listFeedbackAssignmentCandidates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                feedbackId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentCandidate"][];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Not found or not visible */
+            404: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
             503: components["responses"]["Unavailable"];
         };
     };
@@ -6893,7 +7937,11 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
-                sort?: components["parameters"]["Sort"];
+                /** @description Comma-separated field,direction. Fields: displayName, createdAt, accountId, lastActivityAt, sevenDayUsed, fiveHourUsed; accountId is always appended as a stable tie-breaker. */
+                sort?: string;
+                accountId?: string;
+                quotaState?: components["schemas"]["AdminQuotaState"];
+                hasActiveQuotaWindow?: boolean;
             };
             header?: never;
             path?: never;
@@ -8457,11 +9505,15 @@ export interface operations {
                             tokensOut: number;
                             totalTokens: number;
                             unknownUsage: number;
+                            cacheHitInputTokens: number;
+                            authorizedUnsentCount: number;
                         }[];
                         /** Format: date-time */
                         asOf: string;
                         /** @description Only days with matching facts; bucket bounds are clipped to the filter. */
                         daily?: components["schemas"]["AdminModelDailyUsage"][];
+                        cacheHitInputTokens: number;
+                        authorizedUnsentCount: number;
                     };
                 };
             };
@@ -8529,6 +9581,568 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getQaCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaCapabilities"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listQaSessions: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaSessionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createQaSession: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QaCreateSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getQaSession: {
+        parameters: {
+            query?: {
+                answerVersionId?: string;
+            };
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    deleteQaSession: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted or already deleted */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    "X-Recovery-Operation-Id": string;
+                    "X-Recovery-Confirmation": "CONFIRMED" | "PENDING";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    acceptQaGeneration: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerationRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerationAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            429: components["responses"]["ModelBudgetDenied"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    streamQaSessionEvents: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Last-Event-ID"?: string;
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Server-sent event stream. A snapshot event is sent first and on reconnect; business events carry monotonically increasing decimal ids. subscription_closed carries no id and no private payload. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    activateQaAnswer: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QaActivateAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    openQaCitation: {
+        parameters: {
+            query?: {
+                /** @description Client-generated visit id; omitted means the server generates one. Retries keep the id; different target with the same id conflicts. */
+                visitId?: string;
+            };
+            header?: never;
+            path: {
+                sessionId: string;
+                answerVersionId: string;
+                citationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized short-lived redirect. Follow Location; do not treat it as JSON. */
+            302: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    Location: string;
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    beginQaAttachmentUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QaAttachmentUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QaAttachmentUploadTicket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    confirmQaAttachmentUpload: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+                uploadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentView"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    openQaAttachment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+                attachmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized short-lived redirect. Follow Location; do not treat it as JSON. */
+            302: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    Location: string;
+                    "Cache-Control": "private, no-store";
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            410: components["responses"]["AttachmentExpired"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    deleteQaUserMessage: {
+        parameters: {
+            query: {
+                expectedHistoryRevision: string;
+            };
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                sessionId: string;
+                messageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSnapshot"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getAdminAccountLlmQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                accountId: components["parameters"]["AccountId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountQuotaDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getLlmQuotaPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMQuotaPolicyView"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateLlmQuotaPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LLMQuotaPolicyUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMQuotaPolicyUpdateResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    resetLlmQuota: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LLMQuotaResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["NoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMQuotaResetReceipt"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
             503: components["responses"]["Unavailable"];
         };
     };

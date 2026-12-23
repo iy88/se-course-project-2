@@ -1,6 +1,5 @@
 package io.github.iy88.project2.account.quota;
 
-import io.github.iy88.project2.contracts.course.ModelCosting;
 import java.math.BigDecimal;
 
 public record QuotaPolicySettings(BigDecimal sevenDayCostLimit, BigDecimal fiveHourCostLimit,
@@ -8,8 +7,9 @@ public record QuotaPolicySettings(BigDecimal sevenDayCostLimit, BigDecimal fiveH
     public static final String CREDIT_UNIT = "CREDIT";
 
     public QuotaPolicySettings {
-        sevenDayCostLimit = ModelCosting.requirePositiveCost(sevenDayCostLimit, "sevenDayCostLimit");
-        fiveHourCostLimit = ModelCosting.requirePositiveCost(fiveHourCostLimit, "fiveHourCostLimit");
+        var limits = new QuotaLimits(sevenDayCostLimit, fiveHourCostLimit);
+        sevenDayCostLimit = limits.sevenDayCostLimit();
+        fiveHourCostLimit = limits.fiveHourCostLimit();
         if (pricingVersion == null || pricingVersion.isBlank()) {
             throw new IllegalArgumentException("pricingVersion must not be blank");
         }

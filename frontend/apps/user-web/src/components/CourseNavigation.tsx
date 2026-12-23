@@ -5,7 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { api } from "../api";
 import { useId, useRef, useState } from "react";
 
-export function CourseNavigation({ teacher }: { teacher: boolean }) {
+export function CourseNavigation({ teacher, signedIn }: { teacher: boolean; signedIn: boolean }) {
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const close = () => panel.current?.hidePopover();
@@ -67,7 +67,7 @@ export function CourseNavigation({ teacher }: { teacher: boolean }) {
       </div>
       <NavigationSearch close={close} />
       <Link
-        to="/questions"
+        to={signedIn ? "/qa" : "/questions"}
         className="site-navigation-link"
         activeProps={{ "aria-current": "page" }}
       >

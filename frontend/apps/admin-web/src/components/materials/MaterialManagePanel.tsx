@@ -1,3 +1,4 @@
+import { AccountPicker } from "@project2/ui/account-picker";
 import { useEffect, useState } from "react";
 import { useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import type {
@@ -17,8 +18,6 @@ import {
 } from "../../material-labels";
 import { apiErrorMessage } from "../../messages";
 import { materialAction } from "./material-action";
-
-const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 
 function MaintenanceFacts({ value }: { value: MaterialManagementView }) {
   const available = value.versions.find(
@@ -55,12 +54,12 @@ function MaintainerForm({ materialId }: { materialId: string }) {
   function submit() {
     void action.run(() =>
       materialAction(async () => {
-        if (!uuidPattern.test(accountId.trim())) {
-          throw new Error("请输入教师账号 ID（UUID）。");
+        if (!accountId) {
+          throw new Error("请选择新维护人。");
         }
         if (reason.trim() === "") throw new Error("请填写变更理由。");
         await api.materials.changeMaterialMaintainer(materialId, {
-          accountId: accountId.trim(),
+          accountId,
           reason: reason.trim(),
         });
         await client.invalidateQueries({ queryKey: materialKeys.all });
@@ -73,16 +72,25 @@ function MaintainerForm({ materialId }: { materialId: string }) {
 
   return (
     <div className="reject-panel">
-      <label className="field">
-        <span>新维护人账号 ID</span>
-        <input value={accountId} onChange={(event) => setAccountId(event.target.value)} />
-      </label>
+      <AccountPicker
+        label="新维护人"
+        search={api.adminAccounts.searchMaterialTeachers}
+        searchAdmins={api.adminAccounts.searchAdministrators}
+        value={accountId}
+        onChange={setAccountId}
+        disabled={action.busy}
+      />
       <label className="field">
         <span>变更理由</span>
         <input value={reason} onChange={(event) => setReason(event.target.value)} />
       </label>
       <div className="actions">
-        <button type="button" className="button" disabled={action.busy} onClick={submit}>
+        <button
+          type="button"
+          className="button"
+          disabled={action.busy || !accountId}
+          onClick={submit}
+        >
           变更维护人
         </button>
       </div>
@@ -198,7 +206,7 @@ export function MaterialManagePanel({
       {query.data ? (
         <>
           <MaintenanceFacts value={query.data} />
-          <MaintainerForm materialId={materialId} />
+          <MaintainerForm key={materialId} materialId={materialId} />
           <RestrictionForm
             materialId={materialId}
             restrictNewBinding={query.data.restrictNewBinding}

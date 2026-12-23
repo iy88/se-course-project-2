@@ -18,6 +18,10 @@ public class MaterialExtractionBlockRepository {
         em.persist(entity);
     }
 
+    public void flush() {
+        em.flush();
+    }
+
     public List<MaterialExtractionBlockEntity> byExtraction(UUID extractionId) {
         return em.createQuery("""
                 FROM MaterialExtractionBlockEntity b

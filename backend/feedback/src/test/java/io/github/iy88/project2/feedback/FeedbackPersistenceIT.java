@@ -74,7 +74,7 @@ class FeedbackPersistenceIT {
             when(actors.find(any())).thenAnswer(invocation -> {
                 UUID accountId = invocation.getArgument(0);
                 String role = accountId.equals(administrator) ? "admin" : "teacher";
-                return Optional.of(new FeedbackActors.Actor(accountId, "示例处理人", role));
+                return Optional.of(new FeedbackActors.Actor(accountId, "示例处理人", role, "handler@example.test"));
             });
             var registration = mock(NotificationRegistration.class);
             var administrators = mock(ActiveAdministratorReader.class);
@@ -97,8 +97,8 @@ class FeedbackPersistenceIT {
                 assertThat(submitted.duplicate()).isFalse();
                 UUID feedbackId = submitted.feedbackId();
 
-                var replay = submissions.submit(student, AccessLevel.STUDENT, "key-1", request);
-                assertThat(replay.feedbackId()).isEqualTo(feedbackId);
+                assertThat(submissions.submit(student, AccessLevel.STUDENT, "key-1", request).feedbackId())
+                        .isEqualTo(feedbackId);
 
                 assertThatThrownBy(() -> submissions.submit(student, AccessLevel.STUDENT, "key-1",
                         new FeedbackCommands.SubmitFeedback("course", course, "course_metadata", "另一段说明",
@@ -113,18 +113,24 @@ class FeedbackPersistenceIT {
 
                 var accepted = handling.accept(maintainer, AccessLevel.TEACHER, feedbackId, null);
                 assertThat(accepted.stage()).isEqualTo("in_progress");
-                var acceptedRevision = accepted.revision();
 
                 var transfer = handling.assign(maintainer, AccessLevel.TEACHER, feedbackId,
-                        new FeedbackCommands.Assignment("request_transfer", "需要课程负责人复核", acceptedRevision,
+                        new FeedbackCommands.Assignment("request_transfer", "需要课程负责人复核", accepted.revision(),
                                 null));
                 assertThat(transfer.pendingTransferRequest()).isNotNull();
+                var handler = (FeedbackViews.HandlerFeedbackDetail) queries.detail(
+                        maintainer, AccessLevel.TEACHER, feedbackId);
+                assertThat(handler.pendingTransferRequest().requestId())
+                        .isEqualTo(transfer.pendingTransferRequest().requestId());
                 var takeover = handling.assign(administrator, AccessLevel.ADMIN, feedbackId,
                         new FeedbackCommands.Assignment("take_over", "管理员接管", transfer.revision(), null));
                 assertThat(takeover.assignee().id()).isEqualTo(administrator);
+                assertCandidateRevalidation(handling, queries, eligibility, feedbackId, maintainer,
+                        administrator, student, takeover.revision());
                 var reassigned = handling.assign(administrator, AccessLevel.ADMIN, feedbackId,
                         new FeedbackCommands.Assignment("reassign", "转回课程维护人", takeover.revision(), maintainer));
                 assertThat(reassigned.assignee().id()).isEqualTo(maintainer);
+                assertThat(queries.mine(student, null, 1, 10).items().getFirst().handler().id()).isEqualTo(maintainer);
 
                 var concluded = handling.conclude(maintainer, AccessLevel.TEACHER, feedbackId,
                         new FeedbackCommands.Conclusion("已修正章节正文", "按新草稿重新送审", true,
@@ -136,22 +142,61 @@ class FeedbackPersistenceIT {
                 assertThat(disputed.stage()).isEqualTo("in_progress");
                 assertThat(disputed.disputeCount()).isEqualTo(1);
 
-                Instant now = Instant.now();
-                var snapshot = metrics.snapshot(now.minusSeconds(3600), now.plusSeconds(60));
-                assertThat(snapshot.total()).isEqualTo(1);
-                assertThat(snapshot.inProgress()).isEqualTo(1);
-                assertThat(snapshot.disputeCount()).isEqualTo(1);
-                var statisticsView = statistics.read(now.minusSeconds(3600), now.plusSeconds(60));
-                assertThat(statisticsView.totals().total()).isEqualTo(1);
-                assertThat(statisticsView.daily()).isNotEmpty();
-
+                assertStatistics(metrics, statistics);
                 var jdbc = new JdbcTemplate(source);
                 assertAsiaShanghaiBoundaries(statistics, jdbc, administrator);
                 assertConcurrentSubmissionIsIdempotent(submissions, jdbc, student, course, content);
+                context.getBean(QaFeedbackScenario.class).exercise(context, student, administrator);
+                assertSelfAssignment(submissions, queries, handling, maintainer);
             }
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    private static void assertStatistics(FeedbackMetrics metrics, FeedbackStatistics statistics) {
+        Instant now = Instant.now();
+        var snapshot = metrics.snapshot(now.minusSeconds(3600), now.plusSeconds(60));
+        assertThat(snapshot.total()).isEqualTo(1);
+        assertThat(snapshot.inProgress()).isEqualTo(1);
+        assertThat(snapshot.disputeCount()).isEqualTo(1);
+        var statisticsView = statistics.read(now.minusSeconds(3600), now.plusSeconds(60));
+        assertThat(statisticsView.totals().total()).isEqualTo(1);
+        assertThat(statisticsView.daily()).isNotEmpty();
+    }
+
+    private static void assertSelfAssignment(FeedbackSubmissions submissions, FeedbackQueries queries,
+            FeedbackHandling handling, UUID teacher) {
+        var level = AccessLevel.TEACHER;
+        var request = new FeedbackCommands.SubmitFeedback("course", UUID.randomUUID(), "course_metadata",
+                "本人维护的课程", UUID.randomUUID(), null, List.of());
+        var id = submissions.submit(teacher, level, "self", request).feedbackId();
+        assertThat(queries.mine(teacher, null, 1, 20).items()).anyMatch(item -> item.feedbackId().equals(id));
+        assertThat(queries.inbox(teacher, level, null, 1, 20).items()).anyMatch(item -> item.feedbackId().equals(id));
+        var own = (FeedbackViews.StudentFeedbackDetail) queries.detail(teacher, level, id);
+        assertThat(own.assignee().id()).isEqualTo(teacher);
+        var accepted = handling.accept(teacher, level, id, own.revision());
+        handling.conclude(teacher, level, id, new FeedbackCommands.Conclusion(
+                "已修正", "核对讲义", true, accepted.revision()));
+        var reply = (FeedbackViews.StudentFeedbackDetail) queries.detail(teacher, level, id);
+        assertThat(reply.canDispute()).isTrue();
+        assertThat(handling.dispute(teacher, level, id, new FeedbackCommands.Dispute("仍需更正")).stage())
+                .isEqualTo("in_progress");
+    }
+
+    private static void assertCandidateRevalidation(FeedbackHandling handling, FeedbackQueries queries,
+            FeedbackEligibility eligibility, UUID feedbackId, UUID maintainer, UUID administrator,
+            UUID student, long revision) {
+        assertThat(handling.assignmentCandidates(administrator, AccessLevel.ADMIN, feedbackId))
+                .extracting(FeedbackViews.AssignmentCandidate::accountId).containsExactly(maintainer);
+        when(eligibility.eligibleHandler(maintainer)).thenReturn(false);
+        assertThatThrownBy(() -> handling.assign(administrator, AccessLevel.ADMIN, feedbackId,
+                new FeedbackCommands.Assignment("reassign", "资格已失效", revision, maintainer)))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure ->
+                        assertThat(failure.status()).isEqualTo(409));
+        assertThat(queries.mine(student, null, 1, 10).items().getFirst().handler().id())
+                .isEqualTo(administrator);
+        when(eligibility.eligibleHandler(maintainer)).thenReturn(true);
     }
 
     private static void assertAsiaShanghaiBoundaries(FeedbackStatistics statistics, JdbcTemplate jdbc,
@@ -229,15 +274,20 @@ class FeedbackPersistenceIT {
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(FeedbackPorts.TargetEvidence.class, () -> evidence);
+        context.registerBean(FeedbackPorts.TargetDescriptions.class,
+                () -> (target, materials) -> new FeedbackPorts.TargetDescription(List.of(), List.of()));
         context.registerBean(FeedbackPorts.MaterialRevisions.class,
                 () -> (feedbackId, materialIds) -> List.of());
+        context.registerBean(QaFeedbackScenario.class, () -> new QaFeedbackScenario(new JdbcTemplate(source),
+                context.getBean(jakarta.persistence.EntityManager.class), context.getBean(QaEvidenceScope.class)));
         context.registerBean(FeedbackActors.class, () -> actors);
         context.registerBean(NotificationRegistration.class, () -> registration);
         context.registerBean(ActiveAdministratorReader.class, () -> administrators);
         context.registerBean(FeedbackEligibility.class, () -> eligibility);
         context.register(JpaIntegrationConfiguration.class, FeedbackRepository.class, FeedbackTargets.class,
                 FeedbackSubmissions.class, FeedbackSubmissionStore.class, FeedbackSubmissionWriter.class,
-                FeedbackHandling.class, FeedbackQueries.class, JpaFeedbackMetrics.class, FeedbackStatistics.class);
+                FeedbackHandling.class, FeedbackQueries.class, FeedbackMaterialScope.class, QaEvidenceScope.class,
+                JpaFeedbackMetrics.class, FeedbackStatistics.class);
         context.refresh();
         return context;
     }

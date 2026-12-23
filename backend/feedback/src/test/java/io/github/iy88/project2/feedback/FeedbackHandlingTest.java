@@ -46,15 +46,42 @@ class FeedbackHandlingTest {
         when(eligibility.eligibleHandler(any())).thenReturn(true);
         when(actors.find(any())).thenReturn(Optional.empty());
         when(actors.find(MAINTAINER)).thenReturn(Optional.of(
-                new FeedbackActors.Actor(MAINTAINER, "李老师", "teacher")));
+                new FeedbackActors.Actor(MAINTAINER, "李老师", "teacher", "li@example.test")));
         feedback = FeedbackEntity.create(UUID.randomUUID(),
-                new FeedbackEntity.Draft(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
+                new SubmissionDetails(SUBMITTER, TARGET, "第一节", null, FeedbackType.SECTION_CONTENT,
                         "本节示例与课程表述不一致", Instant.now()),
                 new FeedbackViews.FeedbackAssignee(MAINTAINER, "李老师", "teacher"), null,
                 FeedbackDigests.sha256("v1"), "submit-key-1", FeedbackDigests.sha256("payload"));
         when(feedbacks.findForUpdate(feedback.id())).thenReturn(Optional.of(feedback));
         when(feedbacks.relatedMaterials(feedback.id())).thenReturn(List.of());
         when(feedbacks.openTransferRequests(feedback.id())).thenReturn(List.of());
+    }
+
+    @Test
+    void candidatesAreAdminOnlyAndReassignmentRechecksMembershipAndQualification() {
+        var admin = UUID.randomUUID();
+        var unrelated = UUID.randomUUID();
+        when(feedbacks.find(feedback.id())).thenReturn(Optional.of(feedback));
+        when(actors.find(unrelated)).thenReturn(Optional.of(
+                new FeedbackActors.Actor(unrelated, "李老师", "teacher", "other@example.test")));
+        when(targetEvidence.resolve(any(), any(), any())).thenReturn(
+                new FeedbackPorts.Evidence(TARGET, "第一节", null, List.of(), List.of(MAINTAINER)));
+        assertThatThrownBy(() -> handling.assignmentCandidates(MAINTAINER, AccessLevel.TEACHER, feedback.id()))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure -> assertThat(failure.status()).isEqualTo(403));
+        assertThat(handling.assignmentCandidates(admin, AccessLevel.ADMIN, feedback.id()))
+                .containsExactly(new FeedbackViews.AssignmentCandidate(MAINTAINER, "李老师", "li@example.test"));
+        var command = new FeedbackCommands.Assignment("reassign", "更新", 1L, MAINTAINER);
+        when(eligibility.eligibleHandler(MAINTAINER)).thenReturn(false);
+        assertThat(handling.assignmentCandidates(admin, AccessLevel.ADMIN, feedback.id())).isEmpty();
+        assertThatThrownBy(() -> handling.assign(admin, AccessLevel.ADMIN, feedback.id(), command))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure -> assertThat(failure.status()).isEqualTo(409));
+        when(eligibility.eligibleHandler(MAINTAINER)).thenReturn(true);
+        when(targetEvidence.resolve(any(), any(), any())).thenReturn(
+                new FeedbackPorts.Evidence(TARGET, "第一节", null, List.of(), List.of()));
+        assertThatThrownBy(() -> handling.assign(admin, AccessLevel.ADMIN, feedback.id(), command))
+                .isInstanceOfSatisfying(FeedbackFailure.class, failure ->
+                        assertThat(failure.code()).isEqualTo("FEEDBACK_ASSIGNEE_INELIGIBLE"));
+        assertThat(feedback.revision()).isEqualTo(1);
     }
 
     @Test
@@ -65,7 +92,7 @@ class FeedbackHandlingTest {
                 new FeedbackCommands.Conclusion("已更正", "按课程大纲", true, 1L)))
                 .isInstanceOfSatisfying(FeedbackFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(409);
-                    assertThat(failure.code()).isEqualTo("FEEDBACK_REVISION_CONFLICT");
+                    assertThat(failure.code()).isEqualTo("FB-4413");
                 });
         assertThat(feedback.stage()).isEqualTo(FeedbackStage.IN_PROGRESS);
     }

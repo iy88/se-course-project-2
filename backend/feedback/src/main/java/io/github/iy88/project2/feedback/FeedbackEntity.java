@@ -3,6 +3,7 @@ package io.github.iy88.project2.feedback;
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
 
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
 
 import jakarta.persistence.Column;
@@ -25,9 +26,11 @@ class FeedbackEntity {
     @Column(name = "submitter_id")
     private UUID submitterId;
 
-    @Enumerated(EnumType.STRING)
     @Column(name = "target_type")
-    private FeedbackPorts.TargetType targetType;
+    private String targetType;
+
+    @jakarta.persistence.Embedded
+    QaSnapshot qa;
 
     @Column(name = "target_id")
     private UUID targetId;
@@ -98,7 +101,7 @@ class FeedbackEntity {
     private String conclusionBasis;
 
     @Column(name = "conclusion_need_revision")
-    private boolean conclusionNeedRevision;
+    private Boolean conclusionNeedRevision;
 
     @Column(name = "concluded_at")
     private Instant concludedAt;
@@ -124,15 +127,15 @@ class FeedbackEntity {
     protected FeedbackEntity() {
     }
 
-    static FeedbackEntity create(UUID feedbackId, Draft draft, FeedbackViews.FeedbackAssignee assignee,
+    static FeedbackEntity create(UUID feedbackId, SubmissionDetails draft, FeedbackViews.FeedbackAssignee assignee,
             String transferReason, String evidenceFingerprint, String idempotencyKey, String payloadHash) {
         FeedbackEntity feedback = new FeedbackEntity();
         feedback.feedbackId = feedbackId;
         feedback.submitterId = draft.submitterId();
-        feedback.targetType = draft.target().type();
-        feedback.targetId = draft.target().targetId();
-        feedback.targetCourseId = draft.target().courseId();
-        feedback.targetContentId = draft.target().contentId();
+        feedback.targetType = draft.type().targetWireValue().toUpperCase(Locale.ROOT);
+        feedback.targetId = draft.targetId();
+        feedback.targetCourseId = draft.courseId();
+        feedback.targetContentId = draft.contentId();
         feedback.targetLabel = draft.label();
         feedback.targetFileId = draft.fileId();
         feedback.feedbackType = draft.type();
@@ -168,7 +171,7 @@ class FeedbackEntity {
     }
 
     FeedbackPorts.TargetType targetType() {
-        return targetType;
+        return feedbackType.targetType();
     }
 
     UUID targetId() {
@@ -258,7 +261,7 @@ class FeedbackEntity {
 
     void accept(Instant now) {
         if (stage != FeedbackStage.PENDING) {
-            throw FeedbackFailure.stageConflict("反馈不在待处理阶段。");
+            throw new FeedbackFailure(409, "FB-4409", "反馈不在待处理阶段。");
         }
         stage = FeedbackStage.IN_PROGRESS;
         acceptedAt = now;
@@ -268,7 +271,7 @@ class FeedbackEntity {
     void conclude(String result, String basis, boolean needRevision, FeedbackViews.FeedbackAssignee handler,
             Instant now) {
         if (stage != FeedbackStage.IN_PROGRESS) {
-            throw FeedbackFailure.stageConflict("反馈不在处理中阶段。");
+            throw new FeedbackFailure(409, "FB-4410", "当前状态或处理方已变化，请刷新后重试。");
         }
         stage = FeedbackStage.REPLIED;
         conclusionResult = result;
@@ -287,7 +290,7 @@ class FeedbackEntity {
      */
     void dispute(Instant now) {
         if (stage != FeedbackStage.REPLIED) {
-            throw new FeedbackFailure(409, "FEEDBACK_DISPUTE_NOT_ALLOWED", "当前阶段不可提出异议。");
+            throw new FeedbackFailure(409, "FB-4409", "当前阶段不可提出异议。");
         }
         stage = FeedbackStage.IN_PROGRESS;
         assign(null, "DISPUTE_ESCALATED", now);
@@ -304,7 +307,7 @@ class FeedbackEntity {
     /** Removes an ineligible handler while preserving the current stage and original conclusion. */
     void clearAssignee(String reason, Instant now) {
         if (stage == FeedbackStage.REPLIED) {
-            throw FeedbackFailure.stageConflict("反馈已回复，不能清除处理人。");
+            throw new FeedbackFailure(409, "FB-4410", "当前状态或处理方已变化，请刷新后重试。");
         }
         assign(null, reason, now);
     }
@@ -322,6 +325,4 @@ class FeedbackEntity {
         return id == null ? null : new FeedbackViews.FeedbackAssignee(id, name, role);
     }
 
-    record Draft(UUID submitterId, FeedbackPorts.Target target, String label, UUID fileId, FeedbackType type,
-            String description, Instant submittedAt) { }
 }

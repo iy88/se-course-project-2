@@ -2,10 +2,13 @@ package io.github.iy88.project2.account.quota;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import io.github.iy88.project2.account.QuotaDatabase;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
@@ -30,9 +33,11 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @ResourceLock("postgres-account-llm-quota")
 class AccountQuotaServiceIT {
+    private static final QuotaDatabase DATABASE = new QuotaDatabase();
     private static PGSimpleDataSource source;
     private static JdbcTemplate jdbc;
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-11T01:00:00Z"));
@@ -40,22 +45,15 @@ class AccountQuotaServiceIT {
     private AccountQuotaService service;
 
     @BeforeAll
-    static void startDatabase() {
-        String url = System.getenv("I02_PG_TEST_URL");
-        String username = System.getenv("I02_PG_TEST_USERNAME");
-        assumeTrue(url != null && url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/.+") && username != null,
-                "Set I02_PG_TEST_URL and I02_PG_TEST_USERNAME to an isolated loopback PostgreSQL database");
-        source = new PGSimpleDataSource();
-        source.setURL(url);
-        source.setUser(username);
-        source.setPassword(System.getenv().getOrDefault("I02_PG_TEST_PASSWORD", ""));
+    static void startDatabase() throws IOException {
+        source = DATABASE.open();
         Flyway.configure().dataSource(source).load().migrate();
         jdbc = new JdbcTemplate(source);
     }
 
     @AfterAll
     static void stop() {
-        // Connections are opened per call by the simple data source.
+        DATABASE.close();
     }
 
     @BeforeEach
@@ -376,6 +374,154 @@ class AccountQuotaServiceIT {
     }
 
     @Test
+    void cumulativeCountersCannotRegressEvenWhenThePriceIncreasesAndUnknownKeepsTrustedUsage() {
+        UUID student = createAccount("STUDENT", "ENABLED");
+        UUID id = UUID.randomUUID();
+        service.authorize(new ModelBudgetPort.AuthorizationRequest(id, ModelBudgetPort.Actor.account(student),
+                "provider", "generator", ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.SEARCH_QUERY,
+                "price-v1", 1000, null, null, "permit", clock.instant().plusSeconds(30), clock.instant().plusSeconds(15)));
+        var trusted = new ModelBudgetPort.Usage(1000L, 100L, 1100L, 10L, null, null, 50L);
+        service.updateInFlightUsage(id, 1, trusted);
+        service.updateInFlightUsage(id, 2, new ModelBudgetPort.Usage(900L, 600L, 1500L, 10L, null, null, 60L));
+        service.updateInFlightUsage(id, 3, new ModelBudgetPort.Usage(1200L, 300L, 1500L, 10L, null, null, 20L));
+        service.updateInFlightUsage(id, 4, new ModelBudgetPort.Usage(1200L, 300L, 1500L, null, null, null, 60L));
+        assertThat(windowReserved(student, "FIVE_HOUR")).isEqualByComparingTo("0.001100");
+        var unknown = new ModelBudgetPort.Settlement(id, null, ModelBudgetPort.Usage.EMPTY,
+                ModelBudgetPort.SettlementState.UNKNOWN);
+        assertThat(service.settle(unknown).settledCost()).isEqualByComparingTo("0.001100");
+        assertThat(service.settle(new ModelBudgetPort.Settlement(id, null,
+                new ModelBudgetPort.Usage(8000L, 1L, null, null, null, null),
+                ModelBudgetPort.SettlementState.ACTUAL)).settledCost()).isEqualByComparingTo("0.001100");
+        assertThat(windowReserved(student, "SEVEN_DAY")).isZero();
+        assertThat(jdbc.queryForObject("SELECT usage_state FROM public.account_llm_budget_reservation WHERE attempt_id = ?",
+                String.class, id)).isEqualTo("PARTIAL");
+        assertThat(count("SELECT count(*) FROM public.account_llm_quota_usage WHERE tokens_in = ? AND tokens_out = ?",
+                1000, 100)).isEqualTo(2);
+    }
+
+    @Test
+    void timeoutAloneCannotReleaseAndRecoveryRollsBackWithItsTerminalTransaction() {
+        UUID student = createAccount("STUDENT", "ENABLED");
+        UUID id = UUID.randomUUID();
+        var actor = ModelBudgetPort.Actor.account(student);
+        service.authorize(request(id, actor, 1000));
+        for (String proof : List.of("", "TIMEOUT", "NO_CREDIBLE_USAGE", "PRE_SEND")) {
+            var invalid = new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
+                    proof, "EMBEDDING_TIMEOUT");
+            assertThatThrownBy(() -> service.release(id, invalid)).isInstanceOf(IllegalArgumentException.class);
+        }
+        var recovery = new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.RECOVERY_FAILURE,
+                "EXPIRED_EXECUTION", "EMBEDDING_RECOVERY_UNKNOWN");
+        assertThatThrownBy(() -> service.release(id, recovery)).isInstanceOf(IllegalStateException.class);
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
+        transaction.executeWithoutResult(status -> {
+            service.release(id, recovery);
+            assertThat(windowReserved(student, "FIVE_HOUR")).isZero();
+            status.setRollbackOnly();
+        });
+        assertThat(windowReserved(student, "FIVE_HOUR")).isEqualByComparingTo("0.001");
+        service.updateInFlightUsage(id, 1, new ModelBudgetPort.Usage(700L, null, null, null, null, null));
+        transaction.executeWithoutResult(status -> service.release(id, recovery));
+        transaction.executeWithoutResult(status -> service.release(id, recovery));
+        assertThat(windowSettled(student, "SEVEN_DAY")).isEqualByComparingTo("0.0007");
+        UUID free = UUID.randomUUID();
+        service.authorize(request(free, actor, 1000));
+        service.release(free, new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
+                "PROVIDER_NO_CHARGE", "NO_CHARGE"));
+        assertThat(windowReserved(student, "SEVEN_DAY")).isZero();
+        assertThat(windowSettled(student, "FIVE_HOUR")).isEqualByComparingTo("0.0007");
+    }
+
+    @Test
+    void configuredVersionFollowsTheBackendAcrossLimitChanges() {
+        var actor = ModelBudgetPort.Actor.account(createAccount("STUDENT", "ENABLED"));
+        var priced = new AccountQuotaService(jdbc, new DataSourceTransactionManager(source),
+                request -> ModelCosting.GENERATION, "configured-v2");
+        assertThat(priced.currentPolicy().orElseThrow().pricingVersion()).isEqualTo("configured-v2");
+        var updated = priced.updatePolicy(new QuotaLimits(BigDecimal.TEN, BigDecimal.ONE),
+                1, UUID.randomUUID(), "adjust limits");
+        assertThat(updated.pricingVersion()).isEqualTo("configured-v2");
+        assertThat(jdbc.queryForObject("SELECT pricing_version FROM public.llm_quota_policy", String.class))
+                .isEqualTo("price-v1");
+        UUID attempt = generation(priced, actor);
+        assertThat(jdbc.queryForObject("SELECT pricing_version FROM public.account_llm_budget_reservation "
+                + "WHERE attempt_id = ?", String.class, attempt)).isEqualTo("configured-v2");
+    }
+
+    @Test
+    void generationReceiptsUseTheCacheRateFrozenAtAuthorization() {
+        var actor = ModelBudgetPort.Actor.account(createAccount("STUDENT", "ENABLED"));
+        var rate = new java.util.concurrent.atomic.AtomicReference<>(new BigDecimal("12.5"));
+        var priced = new AccountQuotaService(jdbc, new DataSourceTransactionManager(source),
+                request -> new ModelCosting.Rates(new BigDecimal("100"), new BigDecimal("337.5"), rate.get()));
+        priced.updatePolicy(new QuotaLimits(BigDecimal.TEN, BigDecimal.ONE),
+                1, UUID.randomUUID(), "raise allowance");
+        UUID first = generation(priced, actor);
+        rate.set(new BigDecimal("25"));
+        UUID second = generation(priced, actor);
+        var reported = new ModelBudgetPort.Usage(1000L, 100L, null, null, null, null, 200L);
+        var receipt = new ModelBudgetPort.Settlement(first, null, reported, ModelBudgetPort.SettlementState.ACTUAL);
+        assertThat(priced.settle(receipt).settledCost()).isEqualByComparingTo("0.116250");
+        assertThat(priced.settle(receipt).settledCost()).isEqualByComparingTo("0.116250");
+        assertThat(priced.settle(new ModelBudgetPort.Settlement(second, null, reported,
+                ModelBudgetPort.SettlementState.ACTUAL)).settledCost()).isEqualByComparingTo("0.118750");
+        assertThat(windowSettled(actor.accountId(), "SEVEN_DAY")).isEqualByComparingTo("0.235000");
+    }
+
+    private static UUID generation(AccountQuotaService service, ModelBudgetPort.Actor actor) {
+        UUID id = UUID.randomUUID();
+        var request = new ModelBudgetPort.AuthorizationRequest(id, actor, "provider", "generator",
+                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.SEARCH_QUERY, "price-v2",
+                1000, null, null, "permit", Instant.now().plusSeconds(30), Instant.now().plusSeconds(15));
+        assertThat(service.authorize(request)).isInstanceOf(ModelBudgetPort.Authorized.class);
+        return id;
+    }
+
+    @Test
+    void attemptAndQuotaCommitTogetherAndResetWaitsForAuthorization() throws Exception {
+        UUID student = createAccount("STUDENT", "ENABLED");
+        UUID admin = createAccount("ADMIN", "ENABLED");
+        UUID attempt = UUID.randomUUID();
+        var actor = ModelBudgetPort.Actor.account(student);
+        var input = request(attempt, actor, 1000);
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
+        assertThatThrownBy(() -> service.authorizeInTx(input)).isInstanceOf(IllegalStateException.class);
+        transaction.executeWithoutResult(status -> {
+            assertThat(service.authorizeInTx(input)).isInstanceOf(ModelBudgetPort.Authorized.class);
+            status.setRollbackOnly();
+        });
+        assertThat(count("SELECT count(*) FROM public.account_llm_quota_state WHERE account_id = ?", student)).isZero();
+        var resetStarted = new CountDownLatch(1);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            Future<Integer> reset = transaction.execute(status -> {
+                assertThat(service.authorizeInTx(input)).isInstanceOf(ModelBudgetPort.Authorized.class);
+                var pending = pool.submit(() -> {
+                    resetStarted.countDown();
+                    return service.resetAccounts(java.util.Map.of(student, 1L), 1L, admin,
+                            "reset during send");
+                });
+                try {
+                    assertThat(resetStarted.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(interrupted);
+                }
+                assertThat(pending.isDone()).isFalse();
+                return pending;
+            });
+            assertThat(reset.get(10, TimeUnit.SECONDS)).isOne();
+        }
+        assertThat(service.authorize(input)).isInstanceOf(ModelBudgetPort.AlreadyAuthorized.class);
+        var next = (ModelBudgetPort.Authorized) service.authorize(request(UUID.randomUUID(), actor, 1000));
+        assertThat(next.authorization().accountResetEpoch()).isEqualTo(2);
+        service.settle(new ModelBudgetPort.Settlement(attempt, null,
+                new ModelBudgetPort.Usage(3000L, null, 3000L, null, null, null),
+                ModelBudgetPort.SettlementState.ACTUAL));
+        assertThat(windowSettledForWindow(next.authorization().fiveHourWindow().windowId())).isZero();
+        assertThat(windowSettledForWindow(next.authorization().sevenDayWindow().windowId())).isZero();
+    }
+
+    @Test
     void policyUpdateAndResetKeepOldAuthorizationHistoryOutOfNewWindows() {
         UUID student = createAccount("STUDENT", "ENABLED");
         ModelBudgetPort.Actor actor = ModelBudgetPort.Actor.account(student);
@@ -383,12 +529,12 @@ class AccountQuotaServiceIT {
         var oldAuth = ((ModelBudgetPort.Authorized) service.authorize(request(oldAttempt, actor, 1000)))
                 .authorization();
         assertThat(oldAuth.pricingVersion()).isEqualTo("price-v1");
-        service.updatePolicy(new QuotaPolicySettings(new BigDecimal("0.02"), new BigDecimal("0.008"), "price-v2"), 1,
+        service.updatePolicy(new QuotaLimits(new BigDecimal("0.02"), new BigDecimal("0.008")), 1,
                 UUID.randomUUID(), "adjust limits");
         UUID newAttempt = UUID.randomUUID();
         var newAuth = ((ModelBudgetPort.Authorized) service.authorize(request(newAttempt, actor, 1000)))
                 .authorization();
-        assertThat(newAuth.pricingVersion()).isEqualTo("price-v2");
+        assertThat(newAuth.pricingVersion()).isEqualTo("price-v1");
         assertThat(newAuth.estimatedCost()).isEqualByComparingTo("0.001000");
         assertThat(newAuth.sevenDayWindow().windowId()).isNotEqualTo(oldAuth.sevenDayWindow().windowId());
         assertThat(newAuth.fiveHourWindow().windowId()).isNotEqualTo(oldAuth.fiveHourWindow().windowId());
@@ -404,19 +550,19 @@ class AccountQuotaServiceIT {
         assertThat(jdbc.queryForObject("SELECT pricing_version FROM public.account_llm_budget_reservation "
                 + "WHERE attempt_id = ?", String.class, oldAttempt)).isEqualTo("price-v1");
         assertThat(jdbc.queryForObject("SELECT pricing_version FROM public.account_llm_budget_reservation "
-                + "WHERE attempt_id = ?", String.class, newAttempt)).isEqualTo("price-v2");
+                + "WHERE attempt_id = ?", String.class, newAttempt)).isEqualTo("price-v1");
         assertThat(jdbc.queryForObject("SELECT cost_points FROM public.account_llm_quota_usage "
                 + "WHERE window_id = ? AND pricing_version = 'price-v1'", BigDecimal.class,
                 oldAuth.sevenDayWindow().windowId())).isEqualByComparingTo("0.003000");
-        assertThat(service.currentPolicy().orElseThrow().pricingVersion()).isEqualTo("price-v2");
+        assertThat(service.currentPolicy().orElseThrow().pricingVersion()).isEqualTo("price-v1");
         assertThat(service.currentPolicy().orElseThrow().configRevision()).isEqualTo(2);
         service.settle(new ModelBudgetPort.Settlement(newAttempt, null,
                 new ModelBudgetPort.Usage(1000L, null, 1000L, null, null, null),
                 ModelBudgetPort.SettlementState.ACTUAL));
         assertThat(windowSettledForWindow(newAuth.sevenDayWindow().windowId())).isEqualByComparingTo("0.001000");
         QuotaPolicy reused = service.updatePolicy(
-                new QuotaPolicySettings(new BigDecimal("0.02"), new BigDecimal("0.008"), "price-v1"),
-                2, UUID.randomUUID(), "reuse version with fixed conversion");
+                new QuotaLimits(new BigDecimal("0.02"), new BigDecimal("0.008")),
+                2, UUID.randomUUID(), "retain version when updating limits");
         assertThat(reused.pricingVersion()).isEqualTo("price-v1");
         assertThat(reused.costUnit()).isEqualTo("CREDIT");
         assertThat(reused.configRevision()).isEqualTo(3);

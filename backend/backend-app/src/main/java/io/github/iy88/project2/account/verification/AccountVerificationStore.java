@@ -3,6 +3,7 @@ package io.github.iy88.project2.account.verification;
 import io.github.iy88.project2.account.session.EntryTokenCodec;
 import io.github.iy88.project2.account.support.AccountSecurityFailures;
 import io.github.iy88.project2.account.verification.AccountEmailCodes.Purpose;
+import io.github.iy88.project2.account.verification.AccountEmailVerificationEntity.DeliveryOutcome;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -113,8 +114,16 @@ public class AccountVerificationStore {
         return records.mayDeliver(id, attempt, now);
     }
 
-    public boolean finishDelivery(UUID id, UUID attempt, boolean sent, Instant now) {
-        return records.finishDelivery(id, attempt, sent, now);
+    public boolean renewDelivery(UUID id, UUID attempt, Instant now) {
+        return records.renewDelivery(id, attempt, now);
+    }
+
+    public boolean beginDelivery(UUID id, UUID attempt, Instant now) {
+        return records.beginDelivery(id, attempt, now);
+    }
+
+    public boolean finishDelivery(UUID id, UUID attempt, DeliveryOutcome outcome, Instant retryAt, Instant now) {
+        return records.finishDelivery(id, attempt, outcome, retryAt, now);
     }
 
     public void cleanExpired(Instant now, Duration retention) {

@@ -1,4 +1,9 @@
-import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useIsMutating,
+  useQuery,
+  useQueryClient,
+  type UseQueryOptions,
+} from "@tanstack/react-query";
 import {
   type CourseSearchPage,
   normalizeCourseKeyword,
@@ -113,7 +118,7 @@ export function useCourseSearch({ category, keyword, tagIds }: CourseSearchInput
   // searches and signed-in directories publish their reachable range, so any valid page can be
   // requested directly. A stale keyword page is answered with page 1, so the response page wins
   // until the paging state follows it.
-  const page = keywordSearch ? (keywordResults.data?.page ?? paging.page) : paging.page;
+  const page = results.data?.page ?? paging.page;
   const lastPage = lastPageOf(keywordSearch || identity !== null, total, page, nextCursor);
 
   return {
@@ -183,6 +188,20 @@ function useScopeEpoch(scope: string | null) {
   return stored.epoch + 1;
 }
 
+// Keep the grid mounted during a page change, never across filters or sessions.
+function retainPage(
+  scope: string | null,
+  epoch: number,
+): Pick<UseQueryOptions<CourseSearchResponse>, "meta" | "placeholderData"> {
+  return {
+    meta: { scope, epoch },
+    placeholderData: (data, previous) =>
+      scope !== null && previous?.meta?.scope === scope && previous.meta.epoch === epoch
+        ? data
+        : undefined,
+  };
+}
+
 function useKeywordResults({
   identity,
   scope,
@@ -209,6 +228,7 @@ function useKeywordResults({
   // earlier page requests the current ranking with the original filters.
   const result = useQuery<CourseSearchResponse>({
     queryKey,
+    ...retainPage(scope, epoch),
     queryFn: async ({ signal }) => {
       const request = {
         categoryId: category,
@@ -232,7 +252,7 @@ function useKeywordResults({
 
   useEffect(() => {
     const response = result.data;
-    if (!enabled || response === undefined || response.indexVersion === undefined) return;
+    if (!enabled || result.isPlaceholderData || response?.indexVersion === undefined) return;
     if (scope !== null) {
       versions.current.set(scope, response.indexVersion);
     }
@@ -248,6 +268,7 @@ function useKeywordResults({
   }, [
     enabled,
     result.data,
+    result.isPlaceholderData,
     scope,
     page,
     identity,
@@ -284,6 +305,7 @@ function useDirectoryResults({
     : ["public", "course-directory", scope, epoch, cursor];
   return useQuery<CourseSearchResponse>({
     queryKey,
+    ...retainPage(scope, epoch),
     queryFn: async ({ signal }) => {
       if (identity) {
         return api.courses.search(
@@ -296,7 +318,7 @@ function useDirectoryResults({
           { signal },
         );
       }
-      return api.courses.searchPublic(
+      const response = await api.courses.searchPublic(
         {
           categoryId: category,
           tagIds,
@@ -305,6 +327,8 @@ function useDirectoryResults({
         },
         { signal },
       );
+      // Cursor responses carry no page number. Keep it with the displayed items.
+      return { ...response, page };
     },
     enabled,
     staleTime: 30_000,

@@ -44,7 +44,30 @@ async function openMaterials(page, query = "", prepare) {
   );
   await prepare?.(page);
   await page.goto(`/materials${query}`);
+  return server;
 }
+
+test("按邮箱变更维护人，切换角色清空已选账号", async ({ page }) => {
+  const server = await openMaterials(page);
+  await page.route("**/materials/*/maintainer", (route) =>
+    route.fulfill({ json: { accountId: server.accountIds.admin, displayName: "示例管理员" } }),
+  );
+  await page.locator("tbody tr").first().getByRole("button", { name: "变更维护人" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("新维护人").selectOption(server.accountIds.teacher);
+  await dialog.getByLabel("账号角色").selectOption("ADMIN");
+  const submit = dialog.getByRole("button", { name: "变更维护人" });
+  await expect(submit).toBeDisabled();
+  await dialog.getByLabel("按邮箱或昵称搜索").fill("admin@example.test");
+  await dialog.getByLabel("新维护人").selectOption({ label: "示例管理员（admin@example.test）" });
+  await dialog.getByLabel("变更理由").fill("管理员接手");
+  const changed = page.waitForRequest("**/materials/*/maintainer");
+  await submit.click();
+  expect((await changed).postDataJSON()).toEqual({
+    accountId: server.accountIds.admin,
+    reason: "管理员接手",
+  });
+});
 
 test.describe("资料工作台", () => {
   test("列表展示资料并把筛选写进地址", async ({ page }) => {

@@ -1,5 +1,6 @@
 package io.github.iy88.project2.search.query;
 
+import io.github.iy88.project2.contracts.course.CourseDirectoryRequestException;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
@@ -70,6 +71,8 @@ public final class CourseSearchService {
         CoursePorts.BrowsePage page;
         try {
             page = courses.browse(new CoursePorts.BrowseFilter(categoryId, tags, cursor, limit));
+        } catch (CourseDirectoryRequestException invalid) {
+            throw new SearchExceptions.InvalidSearchRequest(invalid.getMessage());
         } catch (RuntimeException failure) {
             throw new SearchExceptions.DiscoveryUnavailable(failure);
         }

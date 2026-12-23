@@ -1,7 +1,9 @@
 import { sectionReferenceHref } from "@project2/api-client";
-import { useEffect, useRef, useState, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import type { SectionMaterialReference } from "../../reading/api";
 import { materialLabel } from "../../reading/labels";
+import { ReadingFeedbackButton } from "./ReadingHeader";
+import { QaEntryButton } from "../../features/qa/QaEntryLink";
 
 const denialMessages: Record<string, string> = {
   AUTHENTICATION_REQUIRED: "登录状态已失效，请重新登录后再打开资料。",
@@ -92,26 +94,39 @@ function ReferenceFailure({
   );
 }
 
-function ReferenceOpenLink({ href, label }: { href: string; label: string }) {
+function ReferenceActions({
+  courseId,
+  sectionId,
+  versionId,
+  onFeedback,
+  downloadHref,
+}: {
+  courseId: string;
+  sectionId: string;
+  versionId?: string;
+  onFeedback?: () => void;
+  downloadHref?: string;
+}) {
+  if (!versionId && !downloadHref) return null;
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="reading-reference-open"
-      aria-label={`打开资料（${label}）`}
-    >
-      打开资料（{label}）
-    </a>
-  );
-}
-
-function ReferenceFeedbackButton({ onFeedback }: { onFeedback?: () => void }) {
-  if (!onFeedback) return null;
-  return (
-    <button type="button" className="link-button reading-reference-feedback" onClick={onFeedback}>
-      反馈资料内容
-    </button>
+    <div className="reading-actions">
+      {downloadHref ? (
+        <a
+          href={downloadHref}
+          rel="noopener noreferrer"
+          className="reading-action reading-reference-open"
+          aria-label="打开资料（下载）"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+          </svg>
+        </a>
+      ) : null}
+      {versionId ? (
+        <QaEntryButton courseId={courseId} sectionId={sectionId} materialVersionId={versionId} />
+      ) : null}
+      {onFeedback ? <ReadingFeedbackButton label="反馈资料内容" onClick={onFeedback} /> : null}
+    </div>
   );
 }
 
@@ -121,14 +136,14 @@ function ImageReference({
   href,
   attempt,
   onError,
-  onFeedback,
+  actions,
 }: {
   reference: SectionMaterialReference;
   label: string;
   href: string;
   attempt: number;
   onError: () => void;
-  onFeedback?: () => void;
+  actions: ReactNode;
 }) {
   return (
     <figure
@@ -144,7 +159,7 @@ function ImageReference({
         alt={`资料图片：${label}`}
         onError={onError}
       />
-      <ReferenceFeedbackButton onFeedback={onFeedback} />
+      {actions}
     </figure>
   );
 }
@@ -167,14 +182,14 @@ function PdfReference({
   href,
   attempt,
   onFailure,
-  onFeedback,
+  actions,
 }: {
   reference: SectionMaterialReference;
   label: string;
   href: string;
   attempt: number;
   onFailure: (message: string) => void;
-  onFeedback?: () => void;
+  actions: ReactNode;
 }) {
   const inspectFrame = (event: SyntheticEvent<HTMLIFrameElement>) => {
     const failure = pdfFrameFailure(event);
@@ -195,23 +210,19 @@ function PdfReference({
         onLoad={inspectFrame}
         onError={() => onFailure(denialMessage(undefined))}
       />
-      <ReferenceFeedbackButton onFeedback={onFeedback} />
+      {actions}
     </figure>
   );
 }
 
 function DownloadReference({
   reference,
-  label,
   title,
-  href,
-  onFeedback,
+  actions,
 }: {
   reference: SectionMaterialReference;
-  label: string;
   title: string;
-  href: string;
-  onFeedback?: () => void;
+  actions: ReactNode;
 }) {
   return (
     <div
@@ -221,8 +232,7 @@ function DownloadReference({
       data-reference-id={reference.referenceId}
     >
       <span className="reading-reference-label">{title}</span>
-      <ReferenceOpenLink href={href} label={label} />
-      <ReferenceFeedbackButton onFeedback={onFeedback} />
+      {actions}
     </div>
   );
 }
@@ -284,6 +294,16 @@ export function MaterialReference({
     return <ReferenceFailure reference={reference} message={failure} onRetry={retry} />;
   }
 
+  const actions = (
+    <ReferenceActions
+      courseId={courseId}
+      sectionId={sectionId}
+      versionId={versionId}
+      onFeedback={startFeedback}
+      downloadHref={reference.displayMode === "DOWNLOAD" ? href : undefined}
+    />
+  );
+
   if (reference.displayMode === "IMAGE") {
     return (
       <ImageReference
@@ -292,7 +312,7 @@ export function MaterialReference({
         href={href}
         attempt={attempt}
         onError={() => setFailure("资料暂时无法打开，可能已撤下或当前版本已更新。")}
-        onFeedback={startFeedback}
+        actions={actions}
       />
     );
   }
@@ -305,19 +325,16 @@ export function MaterialReference({
         href={href}
         attempt={attempt}
         onFailure={setFailure}
-        onFeedback={startFeedback}
+        actions={actions}
       />
     );
   }
 
-  const downloadTitle = reference.materialName?.trim() || label;
   return (
     <DownloadReference
       reference={reference}
-      label={label}
-      title={downloadTitle}
-      href={href}
-      onFeedback={startFeedback}
+      title={reference.materialName?.trim() || label}
+      actions={actions}
     />
   );
 }

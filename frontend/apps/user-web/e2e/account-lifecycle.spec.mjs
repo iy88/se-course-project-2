@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { accounts, createAccountDouble, csrfToken } from "./support/fake-account-api.mjs";
 
@@ -35,6 +36,7 @@ test("registers via entry CSRF, validates password confirmation, and returns to 
   });
   await page.goto("/account");
   await page.getByRole("link", { name: "注册账号" }).click();
+  await expectBackHeading(page, "返回登录", "注册账号");
   await page.getByLabel("邮箱").fill(email);
   await page.getByRole("button", { name: "发送验证码" }).click();
   await expect(page.getByText("验证码发送请求已提交。若该邮箱可用，请查收邮件。")).toBeVisible();
@@ -154,6 +156,38 @@ test("shows rejection reason, accepts corrected application, and switches to acc
   await expect(page.getByText("我想开设编程课。")).toBeVisible();
 });
 
+test("账号资料优先显示，取消编辑后清空输入，窄屏保持单列", async ({ page }) => {
+  await signedIn(page);
+  await page.goto("/account");
+  const profile = page.getByRole("region", { name: "账号资料" });
+  const security = page.getByRole("region", { name: "账号安全" });
+  const quota = page.getByRole("region", { name: "模型调用额度" });
+  const edit = page.getByRole("button", { name: "修改昵称", exact: true });
+  const change = page.getByRole("button", { name: "修改密码", exact: true });
+  await expect(edit).toBeVisible();
+  await expect(profile.locator("form")).toHaveCount(0);
+  await expect(security.locator("form")).toHaveCount(0);
+  expect((await profile.boundingBox()).y).toBeLessThan((await quota.boundingBox()).y);
+  await page.setViewportSize({ width: 320, height: 800 });
+  expect((await security.boundingBox()).y).toBeLessThan((await quota.boundingBox()).y);
+  await edit.click();
+  await page.getByLabel("昵称", { exact: true }).fill("未保存");
+  await page.getByRole("button", { name: "取消修改", exact: true }).click();
+  await edit.click();
+  await expect(page.getByLabel("昵称", { exact: true })).toHaveValue("示例学生");
+  await page.getByRole("button", { name: "取消修改", exact: true }).click();
+  await change.click();
+  await page.getByLabel("当前密码").fill("mock-pass-1234");
+  await page.getByRole("button", { name: "取消修改密码" }).click();
+  await expect(change).toHaveAttribute("aria-expanded", "false");
+  await change.press("Enter");
+  await expect(page.getByLabel("当前密码")).toHaveValue("");
+  await expect(page.getByRole("button", { name: "保存新密码" })).toBeDisabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+});
+
 test("updates nickname and both email codes before requiring a new sign-in", async ({ page }) => {
   const server = await signedIn(page);
   let profile = {
@@ -205,21 +239,36 @@ test("updates nickname and both email codes before requiring a new sign-in", asy
   await page.goto("/account");
   const sendCodes = page.getByRole("button", { name: "向两个邮箱发送验证码" });
   const confirmEmail = page.getByRole("button", { name: "确认更换邮箱" });
-  await expect(sendCodes).toBeDisabled();
-  await expect(confirmEmail).toBeDisabled();
+  const editEmail = page.getByRole("button", { name: "更换邮箱", exact: true });
+  await page.getByRole("button", { name: "修改昵称", exact: true }).click();
   await expect(page.getByLabel("昵称")).toHaveValue("示例学生");
   await page.getByLabel("昵称").fill("小周");
   await page.getByRole("button", { name: "保存昵称" }).click();
   await expect(page.getByText("昵称已更新。")).toBeVisible();
+  await expect(page.getByRole("button", { name: "修改昵称", exact: true })).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
+  await editEmail.click();
+  await expect(sendCodes).toBeDisabled();
+  await expect(confirmEmail).toBeDisabled();
   await page.getByLabel("新邮箱", { exact: true }).fill("new@example.test");
   await page.getByRole("button", { name: "向两个邮箱发送验证码" }).click();
   await expect(page.getByText("验证码已分别发送至当前邮箱与新邮箱。")).toBeVisible();
+  await page.getByLabel("当前邮箱验证码").fill("112233");
+  await page.getByRole("button", { name: "取消更换邮箱" }).click();
+  await editEmail.click();
+  await expect(page.getByLabel("新邮箱", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("当前邮箱验证码")).toHaveValue("");
+  await expect(page.getByRole("button", { name: /秒后重发/ })).toBeDisabled();
   await page.reload();
+  await editEmail.click();
   await page.getByLabel("新邮箱", { exact: true }).fill("new@example.test");
   await page.getByRole("button", { name: "向两个邮箱发送验证码" }).click();
   await expect(page.getByRole("button", { name: "17 秒后重发" })).toBeDisabled();
   await expect(page.getByText("请查收之前发往当前邮箱与新邮箱的验证码。")).toBeVisible();
   await page.reload();
+  await editEmail.click();
   await page.getByLabel("新邮箱", { exact: true }).fill("new@example.test");
   await expect(page.getByLabel("当前邮箱验证码")).toBeVisible();
   await page.getByLabel("当前邮箱验证码").fill("112233");
@@ -241,6 +290,7 @@ test("checks the current password and returns to login after password update", a
     return route.fulfill({ status: 204 });
   });
   await page.goto("/account");
+  await page.getByRole("button", { name: "修改密码", exact: true }).click();
   await expect(page.getByText("使用 12–256 个字符，保存后需要重新登录。")).toBeVisible();
   const save = page.getByRole("button", { name: "保存新密码" });
   const confirmation = page.getByLabel("确认密码");
@@ -284,7 +334,7 @@ async function avatarFilePicker(page, avatar) {
   };
 }
 
-test("binds an avatar only after signed upload and confirmation; delete sends the new revision", async ({
+test("confirms an avatar after a lost signed upload response; delete sends the new revision", async ({
   page,
 }) => {
   await signedIn(page);
@@ -318,9 +368,11 @@ test("binds an avatar only after signed upload and confirmation; delete sends th
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     expect(route.request().method()).toBe("PUT");
     expect(route.request().headers().cookie).toBeUndefined();
+    expect(route.request().headers().referer).toBeUndefined();
     expect(route.request().headers()["x-csrf-token"]).toBeUndefined();
+    expect(route.request().headers()["content-type"]).toBe("image/jpeg");
     uploaded = true;
-    return route.fulfill({ status: 200, headers });
+    return route.abort("connectionreset");
   });
   await page.route(`**/api/v1/account/profile/avatar-uploads/${id}/confirm`, (route) => {
     expect(uploaded).toBe(true);

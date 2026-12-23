@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
+import { createQaDouble } from "./support/fake-qa-api.mjs";
 
 test("landing has a single branded home entry, honest discovery, and a shared footer", async ({
   page,
@@ -31,6 +32,33 @@ test("landing has a single branded home entry, honest discovery, and a shared fo
     .getByRole("link", { name: "问答" })
     .click();
   await expect(page).toHaveURL(/\/questions$/);
-  await expect(page.getByRole("heading", { name: "看不懂的地方，直接问" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "边读边问，查看答案出处", level: 1 }),
+  ).toBeVisible();
   await expect(page.getByRole("link", { name: "课笺首页", exact: true })).toBeVisible();
 });
+
+for (const [entry, target, heading] of [
+  ["进入课程问答", "/qa", "问答"],
+  ["进入学习空间", "/dashboard", "学习空间"],
+]) {
+  test(`首页示例「${entry}」登录后回到对应页面`, async ({ page }) => {
+    await createAccountDouble().attach(page);
+    await createDiscoveryDouble({ empty: true }).attach(page);
+    await createQaDouble().attach(page);
+    await page.goto("/");
+    await expect(page.getByRole("figure", { name: "问答示例" })).toContainText(
+      "同一时刻，哪里更热？",
+    );
+    await expect(page.getByRole("figure", { name: "学习记录示例" })).toContainText(
+      "已浏览 3 / 4 节",
+    );
+    await page.getByRole("link", { name: entry }).click();
+    await expect(page).toHaveURL(`/login?redirect=${encodeURIComponent(target)}`);
+    await page.getByLabel("邮箱").fill("student@example.test");
+    await page.getByLabel("密码").fill("mock-pass-1234");
+    await page.getByRole("button", { name: "登录", exact: true }).click();
+    await expect(page).toHaveURL(target);
+    await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
+  });
+}

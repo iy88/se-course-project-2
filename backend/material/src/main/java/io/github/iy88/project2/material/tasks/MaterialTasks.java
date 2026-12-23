@@ -77,8 +77,9 @@ public class MaterialTasks {
         UUID epoch = openEpoch().orElseThrow(() -> MaterialFailure.unavailable(
                 "Object cleanup is temporarily unavailable."));
         String payloadRef = objectId + ":" + objectKey;
+        int actualDispatchNo = nextDispatchNo(epoch, CLEANUP_ROUTE, objectId, dispatchNo);
         var envelope = new MessageEnvelope(UUID.randomUUID(), epoch, MessageKind.TASK, "1", PRODUCER,
-                CLEANUP_TYPE, objectId, 1, objectId, EXCHANGE, CLEANUP_ROUTING_KEY, dispatchNo, payloadRef, null,
+                CLEANUP_TYPE, objectId, 1, objectId, EXCHANGE, CLEANUP_ROUTING_KEY, actualDispatchNo, payloadRef, null,
                 null);
         store.persist(new MessageIntent(envelope, digest(payloadRef), when));
     }

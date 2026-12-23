@@ -1,3 +1,5 @@
+@import "./reading-actions.css";
+
 .reading-page {
   display: grid;
   width: min(calc(100% - 2rem), 1200px);
@@ -156,18 +158,6 @@
   gap: 0.35rem;
 }
 
-.reading-section-chapter {
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
-.reading-section-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem;
-  margin-top: 0.25rem;
-}
-
 .reading-markdown {
   display: flex;
   flex-direction: column;
@@ -295,6 +285,7 @@
 }
 
 .reading-reference-frame {
+  display: block;
   width: 100%;
   height: min(70vh, 32rem);
   border: 1px solid var(--line);
@@ -309,26 +300,6 @@
   padding: 0;
   margin: 0;
   list-style: none;
-}
-
-.reading-reference-open {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.45rem 0.7rem;
-  border: 1px dashed var(--line-strong);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--brand-strong);
-  font: inherit;
-  font-size: 0.85rem;
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.reading-reference-open:hover,
-.reading-reference-open:focus-visible {
-  border-color: var(--brand);
-  background: var(--brand-50);
 }
 
 .reading-section-nav {
@@ -364,6 +335,14 @@
   font-size: 1rem;
 }
 
+[role="dialog"] .feedback-panel {
+  max-height: calc(100dvh - 6rem);
+  overflow-y: auto;
+  padding: 0.75rem 0 0;
+  border: 0;
+  border-radius: 0;
+}
+
 .feedback-field textarea {
   width: 100%;
   padding: 0.55rem 0.75rem;
@@ -386,6 +365,7 @@
 
 .feedback-result {
   color: var(--brand-strong);
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 1000px) {

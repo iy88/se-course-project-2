@@ -88,11 +88,42 @@ class CourseAuthoringServiceTest {
         when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
         when(repo.sections(draft.id)).thenReturn(List.of(section));
         when(repo.bindings(draft.id)).thenReturn(List.of(binding));
-        when(repo.hasSectionReferences(draft.id, sectionId)).thenReturn(true);
+        CourseSectionReferenceEntity reference = new CourseSectionReferenceEntity();
+        reference.materialId = binding.materialId;
+        when(repo.references(draft.id, sectionId)).thenReturn(List.of(reference));
         assertThatThrownBy(() -> service.saveBindings(teacher, courseId,
                 new CourseAuthoringService.BindingsRequest(1, List.of())))
                 .isInstanceOfSatisfying(CourseFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("BINDING_STILL_REFERENCED"));
+    }
+
+    @Test
+    void removingOneOfTwoBindingsPreservesTheReferencedMaterial() {
+        UUID courseId = UUID.randomUUID();
+        editableCourse(courseId, 1);
+        var draft = new CourseContentEntity();
+        draft.id = UUID.randomUUID();
+        draft.courseId = courseId;
+        var section = new CourseSectionEntity();
+        section.sectionId = UUID.randomUUID();
+        var kept = new CourseBindingEntity();
+        var removed = new CourseBindingEntity();
+        for (var binding : List.of(kept, removed)) {
+            binding.targetType = "SECTION";
+            binding.targetId = section.sectionId;
+            binding.materialId = UUID.randomUUID();
+        }
+        var reference = new CourseSectionReferenceEntity();
+        reference.materialId = kept.materialId;
+        when(repo.bumpDraftRevision(eq(courseId), eq(1L), any())).thenReturn(1);
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
+        when(repo.sections(draft.id)).thenReturn(List.of(section));
+        when(repo.bindings(draft.id)).thenReturn(List.of(kept, removed));
+        when(repo.references(draft.id, section.sectionId)).thenReturn(List.of(reference));
+        var input = new CourseAuthoringService.BindingInput("SECTION", section.sectionId, kept.materialId);
+        service.saveBindings(teacher, courseId, new CourseAuthoringService.BindingsRequest(1, List.of(input)));
+        verify(repo).remove(removed);
+        verify(repo, org.mockito.Mockito.never()).remove(kept);
     }
 
     @Test
@@ -155,7 +186,7 @@ class CourseAuthoringServiceTest {
     @Test
     void draftViewExposesContentIdAndOnlyUnsettledPublication() {
         UUID courseId = UUID.randomUUID();
-        editableCourse(courseId, 2);
+        CourseEntity course = editableCourse(courseId, 2);
         CourseContentEntity draft = new CourseContentEntity();
         draft.id = UUID.randomUUID();
         draft.courseId = courseId;
@@ -170,6 +201,11 @@ class CourseAuthoringServiceTest {
         when(repo.latestPublication(courseId)).thenReturn(Optional.of(failed));
         var view = service.getDraft(teacher, courseId);
         assertThat(view.contentId()).isEqualTo(draft.id);
+        assertThat(view.previouslyPublished()).isFalse();
+        course.firstPublishedAt = Instant.now();
+        var offline = service.getDraft(teacher, courseId);
+        assertThat(offline.published()).isNull();
+        assertThat(offline.previouslyPublished()).isTrue();
         assertThat(view.publication()).isNotNull();
         assertThat(view.publication().status()).isEqualTo("FAILED");
         assertThat(view.publication().failureCode()).isEqualTo("INDEX_FAILED");
@@ -237,7 +273,20 @@ class CourseAuthoringServiceTest {
             assertThat(material.shared()).isTrue();
             assertThat(material.waitingForTargetVersion()).isTrue();
             assertThat(material.targetVersionStatus()).isEqualTo("APPROVED_PENDING_PUBLICATION");
+            assertThat(material.inCurrentReview()).isFalse();
         });
+        var open = new CourseReviewRequestEntity();
+        open.id = UUID.randomUUID();
+        open.type = "UPDATE_PUBLISH";
+        open.targetRevision = 2L;
+        var attachment = new CourseReviewMaterialEntity();
+        attachment.materialId = materialId;
+        attachment.materialVersionId = versionId;
+        when(repo.openRequest(courseId)).thenReturn(Optional.of(open));
+        when(repo.reviewMaterials(open.id)).thenReturn(List.of(attachment));
+        assertThat(service.getDraft(teacher, courseId).materials().getFirst().inCurrentReview()).isTrue();
+        attachment.materialVersionId = UUID.randomUUID();
+        assertThat(service.getDraft(teacher, courseId).materials().getFirst().inCurrentReview()).isFalse();
     }
 
 }

@@ -178,7 +178,6 @@ for (const path of [
   "/admin/statistics/feedback",
 ]) {
   assert.deepEqual(spec.paths[path].get.security, [{ session: [] }]);
-  assert.equal(spec.paths[path].get["x-implementation-status"], "planned");
 }
 
 const publicCourseTags = spec.paths["/public/course-tags"].get;
@@ -411,29 +410,6 @@ assert.equal(run(visit).status, 204);
 assert.equal(run(visit).status, 204);
 assert.equal(run({ ...visit, body: { ...visit.body, sectionId: undefined } }).status, 409);
 
-function checkI02ImplementationStates(operations) {
-  assert.ok(operations.length > 0);
-  for (const operation of operations) {
-    assert.ok(
-      ["planned", "implemented"].includes(operation["x-implementation-status"]),
-      `${operation.operationId} has an unknown implementation state`,
-    );
-  }
-}
-
-const staged = Object.values(spec.paths)
-  .flatMap(Object.values)
-  .filter((op) => op["x-iteration"] === "I02");
-checkI02ImplementationStates(staged);
-const [accepted, pending] = staged;
-checkI02ImplementationStates([
-  { ...accepted, "x-implementation-status": "implemented" },
-  { ...pending, "x-implementation-status": "planned" },
-]);
-assert.throws(() =>
-  checkI02ImplementationStates([{ ...accepted, "x-implementation-status": "unknown" }]),
-);
-
 const materialRun = fixtureApi({ named });
 const [firstTarget, otherTarget, directTarget] = named.materialOpen.targets;
 const visitId = named.learningVisit.visitId;
@@ -546,8 +522,10 @@ const covered = new Set([
 ]);
 for (const [path, methods] of Object.entries(spec.paths)) {
   for (const [method, operation] of Object.entries(methods)) {
-    if (operation["x-iteration"] === "I02")
+    if (operation["x-iteration"] === "I02") {
+      assert.equal(operation["x-implementation-status"], "implemented", operation.operationId);
       assert.ok(covered.has(`${method.toUpperCase()} ${path}`), operation.operationId);
+    }
   }
 }
 

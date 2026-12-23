@@ -515,7 +515,9 @@ test("the published lifecycle contract covers I01 with only the read-only self q
   );
 
   const allOperations = Object.values(doc.paths).flatMap((item) => Object.values(item));
-  const operations = allOperations.filter((operation) => operation["x-iteration"] !== "I02");
+  const operations = allOperations.filter(
+    (operation) => !["I02", "I03"].includes(operation["x-iteration"]),
+  );
   assert.equal(operations.length, 34);
   assert.equal(
     new Set(allOperations.map((operation) => operation.operationId)).size,
@@ -527,40 +529,33 @@ test("the published lifecycle contract covers I01 with only the read-only self q
     "CANCELLED",
     "EXPIRED",
   ]);
+  for (const operation of operations) {
+    assert.equal(operation["x-implementation-status"], "implemented", operation.operationId);
+  }
   assert.equal(
-    doc.paths["/account/invitations/status"].post["x-implementation-status"],
-    "implemented",
+    doc.paths["/admin/accounts/{accountId}/avatar"].get.operationId,
+    "getAdminAccountAvatar",
   );
-  assert.equal(
-    doc.paths["/account/invitations/resend"].post["x-implementation-status"],
-    "implemented",
-  );
-  assert.equal(
-    doc.paths["/admin/accounts/{accountId}/avatar"].get["x-implementation-status"],
-    "implemented",
-  );
-  assert.equal(doc.paths["/admin/accounts/teachers"].post["x-implementation-status"], "planned");
+  assert.equal(doc.paths["/admin/accounts/teachers"].post.operationId, "inviteTeacher");
   for (const number of [
     1, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
   ]) {
     const id = "A-" + String(number).padStart(2, "0") + " ";
     assert.ok(
-      operations.some(
-        (operation) =>
-          operation.summary?.startsWith(id) && operation["x-implementation-status"] === "planned",
-      ),
+      operations.some((operation) => operation.summary?.startsWith(id)),
       id,
     );
   }
   assert.deepEqual(
-    Object.keys(doc.paths).filter((path) => path.includes("llm-quota")),
+    Object.keys(doc.paths).filter(
+      (path) =>
+        path.includes("llm-quota") &&
+        !Object.values(doc.paths[path]).some((operation) => operation["x-iteration"] === "I03"),
+    ),
     ["/account/llm-quota"],
   );
   assert.deepEqual(Object.keys(doc.paths["/account/llm-quota"]), ["get"]);
-  assert.equal(
-    Object.hasOwn(accountLifecycleFixtures.adminAccounts.items[0], "quotaSummary"),
-    false,
-  );
+  assert.equal(accountLifecycleFixtures.adminAccounts.items[0].quotaSummary.accountResetEpoch, 1);
   assert.deepEqual(
     accountLifecycleFixtures.emailVerification.requests.map((item) => item.side),
     ["OLD", "NEW"],
@@ -586,7 +581,7 @@ test("I02 navigation uses stable course IDs and a same-origin authorized referen
   assert.equal(searchParams.get("contentId"), id(3));
   assert.equal(searchParams.get("visitId"), id(5));
   assert.equal(searchParams.get("versionId"), id(6));
-  const legacy = sectionReferenceHref(
+  const withoutVersion = sectionReferenceHref(
     {
       courseId: id(1),
       sectionId: id(2),
@@ -595,7 +590,10 @@ test("I02 navigation uses stable course IDs and a same-origin authorized referen
     },
     id(5),
   );
-  assert.equal(new URL(legacy, "https://test.invalid").searchParams.has("versionId"), false);
+  assert.equal(
+    new URL(withoutVersion, "https://test.invalid").searchParams.has("versionId"),
+    false,
+  );
   assert.throws(() => courseHref("//other.invalid"), TypeError);
   assert.deepEqual(parseCourseReadingPath(courseHref(id(1), id(2))), {
     courseId: id(1),

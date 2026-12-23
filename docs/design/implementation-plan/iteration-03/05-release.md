@@ -2,7 +2,7 @@
 
 负责人：袁尚峰 @iy88。串行，不是第五条并行开发线，不在此补未定义契约。01–04 独立 PR 完成后固定同一候选 SHA；未封板/未验收项明确阻塞，不能以 CI 或替身代替真实依赖证据。[#111](../09-运行角色隔离.md) 独立交付三角色实现，本任务承接其目标环境部署和回退验证。
 
-合流前：以 [I02-05 的合入 SHA 和隔离验收证据](../iteration-02/05-release.md#隔离验收与生产交接)核对 #112 的工程交付；四条线共同基线、端口所有者、文件归属、Flyway 编号和跨域 FK，真实 Spring 装配无 production placeholder；OpenAPI/生成 TS、消息编解码、.env 示例、共享路由及 props 一致。完整干净库迁移、ES/MQ/OSS 初始化、现有 seed 不删；必要 SQL 合并遵守 SOP。CI Maven verify、integration PG/Redis/MQ/ES、前端 check/contracts/build/Playwright、85%/65% 门禁。真实 OSS/百炼仅非生产隔离配置。
+合流前：以 [I02-05 的合入 SHA 和隔离验收证据](../iteration-02/05-release.md#隔离验收与生产交接)核对 #112 的工程交付；四条线共同基线、端口所有者、文件归属、Flyway 编号和跨域 FK，真实 Spring 装配无 production placeholder；OpenAPI/生成 TS、消息编解码、.env 示例、共享路由及 props 一致。按 D1—D7 与 [公共契约](00-public-contract.md) 核对唯一原文/双通道 delta/来源、A-32 D7 与旧 accountIds 拒绝、无二进制调用引用与 D5 清理；[存储契约](storage-contract.md) 规定的空库 V1—V10 共 10 份基线、现行原文/引用/只读一致性检查与业务约束由集成人在隔离空库验证；本候选不保留旧版本/旧数据兼容或带旧数据升级路径，不猜迁移号，真实 PG 未跑前不得宣称通过，静态检查或替身不得冒充数据库验收。完整干净库迁移、ES/MQ/OSS 初始化、现有 seed 不删；必要 SQL 合并遵守 SOP。CI Maven verify、integration PG/Redis/MQ/ES、前端 check/contracts/build/Playwright、85%/65% 门禁。真实 OSS/百炼仅非生产隔离配置；D6 仅集成人后续程序受控加载 `backend/.env.dev` 做最小合成验证，凭据不外传、本轮不调用。
 
 Seed 独立于正式业务逻辑，保留 I02 Demo 课程/资料，增加合成本人会话、成功/失败/分支、有效/失效附件元数据及真实可打开的非敏感演示附件、引用反馈、可展示额度（不发模型产生费用作为 seed 前提）；状态/约束符合正式域，批准/索引按原 seed 规则。禁止在生产 Demo 数据执行破坏性测试；同份 seed 在隔离环境用于测试。明确每个 seed 可复验对象及重跑策略。
 

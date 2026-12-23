@@ -127,10 +127,6 @@ class CourseRepository extends CourseCatalogRepository {
                 .getResultList().stream().findFirst();
     }
 
-    boolean hasSectionReferences(UUID contentId, UUID sectionId) {
-        return !references(contentId, sectionId).isEmpty();
-    }
-
     List<CourseContentTagEntity> contentTags(UUID contentId) {
         return em.createQuery("""
                 FROM CourseContentTagEntity t WHERE t.contentId = :contentId ORDER BY t.tagId

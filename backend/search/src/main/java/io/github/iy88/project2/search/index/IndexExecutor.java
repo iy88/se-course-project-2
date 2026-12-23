@@ -4,6 +4,7 @@ import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.core.async.runtime.WorkLease;
 import io.github.iy88.project2.search.SearchFailure;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.slf4j.LoggerFactory;
 
@@ -43,43 +45,77 @@ public final class IndexExecutor {
     }
 
     public void execute(IndexExecutionStore.Claim claim) {
+        try (WorkLease lease = WorkLease.start(WorkLease.interval(IndexExecutionStore.STALE_RUNNING_AFTER),
+                IndexExecutionStore.STALE_RUNNING_AFTER, () -> store.renewAttempt(claim))) {
+            execute(claim, lease);
+        }
+    }
+
+    private void execute(IndexExecutionStore.Claim claim, WorkLease lease) {
         IndexAttempt attempt = claim.attempt();
-        String scope = null;
+        String projectionScope = null;
         try {
+            progress(lease);
             EmbeddingService embedding = embeddings;
             IndexGeneration generation = generations.ensure(embedding.settings());
+            progress(lease);
             embedding = embedding.forActiveGeneration(generation);
             var settings = embedding.settings();
             if (generations.hasVerifiedScopes()) {
+                progress(lease);
                 writer.requireExisting(settings.indexName());
             }
-            List<IndexDocument> projectionDocuments = frozenDocuments(attempt);
-            scope = IndexDocumentBuilder.scope(attempt, settings.generation());
-            // Model calls and projection writes start only while the claimed recovery epoch is current.
-            // An execution that outlived it leaves the attempt running for the stale-claim recovery.
+            progress(lease);
+            List<IndexDocument> source = frozenDocuments(attempt);
+            progress(lease);
             if (!store.isCurrentRecovery(claim.recoveryEpoch())) {
                 return;
             }
-            var manifest = project(attempt, embedding, scope, projectionDocuments);
+            String scope = IndexDocumentBuilder.scope(attempt, settings.generation());
+            var vectors = vectors(attempt, embedding, source, () -> progress(lease), save -> {
+                if (!store.saveBatch(claim, save)) {
+                    throw new LeaseLost();
+                }
+            });
+            progress(lease);
+            if (!store.beginProjection(claim, scope)) {
+                return;
+            }
+            projectionScope = scope;
+            var manifest = writer.write(attempt, settings.generation(), settings.indexName(), settings.dimensions(),
+                    scope, source, vectors, () -> progress(lease));
+            progress(lease);
             PublicationPort.Verification verification = new PublicationPort.Verification(
-                    settings.generation(), settings.dimensions(), scope, projectionDocuments.size(),
+                    settings.generation(), settings.dimensions(), scope, source.size(),
                     manifest.documentCount(), manifest.chunkDigest());
             if (!store.markVerified(claim, verification, manifest.documentCount())) {
-                store.enqueueCleanup(attempt, scope);
+                store.cleanUpLateProjection(claim, scope);
             }
+        } catch (LeaseLost lost) {
+            cleanUpLateProjection(claim, projectionScope);
         } catch (IndexDocumentBuilder.InputChanged changed) {
-            store.markSuperseded(claim, "INDEX_INPUT_CHANGED");
+            if (leaseActive(lease)) {
+                store.markSuperseded(claim, "INDEX_INPUT_CHANGED");
+            }
         } catch (EmbeddingUnavailable unavailable) {
-            fail(claim, unavailable.code());
-            enqueueCleanup(attempt, scope);
+            fail(claim, lease, unavailable.code());
+            cleanUpLateProjection(claim, projectionScope);
         } catch (SearchFailure failure) {
-            fail(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
-            enqueueCleanup(attempt, scope);
+            fail(claim, lease, "INDEX_DEPENDENCY_UNAVAILABLE");
+            cleanUpLateProjection(claim, projectionScope);
         } catch (RuntimeException failure) {
             LoggerFactory.getLogger(IndexExecutor.class).warn("Index attempt failed ({})",
                     failure.getClass().getSimpleName());
-            fail(claim, "INDEX_EXECUTION_FAILED");
-            enqueueCleanup(attempt, scope);
+            fail(claim, lease, "INDEX_EXECUTION_FAILED");
+            cleanUpLateProjection(claim, projectionScope);
+        }
+    }
+
+    private static void progress(WorkLease lease) {
+        try {
+            lease.progress();
+        } catch (IllegalStateException expired) {
+            throw new LeaseLost();
         }
     }
 
@@ -101,7 +137,11 @@ public final class IndexExecutor {
 
     Projected rebuild(IndexAttempt attempt, EmbeddingService target) {
         // The publication receipt remains stable across concrete indices.
-        var manifest = project(attempt, target, attempt.indexScope(), projectionDocuments(attempt));
+        var source = projectionDocuments(attempt);
+        var settings = target.settings();
+        var vectors = vectors(attempt, target, source, () -> { }, Runnable::run);
+        var manifest = writer.write(attempt, settings.generation(), settings.indexName(), settings.dimensions(),
+                attempt.indexScope(), source, vectors);
         return new Projected(attempt, manifest, new float[0]);
     }
 
@@ -126,14 +166,12 @@ public final class IndexExecutor {
         return rebuilt;
     }
 
-    private SearchProjection.Manifest project(IndexAttempt attempt,
-            EmbeddingService embedding, String scope, List<IndexDocument> source) {
+    private List<float[]> vectors(IndexAttempt attempt, EmbeddingService embedding, List<IndexDocument> source,
+            Runnable progress, Consumer<Runnable> persistBatch) {
         var settings = embedding.settings();
         var inputs = inputs(source);
-        var vectors = snapshots.find(attempt, settings.generation(), attempt.inputDigest(), inputs)
-                .orElseGet(() -> embed(attempt, embedding, inputs));
-        return writer.write(attempt, settings.generation(), settings.indexName(),
-                settings.dimensions(), scope, source, vectors);
+        return snapshots.find(attempt, settings.generation(), attempt.inputDigest(), inputs)
+                .orElseGet(() -> embed(attempt, embedding, inputs, progress, persistBatch));
     }
 
     private List<IndexDocument> frozenDocuments(IndexAttempt attempt) {
@@ -152,12 +190,13 @@ public final class IndexExecutor {
     }
 
     private List<float[]> embed(IndexAttempt attempt, EmbeddingService embedding,
-            List<SnapshotStore.SnapshotInput> inputs) {
+            List<SnapshotStore.SnapshotInput> inputs, Runnable progress, Consumer<Runnable> persistBatch) {
         List<float[]> vectors = new ArrayList<>(inputs.size());
         ModelUsagePort.Purpose purpose = attempt.kind() == PublicationPort.Kind.COURSE
                 ? ModelUsagePort.Purpose.COURSE_INDEX : ModelUsagePort.Purpose.MATERIAL_INDEX;
         String generation = embedding.settings().generation();
         for (int start = 0; start < inputs.size(); start += BATCH) {
+            progress.run();
             List<SnapshotStore.SnapshotInput> batch = inputs.subList(start, Math.min(inputs.size(), start + BATCH));
             // A batch that an earlier attempt of the same input saved is not sent again.
             Optional<List<float[]>> saved = snapshots.find(attempt, generation, attempt.inputDigest(), batch);
@@ -168,8 +207,9 @@ public final class IndexExecutor {
             List<String> texts = batch.stream().map(SnapshotStore.SnapshotInput::text).toList();
             var result = embedding.embedBatch(UUID.randomUUID(), purpose, texts,
                     requestKey(attempt, embedding.settings(), batch));
-            snapshots.save(attempt, generation, embedding.settings().model(), embedding.settings().dimensions(),
-                    batch, result.vectors());
+            progress.run();
+            persistBatch.accept(() -> snapshots.save(attempt, generation, embedding.settings().model(),
+                    embedding.settings().dimensions(), batch, result.vectors()));
             vectors.addAll(result.vectors());
         }
         return List.copyOf(vectors);
@@ -197,7 +237,19 @@ public final class IndexExecutor {
         return List.copyOf(inputs);
     }
 
-    private void fail(IndexExecutionStore.Claim claim, String code) {
+    private static boolean leaseActive(WorkLease lease) {
+        try {
+            lease.check();
+            return true;
+        } catch (IllegalStateException expired) {
+            return false;
+        }
+    }
+
+    private void fail(IndexExecutionStore.Claim claim, WorkLease lease, String code) {
+        if (!leaseActive(lease)) {
+            return;
+        }
         if (claim.attempt().attempt() >= 4) {
             store.markExhausted(claim, code);
             return;
@@ -210,9 +262,14 @@ public final class IndexExecutor {
         store.markRetryable(claim, code, delay);
     }
 
-    private void enqueueCleanup(IndexAttempt attempt, String scope) {
-        if (scope != null && !scope.isBlank()) {
-            store.enqueueCleanup(attempt, scope);
+    private void cleanUpLateProjection(IndexExecutionStore.Claim claim, String scope) {
+        if (scope != null) {
+            store.cleanUpLateProjection(claim, scope);
         }
+    }
+
+    private static final class LeaseLost extends RuntimeException {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
     }
 }

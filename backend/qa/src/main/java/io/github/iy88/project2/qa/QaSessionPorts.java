@@ -1,0 +1,374 @@
+package io.github.iy88.project2.qa;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Exposes QA session state mutations and reads to the model generation slice. The mutation
+ * methods require the caller's transaction so generation state, answer state and stream events
+ * commit atomically.
+ */
+@Service
+public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPort {
+    private final QaTitleTasks titleTasks;
+    private final QaRepository repo;
+    private final QaSnapshotAssembler snapshots;
+    private final QaPorts.ContentReader contentReader;
+    private final QaPorts.Attachments attachments;
+    private final QaPorts.FrozenGenerationReader frozenGenerationReader;
+
+    public QaSessionPorts(QaRepository repo, QaSnapshotAssembler snapshots,
+            QaPorts.ContentReader contentReader, QaPorts.Attachments attachments,
+            QaPorts.FrozenGenerationReader frozenGenerationReader, QaTitleTasks titleTasks) {
+        this.titleTasks = titleTasks;
+        this.repo = repo;
+        this.snapshots = snapshots;
+        this.contentReader = contentReader;
+        this.attachments = attachments;
+        this.frozenGenerationReader = frozenGenerationReader;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public long nextStreamSeqInTx(UUID sessionId) {
+        QaSessionEntity session = repo.findSessionForUpdate(sessionId)
+                .orElseThrow(QaSessionPorts::stale);
+        return session.nextStreamSeq();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public QaPorts.LockedQa lockForGeneration(UUID sessionId, UUID generationId,
+            UUID answerVersionId) {
+        if (generationId == null) {
+            throw QaSessionPorts.stale();
+        }
+        QaSessionEntity session = repo.findSessionForUpdate(sessionId)
+                .filter(item -> item.deletedAt == null && item.archivedAt == null)
+                .orElseThrow(QaSessionPorts::stale);
+        requireActiveAnswer(session, answerVersionId);
+        return new QaPorts.LockedQa(session.historyRevision, session.lastMessageDeleteRevision,
+                session.activeAnswerId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void validateOwnerAndPath(UUID sessionId, UUID generationId, UUID answerVersionId) {
+        if (generationId == null) {
+            throw QaSessionPorts.stale();
+        }
+        QaSessionEntity session = repo.findSessionForUpdate(sessionId)
+                .filter(item -> item.deletedAt == null && item.archivedAt == null)
+                .orElseThrow(QaSessionPorts::stale);
+        requireActiveAnswer(session, answerVersionId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeInTx(UUID generationId, UUID answerVersionId, String terminalState,
+            String failureCode, Instant endedAt) {
+        if (generationId == null) {
+            throw QaSessionPorts.stale();
+        }
+        if (!"COMPLETED".equals(terminalState) && !"FAILED".equals(terminalState)) {
+            throw new IllegalArgumentException("QA terminal state must be COMPLETED or FAILED");
+        }
+        UUID sessionId = repo.findAnswerSessionId(answerVersionId)
+                .orElseThrow(QaSessionPorts::stale);
+        QaSessionEntity session = repo.findSessionForUpdate(sessionId)
+                .filter(item -> item.deletedAt == null)
+                .orElseThrow(QaSessionPorts::stale);
+        QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(session.id, answerVersionId)
+                .filter(item -> !item.deleted()).orElseThrow(QaSessionPorts::stale);
+        if (answer.terminal()) {
+            return;
+        }
+        if (!java.util.Objects.equals(session.activeAnswerId, answerVersionId)) {
+            throw QaSessionPorts.stale();
+        }
+        if ("FAILED".equals(terminalState) && (failureCode == null || failureCode.isBlank())) {
+            throw new IllegalArgumentException("Failed QA answers require a failure code");
+        }
+        Instant now = endedAt == null ? Instant.now() : endedAt;
+        answer.state = terminalState;
+        answer.failureCode = "FAILED".equals(terminalState) ? failureCode : null;
+        answer.endedAt = now;
+        session.advanceHistory(now);
+        if (needsTitle(session, answer)) {
+            titleTasks.enqueue(generationId, now);
+        }
+    }
+
+    private boolean needsTitle(QaSessionEntity session, QaAnswerVersionEntity answer) {
+        return "COMPLETED".equals(answer.state) && session.generatedTitle == null
+                && session.archivedAt == null && answer.versionNo == 1 && repo.firstQuestion(session.id)
+                        .filter(q -> q.parentAnswerId == null && q.id.equals(answer.questionVersionId)).isPresent();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public QaViews.SessionSnapshot readOwnedSnapshot(UUID actorId, UUID sessionId,
+            UUID answerVersionId) {
+        QaSessionEntity session = repo.findSession(sessionId)
+                .filter(item -> item.ownedBy(actorId) && item.deletedAt == null)
+                .orElseThrow(QaFailure::notFound);
+        return snapshots.snapshot(session, answerVersionId, actorId);
+    }
+
+    @Override
+    @Transactional
+    public QaPorts.ConsistentSnapshot readConsistentSnapshot(UUID actorId, UUID sessionId,
+            UUID answerVersionId) {
+        if (sessionId == null) {
+            throw QaFailure.notFound();
+        }
+        // Serialize against writers through the session row so snapshot, watermark and delete
+        // revision all belong to one consistent view.
+        QaSessionEntity session = repo.findSessionShared(sessionId)
+                .filter(item -> item.ownedBy(actorId) && item.deletedAt == null)
+                .orElseThrow(QaFailure::notFound);
+        QaViews.SessionSnapshot snapshot = snapshots.snapshot(session, answerVersionId, actorId);
+        QaPorts.AccessStamp access = new QaPorts.AccessStamp(session.ownerId,
+                session.lastMessageDeleteRevision, session.historyRevision);
+        return new QaPorts.ConsistentSnapshot(snapshot, access, session.streamSeq);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public QaPorts.AccessStamp authorizeSubscription(UUID actorId, UUID sessionId, UUID guardRef) {
+        QaSessionEntity session = repo.findSession(sessionId)
+                .filter(item -> item.ownedBy(actorId) && item.deletedAt == null)
+                .orElseThrow(QaFailure::notFound);
+        return new QaPorts.AccessStamp(session.ownerId, session.lastMessageDeleteRevision,
+                session.historyRevision);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public QaPorts.FrozenPath readFrozenPath(UUID generationId, UUID sessionId,
+            List<QaPorts.MessageRef> orderedRefs) {
+        QaPorts.GenerationSnapshot generation = requireFrozenGeneration(generationId, sessionId,
+                orderedRefs);
+        QaSessionEntity session = repo.findSession(sessionId)
+                .filter(item -> item.deletedAt == null && item.archivedAt == null
+                        && item.ownedBy(generation.actorId()))
+                .orElseThrow(QaSessionPorts::stale);
+        List<QaPorts.MessageRef> refs = List.copyOf(orderedRefs);
+        if (!generation.orderedRefs().equals(refs)) {
+            throw QaSessionPorts.stale();
+        }
+        requireLinkedQuestionAnswer(sessionId, generation, refs);
+        validateCurrentBranch(sessionId, refs);
+        return buildPath(session, refs, generation.requestedQueryRewriteEnabled(),
+                generation.effectiveQueryRewriteEnabled());
+    }
+
+    private QaPorts.GenerationSnapshot requireFrozenGeneration(UUID generationId, UUID sessionId,
+            List<QaPorts.MessageRef> orderedRefs) {
+        if (generationId == null || sessionId == null || orderedRefs == null) {
+            throw QaSessionPorts.stale();
+        }
+        QaPorts.GenerationSnapshot generation = frozenGenerationReader
+                .findFrozenGeneration(generationId)
+                .orElseThrow(QaSessionPorts::stale);
+        if (!generationId.equals(generation.generationId())
+                || !sessionId.equals(generation.sessionId())
+                || generation.actorId() == null || generation.questionVersionId() == null
+                || generation.answerVersionId() == null
+                || generation.orderedRefs() == null) {
+            throw QaSessionPorts.stale();
+        }
+        return generation;
+    }
+
+    private void requireLinkedQuestionAnswer(UUID sessionId, QaPorts.GenerationSnapshot generation,
+            List<QaPorts.MessageRef> refs) {
+        QaQuestionVersionEntity question = repo.findQuestionIncludingDeleted(sessionId,
+                        generation.questionVersionId())
+                .filter(item -> !item.deleted()).orElseThrow(QaSessionPorts::stale);
+        QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(sessionId,
+                        generation.answerVersionId())
+                .filter(item -> !item.deleted()).orElseThrow(QaSessionPorts::stale);
+        if (!question.id.equals(answer.questionVersionId) || refs.isEmpty()
+                || !"USER".equals(refs.getLast().role())
+                || !question.id.equals(refs.getLast().versionId())) {
+            throw QaSessionPorts.stale();
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public QaPorts.FrozenPath readCurrentPath(UUID sessionId, List<QaPorts.MessageRef> orderedRefs) {
+        if (sessionId == null || orderedRefs == null) {
+            throw QaSessionPorts.stale();
+        }
+        QaSessionEntity session = repo.findSession(sessionId)
+                .filter(item -> item.deletedAt == null)
+                .orElseThrow(QaSessionPorts::stale);
+        List<QaPorts.MessageRef> refs = List.copyOf(orderedRefs);
+        validateCurrentBranch(sessionId, refs);
+        return buildPath(session, refs);
+    }
+
+    private void validateCurrentBranch(UUID sessionId, List<QaPorts.MessageRef> refs) {
+        Set<UUID> seen = new LinkedHashSet<>();
+        UUID previousQuestionId = null;
+        UUID previousAssistantId = null;
+        boolean afterAssistant = false;
+        for (QaPorts.MessageRef ref : refs) {
+            if (ref == null || ref.versionId() == null || ref.role() == null
+                    || !seen.add(ref.versionId())) {
+                throw QaSessionPorts.stale();
+            }
+            if ("USER".equals(ref.role())) {
+                previousQuestionId = requireNextUserOnBranch(sessionId, ref.versionId(),
+                        previousQuestionId, previousAssistantId);
+                previousAssistantId = null;
+                afterAssistant = false;
+            } else if ("ASSISTANT".equals(ref.role())) {
+                validateAssistantOnBranch(sessionId, ref.versionId(), previousQuestionId, afterAssistant);
+                previousAssistantId = ref.versionId();
+                afterAssistant = true;
+            } else {
+                throw QaSessionPorts.stale();
+            }
+        }
+    }
+
+    private UUID requireNextUserOnBranch(UUID sessionId, UUID versionId, UUID previousQuestionId,
+            UUID previousAssistantId) {
+        QaQuestionVersionEntity question = repo.findQuestionIncludingDeleted(sessionId, versionId)
+                .filter(item -> !item.deleted()).orElseThrow(QaSessionPorts::stale);
+        if (previousQuestionId == null) {
+            if (question.parentAnswerId != null) {
+                throw QaSessionPorts.stale();
+            }
+            return question.id;
+        }
+        if (question.parentAnswerId == null) {
+            throw QaSessionPorts.stale();
+        }
+        QaAnswerVersionEntity parentAnswer = repo.findAnswerIncludingDeleted(sessionId,
+                        question.parentAnswerId)
+                .filter(item -> !item.deleted()).orElseThrow(QaSessionPorts::stale);
+        if (!previousQuestionId.equals(parentAnswer.questionVersionId)) {
+            throw QaSessionPorts.stale();
+        }
+        if (previousAssistantId != null) {
+            if (!previousAssistantId.equals(parentAnswer.id)) {
+                throw QaSessionPorts.stale();
+            }
+        } else if (!"FAILED".equals(parentAnswer.state)) {
+            throw QaSessionPorts.stale();
+        }
+        return question.id;
+    }
+
+    private void validateAssistantOnBranch(UUID sessionId, UUID versionId, UUID previousQuestionId,
+            boolean afterAssistant) {
+        if (previousQuestionId == null || afterAssistant) {
+            throw QaSessionPorts.stale();
+        }
+        QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(sessionId, versionId)
+                .filter(item -> !item.deleted()).orElseThrow(QaSessionPorts::stale);
+        if (!previousQuestionId.equals(answer.questionVersionId)) {
+            throw QaSessionPorts.stale();
+        }
+    }
+
+    private QaPorts.FrozenPath buildPath(QaSessionEntity session, List<QaPorts.MessageRef> refs) {
+        return buildPath(session, refs, false, false);
+    }
+
+    private QaPorts.FrozenPath buildPath(QaSessionEntity session, List<QaPorts.MessageRef> refs,
+            boolean requestedQueryRewriteEnabled, boolean effectiveQueryRewriteEnabled) {
+        UUID sessionId = session.id;
+        List<QaPorts.FrozenMessage> messages = new ArrayList<>();
+        Set<UUID> attachmentIds = new LinkedHashSet<>();
+        for (QaPorts.MessageRef ref : refs) {
+            if ("USER".equals(ref.role())) {
+                QaQuestionVersionEntity question = repo.findQuestionIncludingDeleted(sessionId,
+                        ref.versionId()).filter(item -> !item.deleted())
+                        .orElseThrow(QaSessionPorts::stale);
+                List<UUID> questionAttachments = repo.attachments(List.of(question.id)).stream()
+                        .map(binding -> binding.attachmentId).toList();
+                attachmentIds.addAll(questionAttachments);
+                messages.add(new QaPorts.FrozenMessage("USER", question.id, question.promptMarkdown,
+                        attachmentViews(session, questionAttachments)));
+            } else {
+                QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(sessionId,
+                        ref.versionId()).filter(item -> !item.deleted())
+                        .orElseThrow(QaSessionPorts::stale);
+                if ("FAILED".equals(answer.state)) {
+                    continue;
+                }
+                messages.add(new QaPorts.FrozenMessage("ASSISTANT", answer.id,
+                        answerText(answer.id), List.of()));
+            }
+        }
+        return new QaPorts.FrozenPath(session.ownerId, snapshots.origin(session),
+                session.historyRevision, messages, attachmentIds, refs,
+                requestedQueryRewriteEnabled, effectiveQueryRewriteEnabled);
+    }
+
+    private void requireActiveAnswer(QaSessionEntity session, UUID answerVersionId) {
+        if (answerVersionId == null
+                || !java.util.Objects.equals(session.activeAnswerId, answerVersionId)) {
+            throw QaSessionPorts.stale();
+        }
+        QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(session.id, answerVersionId)
+                .filter(item -> !item.deleted()).orElseThrow(QaSessionPorts::stale);
+        QaQuestionVersionEntity question = repo.findQuestionIncludingDeleted(session.id,
+                answer.questionVersionId).filter(item -> !item.deleted())
+                .orElseThrow(QaSessionPorts::stale);
+        if (!question.sessionId.equals(session.id)) {
+            throw QaSessionPorts.stale();
+        }
+    }
+
+    private List<QaPorts.AttachmentRef> attachmentViews(QaSessionEntity session,
+            List<UUID> attachmentIds) {
+        if (attachmentIds.isEmpty()) {
+            return List.of();
+        }
+        List<QaPorts.AttachmentRef> refs = attachments.readForSnapshot(session.ownerId,
+                session.id, attachmentIds);
+        Map<UUID, QaPorts.AttachmentRef> byId = new HashMap<>();
+        if (refs == null) {
+            throw QaFailure.unavailable();
+        }
+        for (QaPorts.AttachmentRef ref : refs) {
+            byId.put(ref.attachmentId(), ref);
+        }
+        List<QaPorts.AttachmentRef> ordered = new ArrayList<>();
+        for (UUID id : attachmentIds) {
+            if (byId.containsKey(id)) {
+                ordered.add(byId.get(id));
+            }
+        }
+        return ordered;
+    }
+
+    private String answerText(UUID answerVersionId) {
+        QaPorts.AnswerContent content = contentReader.readAnswerContent(answerVersionId);
+        if (content == null) {
+            throw QaFailure.unavailable();
+        }
+        return content.content();
+    }
+
+    private static QaFailure stale() {
+        return new QaFailure(409, "STALE", "问答生成上下文已失效。");
+    }
+}

@@ -5,7 +5,7 @@ Version-Datetime: 2026-12-05T21:54:12+08:00
 
 # LLM 额度管理与账户后台验收
 
-依据 [账户后台与 LLM 额度管理](../detailed-design/key-designs/账户后台与LLM额度管理.md)、[账号与身份接口](../detailed-design/interfaces/账号与身份.md#a-29-账户额度详情)和 [Q-02](../decisions/questions/Q-02-LLM业务预算范围与额度.md)。并发使用目标 PostgreSQL 多连接；窗口时间使用可控时钟；模型调用使用确定性替身。实现结果初始均为“未执行”。
+依据 [账户后台与 LLM 额度管理](../detailed-design/key-designs/账户后台与LLM额度管理.md)、[账号与身份接口](../detailed-design/interfaces/账号与身份.md#a-29-账户额度详情)、[I03 A-32 D7 契约](../implementation-plan/iteration-03/00-public-contract.md)和 [Q-02](../decisions/questions/Q-02-LLM业务预算范围与额度.md)。并发使用目标 PostgreSQL 多连接；窗口时间使用可控时钟；模型调用使用确定性替身。实现结果初始均为“未执行”。
 
 ## 检索与详情
 
@@ -20,9 +20,9 @@ Version-Datetime: 2026-12-05T21:54:12+08:00
 | 编号 | 场景与操作 | 预期结果 |
 |---|---|---|
 | TC-QM-04 | 空库启动并原子导入生产 `.env`（`APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT`、`APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT`、`APP_LLM_QUOTA_PRICING_VERSION`）；两个进程并发启动；随后管理员在线调整策略并重启应用 | 只插入一条策略；credit 额度按精确 6 位小数原子生效且 `cost_unit` 为 `CREDIT`；在线调整后的数据库策略重启后保留，不被 `.env` 覆盖；差异只输出脱敏诊断；旧键名不充当别名 |
-| TC-QM-05 | 管理员用当前 revision 修改 7 日／5 小时额度；同时开放学生和教师调用；另一管理员使用旧 revision 提交 | 修改事务更新策略、两个额度、config revision 和 global reset epoch；全局旧窗口／预留立即失效；新调用读取新策略；对照 [A-31-SUCCESS](../implementation-plan/iteration-03/contract-fixtures.json)，核对 200 精确字段及管理端读到的已提交代次；同键重放原响应且不递增代次；旧 revision 409 且无变化 |
-| TC-QM-06 | 从筛选结果显式勾选 2 个用户执行部分 reset，其中一名禁用；并发对第三名用户发起调用；重放同一 Idempotency-Key | 两名用户两窗口用量归零、起止为空、欠额清零、account reset epoch 递增；第三名与调用方式不被误 reset；重放返回同一 reset；账号启停状态不变 |
-| TC-QM-07 | 执行全量 reset，不提供当前页或筛选；分别缺少确认词、缺少原因和使用正确确认词；在大量账号下测量事务 | 缺确认或原因 422 且无变化；正确请求只锁策略行并推进 global reset epoch，不逐用户更新；所有用户下一次准入看到新 epoch；确认对话框明确不可撤销且展示影响 |
+| TC-QM-05 | 管理员先提交含 `pricingVersion`（含 null）或其他额外字段的请求，再用当前 revision 修改 7 日／5 小时额度；同时开放学生和教师调用；另一管理员使用旧 revision 提交 | 额外字段返回 400 INVALID_REQUEST，策略与代次不变。合法请求只调整两个额度并推进 config revision 和 global reset epoch，计价版本保持只读；全局旧窗口／预留立即失效；新调用读取新策略；对照 [A-31-SUCCESS](../implementation-plan/iteration-03/contract-fixtures.json)，核对 200 精确字段及管理端读到的已提交代次；同键重放原响应且不递增代次；旧 revision 409 且无变化 |
+| TC-QM-06 | 管理员从 A-13/A-14 读视图固定该批次策略 revision、全局 reset epoch 与每账号有效 accountResetEpoch，显式勾选 2 个受额度约束用户（其中一名停用）提交 D7 SELECTED `{selectedAccounts:[{accountId,expectedAccountResetEpoch}],expectedPolicyRevision,expectedGlobalResetEpoch,reason}`；并发对第三名用户发起调用；重放同一 Idempotency-Key | 200 返回 affectedAccounts=2、globalResetEpoch 不变、accountResetEpochs 为两名用户各 +1 的新值；两窗口用量归零、起止为空、欠额清零，第三名与调用不受误 reset；重放同键同负载返回原回执且不再次加一；同键异负载 409 IDEMPOTENCY_CONFLICT；账号启停状态不变；旧仅 accountIds 请求 422 INPUT_INVALID |
+| TC-QM-07 | 执行全量 reset，不提供当前页或筛选（ALL 契约不变）；分别缺少确认词、缺少原因和使用正确确认词；在大量账号下测量事务 | 缺确认或原因 422 QUOTA_RESET_CONFIRMATION_REQUIRED 且无变化；正确请求只锁策略行并推进 global reset epoch，不逐用户更新；所有用户下一次准入看到新 epoch；确认对话框明确不可撤销且展示影响；A-31 语义/响应不变 |
 | TC-QM-08 | 初始化或 reset 后保持闲置，运行只读预检与失败授权，再首次成功授权；分别推进两个窗口到期 | 只有成功授权才开窗和登记在途费用；首次同时开两窗，普通换窗只开启到期窗口；已开启计时不会因取消而复位 |
 | TC-QM-09 | 用两个 PostgreSQL 连接和事务／发送屏障，分别对部分 reset、全量 reset 和策略调整运行下文两个时序 | 以实际授权提交顺序决定代次；同一尝试只允许一次出站，供应商请求时无数据库锁 |
 | TC-QM-10 | 普通学生、教师、管理员和系统定时任务分别造成同量调用；执行 reset 后检查 | 学生和教师都消耗各自账号双窗口；管理员和系统调用只进入全站聚合；reset 不影响系统恢复或管理员继续操作 |
@@ -32,7 +32,7 @@ Version-Datetime: 2026-12-05T21:54:12+08:00
 
 | 时序 | 屏障与断言 |
 |---|---|
-| A · reset 先提交 | Worker 完成准备后停在授权前；第二连接提交 reset，再放行 Worker | 按新代次判定并在授权时才登记在途；覆盖新余额为正可出站、余额耗尽拒绝，以及已有在途占满而并发拒绝；策略调整使用新计价版本 |
+| A · reset 先提交 | Worker 完成准备后停在授权前；第二连接提交 reset，再放行 Worker | 按新代次判定并在授权时才登记在途；覆盖新余额为正可出站、余额耗尽拒绝，以及已有在途占满而并发拒绝；调整额度不改变计价版本 |
 | B · 授权先提交 | 授权事务提交后暂停 Worker，此时供应商替身未收到请求。第二连接提交 reset，先读取新代次空窗口，再放行仍在 `sendBefore` 之前的 Worker 发送。放行回执前让另一笔新调用开窗，记录两个新窗快照。断言旧调用正常结束，旧预留释放，真实用量只记原代次历史和全站一次，新快照不变。重放授权无发送权；旧执行代次的合规回执只影响原用量账，不能推进新任务状态 |
 
 ## 指标与页面
@@ -40,8 +40,8 @@ Version-Datetime: 2026-12-05T21:54:12+08:00
 | 编号 | 场景与操作 | 预期结果 |
 |---|---|---|
 | TC-QM-12 | 生成 7 日／5 小时预留、结算、释放、未知、拒绝和 reset 事件；抓取管理接口、日志和 Micrometer 指标 | 每用户明细从数据库按页查询；指标只含低基数 window/stage/outcome；无 accountId、email、sessionId 标签；credit 与原始 Token／调用量都可核对 |
-| TC-QM-13 | 停用账号、执行 reset、再启用；对照未 reset 的停用账号 | 停用/启用本身不自动 reset；管理员选择 reset 时两个状态均可执行；启用后下一次调用才按当前 reset 结果启动计时 |
-| TC-QM-14 | 在桌面和窄屏使用键盘完成：按昵称搜索、筛选、排序、勾选、部分 reset、全量 reset 确认、关闭对话框；使用读屏检查表头、状态和结果提示 | 搜索表单有可访问标签；表格有 caption/scope，窄屏堆叠后字段关系保留；批量选择可键盘操作；全量 reset 使用原生 modal dialog，自动聚焦安全操作并返回触发按钮；取消不改变数据 |
+| TC-QM-13 | 停用账号、执行 reset、再启用；对照未 reset 的停用账号 | 停用/启用本身不自动 reset 或改变有效 accountResetEpoch；管理员选择 reset 时两个状态均可执行且须使用当前读视图基线；启用后下一次调用才按当前 reset 结果启动计时；停用账号的正常启停不误触发 ACCOUNT_SELECTION_STALE |
+| TC-QM-14 | 在桌面和窄屏使用键盘完成：按昵称搜索、筛选、排序、跨页勾选、部分 reset、全量 reset 确认、关闭对话框；使用读屏检查表头、状态和结果提示 | 搜索表单有可访问标签；表格有 caption/scope，窄屏堆叠后字段关系保留；首次勾选固定批次基线，后台刷新不静默替换已选代次；bulk 选择可键盘操作；全量 reset 使用原生 modal dialog，自动聚焦安全操作并返回触发按钮；取消不改变数据；409 提示整批未生效、提供刷新、刷新后要求重新确认并使用新幂等键，不自动续交 |
 | TC-QM-15 | 对列表请求注入他人账号、无效 sort、page 越界、过大 size 和不存在 accountId | 管理员鉴权独立校验；输入错误 422；未知 ID 404；分页上限 100；错误不泄露邮箱、额度或内部 SQL |
 
 ## 跨窗结算与出站恢复
@@ -58,7 +58,8 @@ Version-Datetime: 2026-12-05T21:54:12+08:00
 | TC-QM-21 | 供应商在原短窗结束前完成，延迟可信实际回执至原短窗到期后结算；原短窗释放本次占用后余 0.003000 credit，实际 0.008000 credit。分别在新短窗已开和尚未开的情况下执行 | 按结算事务锁内数据库时间认定原短窗已到期，原短窗仅记 0.003000 credit 且占用释放一次，原周窗和系统分别记完整 0.008000 credit 一次；新短窗不被扣减或开启 |
 
 | TC-QM-22 | 对同一生成模型先后授权两笔请求，输入／输出费率为 100／337.5 credits 每百万 Token，缓存命中费率从 12.5 改为 25；两笔均回报输入 1,000、输出 100、缓存命中 200，先授权的请求在新费率启用后才回执。另用只返回计费输入的 Embedding／重排回执复验 | 两笔生成调用分别结算 0.116250 和 0.118750 credit，命中量从普通输入中扣除，旧授权仍使用原快照。Embedding／重排只按输入费率计价；缺失的原始用量保持未知，重放不重复扣减 |
+| TC-QM-23 | **D7 选择基线并发（T12）**：管理员甲从同一读视图勾选 A、B（记录 expectedPolicyRevision、expectedGlobalResetEpoch、A/B expectedAccountResetEpoch）。场景：①乙先部分 reset B，随后 B 正常消费，甲提交；②乙全量 reset；③乙修改策略（A-31）；④乙 reset 无关 C；⑤A/B 仅正常消费、预留/结算、窗口到期或换窗；⑥A/B 合法停用/启用或学生↔教师适用角色转换；⑦A 被删除或变为 ADMIN 不再适用；⑧甲/乙交叉批次抢锁；⑨同幂等键并发/成功后丢回执/旧仅 accountIds 请求。断言： | ①必须整批 409 ACCOUNT_SELECTION_STALE：A 未重置、B 新消费保留、无部分审计/回执；②③按全局/策略冲突整批拒绝（无重置/成功审计）；④仅 C 变化时甲允许通过；⑤⑥不触发误拒绝，有效 accountResetEpoch 不变；⑦账号消失/不再适用整批 409 不泄露存在性；⑧沿策略→accountId 升序锁串行无死锁、无部分提交；⑨同键同负载并发只执行一次并返回同一回执（先重放后验冲突，不回加 epoch），成功后丢回执用原键原负载取回，同键异负载 409 IDEMPOTENCY_CONFLICT，旧 accountIds 请求 422 INPUT_INVALID。禁止以消费会变化的 rowVersion 代替 reset epoch；失败后前端刷新需新幂等键重新确认。 |
 
 ## 覆盖边界
 
-本组覆盖账户后台的搜索、筛选、分页、额度详情、`.env` 初始化、管理员在线策略、部分／全量 reset、双窗余额和在途并发准入、跨窗软结算、出站授权与恢复、管理员／系统豁免、每用户用量和低基数指标。已有账户启停、CSRF、Session 和资格契约继续按 [TC-A](账号与公共工程骨架.md) 执行；供应商限流和 Redis 故障见 [TC-RUN](公共运行时与资源.md#观测与模型用量) 与 [TC-SEC](TC-公共安全.md)。
+本组覆盖账户后台的搜索、筛选、分页、额度详情、`.env` 初始化、管理员在线策略（A-31 不变）、A-32 D7 部分选择基线/全量 reset、双窗余额和在途并发准入、跨窗软结算、出站授权与恢复、管理员／系统豁免、每用户用量和低基数指标。已有账户启停、CSRF、Session 和资格契约继续按 [TC-A](账号与公共工程骨架.md) 执行；供应商限流和 Redis 故障见 [TC-RUN](公共运行时与资源.md#观测与模型用量) 与 [TC-SEC](TC-公共安全.md)。执行状态均为 NOT RUN（本轮无真实 PostgreSQL/浏览器）。

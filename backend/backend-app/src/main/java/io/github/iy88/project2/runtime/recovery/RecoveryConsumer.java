@@ -81,9 +81,10 @@ final class RecoveryConsumer implements QueueSubscriptionSource, AutoCloseable, 
                 || !validEnvelope(envelope)) {
             return DeliveryDisposition.STALE;
         }
+        var request = new RecoveryRequested(envelope.recoveryEpoch());
         // Handler transactions must commit independently before the receipt can be completed.
         return consumer.consumeOnce(envelope, RecoveryTrigger.ROUTE, "global", clock.instant(),
-                () -> detached.executeWithoutResult(tx -> events.publishEvent(new RecoveryRequested())));
+                () -> detached.executeWithoutResult(tx -> events.publishEvent(request)));
     }
 
     @Override

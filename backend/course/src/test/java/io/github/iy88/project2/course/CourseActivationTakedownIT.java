@@ -2,7 +2,11 @@ package io.github.iy88.project2.course;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
@@ -438,41 +442,26 @@ class CourseActivationTakedownIT {
                 return false;
             }
         });
-        context.registerBean(MaterialPorts.class, () -> new MaterialPorts() {
-            @Override
-            public LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId) {
-                return new LogicalFile(MATERIAL_ID, logicalFileId, "file.pdf", "application/pdf");
-            }
-
-            @Override
-            public List<DraftMaterial> inspectDraftMaterials(UUID actorId, boolean admin, List<UUID> materialIds) {
-                List<DraftMaterial> result = new ArrayList<>();
+        context.registerBean(MaterialPorts.class, () -> {
+            MaterialPorts materials = mock(MaterialPorts.class);
+            when(materials.resolveForDraft(any(), any(), any())).thenAnswer(invocation ->
+                    new MaterialPorts.LogicalFile(MATERIAL_ID, invocation.getArgument(2), "file.pdf", "application/pdf"));
+            when(materials.inspectDraftMaterials(any(), anyBoolean(), anyList())).thenAnswer(invocation -> {
+                List<UUID> materialIds = invocation.getArgument(2);
+                List<MaterialPorts.DraftMaterial> result = new ArrayList<>();
                 for (UUID materialId : materialIds) {
                     UUID versionId = UUID.nameUUIDFromBytes(("version:" + materialId).getBytes(
                             java.nio.charset.StandardCharsets.UTF_8));
                     UUID fileId = UUID.nameUUIDFromBytes(("file:" + materialId).getBytes(
                             java.nio.charset.StandardCharsets.UTF_8));
-                    result.add(new DraftMaterial(materialId, "示例资料", materialId, "file.pdf", "application/pdf",
+                    result.add(new MaterialPorts.DraftMaterial(materialId, "示例资料", materialId, "file.pdf", "application/pdf",
                             versionId, 1, versionId, 1, "AVAILABLE", fileId, "CONFIRMED", "READY", true, true));
                 }
                 return result;
-            }
-
-            @Override
-            public ConfirmedOriginal resolvePublished(CoursePorts.Subject viewer,
-                    CoursePorts.SectionReference reference) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public FrozenMaterial frozenForIndex(PublicationPort.ExecutionKey execution) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public List<ActiveMaterial> activeProjection(List<UUID> materialIds) {
-                return List.of(new ActiveMaterial(MATERIAL_ID, UUID.randomUUID(), 1L, 1L, "fp", "示例资料"));
-            }
+            });
+            when(materials.activeProjection(anyList())).thenAnswer(invocation ->
+                    List.of(new MaterialPorts.ActiveMaterial(MATERIAL_ID, UUID.randomUUID(), 1L, 1L, "fp", "示例资料")));
+            return materials;
         });
         context.registerBean(PublicationPort.class, () -> new PublicationPort() {
             @Override

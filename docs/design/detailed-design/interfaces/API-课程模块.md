@@ -24,7 +24,7 @@ Version-Datetime: 2026-12-18T17:40:00+08:00
 
 | 名称 | 主要字段 |
 |---|---|
-| `CourseDraftView` | `courseId`、`name`、`intro`、`draftRevision`、`maintainers[{accountId,displayName}]`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title,bindingCount}]}]`、`bindings[{bindingId,targetType,targetId,materialId,materialName,materialOpenable}]`、`materials[{materialId,materialName,targetVersionId,targetVersionNo,targetVersionStatus,targetFileUploadState,targetFileExtractionState,bindable,maintainedByActor,shared,waitingForTargetVersion}]`、`published{publishedContentId,publishedAt}`、`openReviewRequest{requestId,type,targetRevision,submittedAt}`、`pendingOfflineRequest{requestId,submittedAt}` |
+| `CourseDraftView` | `courseId`、`name`、`intro`、`draftRevision`、`maintainers[{accountId,displayName}]`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title,bindingCount}]}]`、`bindings[{bindingId,targetType,targetId,materialId,materialName,materialOpenable}]`、`materials[{materialId,materialName,targetVersionId,targetVersionNo,targetVersionStatus,targetFileUploadState,targetFileExtractionState,bindable,maintainedByActor,shared,waitingForTargetVersion,inCurrentReview}]`、`previouslyPublished`（是否曾成功上线，曾上线且 `published` 为空时按 `REPUBLISH` 送审）、`published{publishedContentId,publishedAt}`、`openReviewRequest{requestId,type,targetRevision,submittedAt}`、`pendingOfflineRequest{requestId,submittedAt}` |
 | `CourseStudentView` | `courseId`、`contentId`（当前上线版）、`name`、`intro`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title}]}]`、`materials[{materialId,materialName,materialType,targetType,targetId}]`、`accessSummary{studentCount}` |
 | `CourseSectionStudentView` | `contentId`（当前上线版）、`sectionId`、`courseId`、`title`、`chapterTitle`、`bodyMarkdown`、节资料引用列表与展示方式、可选 `prev`／`next` 节导航 |
 | `ReviewRequestView` | `requestId`、`courseId`、`type`、`status`、`targetRevision`、`applicant{accountId,displayName}`、`reviewer`、`reason`、`requireModification`、`modificationRequirement`、`maintenanceItemId?`、`handoff?`、`submittedAt`、`decidedAt`、`jointReview`、`publicationProgress?`；审核结果与发布进度分开 |
@@ -132,6 +132,8 @@ C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料�
 | 测试关联 | TC-03、TC-05 |
 
 ### C-16 查看课程维护待办
+
+仅当调用者可以发起移交（`REQUEST_TRANSFER`）时，详情与 C-17 动作结果的 `transferCandidates` 才列出本课程除本人外的合格维护人（`accountId`、`displayName`、`email`）。列表和其他调用者均收到空数组。界面按邮箱或昵称筛选，选定后提交 `targetAccountId`，服务端重新校验资格。待处理移交的 `targetDisplayName` 用于显示接收人昵称。
 
 详情中有获准展示的当前负责人时返回头像入口 `GET /api/v1/maintenance-items/{itemId}/assignee/avatar`。读取沿用 C-16 对该事项的当前授权，并从事项解析当前负责人。事项或身份不可见，以及无头像，统一返回 404（缺有效会话为 401）；成功返回头像的短期 OSS GET 签名，浏览器直读；签发响应设置 `Cache-Control: no-store`。[业务头像授权](../key-designs/邮箱验证与账号资料.md#业务视图中的头像授权)
 

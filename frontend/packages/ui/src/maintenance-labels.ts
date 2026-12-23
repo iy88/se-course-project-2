@@ -1,4 +1,4 @@
-import type { MaintenanceActionBody, MaintenanceItem } from "./maintenance-types";
+import type { MaintenanceActionBody, MaintenanceEvent, MaintenanceItem } from "./maintenance-types";
 
 export const maintenanceDispositionLabels: Record<MaintenanceItem["disposition"], string> = {
   SHARED_POOL: "共享池",
@@ -24,7 +24,7 @@ const eventActionLabels: Record<string, string> = {
 };
 
 export function maintenanceDispositionLabel(value: MaintenanceItem["disposition"]): string {
-  return maintenanceDispositionLabels[value];
+  return maintenanceDispositionLabels[value] ?? "归属待确认";
 }
 
 export function maintenanceQueueStateLabel(
@@ -36,7 +36,28 @@ export function maintenanceQueueStateLabel(
 }
 
 export function maintenanceEventActionLabel(action: string): string {
-  return eventActionLabels[action] ?? action;
+  return Object.hasOwn(eventActionLabels, action) ? eventActionLabels[action] : "事项更新";
+}
+
+const systemReasons = new Map([
+  ["ASSIGNEE_INELIGIBLE", "原负责人已不再具备维护资格"],
+  ["TARGET_INELIGIBLE", "移交对象已不再具备维护资格"],
+  ["ASSIGNEE_CHANGED", "事项负责人已变更"],
+  ["ITEM_CLOSED", "事项已办结"],
+  ["RETURNED_TO_POOL", "课程已有合格维护人，可在共享池接手"],
+  ["RETURNED_TO_ADMIN", "课程暂无合格维护人，需由管理员处理"],
+  ["POOL_RECIPIENT_ADDED", "课程新增了可接手事项的维护人"],
+]);
+
+export function maintenanceEventReason(
+  event: Pick<MaintenanceEvent, "actorType" | "action" | "reason">,
+) {
+  if (!event.reason) return null;
+  if (event.actorType !== "SYSTEM" && event.action !== "TRANSFER_AUTO_CLOSED") return event.reason;
+  return (
+    systemReasons.get(event.reason) ??
+    (/^[A-Z][A-Z0-9_]*$/u.test(event.reason) ? null : event.reason)
+  );
 }
 
 const dateTimeFormat = new Intl.DateTimeFormat("zh-CN", {

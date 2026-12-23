@@ -1,6 +1,7 @@
 package io.github.iy88.project2.rabbitmq;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -13,7 +14,9 @@ import java.util.function.Function;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.ShutdownSignalException;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.core.async.runtime.GuardedWork;
 import org.springframework.amqp.core.AcknowledgeMode;
+import org.springframework.amqp.rabbit.connection.ChannelProxy;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.connection.Connection;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -76,6 +79,13 @@ public final class RabbitPushConsumer implements QueueSubscriptionSource {
         return container;
     }
 
+    /** Hold manual ACK on the listener thread, independently of a potentially blocked handler. */
+    public SimpleMessageListenerContainer startGuarded(String queue, int concurrency, int prefetch,
+            Duration idle, Function<ReceivedMessage, DeliveryDisposition> work) {
+        var guard = new GuardedWork(concurrency * 2, idle);
+        return start(queue, concurrency, prefetch, delivery -> guard.run(() -> work.apply(delivery)));
+    }
+
     SimpleMessageListenerContainer container(String queue, int concurrency, int prefetch,
             Function<ReceivedMessage, DeliveryDisposition> work) {
         if (queue == null || queue.isBlank() || concurrency < 1 || prefetch < 1) {
@@ -90,7 +100,18 @@ public final class RabbitPushConsumer implements QueueSubscriptionSource {
         container.setMissingQueuesFatal(true);
         container.setMessageListener((ChannelAwareMessageListener) (message, channel) -> {
             long deliveryTag = message.getMessageProperties().getDeliveryTag();
-            switch (process(message, work)) {
+            DeliveryDisposition outcome;
+            try {
+                outcome = process(message, work);
+            } catch (GuardedWork.Unavailable lost) {
+                if (lost.started()) {
+                    abandon(channel);
+                } else {
+                    requeueWithBackoff(channel, deliveryTag);
+                }
+                return;
+            }
+            switch (outcome) {
                 case DEFERRED -> requeueWithBackoff(channel, deliveryTag);
                 case PROCESSED, DUPLICATE, STALE -> channel.basicAck(deliveryTag, false);
             }
@@ -167,8 +188,20 @@ public final class RabbitPushConsumer implements QueueSubscriptionSource {
         try {
             return work.apply(new ReceivedMessage(id, Boolean.TRUE.equals(properties.isRedelivered()),
                     message.getBody()));
+        } catch (GuardedWork.Unavailable lost) {
+            throw lost;
         } catch (RuntimeException failure) {
             return DeliveryDisposition.DEFERRED;
+        }
+    }
+
+    private static void abandon(Channel channel) {
+        // A Spring proxy's close can return a channel to the cache with the delivery still unacked.
+        Channel physical = channel instanceof ChannelProxy proxy ? proxy.getTargetChannel() : channel;
+        try {
+            physical.abort();
+        } catch (IOException | RuntimeException failure) {
+            physical.getConnection().abort(1000);
         }
     }
 

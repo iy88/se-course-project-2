@@ -2,7 +2,11 @@ package io.github.iy88.project2.course;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
@@ -71,7 +75,7 @@ class CoursePersistenceIT {
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             assertThat(owner.queryForObject("""
                     SELECT count(*) FROM public.flyway_schema_history
-                    WHERE version = '8' AND success
+                    WHERE version = '3' AND success
                     """, Integer.class)).isEqualTo(1);
             seedRuntimeState(owner);
             grantApplicationAccess(owner, appRole);
@@ -120,39 +124,24 @@ class CoursePersistenceIT {
                 return false;
             }
         });
-        context.registerBean(MaterialPorts.class, () -> new MaterialPorts() {
-            @Override
-            public LogicalFile resolveForDraft(CoursePorts.Subject editor, DraftContext draft, UUID logicalFileId) {
-                return new LogicalFile(MATERIAL_ID, logicalFileId, "file.pdf", "application/pdf");
-            }
-
-            @Override
-            public List<DraftMaterial> inspectDraftMaterials(UUID actorId, boolean admin, List<UUID> materialIds) {
+        context.registerBean(MaterialPorts.class, () -> {
+            MaterialPorts materials = mock(MaterialPorts.class);
+            when(materials.resolveForDraft(any(), any(), any())).thenAnswer(invocation ->
+                    new MaterialPorts.LogicalFile(MATERIAL_ID, invocation.getArgument(2), "file.pdf", "application/pdf"));
+            when(materials.inspectDraftMaterials(any(), anyBoolean(), anyList())).thenAnswer(invocation -> {
+                List<UUID> materialIds = invocation.getArgument(2);
                 if (!materialIds.contains(MATERIAL_ID)) {
                     return List.of();
                 }
                 UUID versionId = UUID.fromString("00000000-0000-4000-8000-0000000000d1");
                 UUID fileId = UUID.fromString("00000000-0000-4000-8000-0000000000d2");
-                return List.of(new DraftMaterial(MATERIAL_ID, "示例资料", LOGICAL_FILE_ID, "file.pdf",
+                return List.of(new MaterialPorts.DraftMaterial(MATERIAL_ID, "示例资料", LOGICAL_FILE_ID, "file.pdf",
                         "application/pdf", versionId, 1, versionId, 1, "AVAILABLE", fileId, "CONFIRMED", "READY",
                         true, true));
-            }
-
-            @Override
-            public ConfirmedOriginal resolvePublished(CoursePorts.Subject viewer,
-                    CoursePorts.SectionReference reference) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public FrozenMaterial frozenForIndex(PublicationPort.ExecutionKey execution) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public List<ActiveMaterial> activeProjection(List<UUID> materialIds) {
-                return List.of(new ActiveMaterial(MATERIAL_ID, UUID.randomUUID(), 1L, 1L, "fp", "示例资料"));
-            }
+            });
+            when(materials.activeProjection(anyList())).thenAnswer(invocation ->
+                    List.of(new MaterialPorts.ActiveMaterial(MATERIAL_ID, UUID.randomUUID(), 1L, 1L, "fp", "示例资料")));
+            return materials;
         });
         context.registerBean(MaterialPorts.CourseActivation.class, () -> targets -> Optional.of(List.of()));
         context.registerBean(PublicationPort.class, () -> new PublicationPort() {
@@ -217,6 +206,7 @@ class CoursePersistenceIT {
                 WHERE id = ?
                 """, "test/course-cover/persisted.jpg", draftContentId);
         SubmittedReview published = submitAndApprove(reviews, reads, jdbc, users, draft);
+        assertThat(ports.isPublished(draft.sectionId())).isFalse();
         verifyPublishedReads(publication, reads, ports, reviews, jdbc, users, draft, published.candidateId());
         verifyReviewHistoryBaseline(authoring, reviews, publication, jdbc, users, published);
         verifyConcurrencyAndOffline(authoring, reviews, reads, ports, jdbc, appSource, users, draft);
@@ -418,6 +408,8 @@ class CoursePersistenceIT {
         });
         assertThat(reads.getToc(courseId).contentId()).isEqualTo(candidateId);
         var section = reads.getSection(courseId, sectionId, null, null, false);
+        assertThat(ports.isPublished(sectionId)).isTrue();
+        assertThat(ports.isPublished(UUID.randomUUID())).isFalse();
         assertThat(section).isInstanceOfSatisfying(CourseViews.SectionBody.class, value -> {
             assertThat(value.bodyMarkdown()).isEqualTo(body);
             assertThat(value.references()).hasSize(1);
@@ -501,6 +493,7 @@ class CoursePersistenceIT {
         assertThat(offlineApproved.status()).isEqualTo("APPROVED");
         assertThat(jdbc.queryForObject("SELECT current_published_content_id FROM public.course WHERE id = ?",
                 UUID.class, courseId)).isNull();
+        assertThat(ports.isPublished(sectionId)).isFalse();
         assertThatThrownBy(() -> reads.getCourse(courseId, 1, 20))
                 .isInstanceOfSatisfying(CourseFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
         assertThat(appSource.getUrl()).isNotBlank();

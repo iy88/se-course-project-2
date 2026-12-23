@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createCourseAuthoringDouble } from "./support/course-authoring-api.mjs";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
@@ -49,6 +50,7 @@ test("列表、创建课程与草稿各编辑区可用", async ({ page }) => {
   await page.locator("form").getByRole("button", { name: "创建课程" }).click();
   await expect(page.getByRole("heading", { name: "全新课程", level: 2 })).toBeVisible();
   await expect(page.getByText(/草稿版本 1/)).toBeVisible();
+  await expectBackHeading(page, "返回课程列表", "全新课程", "button");
   await page.getByRole("button", { name: "返回课程列表" }).click();
 
   await openCourse(page, "示例课程");
@@ -129,6 +131,78 @@ test("课程封面可上传、预览并移除", async ({ page }) => {
   await expect(page.getByAltText("当前课程封面")).toHaveCount(0);
   expect(courses.state.drafts.get(courseId).cover).toBeNull();
   expect(courses.state.drafts.get(courseId).draftRevision).toBe(5);
+});
+
+test("教师端在资料 PUT 响应丢失后确认原票据并绑定资料", async ({ page }) => {
+  await createAccountDouble().attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  const courseId = courses.courseIds.draft;
+  const { materialId, fileName, mediaType } = courses.materials[1];
+  const fileId = "44444444-4444-4444-8444-444444444441";
+  const uploadId = "44444444-4444-4444-8444-444444444442";
+  const putUrl = "https://storage.example.test/teacher-material.pdf";
+  const requiredHeaders = { "content-type": mediaType };
+  let putCount = 0;
+  await page.route(`**/courses/${courseId}/draft/materials`, async (route) => {
+    expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+    await route.fulfill({
+      status: 201,
+      json: {
+        materialId,
+        versionId: fileId,
+        upload: {
+          fileId,
+          uploadId,
+          fileName,
+          putUrl,
+          requiredHeaders,
+          expiresAt: "2030-01-01T00:00:00Z",
+        },
+      },
+    });
+  });
+  await page.route(putUrl, async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "PUT",
+          "access-control-allow-headers": "content-type",
+        },
+      });
+      return;
+    }
+    expect(route.request().method()).toBe("PUT");
+    putCount += 1;
+    await route.abort("connectionreset");
+  });
+  await page.route(`**/material-files/${fileId}/confirm`, async (route) => {
+    expect(putCount).toBe(1);
+    expect(route.request().postDataJSON()).toEqual({ uploadId });
+    await route.fulfill({
+      json: { fileId, objectId: uploadId, uploadState: "CONFIRMED", extractionState: "WAITING" },
+    });
+  });
+
+  await signIn(page);
+  await openCourse(page, "示例课程");
+  await page.getByRole("tab", { name: "资料绑定" }).click();
+  await page.getByRole("button", { name: "添加资料" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: "新建资料并上传" }).click();
+  await dialog.getByLabel("资料名称").fill(fileName);
+  await dialog
+    .locator('input[type="file"]')
+    .setInputFiles({ name: fileName, mimeType: mediaType, buffer: Buffer.from("sample PDF") });
+  await dialog.getByRole("button", { name: "上传并确认" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() =>
+      courses.state.drafts.get(courseId).bindings.some((item) => item.materialId === materialId),
+    )
+    .toBe(true);
 });
 
 test("草稿展示等待生效的共享资料版本并支持新建资料入口", async ({ page }) => {
@@ -366,6 +440,12 @@ test("无阻塞时联合资料与沿用资料同屏分组并可提交联合审�
   await expect(submit).toBeEnabled();
   await submit.click();
   await expect(page.getByText("审核申请已提交。")).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "已随本课程送审" })
+      .getByText("该版本已随本课程送审，正在等待审核。"),
+  ).toBeVisible();
+  await expect(page.getByText(/被另一审核流程占用/)).toHaveCount(0);
 });
 
 test("未保存的正文和引用在切节与离开时确认", async ({ page }) => {
@@ -553,6 +633,31 @@ test("学生直达节编辑链接时不得读取草稿", async ({ page }) => {
   );
   await expect(page).toHaveURL(/\/forbidden$/);
   expect(drafts).toHaveLength(0);
+});
+
+test("已下线课程按重新上线送审，不再提交首次上线", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  const draft = courses.state.drafts.get(courses.courseIds.published);
+  draft.previouslyPublished = true;
+  draft.published = null;
+  await courses.attach(page);
+  await signIn(page);
+  await openCourse(page, "已上线课程");
+  await page.getByRole("tab", { name: "审核与发布" }).click();
+  await expect(
+    page
+      .locator(".panel-heading")
+      .filter({ has: page.getByRole("button", { name: "返回课程列表" }) }),
+  ).toContainText("已下线");
+  await expect(page.locator(".detail-row", { hasText: "上线状态" })).toContainText("已下线");
+  const sent = page.waitForRequest("**/courses/*/review-requests");
+  await page.getByRole("button", { name: "提交重新上线审核" }).click();
+  expect((await sent).postDataJSON().type).toBe("REPUBLISH");
+  await expect(page.getByText(/待审核申请：重新上线/)).toBeVisible();
+  await expect(page.locator(".precheck-list")).toContainText("资料绑定检查通过。");
+  await expect(page.locator(".precheck-list")).not.toContainText("BINDING_CHECK");
 });
 
 test("已上线课程可提交并撤回下线申请", async ({ page }) => {

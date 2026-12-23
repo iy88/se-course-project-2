@@ -64,7 +64,7 @@ test.describe("模型用量汇总与明细", () => {
     await expect(rerankRow.locator("td").nth(7)).toHaveText("0");
     await expect(rerankRow.locator("td").nth(8)).toHaveText("0");
     await expect(rerankRow.locator("td").nth(9)).toHaveText("0");
-    await expect(rerankRow.locator("td").nth(10)).toHaveText("1");
+    await expect(rerankRow.locator("td").nth(11)).toHaveText("1");
 
     const resultChart = page.locator('figure.model-comparison-chart[data-chart="results"]');
     const tokenChart = page.locator('figure.model-comparison-chart[data-chart="tokens"]');
@@ -97,9 +97,16 @@ test.describe("模型用量明细与筛选", () => {
       "a1000000-0000-4000-8000-000000000001",
     );
     await expect(detailValue(calls, "是否重试")).toHaveText("否");
+    await expect(detailValue(calls, "发送状态")).toHaveText("已发送");
+    await expect(detailValue(calls, "缓存命中输入 Token")).toHaveText("未知");
     await expect(detailValue(calls, "维度")).toHaveText("1024");
     await embedRow.getByRole("button", { name: "收起" }).click();
     await expect(calls.locator("tbody tr").filter({ hasText: "内部调用号" })).toHaveCount(0);
+
+    const prepared = rowByText(calls, "未出站");
+    await prepared.getByRole("button", { name: "展开" }).click();
+    await expect(detailValue(calls, "发送状态")).toHaveText("未出站");
+    await prepared.getByRole("button", { name: "收起" }).click();
 
     const retried = rowByText(calls, "req-embed-0002");
     await retried.getByRole("button", { name: "展开" }).click();
@@ -142,6 +149,49 @@ test.describe("模型用量明细与筛选", () => {
     await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
   });
 
+  test("按问答用途查看实际发送和缓存命中，零与未知分开", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    await page.setViewportSize({ width: 390, height: 850 });
+    const [first, second] = sharedModelCalls();
+    server.state.modelCalls.push(
+      { ...first, purpose: "QA_GENERATION", cacheHitInputTokens: 0 },
+      {
+        ...second,
+        purpose: "QA_PLAN",
+        sentAt: null,
+        providerRequestId: null,
+        outcome: "UNKNOWN",
+        tokensIn: null,
+        tokensOut: null,
+        totalTokens: null,
+      },
+    );
+    server.signInAs("ADMIN");
+    await page.goto(USAGE_BASE);
+    const calls = page.getByRole("table", { name: "模型调用明细" });
+    for (const [purpose, label, cache, sent] of [
+      ["QA_GENERATION", "回答生成", "0", "已发送"],
+      ["QA_PLAN", "检索规划", "未知", "未确认"],
+    ]) {
+      await page.getByLabel("用途").selectOption(purpose);
+      await page.getByRole("button", { name: "查询" }).click();
+      await expect(calls.locator("tbody tr")).toHaveCount(1);
+      await expect(metric(page, "缓存命中 Token")).toHaveText("0");
+      await expect(metric(page, "已发送")).toHaveText(sent === "已发送" ? "1" : "0");
+      if (sent === "未确认") await expect(metric(page, "已授权未确认")).toHaveText("1");
+      await rowByText(calls, label).getByRole("button", { name: "展开" }).click();
+      await expect(detailValue(calls, "缓存命中输入 Token")).toHaveText(cache);
+      await expect(detailValue(calls, "发送状态")).toHaveText(sent);
+      const detail = detailValue(calls, "发送状态");
+      const bounds = await detail.boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        390,
+      );
+    }
+  });
+
   test("相同模型 ID 的不同供应商作为独立选项筛选并重置分页", checkSharedModelFilters);
 });
 
@@ -165,6 +215,9 @@ function sharedModelCalls() {
       errorCode: null,
       retryOfCallId: null,
       startedAt: new Date(now - 60_000).toISOString(),
+      sentAt: new Date(now - 60_000).toISOString(),
+      endedAt: new Date(now - 59_880).toISOString(),
+      cacheHitInputTokens: 4,
     },
     {
       callId: "a3000000-0000-4000-8000-000000000002",
@@ -183,6 +236,9 @@ function sharedModelCalls() {
       errorCode: null,
       retryOfCallId: null,
       startedAt: new Date(now - 90_000).toISOString(),
+      sentAt: new Date(now - 90_000).toISOString(),
+      endedAt: new Date(now - 89_860).toISOString(),
+      cacheHitInputTokens: null,
     },
   ];
 }
@@ -222,6 +278,7 @@ async function checkSharedModelFilters({ page }) {
   await expect(rowByText(calls, "req-provider-b")).toHaveCount(0);
   await expect(metric(page, "已发送")).toHaveText("1");
   await expect(metric(page, "总 Token")).toHaveText("13");
+  await expect(metric(page, "缓存命中 Token")).toHaveText("4");
   await expect(modelSelect.locator("option")).toHaveCount(6);
 
   const pairRequests = usageRequests.filter(

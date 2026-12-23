@@ -26,6 +26,8 @@ pnpm --dir frontend build
 
 ### 启动与停止
 
+新建开发库首次启动会自动检查向量、重排和生成的共享限流状态。新库授权与全空 Redis 键同时满足时，首问无需等待。重启应用会沿用原有预算和并发占用。Redis 重启、限流键丢失或旧库切换到空命名空间时仍有保护期，默认向量 71 秒、生成和重排各 121 秒。不要手工清键或重置初始化记录。
+
 启动开发环境前，复制 [`backend/.env.dev.example`](backend/.env.dev.example) 为 `backend/.env.dev`，按[后端配置说明](#填写环境文件)替换示例值。启动前须按说明配置并启动 PostgreSQL 和 Redis。启动时传入 `--env-file`，本地启动脚本使用该文件中的 `APP_BACKEND_PORT`。
 
 完成上面的构建后，从仓库根目录按需执行以下后台命令。
@@ -116,7 +118,7 @@ APP_ROLE=api java -jar backend/backend-app/target/backend-app-0.0.1-SNAPSHOT.jar
 
 DOCX、PPTX 和 XLSX 在 JVM 堆内解压。两项展开预算分别控制单条目和整个文件，默认 100 MiB 和 256 MiB。启动时要求上传上限不大于单条目预算，单条目预算不大于总预算。原件、解压副本和解析结果都可能占用堆内存。`MATERIAL_EXTRACTION_PLANNED_DEADLINE_SECONDS` 只记录任务的计划截止时间，不会中断正在读取或解析的任务。扫描、重试、签名有效期、MQ 和表单长度的配置见 [后端开发样例](backend/.env.dev.example)。
 
-两端 SPA 构建和开发服务器从进程环境读取以下公开配置。
+两端 SPA 构建和开发服务器从进程环境读取以下公开配置。资料、附件、头像和封面共用直传空闲时限。上传结果不明时仍用原票据确认，确认请求最多等待 180 秒。详见[超时、续租与恢复](docs/design/implementation-plan/iteration-03/runtime-dependencies-contract.md#超时续租与恢复)。
 
 | 配置项 | 默认值 |
 | --- | --- |
@@ -186,7 +188,9 @@ java -jar backend/maintenance/target/maintenance-0.0.1-SNAPSHOT.jar db seed --en
 ```
 
 - `--env-file` 指定目标数据库和 OSS。离线写入不连接 API。可选的 `--output-dir` 指定此次凭据目录，默认是配置文件同级的 `.project2`。私下保管 `demo-accounts-*.json`，不要提交或上传。
-- 命令先在数据库事务外把演示原件和 9 张真实课程封面 JPG 上传到专属 OSS 前缀，并用与运行时相同的提取器同步生成文本块和内容摘要；随后写入演示账号、样例课程及其封面引用、资料与既有情景状态。演示主课先准备草稿和已确认、提取 `READY` 的待送审资料，再由维护专用应用装配在同一事务中调用与正常 UI 相同的课程领域服务完成首次联合送审和联合批准；审核记录、`course_review_material`、资料候选联合占用、首次发布候选和双方待执行索引任务均由领域服务正式生成，不预写主课审核结论或伪造索引回执。任一数据库写入失败都会回滚；重跑按确定性对象键复用已上传的原件与封面，已完成的主课库会跳过。
+- 命令先在数据库事务外把演示原件和 41 份课程封面 JPG（复用 9 张源图，每门课有独立对象键） 上传到专属 OSS 前缀，并用与运行时相同的提取器同步生成文本块和内容摘要；随后写入演示账号、样例课程及其封面引用、资料与既有情景状态。演示主课先准备草稿和已确认、提取 `READY` 的待送审资料，再由维护专用应用装配在同一事务中调用与正常 UI 相同的课程领域服务完成首次联合送审和联合批准；审核记录、`course_review_material`、资料候选联合占用、首次发布候选和双方待执行索引任务均由领域服务正式生成，不预写主课审核结论或伪造索引回执。任一数据库写入失败都会回滚；重跑按确定性对象键复用已上传的原件与封面，已完成的主课库会跳过。
+- 8 个默认分类各新增 4 门有独立正文和练习的课程，全部走送审、批准和索引流程。保留原来 9 门课的审核、撤回和下线等情景。全新专用库中，后台核验完成后共 35 门公开课，每类至少 4 门，可在发现页排满一行。已有主课的库重跑会跳过，不会自动补课。
+- [问答演示清单](backend/maintenance/src/main/resources/demo/qa/README.md)列出学生和教师的 5 个本人会话、附件、引用反馈、异议和额度窗口。5 个标题均通过正式标题生成逻辑预先采集，seed 离线写入标题和首问关联，无需调用模型。真实附件还需配置私有 `OSS_QA_BUCKET`。试问可用 `student`，`field5` 用于演示五小时额度耗尽。
 - 情景数据保持幂等，重复执行不新增重复账号、素材对象、课程、审核、提取块、索引任务、反馈、学习记录或通知；已由应用推进的发布与阅读状态不会被覆盖。
 - `db seed` 不调用嵌入模型、不写向量快照、Elasticsearch 索引、索引尝试或发布回执。应用启动后由原有后台任务发布索引任务、登记索引尝试、完成嵌入与核验；需要真实模型、Elasticsearch、RabbitMQ、Redis 和 OSS 配置。主课的课程候选与随附资料版本沿用联合审核正式发布路径，双方各自完成索引核验后才由课程发布协调事务统一切换公开指针；切换前课程与资料均不公开，核验通过后学生可从搜索进入节正文并打开资料。seed 只提交联合审核结果与索引意图，后续 Outbox 发布、索引登记、核验和回执应用由应用进程在各自事务中完成，不受 `db seed` 单笔写入事务约束；资料永久不可用或来源变化时按正式规则作废联合候选并保留上线旧版或草稿。若发布尚未完成，请检查管理端的资料、课程审核、模型调用记录和本机开发日志，不伪造失败或直接放行可见性。
 
@@ -240,13 +244,15 @@ RabbitMQ 独立集成测试和 PostgreSQL＋RabbitMQ 组合测试使用本机 Br
 
 ## SK-05 共享 API
 
-后端从 `/openapi.json` 提供 OpenAPI 定义。业务端和管理端从各自的 `src/api.ts` 使用同一个 Axios 客户端和生成的类型。新增或修改契约后，从仓库根运行以下命令。
+后端从 `/openapi.json` 提供 OpenAPI 定义。业务端和管理端从各自的 `src/api.ts` 使用同一个 Axios 客户端和生成的类型。
+
+当前契约中的操作统一标为 `x-implementation-status: implemented`。`Project2ApplicationTest` 启动 API 角色，按 HTTP 方法和路径模板双向核对实际发布的 OpenAPI 与 Spring 注册的 `/api/v1` 业务路由，包含 SSE。生产部署和验收进度由 [#121](https://github.com/iy88/se-course-project-2/issues/121) 单独跟踪。新增或修改契约后，从仓库根运行以下命令。
 
 ```bash
 pnpm --dir frontend generate:contracts
 pnpm --dir frontend check:contracts
 pnpm --dir frontend test
-./backend/mvnw -f backend/pom.xml -pl backend-app -am test -Dtest=ApiContractTest -Dsurefire.failIfNoSpecifiedTests=false
+./backend/mvnw -f backend/pom.xml -pl backend-app -am test -Dtest=ApiContractTest,Project2ApplicationTest -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 后端控制器默认要求有效 Session，通过 `@ApiAccess` 声明所需的最低能力或入口上下文校验。业务控制器负责对象级授权。账号模块通过 `SessionAccess` 提供会话与 CSRF 验证，组件缺失或认证依赖中断时受保护请求拒绝访问。生产同源写入所需的 Nginx 转发头和 Tomcat 回环信任配置见[双域 HTTPS 与 API 上游](docs/design/运行与部署说明.md#双域-https-与-api-上游)。
@@ -299,7 +305,7 @@ python3 -m unittest discover -s quality -p 'test_*.py'
 python3 quality/check_metrics.py
 ```
 
-[GitHub Actions](.github/workflows/ci.yml) 并行执行打包、测试、覆盖率与源码检查。汇总检查名为 `Quality Gate`，任一依赖检查失败、取消或跳过均会使它失败。覆盖率原始计数和阈值写入日志及 Job Summary。
+[GitHub Actions](.github/workflows/ci.yml) 按改动路径选取前后端检查。汇总检查 `Quality Gate` 核对完整计划，检查失败、取消或意外跳过均会使它失败。涉及后端时必须聚合所有测试分片的覆盖率。覆盖率原始计数和阈值写入日志及 Job Summary。测试分片、聚合、诊断和重跑规则见 [CI 与质量门禁操作说明](quality/README.md)。
 
 ## 仓库导航
 

@@ -80,15 +80,17 @@ public class MaterialAccess {
 
     /**
      * Verified published section reference; the course context comes from the course slice. An
-     * optional versionId pins the displayed material version, while older callers resolve the
-     * current available version.
+     * optional versionId pins the displayed material version; when omitted the current available
+     * version is resolved.
      */
     public String openReference(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
             UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, UUID versionId, UUID visitId,
             Instant now) {
         Selection first = transactions.execute(status ->
                 readReference(actorId, courseId, contentId, sectionId, referenceId, versionId, false));
-        String signed = uploads.signObject(first.objectKey(), now);
+        String signed = first.download()
+                ? uploads.signDownload(first.objectKey(), first.file().fileName(), now)
+                : uploads.signObject(first.objectKey(), now);
         UUID resolvedVisit = visitId == null ? UUID.randomUUID() : visitId;
         transactions.executeWithoutResult(status -> {
             Selection current = readReference(actorId, courseId, contentId, sectionId, referenceId, versionId,
@@ -99,10 +101,23 @@ public class MaterialAccess {
         return signed;
     }
 
-    /** Backward-compatible reference open for callers that do not pin a displayed version. */
-    public String openReference(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
-            UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, UUID visitId, Instant now) {
-        return openReference(actorId, level, courseId, contentId, sectionId, referenceId, null, visitId, now);
+    /**
+     * Exact historical citation open. The source is always REFERENCE; verified course/section context
+     * is copied from the bound section when available, otherwise only the MATERIAL fact is recorded.
+     */
+    public String openCitation(UUID actorId, io.github.iy88.project2.core.security.access.AccessLevel level,
+            UUID materialId, UUID versionId, UUID fileId, UUID courseId, UUID sectionId, UUID visitId,
+            Instant now) {
+        Selection first = transactions.execute(status ->
+                readCitation(materialId, versionId, fileId, courseId, sectionId, false));
+        String signed = uploads.signObject(first.objectKey(), now);
+        UUID resolvedVisit = visitId == null ? UUID.randomUUID() : visitId;
+        transactions.executeWithoutResult(status -> {
+            Selection current = readCitation(materialId, versionId, fileId, courseId, sectionId, true);
+            requireUnchanged(first, current);
+            recordFact(actorId, level, current, resolvedVisit, now);
+        });
+        return signed;
     }
 
     /** Draft preview never records a visit fact and never falls back to the published version. */
@@ -124,6 +139,9 @@ public class MaterialAccess {
         if (!displayCompatible(reference.displayMode(), file.mediaType())) {
             throw MaterialFailure.conflict("MATERIAL_NOT_OPENABLE", "The material cannot be displayed here.");
         }
+        if (reference.displayMode() == CoursePorts.DisplayMode.DOWNLOAD) {
+            return uploads.signDownload(uploads.objectKey(file.objectId()), file.fileName(), now);
+        }
         return uploads.signConfirmed(file.objectId(), now);
     }
 
@@ -138,7 +156,47 @@ public class MaterialAccess {
         String digest = digest(materialId, version.id(), file.id(), context.source(), context.courseId(),
                 context.contentId(), context.sectionId());
         return new Selection(materialId, version.id(), file, context.source(), context.courseId(),
-                context.contentId(), context.sectionId(), null, digest, uploads.objectKey(file.objectId()));
+                context.contentId(), context.sectionId(), null, digest, uploads.objectKey(file.objectId()), false);
+    }
+
+    private Selection readCitation(UUID materialId, UUID versionId, UUID fileId, UUID courseId, UUID sectionId,
+            boolean lock) {
+        MaterialEntity material = materials.find(materialId, lock)
+                .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
+        if (versionId == null) {
+            throw MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found.");
+        }
+        if (fileId == null) {
+            throw MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material file not found.");
+        }
+        MaterialVersionEntity version = resolveVersion(material, versionId, lock);
+        CoursePorts.ActiveProjection projection = requirePubliclyBound(materialId);
+        MaterialFileEntity file = requireOpenableFile(version, fileId, lock);
+        UUID verifiedCourse = null;
+        UUID verifiedSection = null;
+        UUID contentId = null;
+        if (courseId != null) {
+            for (CoursePorts.Binding binding : projection.sectionBindings()) {
+                if (!binding.materialId().equals(materialId)
+                        || !binding.section().courseId().equals(courseId)) {
+                    continue;
+                }
+                if (verifiedCourse == null) {
+                    verifiedCourse = courseId;
+                    contentId = binding.section().contentId();
+                }
+                if (sectionId != null && sectionId.equals(binding.section().sectionId())) {
+                    verifiedCourse = courseId;
+                    contentId = binding.section().contentId();
+                    verifiedSection = sectionId;
+                    break;
+                }
+            }
+        }
+        String digest = digest(materialId, version.id(), file.id(), "REFERENCE", verifiedCourse, contentId,
+                verifiedSection);
+        return new Selection(materialId, version.id(), file, "REFERENCE", verifiedCourse, contentId,
+                verifiedSection, null, digest, uploads.objectKey(file.objectId()), false);
     }
 
     private Selection readReference(UUID actorId, UUID courseId, UUID contentId, UUID sectionId, UUID referenceId,
@@ -157,7 +215,7 @@ public class MaterialAccess {
         UUID content = reference.binding().section().contentId();
         String digest = digest(material.id(), version.id(), file.id(), "REFERENCE", courseId, content, sectionId);
         return new Selection(material.id(), version.id(), file, "REFERENCE", courseId, content, sectionId, referenceId, digest,
-                uploads.objectKey(file.objectId()));
+                uploads.objectKey(file.objectId()), reference.displayMode() == CoursePorts.DisplayMode.DOWNLOAD);
     }
 
     private static void requireUnchanged(Selection first, Selection current) {
@@ -165,6 +223,8 @@ public class MaterialAccess {
                 || !first.versionId().equals(current.versionId())
                 || !first.file().id().equals(current.file().id())
                 || !Objects.equals(first.file().objectId(), current.file().objectId())
+                || first.download() != current.download()
+                || !Objects.equals(first.file().fileName(), current.file().fileName())
                 || !first.digest().equals(current.digest())) {
             throw MaterialFailure.conflict("MATERIAL_VERSION_SUPERSEDED",
                     "The material changed while the open request was being prepared.");
@@ -259,7 +319,8 @@ public class MaterialAccess {
     }
 
     private record Selection(UUID materialId, UUID versionId, MaterialFileEntity file, String source,
-            UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, String digest, String objectKey) { }
+            UUID courseId, UUID contentId, UUID sectionId, UUID referenceId, String digest, String objectKey,
+            boolean download) { }
 
     private MaterialFileEntity requireOpenableFile(MaterialVersionEntity version, UUID fileId, boolean lock) {
         MaterialFileEntity file = files.active(version.id(), lock).orElse(null);

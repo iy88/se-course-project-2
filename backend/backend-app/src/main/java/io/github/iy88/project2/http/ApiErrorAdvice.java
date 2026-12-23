@@ -3,14 +3,17 @@ package io.github.iy88.project2.http;
 import io.github.iy88.project2.core.security.session.SessionAccess;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
@@ -18,7 +21,12 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 public class ApiErrorAdvice extends ResponseEntityExceptionHandler {
     @ExceptionHandler(ApiFailure.class)
     ResponseEntity<ErrorBody> apiFailure(ApiFailure failure, WebRequest request) {
-        var response = ResponseEntity.status(failure.status());
+        // A disconnected SSE response cannot be rewritten as JSON on async redispatch.
+        if (committed(request)) {
+            return null;
+        }
+        // An error before an SSE handshake still uses the JSON API error envelope.
+        var response = ResponseEntity.status(failure.status()).contentType(MediaType.APPLICATION_JSON);
         if (failure.retryAfterSeconds() != null) {
             response.header(HttpHeaders.RETRY_AFTER, Long.toString(failure.retryAfterSeconds()));
         }
@@ -45,6 +53,11 @@ public class ApiErrorAdvice extends ResponseEntityExceptionHandler {
         if (traceId(request) == null) {
             throw failure;
         }
+        if (committed(request)) {
+            LoggerFactory.getLogger(ApiErrorAdvice.class).debug("Response already committed ({})",
+                    failure.getClass().getSimpleName());
+            return null;
+        }
         LoggerFactory.getLogger(ApiErrorAdvice.class).error("API request failed ({})",
                 failure.getClass().getSimpleName());
         return apiFailure(new ApiFailure(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR",
@@ -62,6 +75,14 @@ public class ApiErrorAdvice extends ResponseEntityExceptionHandler {
         String code = known == HttpStatus.BAD_REQUEST ? "INVALID_REQUEST" : known.name();
         var error = new ErrorBody(code, known.getReasonPhrase(), null, id);
         return super.handleExceptionInternal(failure, error, headers, status, request);
+    }
+
+    private static boolean committed(WebRequest request) {
+        if (request instanceof ServletWebRequest servlet) {
+            HttpServletResponse response = servlet.getResponse();
+            return response != null && response.isCommitted();
+        }
+        return false;
     }
 
     public static String traceId(WebRequest request) {

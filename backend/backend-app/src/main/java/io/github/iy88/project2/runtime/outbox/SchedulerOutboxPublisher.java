@@ -61,25 +61,10 @@ public final class SchedulerOutboxPublisher implements AutoCloseable {
 
     public SchedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,
             SchedulerOutboxRouteRegistry routes, SchedulerOutboxSettings settings,
-            DataSource dataSource, CachingConnectionFactory publishConnection, Clock clock, Runnable enqueueInvitation) {
-        this(outbox, runtime, routes, settings, dataSource, publishConnection, clock, enqueueInvitation,
-                OutboxOwnership.unrestricted());
-    }
-
-    public SchedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,
-            SchedulerOutboxRouteRegistry routes, SchedulerOutboxSettings settings,
             DataSource dataSource, CachingConnectionFactory publishConnection, Clock clock, Runnable enqueueInvitation,
             OutboxOwnership ownership) {
         this(outbox, runtime, routes, settings, clock, publishSetup(publishConnection, settings),
                 postgresNotifications(dataSource, enqueueInvitation), ownership);
-    }
-
-    SchedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,
-            SchedulerOutboxRouteRegistry routes, SchedulerOutboxSettings settings, Clock clock,
-            MessagePublisher transport, NotificationSubscriptionFactory notificationFactory,
-            Runnable connectionCleanup) {
-        this(outbox, runtime, routes, settings, clock, transport, () -> true, notificationFactory,
-                connectionCleanup, OutboxOwnership.unrestricted());
     }
 
     SchedulerOutboxPublisher(OutboxStore outbox, RuntimeStateStore runtime,

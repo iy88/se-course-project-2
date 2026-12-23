@@ -139,7 +139,7 @@ def build_probe(queues, applied, topology="topology-1", non_empty=(), missing=()
 
 class Origin:
     def __init__(self, root, *, initial=False, old_migrations=None, candidate_migrations=None,
-                 old_contract=DEFAULT_CONTRACT, contract=DEFAULT_CONTRACT, old_route="modern",
+                 old_contract=DEFAULT_CONTRACT, contract=DEFAULT_CONTRACT,
                  api_count=2, worker_count=2, with_state=True, topology="topology-1"):
         self.root = root
         (root / "releases").mkdir()
@@ -175,13 +175,9 @@ class Origin:
                 (item["version"], item["script"])
                 for item in release.migration_metadata(self.old_release)
             ]
-            if old_route == "legacy":
-                self.old_ports = {"api": ("18180",), "worker": (), "scheduler": ()}
-                self.old_route_text = f"# project2-active 18180 {OLD_NAME}\n"
-            else:
-                self.old_ports = self.desired_ports
-                with patch.object(release, "ROOT", root):
-                    self.old_route_text = release.nginx_route(OLD_NAME, self.desired_ports)
+            self.old_ports = self.desired_ports
+            with patch.object(release, "ROOT", root):
+                self.old_route_text = release.nginx_route(OLD_NAME, self.desired_ports)
             for role, ports in self.old_ports.items():
                 for port in ports:
                     (root / "slots" / port).symlink_to(self.old_release, target_is_directory=True)
@@ -351,16 +347,13 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(parsed["api_ports"], ("18180", "18181"))
         self.assertEqual(parsed["worker_ports"], ("18280", "18281"))
         self.assertEqual(parsed["scheduler_ports"], ("18380",))
-        self.assertFalse(parsed["legacy"])
         self.assertIn("server 127.0.0.1:18180;", route)
         self.assertIn("server 127.0.0.1:18181;", route)
         self.assertIn("keepalive 16;", route)
         self.assertIn(f"/releases/{CANDIDATE_NAME}", route)
         self.assertIsNone(release.parse_route("# project2-bootstrap\nupstream x {}\n"))
-        legacy = release.parse_route(f"# project2-active 18180 {OLD_NAME}\n")
-        self.assertEqual(legacy["api_ports"], ("18180",))
-        self.assertEqual(legacy["worker_ports"], ())
-        self.assertTrue(legacy["legacy"])
+        with self.assertRaises(ValueError):
+            release.parse_route(f"# project2-active 18180 {OLD_NAME}\n")
         with self.assertRaises(ValueError):
             release.parse_route("invalid\n")
 
@@ -540,16 +533,11 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(active["release"], CANDIDATE_NAME)
             self.assertIn(("smoke", CANDIDATE_NAME), origin.events)
 
-    def test_legacy_single_api_route_upgrade_stops_all_role_units(self):
+    def test_missing_release_messaging_contract_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
-            origin = Origin(Path(tmp), old_route="legacy")
-            with patched(origin):
-                release.activate(SHA, DIGEST, UPLOAD)
-            self.assertIn(("stop", "api", "18180"), origin.events)
-            self.assertIn(("start", "worker", "18280"), origin.events)
-            self.assertIn(("start", "scheduler", "18380"), origin.events)
-            self.assertEqual(origin.previous.read_text(), origin.old_route_text)
-            self.assertFalse(origin.recovery.exists())
+            work = make_release(Path(tmp), OLD_NAME, contract=None)
+            with self.assertRaisesRegex(RuntimeError, "contract is missing"):
+                release.load_contract(work)
 
     def test_preflight_database_mismatch_refuses_before_maintenance(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -744,12 +732,20 @@ class ReleaseTest(unittest.TestCase):
 
     def test_same_active_release_is_idempotent(self):
         with tempfile.TemporaryDirectory() as tmp:
-            origin = Origin(Path(tmp), initial=True)
-            origin.route.write_text(origin.active_route_text())
+            origin = Origin(Path(tmp))
+            origin.set_candidate_active()
             with patched(origin):
                 release.activate(SHA, DIGEST, UPLOAD)
             self.assertEqual(origin.events, [])
             self.assertFalse(origin.recovery.exists())
+
+    def test_same_route_without_recorded_activation_is_not_success(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            origin = Origin(Path(tmp), initial=True)
+            origin.route.write_text(origin.active_route_text())
+            with patched(origin), self.assertRaisesRegex(RuntimeError, "Deployment state"):
+                release.activate(SHA, DIGEST, UPLOAD)
+            self.assertEqual(origin.events, [])
 
     def test_lock_prevents_overlapping_release(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -811,6 +807,30 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(origin.events[-1][0], "enable")
             state = json.loads(origin.state_path.read_text())
             self.assertEqual(state["active"]["release"], OLD_NAME)
+
+    def test_activation_requires_state_for_existing_route(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            origin = Origin(Path(tmp), with_state=False)
+            with patched(origin), self.assertRaisesRegex(RuntimeError, "Deployment state"):
+                release.activate(SHA, DIGEST, UPLOAD)
+            self.assertEqual(origin.route.read_text(), origin.old_route_text)
+            self.assertEqual(action_events(origin), [])
+
+    def test_rollback_requires_recorded_target_and_topology(self):
+        for missing in ("target", "topologyVersion", "mqProtocolVersion"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                origin = Origin(Path(tmp))
+                current = origin.set_candidate_active()
+                state = json.loads(origin.state_path.read_text())
+                if missing == "target":
+                    del state["releases"][OLD_NAME]
+                else:
+                    del state["releases"][OLD_NAME][missing]
+                origin.state_path.write_text(json.dumps(state))
+                with patched(origin), self.assertRaisesRegex(RuntimeError, "target|topology"):
+                    release.rollback()
+                self.assertEqual(origin.route.read_text(), current)
+                self.assertEqual(origin.events, [])
 
     def test_rollback_refuses_newer_database_schema(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -914,6 +934,17 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(contract["mqProtocolVersion"], 1)
         self.assertIn("project2.task.runtime.recover", contract["requiredQueues"])
         self.assertIn("project2.task.statistics.material-open", contract["requiredQueues"])
+        qa_queues = {
+            "project2.task.qa.generation.0",
+            "project2.task.qa.deadline.0",
+            "project2.task.model.query-embedding.0",
+            "project2.task.model.rerank.0",
+            "project2.task.model.generate.0",
+            "project2.task.model.completed.qa.0",
+            "project2.event.qa.question-accepted.statistics.0",
+        }
+        self.assertTrue(qa_queues <= set(contract["requiredQueues"]))
+        self.assertTrue(qa_queues <= set(contract["drainQueues"]))
         self.assertTrue(set(contract["drainQueues"]) <= set(contract["requiredQueues"]))
         package = (DEPLOY / "package-release.sh").read_text()
         self.assertIn("release-contract.json", package)

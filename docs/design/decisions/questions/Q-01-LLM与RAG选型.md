@@ -31,7 +31,7 @@ Version-Datetime: 2026-12-05T18:00:00+08:00
 
 | 验证 | 通过判据 |
 |---|---|
-| 模型与框架接入 | 在项目 Java／Spring Boot 环境验证直接调用官方 DashScope Java SDK，分别跑通多模态流式回答、Embedding、Reranker 和超时，核对目标 Reranker 的 SDK 入口。按 ADR-03 验证启动连接池配置、实际连接复用和并发行为。逐一覆盖三个模型 ID，核对实际请求、调用记录及索引代次。核对可公开思考摘要、供应商返回的用量字段及 SSE 首段和中断行为。 |
+| 模型与框架接入 | 在项目 Java／Spring Boot 环境验证直接调用官方 DashScope Java SDK，分别跑通多模态流式回答、Embedding、Reranker 和超时，核对目标 Reranker 的 SDK 入口。按 ADR-03 验证启动连接池配置、实际连接复用和并发行为。逐一覆盖三个模型 ID，核对实际请求、调用记录及索引代次。按 D2 核对供应商明确返回的模型思考原文（缺失为 null、不造摘要）、回答正文唯一原文、用量字段及 SSE 双通道首段/中断/重连行为；按 D3/D4 核对 Query Rewrite 独立调用追溯、真实重试和使用有序对象引用而无二进制/签名。 |
 | Elasticsearch 检索及版本 | 固定 Elasticsearch 版本和官方 Java Client 兼容组合。验证 CJK mapping、`cross_fields`、dense vector kNN、稳定 ID 和 RRF；用跨课程、独立资料、同义问法、专业词和含冲突版本的样本测 Recall@k，比较重排前后；检查旧版、待审、撤下资料和过期问答附件均不进入推理。 |
 | ES 投影发布与恢复 | 按 TC-QA-14 验证 Bulk 逐项成功、`refresh=wait_for`、manifest 摘要、PG 条件发布、旧任务晚到、空目标、ES 回退旧快照和跨存储恢复隔离。此项留待实现阶段，不以既有 MVP 压测代替。 |
 | 图文上下文（首版验收） | 按 [TC-QA-13](../../test-cases/TASK-001-详细设计验证.md#自实现-rag-与临时附件) 检查独立图片、带图文档及符合条件的 PDF 矢量页图。用必须看图的题核对真实出站输入及原文件定位，覆盖同页码不同文件、两版文字相似但图不同、替换、撤下、权限拒绝、延迟派发时撤下以及单图缺失、降级与恢复；核对共享图像以应用内联字节出站。 |

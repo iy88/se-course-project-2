@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble, csrfToken } from "./support/fake-account-api.mjs";
 
@@ -42,7 +43,7 @@ test("active teacher invitation keeps its token in the URL while showing activat
   await expect(page).toHaveURL(new RegExp(`/activate\\?token=${teacherToken}`));
   const form = page.getByRole("form", { name: "激活教师账号" });
   await expect(form).toBeVisible();
-  await expect(page.getByRole("link", { name: "返回" })).toBeVisible();
+  await expectBackHeading(page, "返回登录", "激活教师账号");
   await expect(form.locator("input")).toHaveCount(3);
   await expect(form.getByLabel("邮箱")).toHaveCount(0);
   await expect(form.getByLabel("验证码")).toHaveCount(0);
@@ -108,4 +109,7 @@ test("an admin token in the user app is rejected without an anonymous recovery f
   await expect(page.getByLabel("受邀邮箱")).toHaveCount(0);
   expect(statuses).toEqual([{ token: adminToken }]);
   expect(activations).toBe(0);
+  const back = await expectBackHeading(page, "返回登录", "邀请链接不可用");
+  await back.click();
+  await expect(page).toHaveURL(/\/login$/);
 });

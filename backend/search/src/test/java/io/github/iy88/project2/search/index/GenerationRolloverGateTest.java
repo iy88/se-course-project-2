@@ -63,7 +63,7 @@ class GenerationRolloverGateTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(GenerationRollover.class, () -> rollover);
             context.refresh();
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(EPOCH));
         }
         verify(store).register(target);
     }

@@ -1,3 +1,4 @@
+import { courseDisplayModeLabel } from "@project2/ui/course-markdown";
 import { taxonomyStatusLabel } from "./labels";
 import type { FrozenCourseReviewDetails } from "./api";
 
@@ -132,9 +133,11 @@ function compareReferences(before: SnapshotSection | undefined, after: SnapshotS
   for (const [id, ref] of newRefs) {
     const old = oldRefs.get(id);
     if (!old) {
-      changes.push(`新增引用 ${id.slice(0, 8)}（${ref.displayMode}）`);
+      changes.push(`新增引用 ${id.slice(0, 8)}（${courseDisplayModeLabel(ref.displayMode)}）`);
     } else if (old.displayMode !== ref.displayMode) {
-      changes.push(`引用 ${id.slice(0, 8)} 展示方式 ${old.displayMode} → ${ref.displayMode}`);
+      changes.push(
+        `引用 ${id.slice(0, 8)} 展示方式 ${courseDisplayModeLabel(old.displayMode)} → ${courseDisplayModeLabel(ref.displayMode)}`,
+      );
     }
   }
   for (const id of oldRefs.keys()) {
@@ -225,7 +228,8 @@ function compareSections(
       bodyChanged: section.bodyMarkdown !== "",
       bodyRows,
       referenceChanges: section.references.map(
-        (ref) => `移除引用 ${ref.referenceId.slice(0, 8)}（${ref.displayMode}）`,
+        (ref) =>
+          `移除引用 ${ref.referenceId.slice(0, 8)}（${courseDisplayModeLabel(ref.displayMode)}）`,
       ),
       after: null,
       afterChapterTitle: previousChapters.get(section.chapterId) ?? section.chapterId,

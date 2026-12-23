@@ -46,10 +46,6 @@ MAINTENANCE_REQUIRED = (
     "RABBITMQ_PUBLISHER_USERNAME", "RABBITMQ_PUBLISHER_PASSWORD",
     "RABBITMQ_CONSUMER_USERNAME", "RABBITMQ_CONSUMER_PASSWORD",
 )
-DEFAULT_DRAIN_QUEUES = (
-    "project2.task.runtime.recover",
-    "project2.task.statistics.material-open",
-)
 
 
 def run(*args, **kwargs):
@@ -115,7 +111,6 @@ def maintenance_settings():
             raise RuntimeError(f"{key} is required in maintenance.env")
     if values.get("APP_ENV") != "prod":
         raise RuntimeError("maintenance.env must set APP_ENV=prod")
-    return {"topology_version": values["RABBITMQ_TOPOLOGY_VERSION"]}
 
 
 def verify_unit_files():
@@ -275,19 +270,6 @@ def parse_route(route_text):
             "api_ports": api_ports,
             "worker_ports": worker_ports,
             "scheduler_ports": scheduler_ports,
-            "legacy": False,
-        }
-    legacy = re.fullmatch(rf"# project2-active ([0-9]+) ({RELEASE_PATTERN})", lines[0])
-    if legacy:
-        port, release = legacy.groups()
-        if not 1 <= int(port) <= 65535:
-            raise ValueError("Unrecognized current route; inspect origin state before releasing")
-        return {
-            "release": release,
-            "api_ports": (port,),
-            "worker_ports": (),
-            "scheduler_ports": (),
-            "legacy": True,
         }
     raise ValueError("Unrecognized current route; inspect origin state before releasing")
 
@@ -302,10 +284,7 @@ def active_port(route_text):
 def nginx_route(release_id, ports):
     if not re.fullmatch(RELEASE_PATTERN, release_id):
         raise ValueError("Invalid release id")
-    if "api_ports" in ports:
-        api, worker, scheduler = ports["api_ports"], ports["worker_ports"], ports["scheduler_ports"]
-    else:
-        api, worker, scheduler = ports["api"], ports["worker"], ports["scheduler"]
+    api, worker, scheduler = ports["api"], ports["worker"], ports["scheduler"]
     if not api:
         raise ValueError("At least one API port is required")
     servers = "".join(f"    server 127.0.0.1:{port};\n" for port in api)
@@ -435,13 +414,8 @@ def validate_queue_name(name):
 
 def load_contract(release):
     path = release / "backend/release-contract.json"
-    default = {
-        "mqProtocolVersion": 1,
-        "requiredQueues": [],
-        "drainQueues": list(DEFAULT_DRAIN_QUEUES),
-    }
     if not path.is_file():
-        return default
+        raise RuntimeError("Release messaging contract is missing")
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -553,7 +527,7 @@ def validate_probe_mq(probe, contract, queues, require_empty=()):
     if probe.get("mqAccounts") is not True:
         raise RuntimeError("RabbitMQ runtime accounts are not usable")
     topology = probe.get("topologyVersion")
-    if not isinstance(topology, str) or not topology:
+    if not isinstance(topology, str) or not topology.strip():
         raise RuntimeError("RabbitMQ topology version is unavailable")
     observed = probe.get("queues")
     if not isinstance(observed, dict):
@@ -577,11 +551,23 @@ def load_state():
         state = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise RuntimeError("Deployment state is unreadable; inspect origin state") from error
-    if not isinstance(state, dict) or not isinstance(state.get("releases", {}), dict):
+    if (not isinstance(state, dict) or not isinstance(state.get("releases"), dict)
+            or not isinstance(state.get("active"), dict)):
         raise RuntimeError("Deployment state is invalid; inspect origin state")
-    state.setdefault("active", None)
-    state.setdefault("releases", {})
     return state
+
+
+def active_metadata(state, route):
+    active = state["active"]
+    name = active.get("release") if active else None
+    if (not isinstance(name, str) or not re.fullmatch(RELEASE_PATTERN, name)
+            or state["releases"].get(name) != active
+            or route is not None and name != route["release"]):
+        raise RuntimeError("Deployment state does not match the active route; inspect origin state")
+    topology = active.get("topologyVersion")
+    if not isinstance(topology, str) or not topology.strip():
+        raise RuntimeError("Active release topology version is unavailable")
+    return active
 
 
 def save_state(state):
@@ -616,12 +602,11 @@ def preflight_activation(release, old, settings):
         verify_forward_migrations(old_migrations, migrations)
         if old_contract["mqProtocolVersion"] != contract["mqProtocolVersion"]:
             raise RuntimeError("MQ protocol version is incompatible with the active release")
-        active = state.get("active")
-        if active is not None:
-            if active.get("release") != old["release"]:
-                raise RuntimeError("Deployment state does not match the active route; inspect origin state")
-            if active.get("mqProtocolVersion") not in (None, contract["mqProtocolVersion"]):
-                raise RuntimeError("MQ protocol version is incompatible with the deployment state")
+        active = active_metadata(state, old)
+        if active.get("mqProtocolVersion") != contract["mqProtocolVersion"]:
+            raise RuntimeError("MQ protocol version is incompatible with the deployment state")
+    elif state["active"] is not None:
+        raise RuntimeError("Initial deployment requires a fresh release state")
     queues = sorted(set(contract["requiredQueues"]) | set(contract["drainQueues"]))
     probe = probe_release(release, queues)
     schema_version = validate_probe_db(probe, migrations, require_exact=False)
@@ -655,9 +640,10 @@ def activate(sha, digest, upload):
     settings = deployment_settings()
     release = ROOT / "releases" / f"{sha}-{digest[:16]}"
     desired = desired_ports(settings)
-    if old is not None and old["release"] == release.name and not old["legacy"]:
+    if old is not None and old["release"] == release.name:
         old_ports = release_ports(old)
         if old_ports == desired:
+            active_metadata(load_state(), old)
             print(f"{sha} is already active")
             return
     verify_unit_files()
@@ -689,7 +675,7 @@ def activate(sha, digest, upload):
         for role in ("api", "worker", "scheduler"):
             for port in new_ports[role]:
                 health(port)
-        atomic_write(ROUTE, nginx_route(release.name, settings))
+        atomic_write(ROUTE, nginx_route(release.name, new_ports))
         reload_nginx()
         smoke(release, settings)
         for role in ROLES:
@@ -737,29 +723,28 @@ def rollback():
         raise RuntimeError("Rollback release files are missing")
     verify_unit_files()
     verify_java()
-    maintenance = maintenance_settings()
+    maintenance_settings()
     target_migrations = migration_metadata(release)
     target_contract = load_contract(release)
     state = load_state()
-    target_meta = state.get("releases", {}).get(target["release"]) or {}
+    target_meta = state["releases"].get(target["release"])
+    if not isinstance(target_meta, dict) or target_meta.get("release") != target["release"]:
+        raise RuntimeError("Rollback target metadata is missing or inconsistent")
+    expected_topology = target_meta.get("topologyVersion")
+    if not isinstance(expected_topology, str) or not expected_topology.strip():
+        raise RuntimeError("Rollback topology version is unavailable")
     current_text = ROUTE.read_text()
     current = parse_route(current_text)
+    active_meta = active_metadata(state, current)
     current_contract = None
-    current_protocol = None
-    if current is not None and current["release"] != target["release"]:
-        current_dir = ROOT / "releases" / current["release"]
-        if current_dir.is_dir():
-            current_contract = load_contract(current_dir)
-            current_protocol = current_contract["mqProtocolVersion"]
-    active_meta = state.get("active") or {}
-    if active_meta.get("release") not in (None, target["release"]):
-        if active_meta.get("mqProtocolVersion") is not None:
-            current_protocol = active_meta["mqProtocolVersion"]
-    if current_protocol is not None and current_protocol != target_contract["mqProtocolVersion"]:
+    protocol = target_contract["mqProtocolVersion"]
+    if target_meta.get("mqProtocolVersion") != protocol or active_meta.get("mqProtocolVersion") != protocol:
         raise RuntimeError("MQ protocol version is incompatible with the rollback target")
-    expected_topology = target_meta.get("topologyVersion") or maintenance["topology_version"]
-    if not expected_topology:
-        raise RuntimeError("Rollback topology version is unavailable")
+    if active_meta["release"] != target["release"]:
+        current_dir = ROOT / "releases" / active_meta["release"]
+        current_contract = load_contract(current_dir)
+        if current_contract["mqProtocolVersion"] != protocol:
+            raise RuntimeError("MQ protocol version is incompatible with the rollback target")
     drain_queues = set(target_contract["drainQueues"])
     required_queues = set(target_contract["requiredQueues"]) | set(target_contract["drainQueues"])
     if current_contract is not None:

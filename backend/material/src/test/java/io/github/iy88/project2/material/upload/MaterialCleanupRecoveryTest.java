@@ -5,12 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
+import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
 
 import java.time.Instant;
@@ -28,7 +30,7 @@ class MaterialCleanupRecoveryTest {
 
     private final MaterialObjectRepository objects = mock(MaterialObjectRepository.class);
     private final MaterialTasks tasks = mock(MaterialTasks.class);
-    private final MaterialCleanupRecovery recovery = new MaterialCleanupRecovery(objects, tasks, 30_000);
+    private final MaterialCleanupRecovery recovery = new MaterialCleanupRecovery(objects, tasks, 30_000, 120_000);
 
     @Test
     void dispatchesPendingCleanupWhenNoTaskExists() {
@@ -92,9 +94,68 @@ class MaterialCleanupRecoveryTest {
 
     @Test
     void readsBoundedPendingObjectIds() {
-        when(objects.cleanupPending(3)).thenReturn(List.of(pending()));
+        when(objects.cleanupPending(NOW, NOW.minusSeconds(120), 3)).thenReturn(List.of(pending()));
 
-        assertEquals(List.of(OBJECT), recovery.candidates(3));
+        assertEquals(List.of(OBJECT), recovery.candidates(NOW, 3));
+    }
+
+    @Test
+    void cleanupDoesNotClaimStagingForALiveExtraction() {
+        UUID writerId = UUID.randomUUID();
+        var object = new MaterialObjectEntity(OBJECT, KEY, "image/png", NOW.minusSeconds(1_900));
+        object.stage(writerId, UUID.randomUUID(), NOW);
+        when(objects.find(OBJECT, true)).thenReturn(Optional.of(object));
+        var extractions = mock(MaterialExtractionRepository.class);
+        when(extractions.tryLockWriter(writerId, NOW.minusSeconds(120))).thenReturn(false);
+        var cleanup = new MaterialCleanups(objects, extractions, mock(MaterialObjectStorage.class));
+
+        assertTrue(cleanup.claim(OBJECT, KEY, NOW).orElseThrow().waitingForWriter());
+        assertEquals("STAGED", object.objectStatus());
+    }
+
+    @Test
+    void redispatchesOnlyDueDeletesWhenThePutResultIsUnknown() {
+        UUID writerId = UUID.randomUUID();
+        UUID epoch = UUID.randomUUID();
+        var object = new MaterialObjectEntity(OBJECT, KEY, "image/png", NOW.minusSeconds(10));
+        object.stage(writerId, epoch, NOW);
+        object.startDerivedPut(writerId, epoch);
+        when(objects.find(OBJECT, true)).thenReturn(Optional.of(object));
+        when(tasks.latestDispatch(MaterialTasks.CLEANUP_ROUTE, OBJECT)).thenReturn(Optional.of(
+                new OutboxStore.Dispatch(1, PAYLOAD, "CONFIRMED", NOW)));
+        var extractions = mock(MaterialExtractionRepository.class);
+        when(extractions.tryLockWriter(eq(writerId), any())).thenReturn(true);
+        var cleanup = new MaterialCleanups(objects, extractions, mock(MaterialObjectStorage.class));
+
+        var deletion = cleanup.claim(OBJECT, KEY, NOW).orElseThrow();
+        assertTrue(deletion.derivedPutPending());
+        assertTrue(cleanup.markDeleted(deletion, NOW));
+        assertFalse(recovery.recover(OBJECT, NOW.plusSeconds(299)));
+        assertTrue(recovery.recover(OBJECT, NOW.plusSeconds(300)));
+
+        verify(tasks).cleanup(OBJECT, KEY, 2, NOW.plusSeconds(300));
+    }
+
+    @Test
+    void anEarlierDeleteCannotFinishAfterTheWriterAcknowledgesItsPut() {
+        UUID writerId = UUID.randomUUID();
+        UUID epoch = UUID.randomUUID();
+        var object = new MaterialObjectEntity(OBJECT, KEY, "image/png", NOW.minusSeconds(10));
+        object.stage(writerId, epoch, NOW);
+        object.startDerivedPut(writerId, epoch);
+        when(objects.find(OBJECT, true)).thenReturn(Optional.of(object));
+        var extractions = mock(MaterialExtractionRepository.class);
+        when(extractions.tryLockWriter(eq(writerId), any())).thenReturn(true);
+        var cleanup = new MaterialCleanups(objects, extractions, mock(MaterialObjectStorage.class));
+
+        var first = cleanup.claim(OBJECT, KEY, NOW).orElseThrow();
+        object.finishDerivedPut(writerId, epoch);
+        assertFalse(cleanup.markDeleted(first, NOW));
+        assertTrue(object.cleanupDue(NOW));
+
+        var followUp = cleanup.claim(OBJECT, KEY, NOW).orElseThrow();
+        assertTrue(cleanup.markDeleted(followUp, NOW));
+        assertFalse(object.cleanupDue(NOW.plusSeconds(300)));
     }
 
     private static MaterialObjectEntity pending() {

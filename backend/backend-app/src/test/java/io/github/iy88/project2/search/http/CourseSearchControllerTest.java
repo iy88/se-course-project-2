@@ -154,6 +154,16 @@ class CourseSearchControllerTest {
     }
 
     @Test
+    void publicDirectoryRejectsAnInvalidCursor() throws Exception {
+        when(search.publicBrowse(any(), any(), eq("!"), anyInt()))
+                .thenThrow(new SearchExceptions.InvalidSearchRequest("Invalid cursor."));
+
+        mvc.perform(get("/api/v1/public/courses").param("cursor", "!"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test
     void sessionSearchRequiresACurrentSession() throws Exception {
         mvc.perform(get("/api/v1/courses"))
                 .andExpect(status().isUnauthorized())

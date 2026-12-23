@@ -1,3 +1,4 @@
+import { ReadOnlyEvidence } from "./ReadOnlyEvidence";
 import { toast } from "@project2/ui/notifications";
 import { useState } from "react";
 import type { FeedbackDetail, FeedbackInboxItem } from "../api";
@@ -56,12 +57,14 @@ function FeedbackHandlingSection({
   feedbackId,
   revision,
   stage,
+  qa,
   assignee,
   currentAccountId,
 }: {
   feedbackId: string;
   revision: number | undefined;
   stage: string;
+  qa: boolean;
   assignee: FeedbackDetail["assignee"];
   currentAccountId: string | undefined;
 }) {
@@ -73,22 +76,31 @@ function FeedbackHandlingSection({
       </section>
     );
   }
-  const canAccept = stage === "pending" && assignee !== null && currentAccountId === assignee.id;
+  const isHandler = currentAccountId !== undefined && currentAccountId === assignee?.id;
+  const canAccept = isHandler && stage === "pending";
+  const canConclude = isHandler && stage === "in_progress";
   return (
     <>
       {canAccept ? <AcceptanceSection feedbackId={feedbackId} revision={revision} /> : null}
       <section className="feedback-section">
         <h3>分派</h3>
-        <FeedbackAssignmentForm feedbackId={feedbackId} revision={revision} />
+        <FeedbackAssignmentForm
+          key={feedbackId}
+          feedbackId={feedbackId}
+          revision={revision}
+          qa={qa}
+        />
       </section>
-      <section className="feedback-section">
-        <h3>结论</h3>
-        {stage === "replied" ? (
-          <p className="panel-hint">该反馈已回复，提交人提出异议后可再次处理。</p>
-        ) : (
-          <FeedbackConclusionForm feedbackId={feedbackId} revision={revision} />
-        )}
-      </section>
+      {canConclude || stage === "replied" ? (
+        <section className="feedback-section">
+          <h3>结论</h3>
+          {canConclude ? (
+            <FeedbackConclusionForm feedbackId={feedbackId} revision={revision} />
+          ) : (
+            <p className="panel-hint">该反馈已回复，提交人提出异议后可再次处理。</p>
+          )}
+        </section>
+      ) : null}
     </>
   );
 }
@@ -123,11 +135,15 @@ export function FeedbackDetailPanel({
         targetLabel={targetLabel}
         pendingTransferRequest={pendingTransferRequest}
       />
+      {!detail.isFetching && value.feedbackId === feedbackId ? (
+        <ReadOnlyEvidence detail={value} accountId={identity?.accountId} />
+      ) : null}
       <FeedbackHistorySection detail={value} />
       <MaterialRevisions detail={value} />
       <FeedbackHandlingSection
         feedbackId={value.feedbackId}
         revision={value.revision}
+        qa={value.targetType === "answer" || value.targetType === "citation"}
         stage={value.stage}
         assignee={value.assignee}
         currentAccountId={identity?.accountId}

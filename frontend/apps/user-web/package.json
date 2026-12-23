@@ -6,15 +6,18 @@
     "dev": "node ../../dev.mjs",
     "build": "rsbuild build --mode production --no-env",
     "typecheck": "tsc",
-    "test:e2e": "playwright test --project regression",
-    "test:screenshots": "playwright test --project screenshots"
+    "test:e2e": "playwright test --project regression && playwright test --config playwright.qa.config.mjs --project regression",
+    "test:qa": "playwright test --config playwright.qa.config.mjs",
+    "test:screenshots": "playwright test --project screenshots && playwright test --config playwright.qa.config.mjs --project screenshots"
   },
   "dependencies": {
+    "@assistant-ui/react": "0.15.44",
     "@project2/account-ui": "workspace:*",
     "@project2/api-client": "workspace:*",
     "@project2/ui": "workspace:*",
     "@tanstack/react-query": "5.108.4",
     "@tanstack/react-router": "1.171.0",
+    "@tanstack/react-virtual": "3.15.4",
     "@tiptap/core": "3.35.2",
     "@tiptap/markdown": "3.35.2",
     "@tiptap/pm": "3.35.2",

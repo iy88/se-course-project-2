@@ -5,13 +5,13 @@ import io.github.iy88.project2.http.ApiAccess;
 import io.github.iy88.project2.http.ApiFailure;
 import io.github.iy88.project2.http.PaginationLimits;
 import io.github.iy88.project2.statistics.CourseStudentCounts;
+import io.github.iy88.project2.statistics.LearningStatistics;
 import io.github.iy88.project2.statistics.LearningViews;
 import io.github.iy88.project2.statistics.LearningVisits;
 import io.github.iy88.project2.statistics.RecentBrowsing;
 import io.github.iy88.project2.statistics.RecentCourses;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -31,14 +31,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class LearningController {
     private final LearningVisits visits;
     private final CourseStudentCounts counts;
+    private final LearningStatistics statistics;
     private final RecentCourses recentCourses;
     private final RecentBrowsing recentBrowsing;
     private final PaginationLimits limits;
 
-    public LearningController(LearningVisits visits, CourseStudentCounts counts, RecentCourses recentCourses,
-            RecentBrowsing recentBrowsing, PaginationLimits limits) {
+    public LearningController(LearningVisits visits, CourseStudentCounts counts, LearningStatistics statistics,
+            RecentCourses recentCourses, RecentBrowsing recentBrowsing, PaginationLimits limits) {
         this.visits = visits;
         this.counts = counts;
+        this.statistics = statistics;
         this.recentCourses = recentCourses;
         this.recentBrowsing = recentBrowsing;
         this.limits = limits;
@@ -80,8 +82,15 @@ public class LearningController {
     @GetMapping("/sections/{sectionId}/visit-count")
     @ApiAccess(ApiAccess.Mode.SESSION)
     VisitCount sectionVisitCount(@PathVariable UUID sectionId) {
-        LearningViews.SectionStudentCounts snapshot = counts.sectionCounts(List.of(sectionId));
-        return new VisitCount("section", sectionId, snapshot.items().getFirst().studentCount(), snapshot.asOf());
+        LearningViews.StudentVisitCount snapshot = counts.sectionCount(sectionId);
+        return new VisitCount("section", sectionId, snapshot.studentVisits(), snapshot.asOf());
+    }
+
+    @GetMapping("/materials/{materialId}/visit-count")
+    @ApiAccess(ApiAccess.Mode.SESSION)
+    VisitCount materialVisitCount(@RequestAttribute(ApiAccess.IDENTITY) Identity identity, @PathVariable UUID materialId) {
+        LearningViews.StudentVisitCount snapshot = statistics.materialCount(identity.accountId(), materialId);
+        return new VisitCount("material", materialId, snapshot.studentVisits(), snapshot.asOf());
     }
 
     record VisitInput(UUID visitId, UUID courseId, UUID contentId, UUID sectionId) {

@@ -1,5 +1,7 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 import { READING_IDS, createReadingDouble } from "./support/fake-reading-api.mjs";
 
 const coursePath = `/courses/${READING_IDS.courseId}`;
@@ -24,6 +26,20 @@ async function startReading(page) {
   await signIn(page);
   return { account, reading };
 }
+
+test("无效的课程地址从左上角返回首页，无效小节从标题左侧返回目录", async ({ page }) => {
+  await createDiscoveryDouble().attach(page);
+  await startReading(page);
+  await page.goto("/courses/invalid");
+  await expect(page.getByRole("heading", { name: "页面未找到" })).toBeVisible();
+  const home = page.getByRole("link", { name: "返回", exact: true });
+  await expect(home).toHaveAttribute("href", "/");
+  await expect(page.locator(".not-found-page > :first-child")).toHaveClass("back-link");
+  await page.goto(sectionPath("invalid"));
+  const sectionBack = await expectBackHeading(page, "返回课程目录", "无法打开本节");
+  await sectionBack.click();
+  await expect(page).toHaveURL(/\/courses$/);
+});
 
 test("the published outline numbers unnumbered titles on desktop and mobile", async ({ page }) => {
   await startReading(page);
@@ -133,6 +149,7 @@ async function expectSectionMaterialReferences(page, reading) {
     page.locator(`[data-reference-id="${downloadReferenceId}"] .reading-reference-label`),
   ).toHaveText("模拟观测数据");
   const download = page.getByRole("link", { name: "打开资料（下载）" });
+  await expect(download).not.toHaveAttribute("target", "_blank");
   await expect(download).toHaveAttribute(
     "href",
     new RegExp(
@@ -145,6 +162,31 @@ async function expectSectionMaterialReferences(page, reading) {
   );
 }
 
+test("下载资料使用服务端中文文件名并保留当前阅读页", async ({ page }) => {
+  await startReading(page);
+  await page.goto(sectionPath(READING_IDS.sections.concept));
+  const download = page.getByRole("link", { name: "打开资料（下载）" });
+  await expect(download).toBeVisible();
+  const initial = page.url();
+  const count = page.context().pages().length;
+  await page.route("**/references/" + downloadReferenceId + "/open?*", (route) =>
+    route.fulfill({
+      headers: {
+        "Content-Disposition":
+          "attachment; filename*=UTF-8\x27\x27" + encodeURIComponent("课程练习.zip"),
+      },
+      contentType: "application/zip",
+      body: "fixture",
+    }),
+  );
+  const [file] = await Promise.all([
+    page.waitForEvent("download", { timeout: 5000 }),
+    download.click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("课程练习.zip");
+  expect(page.context().pages()).toHaveLength(count);
+  expect(page.url()).toBe(initial);
+});
 test("a section opens directly and moves to the next and previous section", async ({ page }) => {
   const { reading } = await startReading(page);
   await page.goto(sectionPath(READING_IDS.sections.concept));
@@ -257,6 +299,12 @@ test("a PDF reference embeds inline instead of showing an open row", async ({ pa
   await expect(frame).toHaveAttribute("title", "资料 PDF：PDF");
   await expect(reference).toHaveAttribute("data-reference-state", "ready");
   await expect(reference.getByRole("link")).toHaveCount(0);
+  await expect(
+    reference.getByRole("button", { name: "就本资料提问" }).locator("svg"),
+  ).toBeVisible();
+  await expect(
+    reference.getByRole("button", { name: "反馈资料内容" }).locator("svg"),
+  ).toBeVisible();
   await expect(reference.locator(".reading-reference-label")).toHaveCount(0);
   await expect(page.getByRole("link", { name: /打开资料（PDF）/u })).toHaveCount(0);
   await expect
@@ -418,6 +466,9 @@ test("material feedback follows the current version and stays hidden without one
   await page.goto(sectionPath(READING_IDS.sections.concept));
   await expect(page.getByRole("heading", { name: "1.2 第一个概念", level: 1 })).toBeVisible();
 
+  const downloadCard = page.locator(`[data-reference-id="${downloadReferenceId}"]`);
+  await expect(downloadCard.getByRole("link", { name: "打开资料（下载）" })).toBeVisible();
+  await expect(downloadCard.getByRole("button")).toHaveCount(0);
   const imageCard = page.locator(`[data-reference-id="${imageReferenceId}"]`);
   await imageCard.getByRole("button", { name: "反馈资料内容" }).click();
   const form = page.getByRole("region", { name: "反馈资料内容" });
@@ -432,7 +483,68 @@ test("material feedback follows the current version and stays hidden without one
     materialOpenVisitId: expect.any(String),
     description: "新版示意图需要核对。",
   });
+});
 
-  const downloadCard = page.locator(`[data-reference-id="${downloadReferenceId}"]`);
-  await expect(downloadCard.getByRole("button", { name: "反馈资料内容" })).toHaveCount(0);
+test("课程和小节标题旁的提问入口保留范围，章反馈独立提交", async ({ page }) => {
+  const { reading } = await startReading(page);
+  await page.goto(coursePath);
+  const row = page.locator(".reading-title-row");
+  const courseAsk = row.getByRole("link", { name: "就本课程提问" });
+  await expect(courseAsk).toHaveAttribute("href", `/qa?courseId=${READING_IDS.courseId}`);
+  await expect(courseAsk.locator("svg")).toBeVisible();
+  await expect(row.getByRole("button", { name: "反馈课程信息" }).locator("svg")).toBeVisible();
+  await page.getByRole("link", { name: "开始学习" }).click();
+  const sectionAsk = row.getByRole("link", { name: "就本节提问" });
+  await expect(sectionAsk).toHaveAttribute(
+    "href",
+    `/qa?courseId=${READING_IDS.courseId}&sectionId=${READING_IDS.sections.start}`,
+  );
+  await sectionAsk.hover();
+  expect(await sectionAsk.evaluate((el) => getComputedStyle(el, "::after").content)).toContain(
+    "就本节提问",
+  );
+  await expect(row.getByRole("button", { name: "反馈本节内容" })).toBeVisible();
+  const chapter = page
+    .locator(".reading-section-chapter")
+    .getByRole("button", { name: "反馈本章信息" });
+  await chapter.click();
+  const dialog = page.getByRole("dialog", { name: "反馈本章信息" });
+  await expect(dialog.getByLabel("反馈说明")).toBeFocused();
+  await dialog.getByLabel("反馈说明").fill("核对本章标题");
+  await dialog.getByRole("button", { name: "提交反馈" }).click();
+  await expect(dialog.getByRole("status")).toContainText("已提交反馈");
+  expect(reading.feedbackCalls.at(-1).body).toMatchObject({
+    targetType: "chapter",
+    targetId: READING_IDS.chapters.first,
+    courseId: READING_IDS.courseId,
+    contentId: READING_IDS.contentId,
+  });
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await expect(chapter).toBeFocused();
+});
+
+test("窄屏资料操作在图片下方，关闭反馈回到原处并可就当前版本提问", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await startReading(page);
+  await page.goto(sectionPath(READING_IDS.sections.concept));
+  const card = page.locator(`[data-reference-id="${imageReferenceId}"]`);
+  const ask = card.getByRole("button", { name: "就本资料提问" });
+  const feedback = card.getByRole("button", { name: "反馈资料内容" });
+  await feedback.scrollIntoViewIfNeeded();
+  const image = await card.locator("img").boundingBox();
+  const icon = await ask.boundingBox();
+  expect(icon.y).toBeGreaterThanOrEqual(image.y + image.height);
+  expect((await feedback.boundingBox()).y).toBe(icon.y);
+  const y = await page.evaluate(() => window.scrollY);
+  await feedback.click();
+  await expect(page.getByRole("dialog", { name: "反馈资料内容" })).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(feedback).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.route("**/qa?**", (route) => route.fulfill({ body: "QA", contentType: "text/html" }));
+  await ask.click();
+  await expect(page).toHaveURL(
+    `/qa?courseId=${READING_IDS.courseId}&sectionId=${READING_IDS.sections.concept}&materialVersionId=${READING_IDS.materialVersions.image}`,
+  );
 });

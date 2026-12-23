@@ -30,6 +30,6 @@ I02 合并后的具体契约差异见 [封板门禁](contract-closure-checklist.
 
 ## 开工规则
 
-先评审 [公共契约](00-public-contract.md)、[跨切片端口](cross-slice-contracts.md)、[持久化](storage-contract.md)、[运行时](runtime-dependencies-contract.md)、[UI](qa-ui-design.md) 和 [夹具](contract-fixtures.json)。本设计 PR 不声称已经生成 OpenAPI/TS、Java 接口或编译通过；在最终 I02 SHA 上由 03 同一共享基线 PR（可在本 PR 后续提交补齐）一次写入实际 OpenAPI、TS、端口、消息编解码、共享路由/组件 props、合同测试和测试替身，按 [封板清单](contract-closure-checklist.md)核验后，01–04 从同一合并 SHA 开分支。无需等待其他业务切片完成。仅共享接口已合入不代表业务已实现。
+先评审 [公共契约](00-public-contract.md)、[跨切片端口](cross-slice-contracts.md)、[持久化](storage-contract.md)、[运行时](runtime-dependencies-contract.md)、[UI](qa-ui-design.md) 和 [夹具](contract-fixtures.json)。**当前设计源已按 D1—D7 与公共契约 v3 回收**：唯一原文 `thinking:string|null`/`content:string`、delta `{answerVersionId,channel,textAppend}`、sources 依据分离、真实 callId/对象引用和 A-32 D7 基线见公共契约；测试夹具 v3 覆盖空思考、双通道、跨帧 cite、稀疏编号、多轮、旧版、失败回放与 D7 正反例。本设计 PR 不声称已经生成 OpenAPI/TS、Java 接口或编译通过；在最终 I02 SHA 上由 K 同一共享基线 PR 一次写入实际 OpenAPI、TS、端口、消息编解码、共享路由/组件 props、合同测试和测试替身，按 [封板清单](contract-closure-checklist.md)核验后，01–04 从同一合并 SHA 开分支。无需等待其他业务切片完成。仅共享接口已合入不代表业务已实现。
 
 各负责人前后端、测试和证据端到端负责；03 是以服务能力为产物的后端切片，不人为增加 UI。独立测试使用共同 fixture + 测试源集替身、各自真实 PG 迁移；不得把生产 placeholder、固定结果或绕过权限提交。缺契约先开 issue，暂停受影响工作，03 统一修订并合入后恢复。禁止跨模块直写表、重复实现；共享文件单人维护。按 [业务 PR SOP](../06-业务实现PR提交SOP.md) 顶层评论记录候选 SHA、业务行为/失败分支和真实运行截图，纯后端明确无 UI。CI 不连真实 OSS/LLM，行 85% / 分支 65% 门禁不变。设计合入并不关闭 I02 或自动建实施 issue；待确认后建 I03 父 issue、01–05 子 issue。

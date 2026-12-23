@@ -1,3 +1,4 @@
+import { feedbackTransferReason, feedbackAuditOutcome } from "@project2/ui/feedback-labels";
 import { parseFeedbackSearch } from "../search";
 import { NavigationIcon } from "@project2/ui/shell";
 import { ApiError, type FeedbackDispute } from "@project2/api-client";
@@ -67,7 +68,7 @@ function FeedbackBackLink() {
     <Link
       to="/feedback"
       search={search}
-      className="navigation-icon-link button button-secondary button-sm"
+      className="back-link"
       aria-label="返回反馈列表"
       title="返回反馈列表"
     >
@@ -78,9 +79,9 @@ function FeedbackBackLink() {
 
 export function FeedbackDetailHeader() {
   return (
-    <div className="panel-heading">
-      <h2>反馈详情</h2>
+    <div className="back-heading">
       <FeedbackBackLink />
+      <h2>反馈详情</h2>
     </div>
   );
 }
@@ -95,7 +96,7 @@ export function FeedbackDetailErrorPanel({
   const errorStatus = error instanceof ApiError ? error.status : undefined;
   return (
     <section className="panel">
-      <h2>反馈详情</h2>
+      <FeedbackDetailHeader />
       <div className="notice notice-error" role="alert">
         {apiStatusMessage(error, "反馈详情加载失败，请重试。")}
         <button type="button" className="link-button" onClick={onRefresh}>
@@ -106,7 +107,6 @@ export function FeedbackDetailErrorPanel({
         <p className="panel-hint">该事项已失效或你暂无访问权限</p>
       ) : null}
       <div className="actions">
-        <FeedbackBackLink />
         <Link
           to="/notifications"
           className="navigation-icon-link button button-secondary button-sm"
@@ -148,7 +148,7 @@ export function FeedbackFacts({
       )}
       {targetVersionOf(detail) ? row("目标版本", targetVersionOf(detail)) : null}
       {descriptionOf(detail) ? row("提交说明", descriptionOf(detail)) : null}
-      {row("转派原因", detail.transferReason ?? "无")}
+      {row("转派原因", feedbackTransferReason(detail.transferReason, Boolean(assignee)))}
       {row(
         "待处理转派申请",
         pendingTransferRequest === undefined
@@ -233,7 +233,7 @@ export function MaterialRevisions({ detail }: { detail: FeedbackDetail }) {
                 <td>{revision.materialId}</td>
                 <td>{versionText(revision.currentAvailableVersion)}</td>
                 <td>{versionText(revision.candidateVersion)}</td>
-                <td>{revision.auditOutcome}</td>
+                <td>{feedbackAuditOutcome(revision.auditOutcome)}</td>
                 <td>{revision.visibleReasonSummary}</td>
               </tr>
             ))}

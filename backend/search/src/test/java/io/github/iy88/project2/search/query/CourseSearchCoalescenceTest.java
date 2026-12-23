@@ -193,7 +193,7 @@ class CourseSearchCoalescenceTest {
                     new EmbeddingSettings("dashscope", "pending-model", 4, 15_000, "rag-chunks-gtest-", "pending",
                             "rag-chunks-gtest-pending"),
                     Clock.fixed(NOW, ZoneOffset.UTC));
-            return new CourseSearchService(courses, materials, embedding, projection, scopes,
+            return new CourseSearchService(courses, materials.port, embedding, projection, scopes,
                     (GenerationReader) () -> java.util.Optional.of(GENERATION), snapshots, revision::get);
         }
     }

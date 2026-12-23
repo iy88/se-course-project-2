@@ -1,5 +1,5 @@
 import { ApiError } from "@project2/api-client";
-import { useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { AccountApi, Identity } from "./types";
 import {
   CodeField,
@@ -28,14 +28,82 @@ export function SecuritySettings({
   reauthenticate: Reauthenticate;
 }) {
   return (
-    <>
+    <section className="panel account-panel account-security" aria-labelledby="security-title">
+      <h2 id="security-title">账号安全</h2>
       <PasswordSettings accountApi={accountApi} reauthenticate={reauthenticate} />
       <EmailSettings
         email={identity.email}
         accountApi={accountApi}
         reauthenticate={reauthenticate}
       />
-    </>
+    </section>
+  );
+}
+
+function SecurityRow({
+  kind,
+  busy,
+  onCancel,
+  children,
+}: {
+  kind: "password" | "email";
+  busy: boolean;
+  onCancel: () => void;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const password = kind === "password";
+  const action = password ? "修改密码" : "更换邮箱";
+  return (
+    <div className="security-row">
+      <div className="security-summary">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          {password ? (
+            <>
+              <rect x="5" y="10" width="14" height="11" rx="2" />
+              <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2" />
+            </>
+          ) : (
+            <>
+              <rect x="3" y="5" width="18" height="14" rx="2" />
+              <path d="m4 7 8 6 8-6" />
+            </>
+          )}
+        </svg>
+        <div>
+          <h3>{password ? "登录密码" : "登录邮箱"}</h3>
+          <p className="muted account-note">
+            {password ? "修改后需要重新登录。" : "需要验证新旧两个邮箱。"}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="button button-secondary button-sm"
+          aria-label={open ? `取消${action}` : action}
+          aria-controls={id}
+          aria-expanded={open}
+          disabled={busy}
+          onClick={() => {
+            if (open) onCancel();
+            setOpen(!open);
+          }}
+        >
+          {open ? "取消" : action}
+        </button>
+      </div>
+      <div id={id} hidden={!open}>
+        {open ? children : null}
+      </div>
+    </div>
   );
 }
 
@@ -49,8 +117,7 @@ function PasswordSettings({
   const action = useAction();
   const [hasAllPasswords, setHasAllPasswords] = useState(false);
   return (
-    <section className="panel account-panel" aria-labelledby="password-settings-title">
-      <h2 id="password-settings-title">修改密码</h2>
+    <SecurityRow kind="password" busy={action.busy} onCancel={() => setHasAllPasswords(false)}>
       <form
         className="form"
         onInput={(event) => {
@@ -88,7 +155,7 @@ function PasswordSettings({
           </button>
         </fieldset>
       </form>
-    </section>
+    </SecurityRow>
   );
 }
 
@@ -186,9 +253,15 @@ function EmailSettings({
   }
 
   return (
-    <section className="panel account-panel" aria-labelledby="email-settings-title">
-      <h2 id="email-settings-title">更换邮箱</h2>
-
+    <SecurityRow
+      kind="email"
+      busy={action.busy}
+      onCancel={() => {
+        setNewEmail("");
+        setPair(undefined);
+        setHasBothCodes(false);
+      }}
+    >
       <form
         className="form"
         onInput={(event) => {
@@ -232,6 +305,6 @@ function EmailSettings({
           onSend={send}
         />
       </form>
-    </section>
+    </SecurityRow>
   );
 }

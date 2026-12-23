@@ -15,6 +15,8 @@ import jakarta.persistence.Table;
 @Entity
 @Table(name = "account_email_verification", schema = "public")
 public class AccountEmailVerificationEntity {
+    public enum DeliveryOutcome { SENDING, NOT_SENT, REJECTED, UNKNOWN, ACCEPTED }
+
     @Id
     private UUID id;
 
@@ -78,6 +80,10 @@ public class AccountEmailVerificationEntity {
 
     @Column(name = "delivered_at")
     private Instant deliveredAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "delivery_outcome")
+    private DeliveryOutcome deliveryOutcome;
 
     protected AccountEmailVerificationEntity() {
     }
@@ -175,6 +181,10 @@ public class AccountEmailVerificationEntity {
         return deliveryDeadline;
     }
 
+    public DeliveryOutcome deliveryOutcome() {
+        return deliveryOutcome;
+    }
+
     public boolean active(Instant now) {
         return consumedAt == null && revokedAt == null && expiresAt.isAfter(now);
     }
@@ -183,6 +193,13 @@ public class AccountEmailVerificationEntity {
         deliveryAttemptId = attempt;
         deliveryDeadline = expiresAt.isBefore(deadline) ? expiresAt : deadline;
         deliveryAttempts++;
+    }
+
+    void abandonSubmission() {
+        deliveryOutcome = DeliveryOutcome.UNKNOWN;
+        protectedCode = null;
+        deliveryAttemptId = null;
+        deliveryDeadline = null;
     }
 
     public boolean deliveryInFlight(Instant now) {

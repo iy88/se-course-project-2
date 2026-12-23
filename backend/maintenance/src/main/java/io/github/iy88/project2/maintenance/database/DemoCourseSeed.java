@@ -4,13 +4,10 @@ import io.github.iy88.project2.course.CourseReviewService;
 import io.github.iy88.project2.course.CourseSupport;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -73,6 +70,7 @@ final class DemoCourseSeed {
         seedMap(ctx);
         seedNoise(ctx);
         seedHandoff(ctx);
+        DemoCourseCatalog.seed(ctx, reviews);
     }
 
     private static DemoCourseRows.MainContent prepareMainContent(DemoContext ctx) throws IOException {
@@ -142,15 +140,20 @@ final class DemoCourseSeed {
         DemoCourseRows.insertContent(ctx, key, "draft", draftId, courseId, "DRAFT", 0, COURSE_NAMES[0],
                 COURSE_INTROS[0], categoryId, tagIds, main.chapters(), DemoCourseRows.mainBindings(ctx, main, key),
                 main.refsBySection(), created);
-        var submitted = reviews.submit(new CourseSupport.Actor(ctx.account("field0").id(), "TEACHER", false),
-                courseId, new CourseReviewService.Submission("FIRST_PUBLISH", 7L, DEFAULT_REVIEW_NOTE));
-        var decided = reviews.decide(new CourseSupport.Actor(ctx.account("dean").id(), "ADMIN", true),
-                submitted.requestId(), new CourseReviewService.Decision("APPROVE", 7L, null, false, null));
-        if (decided.publishedContentId() == null) {
-            throw new IllegalStateException("The first joint review did not create a publication candidate");
-        }
+        UUID candidateId = approveFirstPublication(ctx, reviews, courseId, 7L);
         ctx.courses.put(key, new DemoContext.CourseRef(courseId, draftId,
-                Map.of("draft", draftId, "c0", decided.publishedContentId()), chapterRefs, mainRefs));
+                Map.of("draft", draftId, "c0", candidateId), chapterRefs, mainRefs));
+    }
+
+    static UUID approveFirstPublication(DemoContext ctx, CourseReviewService reviews, UUID courseId, long revision) {
+        var submitted = reviews.submit(new CourseSupport.Actor(ctx.account("field0").id(), "TEACHER", false),
+                courseId, new CourseReviewService.Submission("FIRST_PUBLISH", revision, DEFAULT_REVIEW_NOTE));
+        var decided = reviews.decide(new CourseSupport.Actor(ctx.account("dean").id(), "ADMIN", true),
+                submitted.requestId(), new CourseReviewService.Decision("APPROVE", revision, null, false, null));
+        if (decided.publishedContentId() == null) {
+            throw new IllegalStateException("The first review did not create a publication candidate: " + courseId);
+        }
+        return decided.publishedContentId();
     }
 
     private static void seedBank(DemoContext ctx) {

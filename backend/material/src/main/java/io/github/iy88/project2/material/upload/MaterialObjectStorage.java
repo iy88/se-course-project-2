@@ -22,9 +22,14 @@ public interface MaterialObjectStorage {
 
     String signGet(String objectKey, Instant expiresAt);
 
+    String signDownload(String objectKey, String fileName, Instant expiresAt);
+
     ObjectStat stat(String objectKey) throws IOException;
 
     void read(String objectKey, long confirmedSize, Consumer<byte[]> consumer) throws IOException;
+
+    /** Writes a server-side derived object; the key is unique and overwrite is forbidden. */
+    void put(String objectKey, String mediaType, byte[] content) throws IOException;
 
     void delete(String objectKey) throws IOException;
 }

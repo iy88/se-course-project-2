@@ -1,3 +1,4 @@
+import { parseCourseReadingPath } from "@project2/api-client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -37,7 +38,7 @@ export function useIdentitySync() {
       clearProtectedCaches(queryClient);
       clearReadingCaches();
       const path = normalizeEntryPath(router.state.location.pathname);
-      if (isProtectedPath(path)) {
+      if (isProtectedPath(path) || parseCourseReadingPath(path)) {
         void router.navigate({ to: "/login", search: { redirect: path } });
       }
     });

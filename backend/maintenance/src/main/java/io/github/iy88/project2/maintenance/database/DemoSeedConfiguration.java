@@ -183,6 +183,11 @@ final class DemoSeedConfiguration {
         }
 
         @Override
+        public String signDownload(String objectKey, String fileName, Instant expiresAt) {
+            return signGet(objectKey, expiresAt);
+        }
+
+        @Override
         public String signGet(String objectKey, Instant expiresAt) {
             throw unused();
         }
@@ -199,6 +204,11 @@ final class DemoSeedConfiguration {
 
         @Override
         public void delete(String objectKey) throws IOException {
+            throw unused();
+        }
+
+        @Override
+        public void put(String objectKey, String mediaType, byte[] content) throws IOException {
             throw unused();
         }
 

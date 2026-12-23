@@ -9,12 +9,31 @@ public enum FeedbackType {
     COURSE_METADATA("course_metadata", FeedbackPorts.TargetType.COURSE),
     CHAPTER_METADATA("chapter_metadata", FeedbackPorts.TargetType.CHAPTER),
     SECTION_CONTENT("section_content", FeedbackPorts.TargetType.SECTION),
-    MATERIAL_CONTENT("material_content", FeedbackPorts.TargetType.MATERIAL);
+    MATERIAL_CONTENT("material_content", FeedbackPorts.TargetType.MATERIAL),
+    ANSWER_ERROR("answer_error", "answer"),
+    CITATION_ISSUE("citation_issue", "citation");
 
     private final String wireValue;
     private final FeedbackPorts.TargetType targetType;
 
+    private final String targetWireValue;
+
+    FeedbackType(String wireValue, String targetWireValue) {
+        this.wireValue = wireValue;
+        this.targetType = null;
+        this.targetWireValue = targetWireValue;
+    }
+
+    boolean isQa() {
+        return targetType == null;
+    }
+
+    String targetWireValue() {
+        return targetWireValue;
+    }
+
     FeedbackType(String wireValue, FeedbackPorts.TargetType targetType) {
+        this.targetWireValue = wire(targetType);
         this.wireValue = wireValue;
         this.targetType = targetType;
     }
@@ -29,10 +48,12 @@ public enum FeedbackType {
 
     /** Resolves the submitted pair and rejects a category that does not belong to the target. */
     public static FeedbackType parse(String rawTargetType, String rawType) {
-        FeedbackPorts.TargetType targetType = parseTargetType(rawTargetType);
+        if (!"answer".equals(rawTargetType) && !"citation".equals(rawTargetType)) {
+            parseTargetType(rawTargetType);
+        }
         for (FeedbackType candidate : values()) {
             if (candidate.wireValue.equals(rawType)) {
-                if (candidate.targetType != targetType) {
+                if (!candidate.targetWireValue.equals(rawTargetType)) {
                     throw FeedbackFailure.input("type");
                 }
                 return candidate;

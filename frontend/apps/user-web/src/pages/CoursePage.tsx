@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import { CourseCoverBanner } from "../components/reading/CourseCoverBanner";
 import { FeedbackForm } from "../components/reading/FeedbackForm";
 import { TocColumn } from "../components/reading/CourseToc";
-import { ReadingHeader } from "../components/reading/ReadingHeader";
+import { ReadingFeedbackButton, ReadingHeader } from "../components/reading/ReadingHeader";
 import { ReadingLink } from "../components/reading/ReadingLink";
+import { QaEntryLink } from "../features/qa/QaEntryLink";
 import { VisitNotice } from "../components/reading/VisitNotice";
 import { RetryPanel } from "../components/StatusPanel";
 import { useCourseDetail, useCourseOutline } from "../hooks/use-course-reading";
@@ -17,17 +18,19 @@ import { firstSectionOf } from "../reading/prefetch-budget";
 function InvalidCourse() {
   return (
     <section className="status-card" role="alert">
-      <h2>无法打开该课程</h2>
+      <div className="back-heading">
+        <Link
+          to="/courses"
+          search={{}}
+          className="back-link"
+          aria-label="返回课程目录"
+          title="返回课程目录"
+        >
+          <NavigationIcon name="back" />
+        </Link>
+        <h2>无法打开该课程</h2>
+      </div>
       <p>课程地址无效，请从课程目录重新进入。</p>
-      <Link
-        to="/courses"
-        search={{}}
-        className="navigation-icon-link button"
-        aria-label="返回课程目录"
-        title="返回课程目录"
-      >
-        <NavigationIcon name="back" />
-      </Link>
     </section>
   );
 }
@@ -66,21 +69,14 @@ export function CoursePage({ courseId }: { courseId: string }) {
           title={detail.data?.name ?? "课程学习"}
           lead={detail.data?.intro}
           actions={
-            first || contentId ? (
+            outline.data ? (
               <>
-                {first ? (
-                  <ReadingLink courseId={courseId} sectionId={first.sectionId} className="button">
-                    开始学习
-                  </ReadingLink>
-                ) : null}
+                <QaEntryLink courseId={courseId} />
                 {contentId ? (
-                  <button
-                    type="button"
-                    className="button button-secondary"
+                  <ReadingFeedbackButton
+                    label="反馈课程信息"
                     onClick={() => setFeedbackOpen(true)}
-                  >
-                    反馈课程信息
-                  </button>
+                  />
                 ) : null}
               </>
             ) : undefined
@@ -95,7 +91,15 @@ export function CoursePage({ courseId }: { courseId: string }) {
             busy={outline.isFetching}
           />
         ) : null}
-        {first ? <p className="muted">从「{first.title}」开始。</p> : null}
+        {first ? (
+          <div className="reading-start">
+            <ReadingLink courseId={courseId} sectionId={first.sectionId} className="button">
+              开始学习
+              <NavigationIcon name="forward" />
+            </ReadingLink>
+            <span className="muted">从「{first.title}」开始。</span>
+          </div>
+        ) : null}
         {contentId && feedbackOpen ? (
           <FeedbackForm
             target={{

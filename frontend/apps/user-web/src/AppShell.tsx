@@ -1,4 +1,4 @@
-import { parseCourseReadingPath } from "@project2/api-client";
+import { parseCourseReadingPath, parseQaPath } from "@project2/api-client";
 import { Outlet, useMatch, useRouterState } from "@tanstack/react-router";
 import { SiteFooter } from "@project2/ui/site-footer";
 import { AppHeader } from "./components/AppHeader";
@@ -28,6 +28,13 @@ function currentSession(identity: IdentityResult, check: IdentityCheck): Session
   return { status: "ready", identity: identity.data ?? null };
 }
 
+function mainClassName(noMatch: boolean, qaWorkspace: boolean, accountEntry: boolean): string {
+  if (noMatch) return "app-main not-found-main";
+  if (qaWorkspace) return "app-main qa-layout";
+  if (accountEntry) return "app-main auth-main";
+  return "app-main";
+}
+
 export function AppShell() {
   const pathname = useRouterState({
     select: (state) => normalizeEntryPath(state.location.pathname),
@@ -44,16 +51,13 @@ export function AppShell() {
   const accountEntry =
     isGuestOnlyPath(pathname) || pathname === "/activate" || pathname === "/forbidden";
   const publicFailure = !noMatch && !guarded && !accountEntry && session.status === "unavailable";
+  const qaWorkspace = parseQaPath(pathname) !== undefined;
 
   return (
     <SessionContext.Provider value={session}>
       <div className="app">
         <AppHeader session={session} signOut={signOut} />
-        <main
-          className={
-            noMatch ? "app-main not-found-main" : accountEntry ? "app-main auth-main" : "app-main"
-          }
-        >
+        <main className={mainClassName(noMatch, qaWorkspace, accountEntry)}>
           {publicFailure ? <PublicIdentityNotice error={session.error} onRetry={verify} /> : null}
           {guarded && session.status === "checking" ? (
             <LoadingScreen label="正在确认登录状态…" />
@@ -63,7 +67,7 @@ export function AppShell() {
             <Outlet />
           )}
         </main>
-        <SiteFooter />
+        {qaWorkspace ? null : <SiteFooter />}
       </div>
     </SessionContext.Provider>
   );

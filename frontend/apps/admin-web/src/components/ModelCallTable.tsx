@@ -1,4 +1,6 @@
-import type { ModelCallAttempt, ModelCallPage } from "../api";
+import "./model-call-table.css";
+import { modelCallPurposeLabels } from "../model-usage-api";
+import type { ModelCallAttempt, ModelCallPage } from "../model-usage-api";
 import {
   countText,
   dimensionText,
@@ -6,7 +8,6 @@ import {
   latencyText,
   modelCallOperationLabels,
   modelCallOutcomeLabels,
-  modelCallPurposeLabels,
   outputTokenText,
   providerRequestIdText,
   tokenValueText,
@@ -32,6 +33,16 @@ function CallInternals({ call }: { call: ModelCallAttempt }) {
       <div className="detail-row">
         <dt>操作</dt>
         <dd>{modelCallOperationLabels[call.operation]}</dd>
+      </div>
+      <div className="detail-row">
+        <dt>发送状态</dt>
+        <dd>
+          {call.sentAt != null ? "已发送" : call.outcome === "PREPARED" ? "未出站" : "未确认"}
+        </dd>
+      </div>
+      <div className="detail-row">
+        <dt>缓存命中输入 Token</dt>
+        <dd>{tokenValueText(call.cacheHitInputTokens)}</dd>
       </div>
       <div className="detail-row">
         <dt>是否重试</dt>
@@ -75,7 +86,7 @@ export function ModelCallTable({
   return (
     <>
       <div
-        className="table-scroll"
+        className="table-scroll model-call-scroll"
         role="region"
         aria-labelledby="model-calls-table-caption"
         tabIndex={0}

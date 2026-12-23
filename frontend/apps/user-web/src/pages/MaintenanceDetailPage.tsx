@@ -1,3 +1,4 @@
+import { api } from "../api";
 import { NavigationIcon } from "@project2/ui/shell";
 import {
   isMaintenanceUnavailableError,
@@ -6,11 +7,7 @@ import {
   type CourseMaintenanceItem,
 } from "@project2/api-client/maintenance";
 import { MaintenanceActionControls } from "@project2/ui/maintenance-actions";
-import {
-  MaintenanceHistoryView,
-  MaintenanceItemFacts,
-  maintenanceAccountNames,
-} from "@project2/ui/maintenance-detail";
+import { MaintenanceHistoryView, MaintenanceItemFacts } from "@project2/ui/maintenance-detail";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { canUse, type Identity } from "../identity";
@@ -19,16 +16,31 @@ import {
   useMaintenanceHistory,
   useMaintenanceIdentity,
   useMaintenanceItem,
-  useMaintenanceTargets,
 } from "../features/course-maintenance/hooks";
 
 const historyPageSize = 20;
+
+function MaintenanceBackLink() {
+  return (
+    <Link
+      to="/teacher/maintenance"
+      className="back-link"
+      aria-label="返回维护待办"
+      title="返回维护待办"
+    >
+      <NavigationIcon name="back" />
+    </Link>
+  );
+}
 
 function MaintenanceUnavailable({ message }: { message: string }) {
   return (
     <section className="page">
       <header className="page-head">
-        <h1>课程维护详情</h1>
+        <div className="back-heading">
+          <MaintenanceBackLink />
+          <h1>课程维护详情</h1>
+        </div>
       </header>
       <div className="panel">
         <div className="notice notice-error" role="alert">
@@ -42,14 +54,6 @@ function MaintenanceUnavailable({ message }: { message: string }) {
             title="返回站内通知"
           >
             <NavigationIcon name="notifications" />
-          </Link>
-          <Link
-            to="/teacher/maintenance"
-            className="navigation-icon-link button button-secondary"
-            aria-label="返回维护待办"
-            title="返回维护待办"
-          >
-            <NavigationIcon name="tasks" />
           </Link>
         </div>
       </div>
@@ -70,6 +74,12 @@ function MaintenanceLoading() {
 function MaintenanceLoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
     <section className="page">
+      <header className="page-head">
+        <div className="back-heading">
+          <MaintenanceBackLink />
+          <h1>课程维护详情</h1>
+        </div>
+      </header>
       <div className="panel">
         <div className="notice notice-error" role="alert">
           {maintenanceErrorMessage(error, "维护事项加载失败，请重试。")}
@@ -96,7 +106,6 @@ function MaintenanceDetailContent({
   value,
   transferId,
   identity,
-  targets,
   action,
   history,
   historyPage,
@@ -105,22 +114,20 @@ function MaintenanceDetailContent({
   value: CourseMaintenanceItem;
   transferId?: string;
   identity: Identity | null;
-  targets: ReturnType<typeof useMaintenanceTargets>;
   action: ReturnType<typeof useMaintenanceAction>;
   history: ReturnType<typeof useMaintenanceHistory>;
   historyPage: number;
   onHistoryPageChange: (page: number) => void;
 }) {
   const transferScoped = transferId !== undefined;
-  const accountNames = maintenanceAccountNames(
-    [...targets.teachers, ...targets.maintainers],
-    value.assignee,
-  );
   const canEditCourse = identity !== null && canUse(identity, "teacher");
   return (
     <section className="page">
       <header className="page-head">
-        <h1>课程维护详情</h1>
+        <div className="back-heading">
+          <MaintenanceBackLink />
+          <h1>课程维护详情</h1>
+        </div>
         <p className="lead">事项办结仅记录处理结论，课程修改仍按原有草稿、送审与发布流程进行。</p>
       </header>
       <div className="panel">
@@ -135,14 +142,7 @@ function MaintenanceDetailContent({
             >
               <NavigationIcon name="notifications" />
             </Link>
-            <Link
-              to="/teacher/maintenance"
-              className="navigation-icon-link button button-secondary button-sm"
-              aria-label="返回维护待办"
-              title="返回维护待办"
-            >
-              <NavigationIcon name="tasks" />
-            </Link>
+
             {canEditCourse ? (
               <Link
                 to="/teacher/courses/$courseId"
@@ -157,12 +157,12 @@ function MaintenanceDetailContent({
             ) : null}
           </div>
         </div>
-        <MaintenanceItemFacts item={value} accountNames={accountNames} />
+        <MaintenanceItemFacts item={value} />
         <MaintenanceActionControls
           item={value}
           transferScoped={transferScoped}
           originalTransferId={transferId}
-          targets={targets}
+          targets={{ searchTeachers: api.adminAccounts.searchTeachers }}
           describeError={(failure) => maintenanceErrorMessage(failure)}
           onAction={async (body, idempotencyKey) => {
             await action.mutateAsync({ itemId: value.itemId, body, idempotencyKey });
@@ -198,7 +198,6 @@ export function MaintenanceDetailPage({
   const validId = isMaintenanceUuid(itemId);
   const item = useMaintenanceItem(identity, validId ? itemId : "");
   const action = useMaintenanceAction(identity);
-  const targets = useMaintenanceTargets(identity, item.data);
   const [historyPage, setHistoryPage] = useState(1);
   const history = useMaintenanceHistory(
     identity,
@@ -227,7 +226,6 @@ export function MaintenanceDetailPage({
       value={value}
       transferId={transferId}
       identity={identity}
-      targets={targets}
       action={action}
       history={history}
       historyPage={historyPage}

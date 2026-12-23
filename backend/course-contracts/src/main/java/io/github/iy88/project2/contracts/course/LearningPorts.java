@@ -49,6 +49,11 @@ public interface LearningPorts {
         CourseTitles readCurrentTitles(UUID viewerAccountId, List<UUID> courseIds, List<SectionKey> sections);
     }
 
+    interface PublishedSections {
+        /** Checks a logical section ID against the current published content. */
+        boolean isPublished(UUID sectionId);
+    }
+
     interface MaterialRecordTitles {
         Map<UUID, String> readCurrentTitles(UUID viewerAccountId, List<UUID> materialIds);
     }

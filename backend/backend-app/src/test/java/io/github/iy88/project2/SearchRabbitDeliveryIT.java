@@ -587,7 +587,7 @@ class SearchRabbitDeliveryIT {
 
         @Bean
         MaterialPorts searchRabbitMaterialPorts(AcceptanceFixtureStore store) {
-            return new AcceptanceMaterialPorts(store);
+            return AcceptanceMaterialPorts.create(store);
         }
     }
 

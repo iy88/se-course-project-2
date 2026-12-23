@@ -24,11 +24,10 @@ class FeedbackMaterialScope implements FeedbackPorts.FeedbackScope {
         if (feedback == null) {
             return false;
         }
-        var related = feedbacks.relatedMaterials(feedbackId);
-        if (related != null && !related.isEmpty()) {
-            return related.stream().anyMatch(material -> materialId.equals(material.materialId()));
+        if (feedback.qa != null) {
+            return feedback.qa.materialIds().contains(materialId);
         }
-        // Legacy rows without a related-material snapshot may still carry a material target id.
-        return feedback.targetType() == FeedbackPorts.TargetType.MATERIAL && materialId.equals(feedback.targetId());
+        return feedbacks.relatedMaterials(feedbackId).stream()
+                .anyMatch(material -> materialId.equals(material.materialId()));
     }
 }

@@ -215,6 +215,7 @@ class SchedulerOwnershipIT {
                 FROM pg_locks
                 WHERE locktype = 'advisory' AND objsubid = 2 AND granted
                   AND classid::text = ? AND objid::text = ?
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
                 LIMIT 1
                 """, Integer.class, Integer.toString(SchedulerLock.LOCK_CLASS_ID),
                 Integer.toString(SchedulerLock.LOCK_OBJECT_ID));
@@ -224,6 +225,7 @@ class SchedulerOwnershipIT {
                 SELECT count(*) FROM pg_locks
                 WHERE locktype = 'advisory' AND objsubid = 2 AND granted
                   AND classid::text = ? AND objid::text = ?
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
                 """, Integer.class, Integer.toString(SchedulerLock.LOCK_CLASS_ID),
                 Integer.toString(SchedulerLock.LOCK_OBJECT_ID)) == 0);
     }

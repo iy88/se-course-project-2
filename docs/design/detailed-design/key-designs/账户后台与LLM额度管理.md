@@ -71,11 +71,13 @@ APP_LLM_QUOTA_PRICING_VERSION=<version>
 3. 需要用 `.env` 重新覆盖现有策略时，只能通过维护 CLI 显式执行，生成新 revision、全局 reset 和审计记录。
 4. 测试／CI 没有有效模型凭据时仍可用替身验证策略读取，但不得使用真实供应商。流水线配置校验发现真实模型 Key 或真实模型端点时失败。
 
+`APP_LLM_QUOTA_PRICING_VERSION` 与各模型费率由后端统一配置。策略查询、新调用授权及管理操作审计均使用生效的版本。数据库策略行保留初始化版本，仅在未配置版本时回退使用。调整费率时各实例须同步更新版本，已有预留按原快照结算。
+
 模型费率按各 `DASHSCOPE_*_MODEL` 对应的 `APP_LLM_QUOTA_*_CREDITS_PER_MILLION_TOKENS` 配置，支持六位小数，实际消耗精确到十二位小数。Embedding 与 Reranker 按供应商计费总 Token 使用输入费率。生成调用将缓存命中 Token 从输入总量扣除，再分别应用普通输入、输出、缓存命中费率。已有额度窗口与预留在重启时保留，旧预留按授权快照结算。
 
 开发样例依据北京百炼按量目录价，以 `qwen3.8-flash` 的 1 万普通输入 Token 定义 1 credit，对应 ¥0.008。每百万 Token 的生成普通输入、输出和缓存命中费率分别为 100、337.5 和 12.5 credits，Embedding 与 Reranker 输入分别为 15.625 和 62.5 credits。5 小时 1,250 credits 对应 ¥10，7 日 6,250 credits 对应 ¥50。目录价对应的是账面额度，受出站预留与实际回执差异影响，允许最后一笔结算超过窗口余额。[生成价格](https://help.aliyun.com/zh/model-studio/qwen3-8-flash) · [Embedding 价格](https://help.aliyun.com/zh/model-studio/qwen3-7-text-embedding-flash) · [Reranker 价格](https://help.aliyun.com/zh/model-studio/qwen3-7-text-rerank)
 
-管理员在线调整在同一事务中锁定单例策略行，校验 `expectedRevision`、额度和理由，更新两个额度及计价版本，递增 `configRevision` 和 `globalResetEpoch`，写策略变更记录。提交后所有旧策略 revision、旧全局 epoch 下的窗口和预留立即失效，不需要遍历所有账号；下一次访问自动按新策略建立未开始的空窗口。
+管理员在线调整在同一事务中锁定单例策略行，校验 `expectedRevision`、额度和理由，只更新两个额度，递增 `configRevision` 和 `globalResetEpoch`，写策略变更记录。提交后所有旧策略 revision、旧全局 epoch 下的窗口和预留立即失效，不需要遍历所有账号；下一次访问自动按新策略建立未开始的空窗口。
 
 ## 本人额度面板
 
@@ -85,7 +87,7 @@ APP_LLM_QUOTA_PRICING_VERSION=<version>
 
 | 范围 | 行为 | 并发与恢复 |
 |---|---|---|
-| 部分用户 | 最多 100 个学生或教师 `accountId`；按 ID 升序锁定账户额度状态，全部存在后将两个窗口用量归零、清空起止和欠额，递增账号 `resetEpoch`，写逐账号 reset 记录 | 任一账号不存在或已变更时整批无变化并返回选择过期；同幂等键重放返回同一 reset 结果 |
+| 部分用户（D7 SELECTED） | 请求带 `selectedAccounts[{accountId,expectedAccountResetEpoch}]`、`expectedPolicyRevision`、`expectedGlobalResetEpoch`、reason；最多 100 个不同受额度约束的非管理员账号（启用/停用均可）；按 accountId 升序锁定额度状态并复核策略 revision、全局 epoch、每账号有效 reset epoch 与资格，全部通过后将两窗口用量归零、清空起止/欠额，逐账号 reset epoch 仅加一，写逐账号 reset 记录/批次审计 | 全局 epoch 变化、任一选中账号 reset epoch 变化、账号消失或不再适用、或策略 revision 过期时整批无重置/无成功审计/无部分提交并返回 409（策略冲突 `QUOTA_POLICY_REVISION_CONFLICT`，选择过期 `ACCOUNT_SELECTION_STALE`）；同幂等键同负载先重放原回执，同键异负载 409；正常消费/窗到期/启停/学生-教师适用角色互转不使选择过期；不得以 rowVersion 替代 reset epoch |
 | 所有用户 | 不遍历用户行；锁定策略行后递增 `globalResetEpoch`，写全量 reset 记录，对学生和教师逻辑生效 | O(1) 事务，提交即为全局生效；旧账号状态和旧预留通过 generation 不匹配自动失效 |
 | 策略调整 | 修改两个额度并同时执行全量 reset | 与 reset-all 共用策略行锁；旧页面使用过期 revision 时 409 |
 
@@ -103,13 +105,13 @@ Reset 保留历史调用、用量和账号启停。供应商出站的分界是 P
 |---|---|---|
 | `llm_quota_policy` | 单例行、`seven_day_cost_limit`、`five_hour_cost_limit`、`cost_unit`、`pricing_version`、`config_revision`、`global_reset_epoch`、`updated_by`、`updated_at` | 单例约束；额度为正有限 credit（精确到 6 位小数）；`cost_unit` 固定为 `CREDIT`；`pricing_version` 仅作元数据且无费率外键；策略行是学生／教师预算准入与管理员调整的串行点 |
 | `llm_quota_policy_change` | `change_id`、旧／新额度、旧／新 revision、旧／新 global epoch、操作者、原因、发生时间 | 只追加；策略调整与业务变化同事务 |
-| `account_llm_quota_state` | `account_id`、`policy_revision`、`global_reset_epoch`、`account_reset_epoch`、当前 7 日／5 小时窗口 ID、最近使用时间、`row_version` | 账号主键；账号状态行按账号 ID 升序锁；旧 generation 不允许更新当前状态 |
+| `account_llm_quota_state` | `account_id`、`policy_revision`、`global_reset_epoch`、`account_reset_epoch`（>=1 默认 1）、当前 7 日／5 小时窗口 ID、最近使用时间、`row_version` | 账号主键；账号状态行按账号 ID 升序锁；旧 generation 不允许更新当前状态；无状态行读视图投影有效 `accountResetEpoch=1` 且查询不插行；`row_version` 随消费/开窗变化，不作 A-32 选择基线 |
 | `account_llm_quota_window` | `window_id`、account ID、策略 revision、全局／账号 reset epoch、窗口类型／起止、额度快照、reserved／settled credit | 每次开窗创建独立记录，按账号状态行串行更新；换窗／reset 后仍可按原 ID 核销，引用未结预留的窗口保留 |
 | `account_llm_quota_usage` | `window_id`、stage、model ID、pricing version 元数据、attempt count、credit、输入／输出／图像 Token、Embedding Token、Rerank 查询／文档数、unknown count | 唯一 `(window_id,stage,model_id,pricing_version)`；用于 A-29 的分阶段／模型用量和管理页指标，不保存提示词或回答正文 |
 | `account_llm_quota_reset_event` | `reset_id`、scope、account_id?、旧／新全局与账号 epoch、旧／新窗口与用量、操作者、原因、时间 | 部分 reset、全量 reset 均留痕；全量记录的 account_id 为空 |
 | `account_llm_budget_reservation` | `attempt_id`、account ID、policy revision、global/account reset epoch、pricing version 元数据、7 日／5 小时窗口 ID、reserved／settled／released credit、状态 | 以 attempt 唯一；授权前只准备估算，授权提交后绑定不可变；旧 epoch 结算只写历史，不修改新窗口 |
 
-学生和教师的预留、出站授权、结算与释放通过 `account` 应用接口在 PostgreSQL 完成。锁序为策略行共享锁 → `account_llm_quota_state`（按账号 ID 升序）→ 该账号额度明细 → 如涉及任务，最后按公共锁序锁任务与执行记录，校验有效后更新 Model attempt。首次出站授权或部分 reset 遇到缺失的账号状态行，按同一账号顺序用账号主键原子建行再加锁。部分 reset 使用策略共享锁和同一账号状态行；全量 reset／策略调整使用策略排他锁。所有供应商和 Redis I/O 在事务外。`account` 不依赖 `model`，由 `model` 编排原子授权事务并保存 Model attempt 的授权事实。
+学生和教师的预留、出站授权、结算与释放通过 `account` 应用接口在 PostgreSQL 完成。锁序为策略行共享锁 → `account_llm_quota_state`（按账号 ID 升序）→ 该账号额度明细 → 如涉及任务，最后按公共锁序锁任务与执行记录，校验有效后更新 Model attempt。首次出站授权或部分 reset 遇到缺失的账号状态行，按同一账号顺序用账号主键原子建行再加锁；但 A-13/A-14/A-29 查询投影不得建行或开窗。部分 reset 使用策略共享锁和同一账号状态行，锁内复核三基线（策略 revision、global/reset epoch 与要求 epoch），任一失效整批回滚。全量 reset／策略调整使用策略排他锁；ALL 与 A-31 原语义不变。所有供应商和 Redis I/O 在事务外。`account` 不依赖 `model`，由 `model` 编排原子授权事务并保存 Model attempt 的授权事实。A-32 SELECTED 幂等键作用域与现有命令表一致，规范指纹含排序后的账号与代次对、策略版本、全局代次、范围及理由；先重放已提交同键同负载，再校验新操作代次，同键异负载 `IDEMPOTENCY_CONFLICT`。
 
 账号额度的权威为 PostgreSQL。Redis 如有额度加速视图，故障时跳过该视图，账号预算读写、准入和结算仍走 PostgreSQL；恢复后按 PostgreSQL 活动预留与结算重建。供应商跨实例限流另有准入，Redis 故障时按[供应商限流规则](运行时资源、配置与可观测性.md#llm-用量与成本控制)阻止新的付费出站。
 
@@ -118,6 +120,7 @@ Reset 保留历史调用、用量和账号启停。供应商出站的分界是 P
 完整字段见[账号与身份接口](../interfaces/账号与身份.md#a-29-账户额度详情)：
 
 - A-13 账户列表支持昵称／邮箱、角色、启停、资格和额度状态检索。按 BR-72，管理员账号的操作区不提供「停用」；A-15 仍在服务端校验目标角色。
+- A-13/A-14 的列表项和详情返回同一读视图里的 `policyRevision`、`globalResetEpoch`、每账号有效 `accountResetEpoch`（顶层字段与 A-29 同口径）；这是 D7 勾选基线的唯一来源。无状态行投影 `accountResetEpoch=1` 而不写表；正常消费/开窗/到期/启停/学生-教师适用转换不改变该代次。
 - A-14 详情展示基础账号信息与额度摘要。
 - A-29 读取单账号额度窗口、用量、欠额和最近 reset。
 - A-30 读取当前全局额度策略。
@@ -144,6 +147,7 @@ Reset 保留历史调用、用量和账号启停。供应商出站的分界是 P
 ### 额度策略
 
 - 显示当前 7 日额度、5 小时额度、credit 单位、计价版本、policy revision、global reset epoch、更新人和时间。
+- 计价版本仅在策略摘要中展示。管理员只能编辑两项额度和操作原因。更新请求含计价版本或其他未声明字段时，接口返回 400，不触发 reset。
 - 修改额度时展示“将立即对全部用户执行额度 reset”，要求填写原因并二次确认。
 - 全量 reset 与策略修改分开，需在确认对话框输入固定确认文字，防止误点。
 
@@ -151,8 +155,10 @@ Reset 保留历史调用、用量和账号启停。供应商出站的分界是 P
 
 - 部分 reset 使用当前筛选结果中的显式勾选集合，不提供“按未显示的筛选条件隐含全量”行为。
 - 全量 reset 不依赖当前页或筛选结果，使用独立按钮。
+- A-32 SELECTED 首次勾选固定当前读视图的全局基线与每账号 `(accountId, expectedAccountResetEpoch)`；跨页勾选保持同一全局基线，后台刷新不得静默替换旧选择。旧版仅传 `accountIds` 的请求 422 INPUT_INVALID。
 - 两个操作都先在原生模态对话框中展示影响人数、当前策略 revision、操作原因和“计时将在下次使用时重启”。
 - 成功后显示 reset 标识、作用范围和生效时间，并从服务端重新加载列表与策略。
+- 409 `ACCOUNT_SELECTION_STALE`／`QUOTA_POLICY_REVISION_CONFLICT` 明确提示“整批未生效”，保存/展示刷新入口但不自动重算并续交；刷新后显示最新状态并需管理员重新确认且使用**新幂等键**。成功响应丢失时用原键与原负载重试取回原回执，不新建操作。
 - 表格在窄屏转换为带字段标签的堆叠记录；表头、排序按钮和批量选择均可键盘操作。
 
 原型见 [D-06 账户与额度管理](../prototype-draft/D-06-账户与额度管理.html)。
@@ -195,7 +201,7 @@ Reset 保留历史调用、用量和账号启停。供应商出站的分界是 P
 | 启动时策略为空且 `.env` 非法 | 应用启动失败，不接流量 |
 | 数据库已有策略而 `.env` 不同 | 保留数据库策略，输出脱敏差异；不自动覆盖或 reset |
 | 管理员策略 revision 过期 | 409 `QUOTA_POLICY_REVISION_CONFLICT`，无变化 |
-| 部分账号已在筛选后被删除或状态上下文变化 | 409 `ACCOUNT_SELECTION_STALE`，整批无变化 |
+| 部分选择在勾选后发生重置/全局重置/策略变更，或账号删除、不再适用 | 409 `ACCOUNT_SELECTION_STALE` 或策略 revision 409 `QUOTA_POLICY_REVISION_CONFLICT`，整批无重置、无成功审计、无部分提交；仅普通消费、窗口到期、启停、学生-教师适用角色互转不触发误拒绝；正常刷新新键重确认，不自动续交 |
 | reset 与出站授权并发 | 以两笔事务的提交顺序决定使用的 epoch；旧授权回执只写旧账，尚未授权的旧预留须重新准入 |
 | 账号额度 Redis 视图丢失或漂移 | PostgreSQL 继续判定额度；使用其活动预留与结算重建视图 |
 | 未知模型用量 | 缺失字段保持空值；终态释放预留，只结算已经取得的可信用量 |
@@ -203,4 +209,4 @@ Reset 保留历史调用、用量和账号启停。供应商出站的分界是 P
 
 ## 验证
 
-账户列表搜索与批量重置、策略初始化、管理员在线调整、部分／全量 reset、出站授权竞争、跨窗结算、每用户用量和管理页交互列入[LLM 额度管理验收](../../test-cases/LLM额度管理.md)。执行证据待实现阶段登记。
+账户列表搜索与批量重置、策略初始化、管理员在线调整、D7 部分选择基线并发与幂等（TC-QM-23）、部分／全量 reset、出站授权竞争、跨窗结算、每用户用量和管理页交互列入[LLM 额度管理验收](../../test-cases/LLM额度管理.md)。执行证据待实现阶段登记。

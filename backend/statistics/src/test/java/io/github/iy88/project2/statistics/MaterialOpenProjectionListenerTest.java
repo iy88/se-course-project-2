@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verify;
 
 import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
@@ -18,7 +19,7 @@ class MaterialOpenProjectionListenerTest {
 
     @Test
     void wakesTheProjectionWorkerOnRecoveryHint() {
-        new MaterialOpenProjectionListener(worker).recoveryRequested(new RecoveryRequested());
+        new MaterialOpenProjectionListener(worker).recoveryRequested(new RecoveryRequested(UUID.randomUUID()));
 
         verify(worker).wake();
     }

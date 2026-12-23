@@ -96,7 +96,10 @@ test.describe("学习统计", () => {
     await expect(page.getByText("1,204")).toBeVisible();
     await expect(page.getByText("3,876")).toBeVisible();
     await expect(page.getByText("2,540")).toBeVisible();
-    await expect(page.locator("figure.daily-chart")).toHaveCount(2);
+    await expect(page.locator("figure.daily-chart")).toHaveCount(3);
+    const questions = page.getByRole("region", { name: "学生新增提问" });
+    await expect(questions.locator(".statistics-figure")).toHaveText("21");
+    await expect(questions.locator("figure.daily-chart")).toHaveAttribute("data-bucket-count", "7");
     await expect(page.getByRole("region", { name: "统计窗口" })).toBeVisible();
   });
 });

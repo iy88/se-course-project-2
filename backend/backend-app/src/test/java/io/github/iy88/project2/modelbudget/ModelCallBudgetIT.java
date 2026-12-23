@@ -28,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -40,6 +41,7 @@ import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
+@Isolated("Truncates shared model and quota tables")
 class ModelCallBudgetIT {
     private static PGSimpleDataSource source;
     private static AnnotationConfigApplicationContext context;
@@ -187,7 +189,7 @@ class ModelCallBudgetIT {
     private ModelCall call(UUID callId) {
         return new ModelCall(callId, "dashscope", "embedding-model", ModelUsagePort.Operation.EMBEDDING,
                 ModelUsagePort.Purpose.SEARCH_QUERY, clock.instant(), ModelUsagePort.Outcome.PREPARED, null, 1,
-                null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     @Test
@@ -223,7 +225,8 @@ class ModelCallBudgetIT {
         assertThat(calls.totals(filter).sentCount()).isZero();
         assertThat(calls.daily(filter)).singleElement().satisfies(bucket -> {
             assertThat(bucket.totals().sentCount()).isZero();
-            assertThat(bucket.totals().unknownOutcomeCount()).isOne();
+            assertThat(bucket.totals().unknownOutcomeCount()).isZero();
+            assertThat(bucket.totals().authorizedUnsentCount()).isOne();
         });
         UUID next = UUID.randomUUID();
         assertThat(calls.prepareAuthorized(call(next), request(next, 1000), budget).reservationId()).isNotNull();

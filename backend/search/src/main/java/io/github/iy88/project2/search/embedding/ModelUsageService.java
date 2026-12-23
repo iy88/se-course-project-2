@@ -18,6 +18,7 @@ public class ModelUsageService implements ModelUsagePort, ModelUsagePort.DailyAn
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AttemptPage read(Filter filter, int page, int size) {
+        validate(filter);
         if (page < 1 || size < 1) {
             throw new IllegalArgumentException("Usage page and size must be positive");
         }
@@ -36,12 +37,14 @@ public class ModelUsageService implements ModelUsagePort, ModelUsagePort.DailyAn
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Summary summarize(Filter filter) {
+        validate(filter);
         return summary(repository.asOf(), filter);
     }
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public SummaryWithDaily summarizeWithDaily(Filter filter) {
+        validate(filter);
         if (Duration.between(filter.from(), filter.to()).compareTo(ModelUsagePort.MAX_DAILY_WINDOW) > 0) {
             throw new IllegalArgumentException("Daily usage window exceeds the bound");
         }
@@ -52,10 +55,17 @@ public class ModelUsageService implements ModelUsagePort, ModelUsagePort.DailyAn
         return new Summary(asOf, repository.totals(filter), repository.byModel(filter));
     }
 
+    private static void validate(Filter filter) {
+        Objects.requireNonNull(filter, "Usage filter is required");
+        if (filter.from() == null || filter.to() == null) {
+            throw new IllegalArgumentException("Usage filter bounds are required");
+        }
+    }
+
     private static Attempt attempt(ModelCall call) {
         return new Attempt(call.callId(), call.provider(), call.model(), call.operation(), call.purpose(),
                 call.startedAt(), call.outcome(), call.latencyMs(), call.inputCount(), call.dimensions(),
                 call.tokensIn(), call.tokensOut(), call.totalTokens(), call.providerRequestId(), call.errorCode(),
-                call.retryOfCallId());
+                call.retryOfCallId(), call.cacheHitInputTokens(), call.sentAt(), call.endedAt());
     }
 }

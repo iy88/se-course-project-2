@@ -44,6 +44,17 @@ public class FeedbackSubmissions {
             return FeedbackSubmissionResolution.resolve(earlier.get(), key, payloadHash);
         }
 
+        if (draft.type().isQa()) {
+            try {
+                return writer.createQa(actorId, accessLevel, key, payloadHash, draft);
+            } catch (FeedbackFailure | DataIntegrityViolationException conflict) {
+                // Binding may have waited behind a committed replay and a subsequent archive.
+                return store.findSubmission(actorId, key)
+                        .map(existing -> FeedbackSubmissionResolution.resolve(existing, key, payloadHash))
+                        .orElseThrow(() -> conflict instanceof FeedbackFailure failure
+                                ? failure : FeedbackFailure.unavailable());
+            }
+        }
         FeedbackPorts.Evidence evidence = targets.resolve(actorId, draft.type(), draft.targetId(), draft.courseId(),
                 draft.contentId(), targets.requestedMaterials(input), input.materialOpenVisitId());
         List<FeedbackViews.FeedbackRelatedMaterial> materials = targets.authorizedMaterials(evidence);
@@ -82,6 +93,13 @@ public class FeedbackSubmissions {
             throw FeedbackFailure.input("targetId");
         }
         String description = description(input.description());
+        if (type.isQa()) {
+            if (input.contentId() != null || input.courseId() != null || input.materialOpenVisitId() != null
+                    || (input.relatedMaterials() != null && !input.relatedMaterials().isEmpty())) {
+                throw new FeedbackFailure(422, "FB-4401", "问答反馈只需指定回答或引用和问题描述。");
+            }
+            return new FeedbackDraft(type, input.targetId(), description, null, null);
+        }
         requireContentTarget(type, input.contentId());
         requireCourseTarget(type, input.courseId());
         validateMaterials(type, input.relatedMaterials());

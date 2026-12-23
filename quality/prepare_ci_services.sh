@@ -11,19 +11,25 @@ CREATE DATABASE issue81_scope_it;
 CREATE DATABASE issue81_generation_it;
 SQL
 
-rabbitctl() {
-    docker exec "$RABBITMQ_CONTAINER" rabbitmqctl -q "$@"
-}
-rabbitctl add_vhost sk03-ci
-rabbitctl add_user ci-publisher ci-publisher
-rabbitctl add_user ci-consumer ci-consumer
-rabbitctl set_permissions -p sk03-ci ci-admin '.*' '.*' '.*'
-rabbitctl set_permissions -p sk03-ci ci-publisher '^$' '^project2\.event$' '^$'
-rabbitctl set_permissions -p sk03-ci ci-consumer '^$' '^$' '^project2\.event\.sk03\..+$'
-curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-max-time 30 \
-    --user ci-admin:ci-admin --header 'Content-Type: application/json' \
-    --request PUT --data '{"type":"direct","durable":true,"auto_delete":false}' \
-    http://127.0.0.1:15672/api/exchanges/sk03-ci/project2.event
+if [[ -n "${RABBITMQ_CONTAINER:-}" ]]; then
+    rabbitctl() {
+        docker exec "$RABBITMQ_CONTAINER" rabbitmqctl -q "$@"
+    }
+    docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d postgres \
+        -c 'CREATE DATABASE issue81_wake_it'
+    rabbitctl add_vhost "$I02_SEARCH_RABBIT_WAKE_RABBIT_VHOST"
+    rabbitctl set_permissions -p "$I02_SEARCH_RABBIT_WAKE_RABBIT_VHOST" ci-admin '.*' '.*' '.*'
+    rabbitctl add_vhost sk03-ci
+    rabbitctl add_user ci-publisher ci-publisher
+    rabbitctl add_user ci-consumer ci-consumer
+    rabbitctl set_permissions -p sk03-ci ci-admin '.*' '.*' '.*'
+    rabbitctl set_permissions -p sk03-ci ci-publisher '^$' '^project2\.(task|event)$' '^$'
+    rabbitctl set_permissions -p sk03-ci ci-consumer '^$' '^$' '^project2\.(task|event|dead)\..+$'
+    curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-max-time 30 \
+        --user ci-admin:ci-admin --header 'Content-Type: application/json' \
+        --request PUT --data '{"type":"direct","durable":true,"auto_delete":false}' \
+        http://127.0.0.1:15672/api/exchanges/sk03-ci/project2.event
+fi
 
 cat > "$RUNNER_TEMP/project2-test.env" <<'ENV'
 APP_ENV=dev

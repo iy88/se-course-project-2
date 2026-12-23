@@ -74,6 +74,18 @@ body {
   padding: 0 0 3.2rem;
 }
 
+.app:has(> .qa-layout > .qa-workspace) {
+  height: 100dvh;
+  min-height: 0;
+}
+
+.app-main.qa-layout {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+
 .app-main > :where(.page, .auth, .status-card, .app-notice, .notice) {
   width: min(calc(100% - 2rem), 1120px);
   margin-inline: auto;
@@ -95,8 +107,7 @@ body {
   padding-inline: var(--shell-gutter);
 }
 
-/* A refused course or a course-route 404 is rendered directly by its route, without the auth
- * wrapper or the wildcard not-found-main class. Center the real rendered child in the shell. */
+/* These routes render without the auth wrapper or the wildcard not-found-main class. */
 .app-main:has(> .auth-card.forbidden-card),
 .app-main:has(> .not-found-page) {
   display: grid;
@@ -107,20 +118,11 @@ body {
   padding-inline: var(--shell-gutter);
 }
 
-.forbidden-card.actions,
 .forbidden-card .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
-}
-
-.forbidden-card.actions {
-  justify-content: center;
-}
-
-.forbidden-card.actions .not-found-link {
-  margin-block-start: 0;
 }
 
 .forbidden-card .actions .button:focus-visible {
@@ -132,14 +134,6 @@ body {
   width: 100%;
   margin-block: auto;
   padding-block: 0;
-}
-
-.auth-card-navigation {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.5rem 1rem;
 }
 
 .auth-card > .status-card {
@@ -237,8 +231,17 @@ section[id] {
   border-top: 1px solid var(--line);
 }
 
-.landing-feature h2 {
-  margin-block: 0.45rem 0.5rem;
+.feature-copy {
+  max-width: 28rem;
+  text-wrap: pretty;
+}
+
+.feature-copy :is(h1, h2) {
+  margin-block: 0.45rem 0.75rem;
+}
+
+.feature-copy .button {
+  margin-top: 1.25rem;
 }
 
 .feature-kicker {
@@ -248,9 +251,108 @@ section[id] {
 }
 
 .feature-example {
+  display: grid;
+  gap: 0.9rem;
+  margin: 0;
+  padding: clamp(1rem, 2.3vw, 1.85rem);
+  border: 1px solid #dae8fa;
+  border-radius: 18px;
+  background: linear-gradient(125deg, #f5f9ff, #e5f1ff);
+  font-size: 0.95rem;
+}
+
+.feature-example figcaption,
+.example-source,
+.example-record dt {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--brand-strong);
+  font-size: 0.85rem;
+}
+
+.feature-example figcaption {
+  font-weight: 650;
+}
+
+.example-question {
+  justify-self: end;
+  padding: 0.6rem 1rem;
+  border-radius: 14px 14px 3px 14px;
+  background: var(--brand);
+  color: white;
+}
+
+.example-answer,
+.example-record {
+  padding: clamp(0.85rem, 1.6vw, 1.25rem);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 4px 14px rgb(26 78 143 / 7%);
+}
+
+.example-answer {
+  justify-self: start;
+  border-bottom-left-radius: 3px;
+}
+
+.example-answer strong {
+  color: var(--brand-strong);
+  font-size: 1.1rem;
+}
+
+.example-source {
+  margin-top: 0.7rem;
+  padding-top: 0.7rem;
+  border-top: 1px solid var(--line);
+}
+
+.example-course {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.3rem 1rem;
+}
+
+.example-course span {
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+}
+
+.example-record progress {
   display: block;
   width: 100%;
-  height: auto;
+  height: 0.45rem;
+  margin-block: 0.65rem 1.2rem;
+  appearance: none;
+  border: 0;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: var(--brand-50);
+}
+
+.example-record progress::-webkit-progress-bar {
+  background: var(--brand-50);
+}
+
+.example-record progress::-webkit-progress-value {
+  background: var(--brand);
+}
+
+.example-record progress::-moz-progress-bar {
+  background: var(--brand);
+}
+
+.example-record dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.7rem 1rem;
+  margin: 0;
+}
+
+.example-record dd {
+  margin: 0;
 }
 
 .feature-reverse .feature-example {
@@ -303,6 +405,17 @@ section[id] {
 
   .feature-reverse .feature-example {
     order: initial;
+  }
+}
+
+@media (max-width: 480px) {
+  .example-record dl {
+    grid-template-columns: 1fr;
+    gap: 0.15rem;
+  }
+
+  .example-record dd + dt {
+    margin-top: 0.6rem;
   }
 }
 
@@ -622,9 +735,14 @@ section[id] {
 }
 
 .search-reset-notice {
+  text-align: center;
   color: var(--brand-strong);
   font-size: 0.9rem;
   font-weight: 600;
+}
+
+.course-grid[aria-busy="true"] {
+  opacity: 0.65;
 }
 
 .search-pagination {

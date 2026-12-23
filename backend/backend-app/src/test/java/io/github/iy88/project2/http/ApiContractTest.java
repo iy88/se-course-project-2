@@ -21,12 +21,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.ServletWebRequest;
 import tools.jackson.databind.json.JsonMapper;
 
 class ApiContractTest {
@@ -49,6 +53,21 @@ class ApiContractTest {
         when(sessions.resolve("admin")).thenReturn(Optional.of(identity(AccessLevel.ADMIN)));
         when(sessions.matchesSessionCsrf("admin", "admin-csrf")).thenReturn(true);
         when(sessions.matchesEntryCsrf("entry", "entry-csrf")).thenReturn(true);
+    }
+
+    @Test
+    void asyncDisconnectDoesNotAppendJsonToCommittedEventStream() throws Exception {
+        var response = new MockHttpServletResponse();
+        response.setContentType("text/event-stream");
+        response.flushBuffer();
+        var request = new MockHttpServletRequest();
+        request.setAttribute(RequestCorrelation.ATTRIBUTE, "test-trace");
+        var web = new ServletWebRequest(request, response);
+        var advice = new ApiErrorAdvice();
+        assertThat(advice.internalError(new IllegalStateException("stream closed"), web)).isNull();
+        assertThat(advice.apiFailure(new ApiFailure(HttpStatus.UNAUTHORIZED, "EXPIRED", "Expired"), web))
+                .isNull();
+        assertThat(response.getContentAsByteArray()).isEmpty();
     }
 
     @Test

@@ -1,6 +1,5 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { Link, Navigate } from "@tanstack/react-router";
-import courseQa from "../assets/landing-course-qa.webp";
-import studyProgress from "../assets/landing-study-progress.webp";
 import { Discovery } from "../components/Discovery";
 import { canEnter } from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
@@ -32,19 +31,32 @@ function CourseQuestionsPreview({ standalone = false }: { standalone?: boolean }
   const Heading = standalone ? "h1" : "h2";
   return (
     <section id="questions" className="landing-feature">
-      <div>
-        <p className="feature-kicker">课程问答 · 功能预览</p>
-        <Heading>看不懂的地方，直接问</Heading>
-        <p>回答会附上相关章节，方便回看原文。</p>
+      <div className="feature-copy">
+        <p className="feature-kicker">课程问答</p>
+        <Heading>边读边问，查看答案出处</Heading>
+        <p>点击小节标题旁的问号图标提问。如果回答引用了课程资料，点开引用就能核对原文。</p>
+        <Link to="/qa" className="button">
+          进入课程问答
+          <NavigationIcon name="forward" />
+        </Link>
       </div>
-      <img
-        className="feature-example"
-        src={courseQa}
-        alt="课程问答示意：广度优先搜索从起点出发，按层访问节点，回答引用《数据结构》第 3 章。"
-        width={1080}
-        height={720}
-        loading="lazy"
-      />
+      <figure className="feature-example">
+        <figcaption>
+          <NavigationIcon name="feedback" />
+          问答示例
+        </figcaption>
+        <p className="example-question">下午两点，广场比林下热多少？</p>
+        <div className="example-answer">
+          <p>
+            广场比林下高 <strong>4.8&nbsp;℃</strong>。
+          </p>
+          <p>广场气温为 36.4&nbsp;℃，林下为 31.6&nbsp;℃。</p>
+          <p className="example-source">
+            <NavigationIcon name="material" />
+            <span>《同一时刻，哪里更热？》第&nbsp;1&nbsp;页</span>
+          </p>
+        </div>
+      </figure>
     </section>
   );
 }
@@ -62,19 +74,40 @@ function LandingFeatures() {
     <>
       <CourseQuestionsPreview />
       <section className="landing-feature feature-reverse">
-        <div>
-          <p className="feature-kicker">学习进度 · 功能预览</p>
-          <h2>上次学到哪，这次接着学</h2>
-          <p>不用翻找，打开课程就能回到上次的位置。</p>
+        <div className="feature-copy">
+          <p className="feature-kicker">学习空间</p>
+          <h2>回到上次读过的小节</h2>
+          <p>从「继续学习」打开上次读过的小节，或在「最近浏览」里找回看过的图表和讲义。</p>
+          <Link to="/dashboard" className="button button-secondary">
+            进入学习空间
+            <NavigationIcon name="forward" />
+          </Link>
         </div>
-        <img
-          className="feature-example"
-          src={studyProgress}
-          alt="学习进度示意：《数据结构》目录标出上次学习的位置，可从第 3 章「图的遍历」继续。"
-          width={1080}
-          height={720}
-          loading="lazy"
-        />
+        <figure className="feature-example">
+          <figcaption>
+            <NavigationIcon name="course" />
+            学习记录示例
+          </figcaption>
+          <div className="example-record">
+            <div className="example-course">
+              <strong>城市热岛调查：从校园出发</strong>
+              <span>已浏览 3 / 4 节</span>
+            </div>
+            <progress value={3} max={4} aria-label="示例课程已浏览节数" />
+            <dl>
+              <dt>
+                <NavigationIcon name="chapter" />
+                上次读到
+              </dt>
+              <dd>从六次配对读数画出温差曲线</dd>
+              <dt>
+                <NavigationIcon name="material" />
+                最近浏览
+              </dt>
+              <dd>六个时刻的气温变化</dd>
+            </dl>
+          </div>
+        </figure>
       </section>
     </>
   );

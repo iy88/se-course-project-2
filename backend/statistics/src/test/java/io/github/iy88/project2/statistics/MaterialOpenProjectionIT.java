@@ -85,7 +85,7 @@ class MaterialOpenProjectionIT {
 
         try (var context = workerContext(source, feed)) {
             assertThat(feed.readInvocationCount()).isZero();
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
             await("initial committed page projected", () ->
                     materialOpenCount(jdbc) == 2 && "seq-2".equals(cursor(jdbc)));
             assertThat(feed.readCursors().getFirst()).isNull();
@@ -103,7 +103,7 @@ class MaterialOpenProjectionIT {
             var third = materialOpen(student);
             feed.commit(third);
             feed.commit(first);
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
             await("replayed event ignored and cursor advanced", () ->
                     materialOpenCount(jdbc) == 3 && "seq-4".equals(cursor(jdbc)));
             assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
@@ -113,14 +113,14 @@ class MaterialOpenProjectionIT {
             installTransientCheckpointFault(jdbc);
             var fourth = materialOpen(student);
             feed.commit(fourth);
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
             await("faulted checkpoint update attempted", () -> faultAttempts(jdbc) >= 1);
             assertThat(cursor(jdbc)).isEqualTo("seq-4");
             assertThat(materialOpenCount(jdbc)).isEqualTo(3);
             assertThat(eventCount(jdbc, fourth.eventId())).isZero();
 
             jdbc.update("UPDATE public.test_projection_fault SET fail = false");
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
             await("rolled back batch retried from persisted cursor", () ->
                     materialOpenCount(jdbc) == 4 && "seq-5".equals(cursor(jdbc)));
             assertThat(eventCount(jdbc, fourth.eventId())).isEqualTo(1);
@@ -131,7 +131,7 @@ class MaterialOpenProjectionIT {
         feed.clearReadCursors();
         feed.commit(sixth);
         try (var restarted = workerContext(source, feed)) {
-            restarted.publishEvent(new RecoveryRequested());
+            restarted.publishEvent(new RecoveryRequested(UUID.randomUUID()));
             await("restart resumes from persisted cursor", () ->
                     materialOpenCount(jdbc) == 5 && "seq-6".equals(cursor(jdbc)));
             assertThat(feed.readCursors().getFirst()).isEqualTo("seq-5");
@@ -144,7 +144,7 @@ class MaterialOpenProjectionIT {
         var afterReset = materialOpen(student);
         feed.commit(afterReset);
         try (var afterResetContext = workerContext(source, feed)) {
-            afterResetContext.publishEvent(new RecoveryRequested());
+            afterResetContext.publishEvent(new RecoveryRequested(UUID.randomUUID()));
             await("reset recreates null checkpoint and reprocesses new feed", () ->
                     materialOpenCount(jdbc) == 1 && "seq-1".equals(cursor(jdbc)));
             assertThat(feed.readCursors().getFirst()).isNull();
@@ -162,7 +162,7 @@ class MaterialOpenProjectionIT {
 
         try (var context = workerContext(source, feed)) {
             assertThat(feed.readInvocationCount()).isZero();
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
             await("recovery hint projects committed facts asynchronously", () ->
                     materialOpenCount(jdbc) == 1 && "seq-1".equals(cursor(jdbc))
                             && feed.readInvocationCount() >= 2);
@@ -172,7 +172,7 @@ class MaterialOpenProjectionIT {
             assertThat(eventCount(jdbc, first.eventId())).isEqualTo(1);
 
             int readsAfterFirst = feed.readInvocationCount();
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
             await("replayed hint reads the committed feed again", () ->
                     feed.readInvocationCount() > readsAfterFirst);
             assertThat(materialOpenCount(jdbc)).isEqualTo(1);
@@ -282,6 +282,7 @@ class MaterialOpenProjectionIT {
                 "APP_ROLE", "worker")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(LearningPorts.MaterialOpenFacts.class, () -> facts);
+        context.registerBean(LearningPorts.MaterialRecordTitles.class, () -> (viewer, materials) -> Map.of());
         context.register(WorkerJpaIntegrationConfiguration.class, MaterialOpenProjectionConfiguration.class,
                 LearningRepository.class, LearningStatistics.class, MaterialOpenProjector.class,
                 MaterialOpenProjectionWorker.class, MaterialOpenProjectionListener.class);

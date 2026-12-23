@@ -313,6 +313,232 @@
           }
         }
       }
+    },
+    "examples": {
+      "QaAssistantEmptyThinking": {
+        "summary": "D2 raw assistant fields with missing thinking normalized to null",
+        "value": {
+          "messageId": "30000000-0000-4000-8000-000000000001",
+          "parentMessageId": "20000000-0000-4000-8000-000000000001",
+          "role": "ASSISTANT",
+          "status": "COMPLETED",
+          "thinking": null,
+          "content": "通用说明，无课程资料支持。",
+          "queryTokenUsage": {
+            "inputTokens": 30,
+            "outputTokens": 12,
+            "cacheHitInputTokens": 4,
+            "inputStatus": "KNOWN",
+            "outputStatus": "KNOWN",
+            "cacheHitStatus": "KNOWN"
+          },
+          "generationOptions": {
+            "requested": {
+              "queryRewriteEnabled": false,
+              "thinkingLevel": null
+            },
+            "effective": {
+              "queryRewriteEnabled": false,
+              "thinkingLevel": "MEDIUM"
+            },
+            "version": "qa-generation-options-v2"
+          },
+          "createdAt": "2026-12-19T00:00:00Z"
+        }
+      },
+      "QaDualChannelDeltas": {
+        "summary": "Independent THINKING and CONTENT raw appends",
+        "value": [
+          {
+            "id": "42",
+            "event": "delta",
+            "data": {
+              "answerVersionId": "30000000-0000-4000-8000-000000000001",
+              "channel": "THINKING",
+              "textAppend": "核对条件。\n"
+            }
+          },
+          {
+            "id": "43",
+            "event": "delta",
+            "data": {
+              "answerVersionId": "30000000-0000-4000-8000-000000000001",
+              "channel": "CONTENT",
+              "textAppend": "频谱分解见课程讲义。\n[ci"
+            }
+          },
+          {
+            "id": "44",
+            "event": "delta",
+            "data": {
+              "answerVersionId": "30000000-0000-4000-8000-000000000001",
+              "channel": "CONTENT",
+              "textAppend": "te:3]\n\n补充说明。"
+            }
+          }
+        ]
+      },
+      "QaSparseCitationOrdinals": {
+        "summary": "Sparse cited ordinal 3 keeps answer-scoped numbering",
+        "value": {
+          "answerVersionId": "30000000-0000-4000-8000-000000000001",
+          "content": "结论见第 3 条。\n[cite:3]\n",
+          "finalCitations": [
+            {
+              "citationId": "60000000-0000-4000-8000-000000000003",
+              "answerVersionId": "30000000-0000-4000-8000-000000000001",
+              "materialId": "84000000-0000-4000-8000-000000000001",
+              "materialVersionId": "85000000-0000-4000-8000-000000000002",
+              "materialFileId": "86000000-0000-4000-8000-000000000002",
+              "titleSnapshot": "数字信号处理",
+              "fileNameSnapshot": "chapter-6.pdf",
+              "locators": [
+                {
+                  "unitRef": "PAGE/p=11",
+                  "start": 4,
+                  "end": 20
+                }
+              ],
+              "availability": "UNKNOWN",
+              "ordinal": 3
+            }
+          ]
+        }
+      },
+      "QaFailedReplayTerminal": {
+        "summary": "Failed terminal keeps committed fragments and full usage/context projections",
+        "value": {
+          "id": "46",
+          "event": "failed",
+          "data": {
+            "answerVersionId": "30000000-0000-4000-8000-000000000001",
+            "state": "FAILED",
+            "historyRevision": "2",
+            "finalCitations": [],
+            "queryTokenUsage": {
+              "inputTokens": null,
+              "outputTokens": null,
+              "cacheHitInputTokens": null,
+              "inputStatus": "UNKNOWN",
+              "outputStatus": "UNKNOWN",
+              "cacheHitStatus": "UNKNOWN"
+            },
+            "contextUsage": {
+              "usedInputTokens": 18000,
+              "contextLimitTokens": 128000,
+              "effectiveInputLimitTokens": 120000,
+              "remainingInputTokens": 102000,
+              "maxOutputTokens": 8000,
+              "countKind": "UPPER_BOUND"
+            },
+            "code": "MODEL_FAILURE",
+            "message": "生成失败",
+            "retryable": true
+          }
+        }
+      },
+      "A32SelectedRequest": {
+        "summary": "D7 SELECTED reset with per-account reset epochs and global baseline",
+        "value": {
+          "scope": "SELECTED",
+          "selectedAccounts": [
+            {
+              "accountId": "10000000-0000-4000-8000-000000000001",
+              "expectedAccountResetEpoch": 2
+            },
+            {
+              "accountId": "10000000-0000-4000-8000-000000000002",
+              "expectedAccountResetEpoch": 5
+            }
+          ],
+          "expectedPolicyRevision": 3,
+          "expectedGlobalResetEpoch": 8,
+          "reason": "教学额度调整"
+        }
+      },
+      "A32StaleConflict": {
+        "summary": "A-32 stale selection or policy conflict response codes",
+        "value": {
+          "errors": [
+            {
+              "status": 409,
+              "code": "QUOTA_POLICY_REVISION_CONFLICT"
+            },
+            {
+              "status": 409,
+              "code": "ACCOUNT_SELECTION_STALE"
+            },
+            {
+              "status": 422,
+              "code": "QUOTA_RESET_CONFIRMATION_REQUIRED"
+            }
+          ]
+        }
+      },
+      "ReadOnlyEvidenceMinimal": {
+        "summary": "QA-09 minimal authorized evidence excludes THINKING and unrelated citations",
+        "value": {
+          "contentAuthorized": true,
+          "evidenceCount": 1,
+          "questionVersionId": "20000000-0000-4000-8000-000000000001",
+          "answerVersionId": "30000000-0000-4000-8000-000000000001",
+          "citationIds": [
+            "60000000-0000-4000-8000-000000000001"
+          ],
+          "questionText": "解释低通滤波",
+          "answerText": "低通滤波保留低频。\n[cite:1]",
+          "citations": [
+            {
+              "citationId": "60000000-0000-4000-8000-000000000001",
+              "answerVersionId": "30000000-0000-4000-8000-000000000001",
+              "materialId": "84000000-0000-4000-8000-000000000001",
+              "materialVersionId": "85000000-0000-4000-8000-000000000001",
+              "materialFileId": "86000000-0000-4000-8000-000000000001",
+              "titleSnapshot": "信号与系统",
+              "fileNameSnapshot": "chapter-3.pdf",
+              "locators": [
+                {
+                  "unitRef": "PAGE/p=3",
+                  "start": null,
+                  "end": null
+                }
+              ],
+              "availability": "AVAILABLE",
+              "ordinal": 1
+            }
+          ]
+        }
+      },
+      "A32AllRequest": {
+        "summary": "ALL reset keeps independent confirmation and original semantics",
+        "value": {
+          "scope": "ALL",
+          "expectedPolicyRevision": 8,
+          "reason": "全量重置",
+          "confirmation": "RESET_ALL_USERS"
+        }
+      },
+      "A31PolicyUpdate": {
+        "summary": "A-31 policy update result with matching committed global epoch",
+        "value": {
+          "policy": {
+            "revision": 8,
+            "sevenDayCostLimit": 100,
+            "fiveHourCostLimit": 20,
+            "costUnit": "CREDIT",
+            "pricingVersion": "fixture-v1",
+            "globalResetEpoch": 4,
+            "updatedAt": "2026-12-19T00:00:00Z",
+            "updatedBy": {
+              "accountId": "90000000-0000-4000-8000-000000000001",
+              "displayName": "测试管理员"
+            },
+            "source": "ADMIN"
+          },
+          "globalResetEpoch": 4,
+          "effectiveAt": "2026-12-19T00:00:00Z"
+        }
+      }
     }
   }
 }

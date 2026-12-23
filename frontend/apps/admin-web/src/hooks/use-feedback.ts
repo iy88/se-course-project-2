@@ -36,6 +36,9 @@ export function useFeedbackDetail(feedbackId: string) {
   return useQuery({
     queryKey: feedbackDetailQueryKey(feedbackId),
     queryFn: () => api.adminFeedback.detail(feedbackId),
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 }
@@ -48,6 +51,17 @@ function useFeedbackAction<Input>(mutate: (input: Input) => Promise<unknown>) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: protectedQueryKey("feedback") });
     },
+  });
+}
+
+export function useAssignmentCandidates(feedbackId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: protectedQueryKey("feedback", "assignment-candidates", feedbackId),
+    queryFn: () => api.adminFeedback.assignmentCandidates(feedbackId),
+    enabled,
+    retry: false,
+    gcTime: 0,
+    staleTime: 0,
   });
 }
 

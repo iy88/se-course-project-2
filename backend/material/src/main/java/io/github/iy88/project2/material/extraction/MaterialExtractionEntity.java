@@ -50,6 +50,9 @@ public class MaterialExtractionEntity {
     @Column(name = "started_at")
     private Instant startedAt;
 
+    @Column(name = "lease_heartbeat_at")
+    private Instant leaseHeartbeatAt;
+
     @Column(name = "finished_at")
     private Instant finishedAt;
 
@@ -124,6 +127,16 @@ public class MaterialExtractionEntity {
         return startedAt;
     }
 
+    public boolean leaseLiveAt(Instant staleBefore) {
+        Instant renewedAt = leaseHeartbeatAt == null ? startedAt : leaseHeartbeatAt;
+        return extractionStatus == MaterialExtractionState.RUNNING
+                && renewedAt != null && renewedAt.isAfter(staleBefore);
+    }
+
+    void renewLease(Instant now) {
+        leaseHeartbeatAt = now;
+    }
+
     public Instant finishedAt() {
         return finishedAt;
     }
@@ -143,6 +156,7 @@ public class MaterialExtractionEntity {
     public void start(Instant now, String name, String version) {
         extractionStatus = MaterialExtractionState.RUNNING;
         startedAt = now;
+        leaseHeartbeatAt = now;
         extractorName = name;
         extractorVersion = version;
     }
@@ -165,6 +179,7 @@ public class MaterialExtractionEntity {
     public void retry(Instant now) {
         extractionStatus = MaterialExtractionState.WAITING;
         startedAt = null;
+        leaseHeartbeatAt = null;
         finishedAt = null;
         failureReason = null;
     }

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { AccountSettings } from "@project2/account-ui";
+import { ProfileSettings, SecuritySettings } from "@project2/account-ui";
 import { api } from "../api";
 import { AccountQuotaPanel } from "../features/account/quota";
 import { qualificationStatusLabel, Qualifications } from "../features/account/qualification";
@@ -36,44 +36,45 @@ export function AccountPage() {
       <header className="page-head">
         <h1>账号设置</h1>
       </header>
+      <ProfileSettings
+        key={current.accountId}
+        identity={current}
+        accountApi={api.account}
+        onIdentityChanged={onIdentityChanged}
+      />
       <div className="account-settings-layout">
         <div className="page">
-          {current.accessLevel !== "ADMIN" ? <AccountQuotaPanel identity={current} /> : null}
-          <AccountSettings
+          <SecuritySettings
+            key={current.accountId}
             identity={current}
             accountApi={api.account}
-            onIdentityChanged={onIdentityChanged}
-            onReauthenticate={reauthenticate}
+            reauthenticate={reauthenticate}
           />
+          <aside className="page" aria-labelledby="account-qualification-title">
+            {current.teacherQualificationStatus === "PENDING" ||
+            current.teacherQualificationStatus === "REJECTED" ? (
+              <Qualifications identity={current} showStatus />
+            ) : (
+              <section className="panel account-panel account-qualification">
+                <div className="account-heading-row">
+                  <h2 id="account-qualification-title">教师资格</h2>
+                  <span className="tag">
+                    {qualificationStatusLabel(current.teacherQualificationStatus)}
+                  </span>
+                </div>
+                <Link
+                  to="/teacher-qualification-applications"
+                  className="button button-secondary button-sm"
+                >
+                  {current.teacherQualificationStatus === "APPROVED"
+                    ? "申请历史"
+                    : "教师资格与申请记录"}
+                </Link>
+              </section>
+            )}
+          </aside>
         </div>
-        <aside className="page" aria-labelledby="account-qualification-title">
-          {current.teacherQualificationStatus === "PENDING" ||
-          current.teacherQualificationStatus === "REJECTED" ? (
-            <Qualifications identity={current} showStatus />
-          ) : current.teacherQualificationStatus === "APPROVED" ? (
-            <section className="panel account-panel">
-              <div className="qualification-status-heading">
-                <h2 id="account-qualification-title">教师资格</h2>
-                <span className="tag">
-                  {qualificationStatusLabel(current.teacherQualificationStatus)}
-                </span>
-              </div>
-              <Link
-                to="/teacher-qualification-applications"
-                className="button button-secondary button-sm account-inline-button"
-              >
-                申请历史
-              </Link>
-            </section>
-          ) : (
-            <section className="panel account-panel">
-              <h2 id="account-qualification-title">教师资格</h2>
-              <Link to="/teacher-qualification-applications" className="button button-secondary">
-                教师资格与申请记录
-              </Link>
-            </section>
-          )}
-        </aside>
+        {current.accessLevel !== "ADMIN" ? <AccountQuotaPanel identity={current} /> : null}
       </div>
     </section>
   );

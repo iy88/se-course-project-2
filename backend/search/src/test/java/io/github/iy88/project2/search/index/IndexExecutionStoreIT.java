@@ -3,6 +3,10 @@ package io.github.iy88.project2.search.index;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.Mockito.after;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.contracts.course.PublicationPort.Candidate;
@@ -10,6 +14,7 @@ import io.github.iy88.project2.contracts.course.PublicationPort.ExecutionKey;
 import io.github.iy88.project2.contracts.course.PublicationPort.Verification;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.search.SearchProjection;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -199,10 +204,25 @@ class IndexExecutionStoreIT {
                 "sha256:stale");
         store.register(new PublicationPort.Intent(candidate, null, null, null));
         var first = store.claimDue().orElseThrow();
-        clock.advance(Duration.ofMinutes(16));
+        assertThat(store.beginProjection(first, "gtest:abandoned")).isTrue();
+        clock.advance(Duration.ofMinutes(10));
+        assertThat(store.renewAttempt(first)).isTrue();
+        clock.advance(Duration.ofMinutes(6));
+        assertThat(store.claimDue()).isEmpty();
+        assertThat(store.nextDueAt(clock.instant())).contains(clock.instant().plus(Duration.ofMinutes(9)));
+        clock.advance(Duration.ofMinutes(9));
+        assertThat(store.renewAttempt(first)).isFalse();
+        assertThat(store.markVerified(first,
+                new PublicationPort.Verification("gtest", 3, "gtest:abandoned", 1, 1, "sha256:stale"),
+                1)).isFalse();
         var second = store.claimDue().orElseThrow();
         assertThat(second.attempt().attempt()).isEqualTo(2);
         assertThat(second.attempt().status()).isEqualTo("RUNNING");
+        assertThat(store.saveBatch(first, () -> {
+            throw new AssertionError("The old attempt must not write a reusable snapshot");
+        })).isFalse();
+        assertThat(store.claimCleanup()).get().extracting(IndexExecutionStore.Cleanup::scope)
+                .isEqualTo("gtest:abandoned");
         assertThat(store.markVerified(first,
                 new PublicationPort.Verification("gtest", 3, "scope-stale", 1, 1, "sha256:stale"),
                 1)).isFalse();
@@ -223,7 +243,12 @@ class IndexExecutionStoreIT {
         var firstWorker = store.claimCleanup().orElseThrow();
         assertThat(firstWorker.cleanupAttempt()).isEqualTo(2);
         assertThat(store.claimCleanup()).isEmpty();
-        clock.advance(Duration.ofMinutes(16));
+        clock.advance(Duration.ofMinutes(10));
+        assertThat(store.renewCleanup(firstWorker)).isTrue();
+        clock.advance(Duration.ofMinutes(6));
+        assertThat(store.claimCleanup()).isEmpty();
+        clock.advance(Duration.ofMinutes(9));
+        assertThat(store.renewCleanup(firstWorker)).isFalse();
         var recoveredWorker = store.claimCleanup().orElseThrow();
         assertThat(recoveredWorker.scope()).isEqualTo("scope-cleanup");
         assertThat(recoveredWorker.cleanupAttempt()).isEqualTo(3);
@@ -235,6 +260,49 @@ class IndexExecutionStoreIT {
         assertThat(context.getBean(JdbcTemplate.class).queryForObject(
                 "SELECT status FROM search_index_cleanup WHERE index_scope = ?",
                 String.class, "scope-cleanup")).isEqualTo("DONE");
+    }
+
+    @Test
+    void aSecondWorkerFinishesAStalledCleanupAndTheOldWorkerCannotDeleteAfterReturning() throws Exception {
+        var store = context.getBean(IndexExecutionStore.class);
+        var candidate = course("sha256:guarded-cleanup");
+        store.register(new PublicationPort.Intent(candidate, null, null, null));
+        var claim = store.claimDue().orElseThrow();
+        store.markExhausted(claim, "INDEX_DEPENDENCY_UNAVAILABLE");
+        String scope = "gtest:guarded-cleanup";
+        store.enqueueCleanup(claim.attempt(), scope);
+
+        var executor = mock(IndexExecutor.class);
+        var generations = mock(IndexGenerationStore.class);
+        when(generations.indexName("gtest")).thenReturn(Optional.of("index"));
+        var oldProjection = mock(SearchProjection.class);
+        var replacementProjection = mock(SearchProjection.class);
+        var oldRelease = new CountDownLatch(1);
+        var oldInterrupted = new CountDownLatch(1);
+        var oldReturning = new CountDownLatch(1);
+        when(oldProjection.exists("index")).thenAnswer(invocation -> {
+            IndexWorkerSchedulingTest.stallUntilReleased(oldRelease, oldInterrupted);
+            oldReturning.countDown();
+            return true;
+        });
+        when(replacementProjection.exists("index")).thenReturn(true);
+        try {
+            new IndexWorker(store, executor, oldProjection, generations, mock(IndexWorkScheduler.class),
+                    clock, Duration.ofSeconds(1)).runDue();
+            assertThat(oldInterrupted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(cleanupStatus(scope)).isEqualTo("RUNNING");
+            clock.advance(IndexExecutionStore.STALE_CLEANUP_AFTER);
+
+            new IndexWorker(store, executor, replacementProjection, generations, mock(IndexWorkScheduler.class),
+                    clock).runDue();
+            assertThat(cleanupStatus(scope)).isEqualTo("DONE");
+            verify(replacementProjection).deleteScope("index", scope);
+        } finally {
+            oldRelease.countDown();
+        }
+        assertThat(oldReturning.await(5, TimeUnit.SECONDS)).isTrue();
+        verify(oldProjection, after(200).never()).deleteScope("index", scope);
+        assertThat(cleanupStatus(scope)).isEqualTo("DONE");
     }
 
     @Test

@@ -22,6 +22,6 @@ class AccountFeedbackActors implements FeedbackActors {
     public Optional<Actor> find(UUID accountId) {
         return identities.findIdentity(accountId)
                 .map(identity -> new Actor(identity.accountId(), identity.displayName(),
-                        identity.role().name().toLowerCase(Locale.ROOT)));
+                        identity.role().name().toLowerCase(Locale.ROOT), identity.email()));
     }
 }

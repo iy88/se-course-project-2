@@ -101,6 +101,7 @@ function seedMaintenance() {
       progress: null,
       conclusion: null,
       pendingTransfer: null,
+      transferCandidates: [],
       allowedActions: ["CLAIM"],
       createdAt: "2026-12-02T02:00:00Z",
       updatedAt: "2026-12-02T02:00:00Z",
@@ -121,8 +122,10 @@ function seedMaintenance() {
       pendingTransfer: {
         transferId: USER_ACTIVITY_IDS.transfers.newer,
         targetAccountId: TEACHER_ID,
+        targetDisplayName: TEACHER.displayName,
         requestedAt: "2026-12-04T02:00:00Z",
       },
+      transferCandidates: [],
       allowedActions: ["ACCEPT_TRANSFER", "REJECT_TRANSFER"],
       createdAt: "2026-12-01T02:00:00Z",
       updatedAt: "2026-12-04T02:00:00Z",
@@ -141,6 +144,7 @@ function seedMaintenance() {
       progress: "已修改课程简介",
       conclusion: "已补充课程简介说明",
       pendingTransfer: null,
+      transferCandidates: [],
       allowedActions: [],
       createdAt: "2026-11-28T02:00:00Z",
       updatedAt: "2026-12-03T02:00:00Z",
@@ -325,6 +329,9 @@ function applyMaintenanceAction(state, addEvent, route, itemId) {
     const problem = applyItemAction(addEvent, itemId, item, body);
     if (problem) return route.fulfill(problem);
   }
+  item.transferCandidates = item.allowedActions.includes("REQUEST_TRANSFER")
+    ? [{ ...OTHER_TEACHER, email: "other@example.test" }]
+    : [];
   item.revision += 1;
   item.updatedAt = "2026-12-07T02:00:00Z";
   return route.fulfill({ status: 200, json: item });
@@ -384,6 +391,7 @@ function applyTransferAction(addEvent, itemId, item, body) {
       item.pendingTransfer = {
         transferId,
         targetAccountId: body.targetAccountId,
+        targetDisplayName: OTHER_TEACHER.displayName,
         requestedAt: "2026-12-07T02:00:00Z",
       };
       item.allowedActions = ["WITHDRAW_TRANSFER", "RETURN_TO_POOL", "UPDATE_PROGRESS", "COMPLETE"];
@@ -505,6 +513,7 @@ async function attachMaintenance(page, { state, signedIn, failureFor, addEvent }
     const status = query.status ?? "OPEN";
     let rows = Object.values(state.maintenance).filter((entry) => entry.status === status);
     if (query.disposition) rows = rows.filter((entry) => entry.disposition === query.disposition);
+    rows = rows.map((item) => ({ ...item, transferCandidates: [] }));
     return route.fulfill({ status: 200, json: paginate(rows, query) });
   });
   await page.route(/\/api\/v1\/maintenance-items\/([0-9a-f-]+)$/u, async (route) => {

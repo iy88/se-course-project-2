@@ -3,6 +3,11 @@ package io.github.iy88.project2.rabbitmq;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.rabbitmq.client.Channel;
+import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.core.async.runtime.GuardedWork;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import com.rabbitmq.client.Delivery;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,6 +21,55 @@ import org.junit.jupiter.api.Test;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 
 class RabbitPublisherIT {
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void stalledHandlerLosesDeliveryBeforeItReturns(int concurrency) throws Exception {
+        String queue = "project2.event.sk03." + UUID.randomUUID();
+        var release = new CompletableFuture<Void>();
+        var stale = new CompletableFuture<Boolean>();
+        var retry = new CompletableFuture<ReceivedMessage>();
+        var first = new AtomicBoolean(true);
+        var factory = new CachingConnectionFactory(testConnectionFactory("RABBITMQ_CONSUMER"));
+        try (var connection = testConnectionFactory("RABBITMQ_ADMIN").newConnection();
+                var topology = connection.createChannel()) {
+            topology.queueDeclare(queue, true, false, false, Map.of("x-queue-type", "quorum",
+                    "x-quorum-initial-group-size", 1, "x-single-active-consumer", true));
+            var container = new RabbitPushConsumer(factory).startGuarded(queue, concurrency, 1,
+                    Duration.ofMillis(500), message -> {
+                        if (first.compareAndSet(true, false)) {
+                            release.join(); // Simulate a parser that ignores cancellation.
+                            try {
+                                GuardedWork.checkCurrent();
+                                stale.complete(false);
+                            } catch (GuardedWork.Unavailable expected) {
+                                stale.complete(true);
+                            }
+                        } else {
+                            retry.complete(message);
+                        }
+                        return DeliveryDisposition.PROCESSED;
+                    });
+            try {
+                container.setRecoveryInterval(200);
+                var id = UUID.randomUUID();
+                var properties = new com.rabbitmq.client.AMQP.BasicProperties.Builder()
+                        .messageId(id.toString()).build();
+                topology.basicPublish("", queue, properties, new byte[] {1});
+                var redelivery = retry.get(18, TimeUnit.SECONDS);
+                assertThat(redelivery.messageId()).isEqualTo(id);
+                assertThat(redelivery.redelivered()).isTrue();
+                release.complete(null);
+                assertThat(stale.get(5, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                release.complete(null);
+                container.stop();
+                topology.queueDelete(queue);
+            }
+        } finally {
+            factory.destroy();
+        }
+    }
 
     @Test
     void confirmsRoutesReturnsAndRedeliversUntilAcknowledged() throws Exception {

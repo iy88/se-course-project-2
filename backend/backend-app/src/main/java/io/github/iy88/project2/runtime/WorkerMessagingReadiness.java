@@ -1,14 +1,21 @@
 package io.github.iy88.project2.runtime;
 
+import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.rabbitmq.QueueSubscriptionSource;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-/** Verifies that every required worker queue has an active broker subscription. */
+/**
+ * Verifies that every required worker queue, plus any additional queue a subscription source
+ * reports such as the sharded question-activity queues, has an active broker subscription.
+ */
 @Component
 @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
 final class WorkerMessagingReadiness implements RoleReadiness {
@@ -22,14 +29,27 @@ final class WorkerMessagingReadiness implements RoleReadiness {
             "project2.task.qa.index.cleanup",
             "project2.task.material.extract",
             "project2.task.material.cleanup",
+            "project2.task.qa.attachment.cleanup",
             "project2.task.notification.inbox",
             "project2.task.runtime.recover",
             "project2.task.statistics.material-open");
 
     private final List<QueueSubscriptionSource> sources;
+    private final Set<String> requiredQueues;
 
-    WorkerMessagingReadiness(List<QueueSubscriptionSource> sources) {
+    @Autowired
+    WorkerMessagingReadiness(List<QueueSubscriptionSource> sources,
+            ObjectProvider<QaGenerationTopology> topologies) {
+        this(sources, topologies.getIfAvailable());
+    }
+
+    WorkerMessagingReadiness(List<QueueSubscriptionSource> sources, QaGenerationTopology topology) {
         this.sources = List.copyOf(sources);
+        Set<String> required = new LinkedHashSet<>(REQUIRED_QUEUES);
+        if (topology != null) {
+            topology.taskBindings().forEach(binding -> required.add(binding.queue()));
+        }
+        this.requiredQueues = Set.copyOf(required);
     }
 
     @Override
@@ -49,6 +69,7 @@ final class WorkerMessagingReadiness implements RoleReadiness {
                 observed.merge(entry.getKey(), Boolean.TRUE.equals(entry.getValue()), Boolean::logicalAnd);
             }
         }
-        return REQUIRED_QUEUES.stream().allMatch(queue -> Boolean.TRUE.equals(observed.get(queue)));
+        return requiredQueues.stream().allMatch(queue -> Boolean.TRUE.equals(observed.get(queue)))
+                && observed.values().stream().allMatch(Boolean.TRUE::equals);
     }
 }

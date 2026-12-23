@@ -21,6 +21,7 @@ public final class DemoSeed {
             throw new IllegalArgumentException("Database target conflicts with the maintenance file");
         }
         external.verifiedBucket(external.required("OSS_MATERIAL_BUCKET"));
+        external.verifiedBucket(external.required("OSS_QA_BUCKET"));
         if (!external.required("OSS_PREFIX").matches("[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*")) {
             throw new IllegalArgumentException("Use a dedicated OSS prefix");
         }
@@ -39,15 +40,17 @@ public final class DemoSeed {
         requireEmptyTeachingCatalog(ctx);
         DemoMaterialSeed.Prepared prepared = DemoMaterialSeed.prepare(ctx);
         DemoCoverSeed.Prepared covers = DemoCoverSeed.prepare(ctx);
+        DemoQaSeed.Prepared samples = DemoQaSeed.prepare(ctx);
         DemoMaterialSeed.upload(ctx, prepared);
         DemoCoverSeed.upload(ctx, covers);
+        DemoQaSeed.Prepared qa = DemoQaSeed.upload(ctx, samples);
         try (var manifest = new DemoAccountManifest(output); var runtime = DemoSeedRuntime.open(ctx)) {
-            int count = runtime.transactions().execute(status -> populate(ctx, prepared, manifest, runtime));
+            int count = runtime.transactions().execute(status -> populate(ctx, prepared, qa, manifest, runtime));
             return manifest.complete(count);
         }
     }
 
-    private static int populate(DemoContext ctx, DemoMaterialSeed.Prepared prepared,
+    private static int populate(DemoContext ctx, DemoMaterialSeed.Prepared prepared, DemoQaSeed.Prepared qa,
             DemoAccountManifest manifest, DemoSeedRuntime runtime) {
         ctx.jdbc.execute("SELECT pg_advisory_xact_lock(hashtextextended('project2.demo.seed', 0))");
         if (seeded(ctx)) {
@@ -62,6 +65,7 @@ public final class DemoSeed {
             throw new UncheckedIOException(failure);
         }
         DemoActivitySeed.seed(ctx);
+        DemoQaSeed.insert(ctx, qa);
         ctx.insertNotifications();
         return count;
     }

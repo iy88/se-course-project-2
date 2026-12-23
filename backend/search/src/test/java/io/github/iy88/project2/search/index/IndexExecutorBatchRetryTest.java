@@ -96,7 +96,13 @@ class IndexExecutorBatchRetryTest {
         when(generations.ensure(any())).thenReturn(new IndexGeneration("gtest", "model", 3, SETTINGS.indexName(),
                 "ACTIVE"));
         when(store.isCurrentRecovery(any())).thenReturn(true);
-        when(writer.write(any(), anyString(), anyString(), anyInt(), anyString(), anyList(), anyList()))
+        when(store.beginProjection(eq(claim), anyString())).thenReturn(true);
+        when(store.saveBatch(eq(claim), any())).thenAnswer(call -> {
+            Runnable save = call.getArgument(1);
+            save.run();
+            return true;
+        });
+        when(writer.write(any(), anyString(), anyString(), anyInt(), anyString(), anyList(), anyList(), any()))
                 .thenAnswer(invocation -> {
                     List<IndexDocument> documents = invocation.getArgument(5);
                     return new SearchProjection.Manifest(documents.size(),
@@ -156,9 +162,7 @@ class IndexExecutorBatchRetryTest {
                 Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,
                 String errorCode) {
             ModelCall call = calls.get(callId);
-            calls.put(callId, new ModelCall(call.callId(), call.provider(), call.model(), call.operation(),
-                    call.purpose(), call.startedAt(), outcome, latencyMs, call.inputCount(), dimensions, tokensIn,
-                    tokensOut, totalTokens, providerRequestId, errorCode, call.retryOfCallId(), call.requestKey()));
+            calls.put(callId, new ModelCall(call.callId(), call.provider(), call.model(), call.operation(), call.purpose(), call.startedAt(), outcome, latencyMs, call.inputCount(), dimensions, tokensIn, tokensOut, totalTokens, providerRequestId, errorCode, call.retryOfCallId(), call.requestKey(), null, null, (outcome == ModelUsagePort.Outcome.PREPARED ? null : call.startedAt()), null));
         }
 
         @Override
@@ -181,7 +185,7 @@ class IndexExecutorBatchRetryTest {
 
         @Override
         public ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter) {
-            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L);
         }
 
         @Override

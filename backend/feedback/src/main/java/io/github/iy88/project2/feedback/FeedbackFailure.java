@@ -42,7 +42,7 @@ public final class FeedbackFailure extends RuntimeException {
     }
 
     public static FeedbackFailure notFound() {
-        return new FeedbackFailure(404, "FEEDBACK_NOT_FOUND", "反馈不存在或不可见。");
+        return new FeedbackFailure(404, "FB-4404", "反馈不存在或不可见。");
     }
 
     public static FeedbackFailure targetNotFound() {
@@ -50,7 +50,7 @@ public final class FeedbackFailure extends RuntimeException {
     }
 
     public static FeedbackFailure forbidden() {
-        return new FeedbackFailure(403, "FEEDBACK_FORBIDDEN", "你没有处理该反馈的权限。");
+        return new FeedbackFailure(403, "FB-4403", "你没有处理该反馈的权限。");
     }
 
     public static FeedbackFailure stageConflict(String message) {
@@ -58,7 +58,7 @@ public final class FeedbackFailure extends RuntimeException {
     }
 
     public static FeedbackFailure revisionConflict(long currentRevision) {
-        return new FeedbackFailure(409, "FEEDBACK_REVISION_CONFLICT", "反馈已被更新，请刷新后重试。",
+        return new FeedbackFailure(409, "FB-4413", "反馈已被更新，请刷新后重试。",
                 Map.of("revision", currentRevision));
     }
 
@@ -67,7 +67,12 @@ public final class FeedbackFailure extends RuntimeException {
                 Map.of("existingFeedbackId", existingFeedbackId, "existingStage", existingStage));
     }
 
+    static FeedbackFailure qaDuplicate(FeedbackEntity existing) {
+        return new FeedbackFailure(409, "FB-4409", "已提交过同一反馈，请查看原反馈或提出异议。",
+                Map.of("existingFeedbackId", existing.id(), "existingStage", existing.stage().wireValue()));
+    }
+
     public static FeedbackFailure unavailable() {
-        return new FeedbackFailure(503, "FEEDBACK_UNAVAILABLE", "暂时无法提交反馈，请稍后重试。");
+        return new FeedbackFailure(503, "FB-4503", "暂时无法提交反馈，请稍后重试。");
     }
 }

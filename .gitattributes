@@ -14,3 +14,6 @@ mvnw text eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf whitespace=cr-at-eol
+
+# Preserve byte offsets in the QA demo PDF cross-reference tables.
+backend/maintenance/src/main/resources/demo/qa/*.pdf binary

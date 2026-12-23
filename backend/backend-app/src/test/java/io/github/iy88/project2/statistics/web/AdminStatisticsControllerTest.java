@@ -53,13 +53,17 @@ class AdminStatisticsControllerTest {
     @Test
     void projectsLearningOverviewWithDailyBuckets() throws Exception {
         Instant asOf = Instant.parse("2026-12-12T02:00:00Z");
-        when(overview.read(any())).thenReturn(new LearningViews.LearningOverview(12, 30, 40, 50,
+        when(overview.read(any())).thenReturn(new LearningViews.LearningOverview(12, 30, 40, 50, 9,
                 asOf.minusSeconds(604_800), asOf, asOf, List.of(
-                        new LearningViews.DailyLearning(asOf.minusSeconds(86_400), asOf, 3, 4, 5, 6))));
+                        new LearningViews.DailyLearning(asOf.minusSeconds(86_400), asOf, 3, 4, 5, 6, 2))));
 
         mvc.perform(get("/api/v1/admin/statistics").cookie(session("admin")).param("period", "7d"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.activeStudents").value(12))
+                .andExpect(jsonPath("$.questionCount").value(9))
+                .andExpect(jsonPath("$.daily[0].questionCount").value(2))
+                .andExpect(jsonPath("$.newQuestionCount").doesNotExist())
+                .andExpect(jsonPath("$.content").doesNotExist())
                 .andExpect(jsonPath("$.materialVisits").value(50))
                 .andExpect(jsonPath("$.daily[0].bucketFrom").exists())
                 .andExpect(jsonPath("$.daily[0].materialVisits").value(6))

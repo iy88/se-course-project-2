@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, type components } from "@project2/api-client";
+import { putObject } from "@project2/api-client/object-upload";
 import { useEffect, useRef, useState } from "react";
 import { ImageCropper } from "./image-cropper";
 import type { AccountApi, Identity } from "./types";
@@ -85,26 +86,12 @@ async function uploadAvatar(
     checksumAlgorithm: "SHA-256",
     checksum: await checksum(file),
   });
-  const putUrl = avatarUrl(ticket.putUrl);
   onStage("正在上传头像…");
-  // A PUT with a lost response may already have succeeded; confirmation is authoritative.
-  let response: Response | undefined;
-  try {
-    response = await fetch(putUrl, {
-      method: "PUT",
-      body: file,
-      headers: ticket.requiredHeaders,
-      credentials: "omit",
-      redirect: "error",
-      referrerPolicy: "no-referrer",
-      signal: AbortSignal.timeout(45_000),
-    });
-  } catch {
-    // Check the signed ticket rather than immediately repeat the upload.
-  }
-  if (response && !response.ok && response.status < 500 && ![409, 412].includes(response.status)) {
+  const { status } = await putObject(ticket, file);
+  if (status !== undefined && status >= 300 && status < 500 && ![409, 412].includes(status)) {
     throw new FormProblem("头像上传未完成，请重新选择图片。");
   }
+  // Confirm the signed ticket even when storage did not return a response.
   onStage("正在确认头像…");
   const receipt = await accountApi.confirmAvatarUpload(ticket.uploadId);
   return accountApi.setAvatar({
@@ -124,7 +111,7 @@ export function ProfileSettings({
 }) {
   const query = useAccountProfile(identity.accountId, accountApi);
   return (
-    <section className="panel account-panel" aria-labelledby="profile-title">
+    <section className="panel account-panel profile-panel" aria-labelledby="profile-title">
       <h2 id="profile-title">账号资料</h2>
       {query.isPending ? (
         <p className="muted" role="status">
@@ -166,26 +153,14 @@ function useProfileUpdates(accountId: string, onIdentityChanged: () => void) {
   return { client, save, refreshAfterConflict };
 }
 
-function ProfileActions({
-  profile,
-  identity,
-  accountApi,
-  onIdentityChanged,
-}: {
-  profile: Profile;
-  identity: Identity;
-  accountApi: AccountApi;
-  onIdentityChanged: () => void;
-}) {
-  const [name, setName] = useState(profile.displayName);
+function useAvatarActions(
+  profile: Profile,
+  accountApi: AccountApi,
+  action: ReturnType<typeof useAction>,
+  { client, save, refreshAfterConflict }: ReturnType<typeof useProfileUpdates>,
+) {
   const [file, setFile] = useState<File>();
   const [stage, setStage] = useState("");
-  const action = useAction();
-  const { client, save, refreshAfterConflict } = useProfileUpdates(
-    profile.accountId,
-    onIdentityChanged,
-  );
-  useEffect(() => setName(profile.displayName), [profile.displayName]);
   function selectAvatar(selected: File) {
     if (
       !acceptedTypes.includes(selected.type) ||
@@ -222,48 +197,99 @@ function ProfileActions({
     }, refreshAfterConflict);
   }
 
+  return {
+    file,
+    stage,
+    selectAvatar,
+    removeAvatar,
+    uploadCropped,
+    cancelCrop: () => setFile(undefined),
+  };
+}
+
+function ProfileActions({
+  profile,
+  identity,
+  accountApi,
+  onIdentityChanged,
+}: {
+  profile: Profile;
+  identity: Identity;
+  accountApi: AccountApi;
+  onIdentityChanged: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(profile.displayName);
+  const action = useAction();
+  const updates = useProfileUpdates(profile.accountId, onIdentityChanged);
+  useEffect(() => setName(profile.displayName), [profile.displayName]);
+  const { save, refreshAfterConflict } = updates;
+  const { file, stage, selectAvatar, removeAvatar, uploadCropped, cancelCrop } = useAvatarActions(
+    profile,
+    accountApi,
+    action,
+    updates,
+  );
   return (
     <>
-      <AvatarControls
-        profile={profile}
-        identity={identity}
-        accountApi={accountApi}
-        busy={action.busy}
-        onSelect={selectAvatar}
-        onRemove={removeAvatar}
-      />
-      {file ? (
-        <ImageCropper file={file} onConfirm={uploadCropped} onCancel={() => setFile(undefined)} />
-      ) : null}
-      <form
-        className="form"
-        onSubmit={(event) => {
-          const { values } = submitValues(event);
-          void action.run(async () => {
-            const updated = await accountApi.updateProfile({
-              displayName: displayName(value(values, "displayName")),
-              expectedRevision: profile.revision,
-            });
-            save(updated);
-            return "昵称已更新。";
-          }, refreshAfterConflict);
-        }}
-      >
-        <Field
-          label="昵称"
-          name="displayName"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          disabled={action.busy}
-          required
+      <div className="profile-summary">
+        <AvatarControls
+          profile={profile}
+          identity={identity}
+          accountApi={accountApi}
+          busy={action.busy}
+          onSelect={selectAvatar}
+          onRemove={removeAvatar}
         />
         <button
-          className="button account-inline-button"
-          disabled={action.busy || name.trim() === profile.displayName}
+          type="button"
+          className="button button-secondary button-sm"
+          aria-expanded={editing}
+          aria-controls="profile-name-form"
+          disabled={action.busy}
+          onClick={() => {
+            setName(profile.displayName);
+            setEditing(!editing);
+          }}
         >
-          保存昵称
+          {editing ? "取消修改" : "修改昵称"}
         </button>
-      </form>
+      </div>
+      {file ? <ImageCropper file={file} onConfirm={uploadCropped} onCancel={cancelCrop} /> : null}
+      <div id="profile-name-form" hidden={!editing}>
+        {editing ? (
+          <form
+            className="form profile-name-form"
+            onSubmit={(event) => {
+              const { values } = submitValues(event);
+              void action.run(async () => {
+                const updated = await accountApi.updateProfile({
+                  displayName: displayName(value(values, "displayName")),
+                  expectedRevision: profile.revision,
+                });
+                save(updated);
+                setEditing(false);
+                return "昵称已更新。";
+              }, refreshAfterConflict);
+            }}
+          >
+            <Field
+              label="昵称"
+              name="displayName"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              disabled={action.busy}
+              required
+            />
+            <button
+              className="button account-inline-button"
+              disabled={action.busy || name.trim() === profile.displayName}
+            >
+              保存昵称
+            </button>
+          </form>
+        ) : null}
+      </div>
       {stage ? <p role="status">{stage}</p> : null}
     </>
   );

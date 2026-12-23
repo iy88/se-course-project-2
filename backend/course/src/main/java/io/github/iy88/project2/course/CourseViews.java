@@ -29,6 +29,7 @@ public final class CourseViews {
     public record CourseDraftView(UUID courseId, UUID contentId, String name, String intro, String cover,
             long draftRevision, List<AccountSummary> maintainers, List<DraftChapterView> chapters,
             List<DraftBindingView> bindings, List<DraftMaterialView> materials, PublishedInfo published,
+            boolean previouslyPublished,
             OpenReviewInfo openReviewRequest, PendingOfflineInfo pendingOfflineRequest,
             PublicationInfo publication) { }
 
@@ -36,7 +37,7 @@ public final class CourseViews {
             String mediaType, UUID availableVersionId, Integer availableVersionNo, UUID targetVersionId,
             Integer targetVersionNo, String targetVersionStatus, UUID targetFileId,
             String targetFileUploadState, String targetFileExtractionState, boolean bindable,
-            boolean maintainedByActor, boolean shared, boolean waitingForTargetVersion) { }
+            boolean maintainedByActor, boolean shared, boolean waitingForTargetVersion, boolean inCurrentReview) { }
 
     public record PublishedInfo(UUID publishedContentId, Instant publishedAt) { }
 
@@ -152,10 +153,14 @@ public final class CourseViews {
 
     public record MaintenanceItem(UUID itemId, UUID courseId, String courseName, UUID sourceReviewRequestId,
             String requirement, String disposition, String status, AccountSummary assignee, long revision,
-            String progress, String conclusion, MaintenanceTransfer pendingTransfer, List<String> allowedActions,
+            String progress, String conclusion, MaintenanceTransfer pendingTransfer,
+            List<MaintenanceCandidate> transferCandidates, List<String> allowedActions,
             Instant createdAt, Instant updatedAt, Instant closedAt) { }
 
-    public record MaintenanceTransfer(UUID transferId, UUID targetAccountId, Instant requestedAt) { }
+    public record MaintenanceCandidate(UUID accountId, String displayName, String email) { }
+
+    public record MaintenanceTransfer(UUID transferId, UUID targetAccountId, String targetDisplayName,
+            Instant requestedAt) { }
 
     public record MaintenancePage(List<MaintenanceItem> items, int page, int size, long total) { }
 

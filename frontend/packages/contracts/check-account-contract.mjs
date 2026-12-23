@@ -8,13 +8,18 @@ const contract = JSON.parse(
   ),
 );
 
+for (const operation of Object.values(contract.paths).flatMap(Object.values)) {
+  if (!operation["x-iteration"]) {
+    assert.equal(operation["x-implementation-status"], "implemented", operation.operationId);
+  }
+}
+
 for (const [action, id, success, response] of [
   ["status", "inspectInvitation", 200, "InvitationStatusResponse"],
   ["resend", "resendInvitation", 202, "InvitationResendResponse"],
 ]) {
   const operation = contract.paths[`/account/invitations/${action}`].post;
   assert.equal(operation.operationId, id);
-  assert.equal(operation["x-implementation-status"], "implemented");
   assert.ok(operation.security.some((requirement) => Object.hasOwn(requirement, "entry")));
   assert.ok(operation.parameters.some(({ $ref }) => $ref === "#/components/parameters/CsrfToken"));
   assert.equal(
@@ -61,7 +66,6 @@ const quotaPath = contract.paths["/account/llm-quota"];
 assert.deepEqual(Object.keys(quotaPath), ["get"]);
 const quota = quotaPath.get;
 assert.equal(quota.operationId, "getMyLlmQuota");
-assert.equal(quota["x-implementation-status"], "implemented");
 assert.deepEqual(quota.security, [{ session: [] }]);
 assert.equal(quota.parameters, undefined);
 assert.equal(quota.requestBody, undefined);
@@ -102,9 +106,10 @@ assert.deepEqual(contract.components.schemas.MyLlmQuotaView.properties.quotaMode
   "STUDENT_OR_TEACHER",
 ]);
 assert.deepEqual(contract.components.schemas.MyLlmQuotaView.properties.costUnit.enum, ["CREDIT"]);
-assert.equal(
-  Object.keys(contract.paths).some(
-    (path) => path.includes("llm-quota") && path !== "/account/llm-quota",
-  ),
-  false,
-);
+const llmQuotaPaths = Object.keys(contract.paths).filter((path) => path.includes("llm-quota"));
+assert.ok(llmQuotaPaths.includes("/account/llm-quota"));
+for (const path of llmQuotaPaths.filter((path) => path !== "/account/llm-quota")) {
+  for (const operation of Object.values(contract.paths[path])) {
+    assert.equal(operation["x-iteration"], "I03", path);
+  }
+}

@@ -11,6 +11,11 @@
     <artifactId>adapter-llm</artifactId>
     <dependencies>
         <dependency>
+            <groupId>io.github.iy88.project2</groupId>
+            <artifactId>course-contracts</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>com.alibaba</groupId>
             <artifactId>dashscope-sdk-java</artifactId>
             <version>2.23.8</version>

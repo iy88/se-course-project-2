@@ -20,7 +20,6 @@ umask 077
 #                                      the same isolated migrated database as the env file
 #
 # Optional caller input:
-#   PROJECT2_ENV_FILE                 fallback when I0205_ENV_FILE is unset
 #   I0205_ACCEPTANCE_DIR              output root outside the repository; default is a new
 #                                      mktemp directory under TMPDIR
 #   I0205_RUN_TAG                     reproducible seed namespace [a-z0-9][a-z0-9-]{2,23}
@@ -41,7 +40,7 @@ umask 077
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 usage() {
-  sed -n '5,39p' "${BASH_SOURCE[0]}" | sed 's/^# {0,1}//'
+  sed -n '5,38p' "${BASH_SOURCE[0]}" | sed 's/^# {0,1}//'
 }
 
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
@@ -49,10 +48,10 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   exit 0
 fi
 
-env_file=${I0205_ENV_FILE:-${PROJECT2_ENV_FILE:-}}
+env_file=${I0205_ENV_FILE:-}
 backend_jar=${I0205_BACKEND_JAR:-}
 if [[ -z "$env_file" || ! -f "$env_file" || ! -r "$env_file" ]]; then
-  echo "Set I0205_ENV_FILE (or PROJECT2_ENV_FILE) to the authorized isolated dev environment file." >&2
+  echo "Set I0205_ENV_FILE to the authorized isolated dev environment file." >&2
   exit 1
 fi
 if [[ -z "$backend_jar" || ! -f "$backend_jar" || ! -r "$backend_jar" ]]; then
@@ -85,17 +84,6 @@ if [[ -z "${I0205_ACCEPTANCE_DIR:-}" ]]; then
   acceptance_dir=$(mktemp -d "${TMPDIR:-/tmp}/project2-i0205-eligibility.XXXXXX")
 else
   acceptance_dir=$I0205_ACCEPTANCE_DIR
-  acceptance_dir=$(python3 - "$repo_root" "$acceptance_dir" <<'PY'
-import sys
-from pathlib import Path
-repo = Path(sys.argv[1]).resolve()
-target = Path(sys.argv[2]).resolve()
-if target == repo or repo in target.parents:
-    raise SystemExit("I0205_ACCEPTANCE_DIR must be outside the tracked source tree")
-print(target)
-PY
-)
-  mkdir -p "$acceptance_dir"
 fi
 acceptance_dir=$(python3 - "$repo_root" "$acceptance_dir" <<'PY'
 import sys

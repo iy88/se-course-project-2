@@ -1,7 +1,10 @@
 package io.github.iy88.project2.account.quota;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import io.github.iy88.project2.account.QuotaDatabase;
+import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
 
 import io.github.iy88.project2.account.quota.AccountQuotaViews.QuotaWindowState;
 import io.github.iy88.project2.account.quota.AccountQuotaViews.SelfView;
@@ -9,6 +12,7 @@ import io.github.iy88.project2.account.quota.AccountQuotaViews.Window;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -35,6 +39,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 
 @ResourceLock("postgres-account-llm-quota")
 class OwnAccountQuotaIT {
+    private static final QuotaDatabase DATABASE = new QuotaDatabase();
     private static PGSimpleDataSource source;
     private static JdbcTemplate jdbc;
     private final List<UUID> accounts = new ArrayList<>();
@@ -43,22 +48,15 @@ class OwnAccountQuotaIT {
     private OwnAccountQuota quota;
 
     @BeforeAll
-    static void startDatabase() {
-        String url = System.getenv("I02_PG_TEST_URL");
-        String username = System.getenv("I02_PG_TEST_USERNAME");
-        assumeTrue(url != null && url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/.+") && username != null,
-                "Set I02_PG_TEST_URL and I02_PG_TEST_USERNAME to an isolated loopback PostgreSQL database");
-        source = new PGSimpleDataSource();
-        source.setURL(url);
-        source.setUser(username);
-        source.setPassword(System.getenv().getOrDefault("I02_PG_TEST_PASSWORD", ""));
+    static void startDatabase() throws IOException {
+        source = DATABASE.open();
         Flyway.configure().dataSource(source).load().migrate();
         jdbc = new JdbcTemplate(source);
     }
 
     @AfterAll
     static void stop() {
-        // Connections are opened per call by the simple data source.
+        DATABASE.close();
     }
 
     @BeforeEach
@@ -171,7 +169,7 @@ class OwnAccountQuotaIT {
         assertThat(quota.get(student).sevenDay().quotaWindowState()).isEqualTo(QuotaWindowState.ACTIVE);
 
         int windowsBefore = count("SELECT count(*) FROM public.account_llm_quota_window");
-        service.updatePolicy(new QuotaPolicySettings(new BigDecimal("20"), new BigDecimal("8"), "price-v2"), 1,
+        service.updatePolicy(new QuotaLimits(new BigDecimal("20"), new BigDecimal("8")), 1,
                 UUID.randomUUID(), "adjust limits");
         SelfView staleStudent = quota.get(student);
         SelfView staleOther = quota.get(other);
@@ -192,7 +190,8 @@ class OwnAccountQuotaIT {
         assertThat(quota.get(other).sevenDay().quotaWindowState()).isEqualTo(QuotaWindowState.UNSTARTED);
 
         settleAuthorized(other, ModelBudgetPort.Actor.account(other), "1.000000");
-        service.resetAccounts(List.of(student), UUID.randomUUID(), "reset one account");
+        service.resetAccounts(java.util.Map.of(student, 1L),
+                service.currentPolicy().orElseThrow().globalResetEpoch(), UUID.randomUUID(), "reset one account");
         SelfView resetStudent = quota.get(student);
         SelfView activeOther = quota.get(other);
         assertUnstarted(resetStudent, "20.000000", "8.000000");
@@ -234,6 +233,30 @@ class OwnAccountQuotaIT {
                 QuotaWindowState.ACTIVE);
     }
 
+    @Test
+    void allowsPendingTeachersAndRejectsAdminsAndDisabledAccountsWithoutWriting() {
+        UUID pendingTeacher = createAccount("STUDENT", "PENDING", "ENABLED");
+        UUID admin = createAccount("ADMIN", "NONE", "ENABLED");
+        UUID disabled = createAccount("STUDENT", "PENDING", "DISABLED");
+
+        SelfView view = quota.get(pendingTeacher);
+        assertThat(view.quotaMode()).isEqualTo("STUDENT_OR_TEACHER");
+        assertUnstarted(view, "10.000000", "5.000000");
+        assertThatThrownBy(() -> quota.get(admin))
+                .isInstanceOfSatisfying(AccountLifecycleFailure.class, failure -> {
+                    assertThat(failure.statusCode()).isEqualTo(403);
+                    assertThat(failure.code()).isEqualTo("FORBIDDEN");
+                });
+        assertThatThrownBy(() -> quota.get(disabled))
+                .isInstanceOfSatisfying(AccountLifecycleFailure.class, failure -> {
+                    assertThat(failure.statusCode()).isEqualTo(401);
+                    assertThat(failure.code()).isEqualTo("AUTHENTICATION_REQUIRED");
+                });
+        assertThat(count("SELECT count(*) FROM public.account_llm_quota_state")).isZero();
+        assertThat(count("SELECT count(*) FROM public.account_llm_quota_window")).isZero();
+        assertThat(count("SELECT count(*) FROM public.account_llm_budget_reservation")).isZero();
+    }
+
     private ModelBudgetPort.AuthorizationRequest request(UUID attempt, UUID account, long estimatedTokens) {
         Instant now = clock.instant();
         return new ModelBudgetPort.AuthorizationRequest(attempt, ModelBudgetPort.Actor.account(account),
@@ -254,13 +277,17 @@ class OwnAccountQuotaIT {
     }
 
     private UUID createAccount(String role) {
+        return createAccount(role, "TEACHER".equals(role) ? "APPROVED" : "NONE", "ENABLED");
+    }
+
+    private UUID createAccount(String role, String qualification, String status) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
                 INSERT INTO public.account
                 (id, email_normalized, display_name, password_hash, email_verified_at, role,
                  teacher_qualification_status, account_status, credential_version, revision, created_at, updated_at)
-                VALUES (?, ?, 'Own Quota Test', 'synthetic-hash', now(), ?, ?, 'ENABLED', 1, 1, now(), now())
-                """, id, "own-quota-" + id + "@example.test", role, "TEACHER".equals(role) ? "APPROVED" : "NONE");
+                VALUES (?, ?, 'Own Quota Test', 'synthetic-hash', now(), ?, ?, ?, 1, 1, now(), now())
+                """, id, "own-quota-" + id + "@example.test", role, qualification, status);
         accounts.add(id);
         return id;
     }

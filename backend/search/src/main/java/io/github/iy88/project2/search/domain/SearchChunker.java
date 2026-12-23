@@ -17,6 +17,12 @@ public final class SearchChunker {
 
     public List<SearchChunk> chunks(String stablePrefix, String title, SourceText source, String body,
             int maxCodePoints) {
+        return chunks(stablePrefix, title, "", source, body, maxCodePoints);
+    }
+
+    /** Includes optional source context without changing chunk identity or source offsets. */
+    public List<SearchChunk> chunks(String stablePrefix, String title, String context,
+            SourceText source, String body, int maxCodePoints) {
         if (maxCodePoints < 32) {
             throw new IllegalArgumentException("Chunk limit is too small");
         }
@@ -48,6 +54,7 @@ public final class SearchChunker {
             int[] range = trim(points, position, end);
             if (range[0] < range[1]) {
                 String text = new String(points, range[0], range[1] - range[0]);
+                text = withContext(text, context, available - (range[1] - range[0]));
                 String sent = prefix.isEmpty() ? text : prefix + "\n" + text;
                 chunks.add(new SearchChunk(stablePrefix + "#" + ordinal, sent, range[0], range[1]));
                 ordinal++;
@@ -58,6 +65,13 @@ public final class SearchChunker {
             }
         }
         return chunks;
+    }
+
+    private static String withContext(String text, String context, int remaining) {
+        if (context.isEmpty() || context.codePointCount(0, context.length()) + 1 > remaining) {
+            return text;
+        }
+        return context + "\n" + text;
     }
 
     private static String prefix(String title, int maxCodePoints) {
