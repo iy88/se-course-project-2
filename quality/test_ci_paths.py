@@ -59,12 +59,31 @@ class ChangedAreasTest(unittest.TestCase):
 
     def test_deployment_changes_select_the_job_with_release_tests(self):
         for path in (
+            "Jenkinsfile",
             "scripts/deploy/release-contract.json",
             "scripts/deploy/nginx/project2-api-routes.conf",
             "docs/design/运行与部署说明.md",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changed_areas([path]), {"metrics"})
+
+    def test_path_classifier_only_runs_metrics_but_other_quality_scripts_still_run_all(self):
+        tools = ["Jenkinsfile", "quality/ci_paths.py", "quality/test_ci_paths.py"]
+        for path in tools:
+            self.assertEqual(changed_areas([path]), {"metrics"})
+        self.assertEqual(changed_areas(tools + ["scripts/deploy/install-host.py"]), {"metrics"})
+        for path in ("quality/ci_baseline.py", "quality/ci_scope.py", "quality/test_ci.py",
+                     "quality/test_ci_baseline.py", "quality/other/ci_paths.py"):
+            with self.subTest(path=path):
+                self.assertEqual(changed_areas(tools + [path]), ALL)
+
+    def test_jenkins_does_not_mask_changes_to_application_code(self):
+        deploy = ["Jenkinsfile", "scripts/deploy/orchestrate.py", "docs/design/decisions/01-index.md"]
+        self.assertEqual(changed_areas(deploy), {"metrics"})
+        self.assertEqual(changed_areas(deploy + ["backend/qa/pom.xml"]), {"backend", "metrics"})
+        self.assertEqual(changed_areas(deploy + ["frontend/apps/admin-web/src/main.tsx"]),
+                         {"frontend", "admin", "metrics"})
+        self.assertEqual(changed_areas(deploy + [".github/workflows/ci.yml"]), ALL)
 
     def test_plain_document_changes_can_skip_the_builds(self):
         for path in ("README.md", "docs/requirements/01-项目概述.md", "quality/README.md"):
@@ -75,7 +94,7 @@ class ChangedAreasTest(unittest.TestCase):
     def test_unrecognized_paths_ci_and_quality_code_run_everything(self):
         for path in (
             ".github/workflows/ci.yml", "quality/shard_reports.py", "quality/limits.json",
-            "Jenkinsfile", "new-component/build.toml", "docs/unknown-data.json", "frontend/../unknown.ts",
+            "other/Jenkinsfile", "new-component/build.toml", "docs/unknown-data.json", "frontend/../unknown.ts",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changed_areas([path]), ALL)

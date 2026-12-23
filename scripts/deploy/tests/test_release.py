@@ -43,6 +43,7 @@ def load(name):
 
 
 release = load("activate-release")
+policy = load("orchestrate")
 
 
 def make_release(root, release_id, migrations=None, contract=DEFAULT_CONTRACT):
@@ -265,6 +266,11 @@ def patched(origin, failure=None, probe_factory=None):
         if failure == "smoke":
             raise RuntimeError("smoke")
 
+    @contextlib.contextmanager
+    def orchestration(release_dir, ports, rollback, warm=False):
+        steps = policy.plan(release_dir, ports, rollback, warm)
+        yield lambda timeout=15: next(steps)
+
     def probe_release(release_dir, queues):
         events.append(("preflight", release_dir.name, tuple(queues)))
         if probe_factory is not None:
@@ -287,8 +293,11 @@ def patched(origin, failure=None, probe_factory=None):
         stack.enter_context(patch.object(release, "unit_active", return_value=False))
         stack.enter_context(patch.object(release, "migrate", side_effect=migrate))
         stack.enter_context(patch.object(release, "reload_nginx", side_effect=reload_nginx))
-        stack.enter_context(patch.object(release, "health", side_effect=health))
-        stack.enter_context(patch.object(release, "smoke", side_effect=smoke))
+        stack.enter_context(patch.object(release, "orchestration", orchestration))
+        stack.enter_context(patch.object(release, "check_instances"))
+        stack.enter_context(patch.object(release, "check_sites"))
+        stack.enter_context(patch.object(policy, "health", side_effect=health))
+        stack.enter_context(patch.object(policy, "smoke", side_effect=smoke))
         stack.enter_context(patch.object(release, "probe_release", side_effect=probe_release))
         yield origin
 
@@ -676,14 +685,14 @@ class ReleaseTest(unittest.TestCase):
                 self.assertNotIn("enable", [event[0] for event in origin.events])
 
     def test_health_rejects_down_and_http_errors(self):
-        with patch.object(release, "run") as curl, patch.object(release.time, "sleep"):
+        with patch.object(policy, "run") as curl, patch.object(policy.time, "sleep"):
             curl.return_value.stdout = '{"status":"DOWN"}'
             with self.assertRaises(RuntimeError):
-                release.health("18280")
+                policy.health("18280")
             self.assertIn("http://127.0.0.1:18280/readyz", curl.call_args.args)
             curl.side_effect = release.subprocess.CalledProcessError(22, "curl")
             with self.assertRaises(RuntimeError):
-                release.health("18380")
+                policy.health("18380")
             self.assertIn("http://127.0.0.1:18380/readyz", curl.call_args.args)
 
     def test_failed_smoke_keeps_maintenance(self):
@@ -915,12 +924,12 @@ class ReleaseTest(unittest.TestCase):
                 ("kejian.iy88.site", "/sw.js"): (200, "sw"),
                 ("admin.kejian.iy88.site", "/sw.js"): (404, ""),
             }
-            with patch.object(release, "http_get", side_effect=lambda path, host: responses[(host, path)]):
-                release.smoke(work, ports_for(2, 2))
+            with patch.object(policy, "http_get", side_effect=lambda path, host: responses[(host, path)]):
+                policy.smoke(work, ports_for(2, 2))
             responses[("admin.kejian.iy88.site", "/accounts")] = (500, "")
-            with patch.object(release, "http_get", side_effect=lambda path, host: responses[(host, path)]):
+            with patch.object(policy, "http_get", side_effect=lambda path, host: responses[(host, path)]):
                 with self.assertRaisesRegex(RuntimeError, "smoke failed"):
-                    release.smoke(work, ports_for(2, 2))
+                    policy.smoke(work, ports_for(2, 2))
 
     def test_role_units_and_release_contract_are_static_and_consistent(self):
         for role, template in release.ROLE_UNITS.items():

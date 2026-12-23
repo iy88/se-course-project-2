@@ -40,6 +40,19 @@ pipeline {
             }
         }
 
+        stage('Verify release orchestration') {
+            steps {
+                dir('source') {
+                    sh '''
+                        set -eu
+                        python3 -B -m unittest discover -s scripts/deploy/tests -v
+                        bash -n scripts/deploy/package-release.sh
+                        bash -n scripts/deploy/upload-release.sh
+                    '''
+                }
+            }
+        }
+
         stage('Build backend and dual SPA') {
             parallel {
                 stage('Backend') {
