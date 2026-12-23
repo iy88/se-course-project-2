@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.0
-Version-Datetime: 2026-12-24T00:13:00+08:00
+Version: 0.1.1
+Version-Datetime: 2026-12-24T00:45:57+08:00
 -->
 
 # Project2 接口与异步链路压测
@@ -80,6 +80,12 @@ chmod 600 .env.admin
 ./cli run --suite resilience --users 2 --workers 2 --fault mid-stream --expected-qa-failure-code GENERATION_IDLE_TIMEOUT
 ./cli run --suite resilience --users 2 --workers 2 --fault generation-timeout --expected-qa-failure-code GENERATION_FIRST_RESPONSE_TIMEOUT
 ```
+
+### 复现旧后端问题与验证修复
+
+常规 `verify` 可以在未修改的后端上独立运行。两条超时命令还会验证后端的额度结算。旧版后端（`9805b852`）在首包超时时可能留下未结束的 `PREPARED` 和占用额度的 `RESERVED`，此时门禁应失败。可在 `model-attempts.json` 查看发送与结束状态，在 `quota-audit.json` 核对每次调用及窗口余额。
+
+验证[问答额度修复 #135](https://github.com/iy88/se-course-project-2/pull/135) 时，在包含该修复和本套件的工作树重新执行 `./cli build`，再分别运行上述两条命令。沿用相同的回放样本和错误码，检查两次运行的 `audit.json` 与 `status.json`。两组都应成功，未结束的调用和窗口预留均应为零。
 
 启用故障后，各个 JVM 退出时分别写出触发次数。缺少任一进程的计数，或总触发次数为零时，整轮失败。`audit.json` 记录注入总数和观测结束时仍处于 PREPARED 且没有结束时间的模型调用数。发送前已取消的调用保留 PREPARED 和结束时间，不计入在途调用，也不能作为已注入超时的回执。排空开始 5 秒后若仍有这类记录或残留额度预留，整轮失败。两种超时都要核对触发次数、调用结果和预留余额。流中断按首个非空正文块的已知用量结算，首包超时应无回执、无扣费并释放预留。接口判定单独保存在驱动报告，较晚的后台恢复不计入本轮结果。
 
