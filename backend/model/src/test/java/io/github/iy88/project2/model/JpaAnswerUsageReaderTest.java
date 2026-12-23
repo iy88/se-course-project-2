@@ -10,16 +10,16 @@ import static org.mockito.Mockito.when;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.Query;
-import org.mockito.ArgumentCaptor;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 class JpaAnswerUsageReaderTest {
     private static final UUID ANSWER = UUID.fromString("30000000-0000-4000-8000-000000000011");
 
     @Test
-    void aggregatesKnownAttemptsWithCacheHitIncludedInInput() {
-        AnswerUsage usage = read(row(0, 0, 3, 3, 1500, 1, 1, 200, 3, 300, 0));
+    void aggregatesKnownGenerationCacheHitsWithAllAnswerInputs() {
+        AnswerUsage usage = read(row(0, 0, 3, 3, 1500, 1, 1, 200, 1, 300, 0));
 
         assertThat(usage.inputTokens()).isEqualTo(1500L);
         assertThat(usage.outputTokens()).isEqualTo(200L);
@@ -28,6 +28,28 @@ class JpaAnswerUsageReaderTest {
         assertThat(usage.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
         assertThat(usage.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
         assertThat(usage.cacheHitInputTokens()).isLessThanOrEqualTo(usage.inputTokens());
+    }
+
+    @Test
+    void reportsKnownGenerationCacheZeroDespiteInFlightAndUncertainRetrieval() {
+        AnswerUsage usage = read(row(1, 0, 3, 3, 1500, 1, 1, 200, 1, 0, 0, 1, 0, 0));
+
+        assertThat(usage.inputTokens()).isEqualTo(1500L);
+        assertThat(usage.inputStatus()).isEqualTo(AnswerUsage.FieldStatus.PARTIAL);
+        assertThat(usage.outputTokens()).isEqualTo(200L);
+        assertThat(usage.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.PARTIAL);
+        assertThat(usage.cacheHitInputTokens()).isZero();
+        assertThat(usage.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
+    }
+
+    @Test
+    void reportsPartialWhenAnotherMeasuredGenerationDoesNotReportCache() {
+        AnswerUsage usage = read(row(0, 0, 4, 4, 1500, 2, 2, 200, 1, 0, 0));
+
+        assertThat(usage.inputStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
+        assertThat(usage.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
+        assertThat(usage.cacheHitInputTokens()).isZero();
+        assertThat(usage.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.PARTIAL);
     }
 
     @Test
@@ -56,7 +78,7 @@ class JpaAnswerUsageReaderTest {
     }
 
     @Test
-    void reportsKnownZeroOnlyWhenNoProviderCallOccurred() {
+    void distinguishesNoSendFromInputOnlyAttempts() {
         AnswerUsage noSend = read(row(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2));
         assertThat(noSend.inputTokens()).isZero();
         assertThat(noSend.outputTokens()).isZero();
@@ -65,12 +87,20 @@ class JpaAnswerUsageReaderTest {
         assertThat(noSend.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
         assertThat(noSend.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
 
-        AnswerUsage inputOnly = read(row(0, 0, 2, 2, 50, 0, 0, 0, 2, 0, 0));
+        AnswerUsage inputOnly = read(row(0, 0, 2, 2, 50, 0, 0, 0, 0, 0, 0));
         assertThat(inputOnly.inputTokens()).isEqualTo(50L);
         assertThat(inputOnly.outputTokens()).isZero();
         assertThat(inputOnly.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
-        assertThat(inputOnly.cacheHitInputTokens()).isZero();
-        assertThat(inputOnly.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
+        assertThat(inputOnly.cacheHitInputTokens()).isNull();
+        assertThat(inputOnly.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.UNKNOWN);
+
+        AnswerUsage pendingRetrieval = read(row(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+        assertThat(pendingRetrieval.cacheHitInputTokens()).isNull();
+        assertThat(pendingRetrieval.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.PENDING);
+
+        AnswerUsage generationNoSend = read(row(0, 0, 1, 1, 25, 0, 0, 0, 0, 0, 1, 0, 1, 0));
+        assertThat(generationNoSend.cacheHitInputTokens()).isZero();
+        assertThat(generationNoSend.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
     }
 
     @Test
@@ -93,7 +123,7 @@ class JpaAnswerUsageReaderTest {
 
     @Test
     void excludesAuthorizedUnsentFromMeasuredUsageAndKeepsUnknownDistinct() {
-        AnswerUsage uncertainOnly = read(row(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1));
+        AnswerUsage uncertainOnly = read(row(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1));
         assertThat(uncertainOnly.inputTokens()).isNull();
         assertThat(uncertainOnly.outputTokens()).isNull();
         assertThat(uncertainOnly.cacheHitInputTokens()).isNull();
@@ -101,25 +131,25 @@ class JpaAnswerUsageReaderTest {
         assertThat(uncertainOnly.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.UNKNOWN);
         assertThat(uncertainOnly.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.UNKNOWN);
 
-        AnswerUsage sentAndUncertain = read(row(0, 0, 1, 1, 20, 1, 1, 8, 1, 4, 0, 1));
+        AnswerUsage sentAndUncertain = read(row(0, 0, 1, 1, 20, 1, 1, 8, 1, 4, 0, 1, 0, 1));
         assertThat(sentAndUncertain.inputTokens()).isEqualTo(20L);
         assertThat(sentAndUncertain.inputStatus()).isEqualTo(AnswerUsage.FieldStatus.PARTIAL);
         assertThat(sentAndUncertain.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.PARTIAL);
         assertThat(sentAndUncertain.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.PARTIAL);
 
-        AnswerUsage confirmedNoSend = read(row(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0));
+        AnswerUsage confirmedNoSend = read(row(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1));
         assertThat(confirmedNoSend.inputTokens()).isZero();
         assertThat(confirmedNoSend.inputStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
     }
 
     @Test
-    void aggregationUsesSentEvidenceAndExcludesUnconfirmedRecovery() {
+    void aggregationUsesSentEvidenceAndScopesCacheToGeneration() {
         EntityManager entities = mock(EntityManager.class);
         Query query = mock(Query.class);
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         when(entities.createNativeQuery(sql.capture())).thenReturn(query);
         when(query.setParameter(anyString(), any())).thenReturn(query);
-        when(query.getSingleResult()).thenReturn(row(0, 0, 1, 1, 5, 1, 1, 2, 1, 1, 0, 0));
+        when(query.getSingleResult()).thenReturn(row(0, 0, 1, 1, 5, 1, 1, 2, 1, 1, 0));
 
         new JpaAnswerUsageReader(entities).read(ANSWER);
 
@@ -127,7 +157,12 @@ class JpaAnswerUsageReaderTest {
                 .contains("sent_at IS NOT NULL")
                 .contains("EMBEDDING_RECOVERY_UNKNOWN")
                 .contains("MODEL_RECOVERY_UNCONFIRMED")
-                .contains("outbound_state <> 'AUTHORIZED'");
+                .contains("outbound_state <> 'AUTHORIZED'")
+                .contains("purpose IN ('QA_PLAN', 'QA_GENERATION')")
+                .contains("purpose <> 'QA_TITLE'")
+                .contains("AND generation_attempt AND cache_hit_input_tokens IS NOT NULL), 0)::bigint AS cache_sum")
+                .contains("AND generation_attempt AND cache_hit_input_tokens IS NOT NULL) AS cache_known")
+                .contains("generation_attempt AND outcome <> 'PREPARED' AND NOT sent");
     }
 
     private static AnswerUsage read(Object[] row) {
@@ -139,17 +174,19 @@ class JpaAnswerUsageReaderTest {
         return new JpaAnswerUsageReader(entities).read(ANSWER);
     }
 
-    private static Object[] row(long inflightAll, long inflightOutput, long measuredAll,
-            long inputKnown, long inputSum, long outputMeasured, long outputKnown, long outputSum,
+    private static Object[] row(long inflightAll, long inflightGeneration, long measuredAll,
+            long inputKnown, long inputSum, long measuredGeneration, long outputKnown, long outputSum,
             long cacheKnown, long cacheSum, long noSendTerminal) {
-        return row(inflightAll, inflightOutput, measuredAll, inputKnown, inputSum, outputMeasured,
-                outputKnown, outputSum, cacheKnown, cacheSum, noSendTerminal, 0);
+        return row(inflightAll, inflightGeneration, measuredAll, inputKnown, inputSum, measuredGeneration,
+                outputKnown, outputSum, cacheKnown, cacheSum, noSendTerminal, 0, 0, 0);
     }
 
-    private static Object[] row(long inflightAll, long inflightOutput, long measuredAll,
-            long inputKnown, long inputSum, long outputMeasured, long outputKnown, long outputSum,
-            long cacheKnown, long cacheSum, long noSendTerminal, long uncertainUnsent) {
-        return new Object[] {inflightAll, inflightOutput, measuredAll, inputKnown, inputSum,
-                outputMeasured, outputKnown, outputSum, cacheKnown, cacheSum, noSendTerminal, uncertainUnsent};
+    private static Object[] row(long inflightAll, long inflightGeneration, long measuredAll,
+            long inputKnown, long inputSum, long measuredGeneration, long outputKnown, long outputSum,
+            long cacheKnown, long cacheSum, long noSendTerminal, long uncertainUnsent,
+            long generationNoSendTerminal, long generationUncertainUnsent) {
+        return new Object[] {inflightAll, inflightGeneration, measuredAll, inputKnown, inputSum,
+                measuredGeneration, outputKnown, outputSum, cacheKnown, cacheSum, noSendTerminal, uncertainUnsent,
+                generationNoSendTerminal, generationUncertainUnsent};
     }
 }
