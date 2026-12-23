@@ -70,7 +70,8 @@ def path_areas(path: str) -> frozenset[str]:
         ".node-version", "scripts/dev.sh", "scripts/dev.ps1",
     }:
         return FRONTEND
-    if path.startswith("scripts/deploy/"):
+    # The metrics job runs both the path classifier tests and release tooling tests.
+    if path in {"Jenkinsfile", "quality/ci_paths.py", "quality/test_ci_paths.py"} or path.startswith("scripts/deploy/"):
         return frozenset({"metrics"})
     if path == "scripts/test-search-rabbit-acceptance.sh":
         return BACKEND
