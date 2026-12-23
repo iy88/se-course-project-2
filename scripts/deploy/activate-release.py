@@ -1,12 +1,16 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -I
 """Install and activate a verified three-role release on the Linux origin."""
+from contextlib import contextmanager
 import fcntl
+import grp
 import hashlib
 import io
 import json
 import os
 from pathlib import Path
+import pwd
 import re
+import select
 import shutil
 import signal
 import socket
@@ -23,9 +27,9 @@ CONFIG = Path("/etc/project2")
 UNITS_DIR = Path("/etc/systemd/system")
 JAVA = "/opt/project2/java/bin/java"
 ROUTE = Path("/etc/nginx/project2/active.conf")
-HEALTH_PATH = "/readyz"
 PREFLIGHT_JAVA = Path(__file__).resolve().parent / "ReleasePreflight.java"
 API_PORT_BASE = 18180
+API_BANKS = (("18180", "18181"), ("18182", "18183"))
 WORKER_PORT_BASE = 18280
 SCHEDULER_PORT = 18380
 MAX_INSTANCE_COUNT = 8
@@ -149,57 +153,97 @@ def stop_disable_quiet(role, port):
             pass
 
 
-def health(port):
-    for _ in range(30):
+PROBE_USER = "project2-probe"
+PROBE_ENV = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LANG": "C.UTF-8"}
+
+
+def probe_identity():
+    account = pwd.getpwnam(PROBE_USER)
+    if (not account.pw_uid or not account.pw_gid or
+            grp.getgrgid(account.pw_gid).gr_name != PROBE_USER or
+            account.pw_uid in {pwd.getpwnam(name).pw_uid for name in ("deploy", "project2", "project2-maintenance")} or
+            account.pw_uid == int(os.environ.get("SUDO_UID", "-1"))):
+        raise RuntimeError("Invalid release probe account")
+    return dict(user=account.pw_uid, group=account.pw_gid, extra_groups=[],
+                start_new_session=True, env=PROBE_ENV, umask=0o077, close_fds=True)
+
+
+def receive_step(process, timeout):
+    # Each request is a single short pipe write. Never parse arbitrary shell text.
+    if not select.select([process.stdout], [], [], timeout)[0]:
+        raise TimeoutError("Release orchestrator timed out")
+    message = os.read(process.stdout.fileno(), 80)
+    if not message.endswith(b"\n") or message.count(b"\n") != 1:
+        raise RuntimeError("Orchestrator exited or sent an invalid request")
+    step = message[:-1].decode("ascii")
+    if step == "commit" and process.wait(timeout=5) != 0:
+        raise RuntimeError("Orchestrator failed before commit")
+    return step
+
+
+@contextmanager
+def orchestration(release, ports, rollback, warm=False):
+    script = release / "orchestrate.py"
+    if not script.is_file() or script.is_symlink():
+        raise RuntimeError("Release lacks a compatible orchestrator")
+    context = {"protocol": 1, "ports": ports, "rollback": rollback, "warm": warm}
+    # Never import release code in this process or pass it the lock or the root environment.
+    with subprocess.Popen(
+        ["/usr/bin/setpriv", "--no-new-privs", "--", "/usr/bin/python3", "-I", "-B", str(script)],
+        cwd=release, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, **probe_identity()
+    ) as process:
         try:
-            result = run("curl", "-fsS", "--noproxy", "*", "--max-time", "2",
-                         f"http://127.0.0.1:{port}{HEALTH_PATH}",
-                         capture_output=True, text=True)
-            if json.loads(result.stdout).get("status") == "UP":
-                return
-        except (subprocess.CalledProcessError, ValueError):
-            pass
-        time.sleep(2)
-    raise RuntimeError(f"Application on port {port} did not become healthy")
+            process.stdin.write((json.dumps(context) + "\n").encode())
+            first = True
+
+            def request(timeout=15):
+                nonlocal first
+                if not first:
+                    process.stdin.write(b"ok\n")
+                first = False
+                return receive_step(process, timeout)
+
+            yield request
+        finally:
+            if process.poll() is None:
+                process.kill()
 
 
-def http_get(path, host):
-    result = run("curl", "-sS", "--noproxy", "*", "--max-time", "5",
-                 "-H", f"Host: {host}", "-H", f"X-Project2-Client-IP: {SMOKE_IP}",
-                 "-w", "\n%{http_code}", f"http://127.0.0.1{path}",
-                 capture_output=True, text=True)
-    body, _, status = result.stdout.rpartition("\n")
-    try:
-        code = int(status.strip())
-    except ValueError as error:
-        raise RuntimeError("Nginx smoke returned an invalid response") from error
-    return code, body
+def expect(request, expected, timeout=15):
+    if request(timeout) != expected:
+        raise RuntimeError(f"Rejected deployment transition: expected {expected}")
 
 
-def smoke(release, ports):
-    checks = (
-        ("kejian.iy88.site", ("/", "/courses")),
-        ("admin.kejian.iy88.site", ("/", "/accounts")),
-    )
-    for host, paths in checks:
-        for path in paths:
-            code, body = http_get(path, host)
-            if code != 200 or 'id="root"' not in body:
-                raise RuntimeError(f"Nginx smoke failed for {host}{path}: HTTP {code}")
-    code, _ = http_get("/api/v1/account/session", "kejian.iy88.site")
-    if code != 401:
-        raise RuntimeError(f"User API smoke expected 401, received HTTP {code}")
-    code, _ = http_get("/api/v1/admin/accounts", "admin.kejian.iy88.site")
-    if code not in (401, 403):
-        raise RuntimeError(f"Admin API smoke expected authentication rejection, received HTTP {code}")
-    if (release / "user-web" / "sw.js").is_file():
-        code, _ = http_get("/sw.js", "kejian.iy88.site")
-        if code != 200:
-            raise RuntimeError(f"User PWA smoke expected HTTP 200, received {code}")
-        if not (release / "admin-web" / "sw.js").is_file():
-            code, _ = http_get("/sw.js", "admin.kejian.iy88.site")
-            if code != 404:
-                raise RuntimeError(f"Admin PWA isolation smoke expected HTTP 404, received {code}")
+def check_endpoint(port, host=None, path=None, allowed=("200",)):
+    args = ["/usr/bin/curl", "-q", "-sS", "--noproxy", "*", "--max-time", "3",
+            "--max-filesize", "1048576", "-w", "\n%{http_code}"]
+    if host:
+        args += ["-H", f"Host: {host}", "-H", f"X-Project2-Client-IP: {SMOKE_IP}"]
+    url = f"http://127.0.0.1:{port}" + (path or ("/" if host else "/readyz"))
+    result = run(*args, url, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                 cwd="/", **probe_identity())
+    body, _, code = result.stdout.rpartition("\n")
+    if code not in allowed:
+        raise RuntimeError(f"Host verification failed for {host or port}{path or '/'}: HTTP {code}")
+    if not host and json.loads(body).get("status") != "UP":
+        raise RuntimeError(f"Instance {port} is not ready")
+    if host and not path and 'id="root"' not in body:
+        raise RuntimeError(f"Missing SPA on {host}")
+
+
+def check_instances(ports):
+    for role, group in ports.items():
+        for port in group:
+            if not unit_active(role, port):
+                raise RuntimeError(f"Inactive instance: {unit_name(role, port)}")
+            check_endpoint(port)
+
+
+def check_sites():
+    for host in ("kejian.iy88.site", "admin.kejian.iy88.site"):
+        check_endpoint("80", host)
+    check_endpoint("80", "kejian.iy88.site", "/api/v1/account/session", ("401",))
+    check_endpoint("80", "admin.kejian.iy88.site", "/api/v1/admin/accounts", ("401", "403"))
 
 
 def atomic_write(path, contents):
@@ -263,7 +307,12 @@ def parse_route(route_text):
             if len(set(ports)) != len(ports) or any(
                     not port.isdigit() or not 1 <= int(port) <= 65535 for port in ports):
                 raise ValueError("Unrecognized current route; inspect origin state before releasing")
-        if not api_ports or len(scheduler_ports) != 1:
+        if (not 1 <= len(api_ports) <= MAX_INSTANCE_COUNT or
+                not 1 <= len(worker_ports) <= MAX_INSTANCE_COUNT or
+                (api_ports != API_BANKS[1] and
+                 api_ports != tuple(str(API_PORT_BASE + i) for i in range(len(api_ports)))) or
+                worker_ports != tuple(str(WORKER_PORT_BASE + i) for i in range(len(worker_ports))) or
+                scheduler_ports != (str(SCHEDULER_PORT),)):
             raise ValueError("Unrecognized current route; inspect origin state before releasing")
         return {
             "release": release,
@@ -308,7 +357,8 @@ def extract_payload(archive, target, sha):
         for member in package:
             path = Path(member.name)
             if (path.is_absolute() or ".." in path.parts or not path.parts or path in seen
-                    or path.parts[0] not in ("revision", "backend", "user-web", "admin-web")
+                    or (path.parts[0] not in ("backend", "user-web", "admin-web")
+                        and not (member.isfile() and member.name in ("revision", "orchestrate.py")))
                     or not (member.isdir() or member.isfile())):
                 raise ValueError(f"Unexpected archive entry: {member.name}")
             seen.add(path)
@@ -319,6 +369,8 @@ def extract_payload(archive, target, sha):
         raise ValueError("Release payload is incomplete")
     if (target / "revision").read_text() != sha + "\n":
         raise ValueError("Payload revision mismatch")
+    if not (target / "orchestrate.py").is_file() or not (target / "orchestrate.py").stat().st_size:
+        raise ValueError("Missing release orchestrator")
     for path in target.rglob("*"):
         path.chmod(0o755 if path.is_dir() else 0o644)
     target.chmod(0o755)
@@ -425,12 +477,16 @@ def load_contract(release):
     protocol = value.get("mqProtocolVersion")
     if isinstance(protocol, bool) or not isinstance(protocol, int) or protocol < 1:
         raise RuntimeError("Release messaging protocol version is invalid")
+    coexist = value.get("coexistenceVersion")
+    if coexist is not None and (type(coexist) is not int or coexist < 1):
+        raise RuntimeError("Invalid coexistence version")
     required = value.get("requiredQueues")
     drain = value.get("drainQueues")
     if not isinstance(required, list) or not isinstance(drain, list):
         raise RuntimeError("Release messaging queue contract is invalid")
     return {
         "mqProtocolVersion": protocol,
+        "coexistenceVersion": coexist,
         "requiredQueues": [validate_queue_name(name) for name in required],
         "drainQueues": [validate_queue_name(name) for name in drain],
     }
@@ -611,7 +667,16 @@ def preflight_activation(release, old, settings):
     probe = probe_release(release, queues)
     schema_version = validate_probe_db(probe, migrations, require_exact=False)
     topology_version = validate_probe_mq(probe, contract, queues, require_empty=())
+    warm = (old is not None and old["release"] != release.name
+            and old["api_ports"] in API_BANKS and settings["api_ports"] == API_BANKS[0]
+            and old["worker_ports"] == settings["worker_ports"]
+            and contract["coexistenceVersion"] is not None and contract == old_contract
+            and migrations == old_migrations and active["topologyVersion"] == topology_version
+            and active.get("schemaVersion") == schema_version
+            and all(active.get(role + "Ports") == list(old[role + "_ports"]) for role in ROLES)
+            and {m["script"] for m in probe["applied"]} == {m["script"] for m in migrations})
     return {
+        "warm": warm,
         "migrations": migrations,
         "contract": contract,
         "probe": probe,
@@ -628,7 +693,223 @@ def update_slot(port, release):
     os.replace(next_slot, slot)
 
 
+def start_instances(request, ports):
+    pending = {f"start {role} {port}": (role, port)
+               for role in ports for port in ports[role]}
+    while pending:
+        action = request()
+        if action not in pending:
+            raise RuntimeError("Unexpected or repeated role/port request")
+        unit("start", *pending.pop(action))
+
+
+@contextmanager
+def switch_release(release, old, ports, verify_rollback=None):
+    # The host controls the state machine. The child can only request the next
+    # legal step or abort, and selects start order within the validated port set.
+    restoring = verify_rollback is not None
+    maintenance = (CONFIG / "maintenance-nginx.conf").read_text()
+    previous = ROUTE.read_text()
+    old_ports = release_ports(old)
+    with orchestration(release, ports, restoring) as request:
+        expect(request, "maintenance")
+        if not restoring and old is not None:
+            atomic_write(ROOT / "recovery.conf", previous)
+        try:
+            atomic_write(ROUTE, maintenance)
+            reload_nginx()
+            expect(request, "stop")
+            for role in ROLES:
+                for port in sorted(set(old_ports[role]) | set(ports[role]), key=int):
+                    stop_and_disable(role, port)
+            expect(request, "verify" if restoring else "migrate")
+            for role in ROLES:
+                for port in ports[role]:
+                    ensure_port_available(port)
+            if restoring:
+                verify_rollback()
+            else:
+                migrate(release)
+            for role in ROLES:
+                for port in ports[role]:
+                    update_slot(port, release)
+            start_instances(request, ports)
+            expect(request, "switch", 300)
+            check_instances(ports)
+            atomic_write(ROUTE, nginx_route(release.name, ports))
+            reload_nginx()
+            expect(request, "commit", 90)
+            check_sites()
+            for role in ROLES:
+                for port in ports[role]:
+                    unit("enable", role, port)
+            yield
+        except BaseException:
+            try:
+                atomic_write(ROUTE, maintenance)
+                reload_nginx()
+            except Exception:
+                print("URGENT: maintenance reload failed, check Nginx", file=sys.stderr)
+            for role in ROLES:
+                for port in ports[role]:
+                    stop_disable_quiet(role, port)
+            print("Release failed. Check maintenance, data and recovery state before retrying.",
+                  file=sys.stderr)
+            raise
+
+
+def wait_for_route(release):
+    # A previous worker can return a valid but stale SPA. A per-attempt file
+    # distinguishes both the release and this reload without changing nginx.conf.
+    for host, app in (("kejian.iy88.site", "user-web"), ("admin.kejian.iy88.site", "admin-web")):
+        with tempfile.NamedTemporaryFile(dir=release / app, suffix=".txt") as marker:
+            name = Path(marker.name).name
+            marker.write(name.encode())
+            marker.flush()
+            os.fchmod(marker.fileno(), 0o644)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                result = run("/usr/bin/curl", "-q", "-sS", "--noproxy", "*", "--max-time", "2",
+                             "--max-filesize", "1048576", "-H", f"Host: {host}",
+                             "-H", f"X-Project2-Client-IP: {SMOKE_IP}", "-w", "\n%{http_code}",
+                             f"http://127.0.0.1/{name}", stdin=subprocess.DEVNULL, cwd="/",
+                             capture_output=True, text=True, **probe_identity())
+                body, _, status = result.stdout.rpartition("\n")
+                if status == "200" and body == name:
+                    break
+                if status not in ("200", "404"):
+                    raise RuntimeError(f"Unexpected HTTP {status} while switching {host}")
+                time.sleep(0.2)
+            else:
+                raise TimeoutError(f"Nginx did not serve the selected release on {host}")
+
+
+def api_connections(ports):
+    query = "( " + " or ".join(f"sport = :{port}" for port in ports) + " )"
+    return bool(run("/usr/bin/ss", "-Htn", "state", "established", query,
+                    capture_output=True, timeout=5).stdout.strip())
+
+
+def drain_api(ports):
+    # Check both IPv4 and IPv6. Keep serving long-lived streams during the drain.
+    deadline = time.monotonic() + 300
+    quiet = 0
+    while time.monotonic() < deadline:
+        quiet = 0 if api_connections(ports) else quiet + 1
+        if quiet >= 3:
+            return
+        time.sleep(1)
+    raise TimeoutError("API drain timed out. Both API banks retained. Inspect recovery state.")
+
+
+def restore_background(old_release, background):
+    for role in ("scheduler", "worker"):
+        for port in background[role]:
+            stop_and_disable(role, port)
+    for role, ports in background.items():
+        for port in ports:
+            update_slot(port, old_release)
+            unit("start", role, port)
+            unit("enable", role, port)
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            check_instances(background)
+            return
+        except (RuntimeError, ValueError, subprocess.CalledProcessError):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(2)
+
+
+@contextmanager
+def warm_switch(release, old, ports):
+    old_release = ROOT / "releases" / old["release"]
+    old_ports = release_ports(old)
+    background = {role: ports[role] for role in ("worker", "scheduler")}
+    previous = ROUTE.read_text()
+    saved = {path: path.read_text() if path.exists() else None
+             for path in (ROOT / "previous.conf", ROOT / "release-state.json")}
+    recovery = ROOT / "recovery.conf"
+    pending = ROOT / "warm-pending"
+    check_instances(old_ports)
+    for role, group in old_ports.items():
+        for port in group:
+            if (ROOT / "slots" / port).resolve(strict=True) != old_release.resolve(strict=True):
+                raise RuntimeError("Active slot does not match release")
+    for port in ports["api"]:
+        if unit_active("api", port):
+            raise RuntimeError("Standby API is already active")
+        ensure_port_available(port)
+    api_connections(old_ports["api"])
+    switched = handover = False
+    with orchestration(release, ports, False, warm=True) as request:
+        expect(request, "warm")
+        atomic_write(pending, release.name + "\n")
+        atomic_write(recovery, previous)
+        try:
+            expect(request, "migrate")
+            migrate(release)
+            for port in ports["api"]:
+                update_slot(port, release)
+            start_instances(request, {"api": ports["api"]})
+            expect(request, "switch", 300)
+            check_instances({"api": ports["api"]})
+            switched = True
+            atomic_write(ROUTE, nginx_route(release.name, ports))
+            reload_nginx()
+            wait_for_route(release)
+            expect(request, "handover", 90)
+            check_sites()
+            handover = True
+            for role in ("scheduler", "worker"):
+                for port in background[role]:
+                    stop_and_disable(role, port)
+                    ensure_port_available(port)
+                    update_slot(port, release)
+            start_instances(request, background)
+            expect(request, "commit", 300)
+            check_instances(ports)
+            check_sites()
+            for role, group in ports.items():
+                for port in group:
+                    unit("enable", role, port)
+            yield
+        except BaseException:
+            # Do not stop a potentially routed API if the reverse reload fails.
+            if switched:
+                atomic_write(ROUTE, previous)
+                reload_nginx()
+                wait_for_route(old_release)
+            if handover:
+                restore_background(old_release, background)
+            if switched:
+                drain_api(ports["api"])
+            for port in ports["api"]:
+                stop_and_disable("api", port)
+            for path, data in saved.items():
+                if data is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    atomic_write(path, data)
+            recovery.unlink()
+            pending.unlink()
+            print("Warm deployment failed. Previous route retained.", file=sys.stderr)
+            raise
+    # State is committed. A drain failure must not undo a healthy new release.
+    for port in old_ports["api"]:
+        unit("disable", "api", port)
+    print("Candidate serving. Draining previous API connections.", flush=True)
+    drain_api(old_ports["api"])
+    for port in old_ports["api"]:
+        stop_and_disable("api", port)
+    recovery.unlink()
+    pending.unlink()
+
+
 def activate(sha, digest, upload):
+    if (ROOT / "warm-pending").exists():
+        raise RuntimeError("Interrupted API handover. Inspect both API banks before releasing.")
     previous = ROUTE.read_text()
     old = parse_route(previous)
     recovery = ROOT / "recovery.conf"
@@ -642,6 +923,8 @@ def activate(sha, digest, upload):
     desired = desired_ports(settings)
     if old is not None and old["release"] == release.name:
         old_ports = release_ports(old)
+        if old_ports["api"] == API_BANKS[1] and desired["api"] == API_BANKS[0]:
+            desired["api"] = API_BANKS[1]
         if old_ports == desired:
             active_metadata(load_state(), old)
             print(f"{sha} is already active")
@@ -650,37 +933,15 @@ def activate(sha, digest, upload):
     verify_java()
     release = install(sha, digest, upload)
     info = preflight_activation(release, old, settings)
-    maintenance_text = (CONFIG / "maintenance-nginx.conf").read_text()
-    if old is not None:
-        atomic_write(recovery, previous)
-    atomic_write(ROUTE, maintenance_text)
-    reload_nginx()
-    old_ports = release_ports(old)
     new_ports = desired
-    try:
-        for role in ROLES:
-            union = sorted(set(old_ports[role]) | set(new_ports[role]), key=int)
-            for port in union:
-                stop_and_disable(role, port)
-        for role in ROLES:
-            for port in new_ports[role]:
-                ensure_port_available(port)
-        migrate(release)
-        for role in ROLES:
-            for port in new_ports[role]:
-                update_slot(port, release)
-        for role in ("worker", "scheduler", "api"):
-            for port in new_ports[role]:
-                unit("start", role, port)
-        for role in ("api", "worker", "scheduler"):
-            for port in new_ports[role]:
-                health(port)
-        atomic_write(ROUTE, nginx_route(release.name, new_ports))
-        reload_nginx()
-        smoke(release, settings)
-        for role in ROLES:
-            for port in new_ports[role]:
-                unit("enable", role, port)
+    if info["warm"]:
+        new_ports["api"] = API_BANKS[1] if old["api_ports"] == API_BANKS[0] else API_BANKS[0]
+        print(f"Warm API deployment on {new_ports['api']}", flush=True)
+        switch = warm_switch
+    else:
+        print("Maintenance deployment", flush=True)
+        switch = switch_release
+    with switch(release, old, new_ports):
         atomic_write(ROOT / "previous.conf", previous)
         metadata = release_metadata(release, info["contract"], info["schemaVersion"],
                                     info["topologyVersion"], new_ports)
@@ -688,27 +949,14 @@ def activate(sha, digest, upload):
         state["releases"][release.name] = metadata
         state["active"] = metadata
         save_state(state)
-        recovery.unlink(missing_ok=True)
-    except BaseException:
-        try:
-            atomic_write(ROUTE, maintenance_text)
-            reload_nginx()
-        except BaseException:
-            pass
-        for role in ("api", "worker", "scheduler"):
-            for port in new_ports[role]:
-                stop_disable_quiet(role, port)
-        print(
-            "Kept maintenance mode after failed activation; restore matching data and "
-            "the saved route in recovery.conf before releasing again",
-            file=sys.stderr,
-        )
-        raise
+    recovery.unlink(missing_ok=True)
     print(f"Activated {sha} with API {','.join(new_ports['api'])}, "
           f"worker {','.join(new_ports['worker'])}, scheduler {','.join(new_ports['scheduler'])}.")
 
 
 def rollback():
+    if (ROOT / "warm-pending").exists():
+        raise RuntimeError("Interrupted API handover. Inspect both API banks before rollback.")
     recovery = ROOT / "recovery.conf"
     previous_path = ROOT / "previous.conf"
     source = recovery if recovery.exists() else previous_path
@@ -763,37 +1011,9 @@ def rollback():
             raise RuntimeError("MQ topology version is incompatible with the rollback target")
         return probe, topology
 
-    probe, topology = verify_live()
-    maintenance_text = (CONFIG / "maintenance-nginx.conf").read_text()
-    current_ports = release_ports(current)
+    _, topology = verify_live()
     target_ports = release_ports(target)
-    if current is not None:
-        atomic_write(ROUTE, maintenance_text)
-        reload_nginx()
-    try:
-        for role in ROLES:
-            union = sorted(set(current_ports[role]) | set(target_ports[role]), key=int)
-            for port in union:
-                stop_and_disable(role, port)
-        probe, topology = verify_live()
-        for role in ROLES:
-            for port in target_ports[role]:
-                ensure_port_available(port)
-        for role in ROLES:
-            for port in target_ports[role]:
-                update_slot(port, release)
-        for role in ("worker", "scheduler", "api"):
-            for port in target_ports[role]:
-                unit("start", role, port)
-        for role in ("api", "worker", "scheduler"):
-            for port in target_ports[role]:
-                health(port)
-        atomic_write(ROUTE, target_text)
-        reload_nginx()
-        smoke(release, target_ports)
-        for role in ROLES:
-            for port in target_ports[role]:
-                unit("enable", role, port)
+    with switch_release(release, current, target_ports, verify_live):
         metadata = release_metadata(release, target_contract, target_migrations[-1]["version"],
                                     topology, target_ports)
         if target_meta.get("sha"):
@@ -803,29 +1023,16 @@ def rollback():
         state["releases"][target["release"]] = metadata
         state["active"] = metadata
         save_state(state)
-        if recovery.exists():
-            recovery.unlink(missing_ok=True)
-        if current is not None and current_text != maintenance_text:
+        if current is not None:
             atomic_write(previous_path, current_text)
-    except BaseException:
-        try:
-            atomic_write(ROUTE, maintenance_text)
-            reload_nginx()
-        except BaseException:
-            pass
-        for role in ("api", "worker", "scheduler"):
-            for port in target_ports[role]:
-                stop_disable_quiet(role, port)
-        print(
-            "Kept maintenance mode after failed rollback; inspect origin state before retrying",
-            file=sys.stderr,
-        )
-        raise
+        recovery.unlink(missing_ok=True)
     print(f"Rolled back to {target['release']} from {source.name}.")
 
 
 def main(args):
     if list(args) == ["rollback"]:
+        if os.environ.get("SUDO_USER") == "deploy":
+            raise PermissionError("Rollback requires an operator")
         with (ROOT / "release.lock").open("w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             rollback()
@@ -846,6 +1053,8 @@ def interrupted(number, _frame):
 
 
 if __name__ == "__main__":
+    os.chdir("/")
+    os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
     for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, interrupted)
     main(sys.argv[1:])

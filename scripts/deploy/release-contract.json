@@ -1,4 +1,5 @@
 {
+  "coexistenceVersion": 1,
   "mqProtocolVersion": 1,
   "requiredQueues": [
     "project2.task.account.email-verification",
