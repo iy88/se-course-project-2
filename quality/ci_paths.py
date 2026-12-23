@@ -3,8 +3,9 @@
 from pathlib import PurePosixPath
 
 
-FRONTEND = frozenset({"frontend", "user", "admin", "metrics"})
-BACKEND = frozenset({"backend", "metrics"})
+TOOLING = frozenset({"tooling"})
+FRONTEND = TOOLING | {"frontend", "user", "admin", "metrics"}
+BACKEND = TOOLING | {"backend", "metrics"}
 ALL_AREAS = FRONTEND | BACKEND
 
 # The frontend contract commands and Node tests read these backend artifacts.
@@ -35,9 +36,9 @@ def document_areas(path: str) -> frozenset[str]:
         or path.startswith("docs/design/detailed-design/") and ("接口" in name or "契约" in name)
         or path == "docs/接口与关键设计说明书.md"
     ):
-        return frozenset({"frontend", "metrics"})
+        return TOOLING | {"frontend"}
     if "部署" in name or "质量门禁" in name:
-        return frozenset({"metrics"})
+        return TOOLING
     if (
         PurePosixPath(path).suffix in DOCUMENT_SUFFIXES
         or path.startswith("docs/appendices/prototype/")
@@ -63,18 +64,19 @@ def path_areas(path: str) -> frozenset[str]:
     if path.startswith("backend/"):
         return BACKEND
     if path.startswith("frontend/apps/user-web/"):
-        return frozenset({"frontend", "user", "metrics"})
+        return FRONTEND - {"admin"}
     if path.startswith("frontend/apps/admin-web/"):
-        return frozenset({"frontend", "admin", "metrics"})
-    if path.startswith(("frontend/", "scripts/dev/")) or path in {
+        return FRONTEND - {"user"}
+    if path.startswith("frontend/"):
+        return FRONTEND
+    if path.startswith("scripts/dev/") or path in {
         ".node-version", "scripts/dev.sh", "scripts/dev.ps1",
     }:
-        return FRONTEND
-    # The metrics job runs both the path classifier tests and release tooling tests.
+        return FRONTEND - {"metrics"}
     if path in {"Jenkinsfile", "quality/ci_paths.py", "quality/test_ci_paths.py"} or path.startswith("scripts/deploy/"):
-        return frozenset({"metrics"})
+        return TOOLING
     if path == "scripts/test-search-rabbit-acceptance.sh":
-        return BACKEND
+        return BACKEND - {"metrics"}
     if path.startswith(("docs/", "bits/")):
         return document_areas(path)
     if path in {"README.md", "scripts/README.md", "quality/README.md", "scripts/acceptance/README.md"}:

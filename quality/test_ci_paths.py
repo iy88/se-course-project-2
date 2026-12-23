@@ -3,7 +3,7 @@ import unittest
 from ci_paths import changed_areas
 
 
-ALL = {"backend", "frontend", "user", "admin", "metrics"}
+ALL = {"backend", "frontend", "user", "admin", "tooling", "metrics"}
 
 
 class ChangedAreasTest(unittest.TestCase):
@@ -11,12 +11,12 @@ class ChangedAreasTest(unittest.TestCase):
         for app in ("user", "admin"):
             with self.subTest(app=app):
                 path = f"frontend/apps/{app}-web/src/routes.ts"
-                self.assertEqual(changed_areas([path]), {"frontend", app, "metrics"})
+                self.assertEqual(changed_areas([path]), {"frontend", app, "tooling", "metrics"})
 
     def test_backend_activates_the_whole_reactor(self):
         for path in ("backend/qa/pom.xml", "backend/adapter-redis/src/test/java/RedisIT.java"):
             with self.subTest(path=path):
-                self.assertEqual(changed_areas([path]), {"backend", "metrics"})
+                self.assertEqual(changed_areas([path]), {"backend", "tooling", "metrics"})
 
     def test_frontend_reads_backend_contract_fixtures(self):
         for path in (
@@ -30,7 +30,7 @@ class ChangedAreasTest(unittest.TestCase):
 
     def test_frontend_contract_tests_read_flyway_migrations(self):
         path = "backend/database-migrations/src/main/resources/db/migration/V10__qa_baseline.sql"
-        self.assertEqual(changed_areas([path]), {"backend", "frontend", "metrics"})
+        self.assertEqual(changed_areas([path]), {"backend", "frontend", "tooling", "metrics"})
 
     def test_frontend_contract_tests_read_design_sources(self):
         for path in (
@@ -42,7 +42,7 @@ class ChangedAreasTest(unittest.TestCase):
             "docs/design/test-cases/LLM额度管理.md",
         ):
             with self.subTest(path=path):
-                self.assertEqual(changed_areas([path]), {"frontend", "metrics"})
+                self.assertEqual(changed_areas([path]), {"frontend", "tooling"})
 
     def test_shared_frontend_tooling_checks_both_apps(self):
         for path in (
@@ -50,12 +50,19 @@ class ChangedAreasTest(unittest.TestCase):
             "frontend/e2e/support/config.mjs",
             "frontend/pnpm-lock.yaml",
             "frontend/dev-proxy.mjs",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(changed_areas([path]), {"frontend", "user", "admin", "tooling", "metrics"})
+
+    def test_external_test_inputs_do_not_trigger_source_metrics(self):
+        self.assertEqual(changed_areas(["scripts/test-search-rabbit-acceptance.sh"]), {"backend", "tooling"})
+        for path in (
             "scripts/dev/tests/dev-proxy.test.mjs",
             "scripts/dev/supervisor.mjs",
             ".node-version",
         ):
             with self.subTest(path=path):
-                self.assertEqual(changed_areas([path]), {"frontend", "user", "admin", "metrics"})
+                self.assertEqual(changed_areas([path]), {"frontend", "user", "admin", "tooling"})
 
     def test_deployment_changes_select_the_job_with_release_tests(self):
         for path in (
@@ -65,13 +72,13 @@ class ChangedAreasTest(unittest.TestCase):
             "docs/design/运行与部署说明.md",
         ):
             with self.subTest(path=path):
-                self.assertEqual(changed_areas([path]), {"metrics"})
+                self.assertEqual(changed_areas([path]), {"tooling"})
 
-    def test_path_classifier_only_runs_metrics_but_other_quality_scripts_still_run_all(self):
+    def test_path_classifier_only_runs_tooling_but_other_quality_scripts_still_run_all(self):
         tools = ["Jenkinsfile", "quality/ci_paths.py", "quality/test_ci_paths.py"]
         for path in tools:
-            self.assertEqual(changed_areas([path]), {"metrics"})
-        self.assertEqual(changed_areas(tools + ["scripts/deploy/install-host.py"]), {"metrics"})
+            self.assertEqual(changed_areas([path]), {"tooling"})
+        self.assertEqual(changed_areas(tools + ["scripts/deploy/install-host.py"]), {"tooling"})
         for path in ("quality/ci_baseline.py", "quality/ci_scope.py", "quality/test_ci.py",
                      "quality/test_ci_baseline.py", "quality/other/ci_paths.py"):
             with self.subTest(path=path):
@@ -79,10 +86,10 @@ class ChangedAreasTest(unittest.TestCase):
 
     def test_jenkins_does_not_mask_changes_to_application_code(self):
         deploy = ["Jenkinsfile", "scripts/deploy/orchestrate.py", "docs/design/decisions/01-index.md"]
-        self.assertEqual(changed_areas(deploy), {"metrics"})
-        self.assertEqual(changed_areas(deploy + ["backend/qa/pom.xml"]), {"backend", "metrics"})
+        self.assertEqual(changed_areas(deploy), {"tooling"})
+        self.assertEqual(changed_areas(deploy + ["backend/qa/pom.xml"]), {"backend", "tooling", "metrics"})
         self.assertEqual(changed_areas(deploy + ["frontend/apps/admin-web/src/main.tsx"]),
-                         {"frontend", "admin", "metrics"})
+                         {"frontend", "admin", "tooling", "metrics"})
         self.assertEqual(changed_areas(deploy + [".github/workflows/ci.yml"]), ALL)
 
     def test_plain_document_changes_can_skip_the_builds(self):

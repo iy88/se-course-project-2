@@ -368,10 +368,12 @@ jobs:
     defaults: *frontend-defaults
     steps: *e2e-steps
 
-  source-metrics:
+  quality-tools:
     needs: changes
-    if: fromJSON(needs.changes.outputs.scope).metrics
-    name: Java and TypeScript source metrics
+    if: fromJSON(needs.changes.outputs.scope).tooling
+    name: Quality and deployment checks
+    outputs:
+      metrics: ${{ steps.metrics.outcome }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -385,7 +387,10 @@ jobs:
           cache-dependency-path: quality/requirements.txt
       - run: python3 -m pip install -r quality/requirements.txt
       - run: python3 -m unittest discover -s quality -p 'test_*.py'
-      - run: python3 quality/check_metrics.py
+      - name: Java and TypeScript source metrics
+        id: metrics
+        if: fromJSON(needs.changes.outputs.scope).metrics
+        run: python3 quality/check_metrics.py
       - name: Verify deployment tooling
         run: |
           for script in scripts/deploy/*.sh; do bash -n "$script" || exit; done
@@ -409,7 +414,7 @@ jobs:
       - frontend
       - frontend-e2e-user
       - frontend-e2e-admin
-      - source-metrics
+      - quality-tools
     steps:
       - *checkout
       - name: Verify plan ${{ needs.changes.outputs.candidate }}

@@ -40,7 +40,7 @@ class WorkflowTest(unittest.TestCase):
         tests = {f"backend-{name}" for name in self.shards}
         required = tests | {
             "changes", "backend-build", "backend-coverage", "frontend", "frontend-e2e-user",
-            "frontend-e2e-admin", "source-metrics",
+            "frontend-e2e-admin", "quality-tools",
         }
         self.assertEqual(set(self.coverage["needs"]), tests | {"changes"})
         self.assertEqual(set(self.gate["needs"]), required)
@@ -53,6 +53,14 @@ class WorkflowTest(unittest.TestCase):
                     self.assertNotIn("continue-on-error", step)
         for app in ("admin", "user"):
             self.assertEqual(self.jobs[f"frontend-e2e-{app}"]["env"]["APP"], f"{app}-web")
+
+    def test_metrics_are_the_only_conditional_tooling_step(self):
+        job = self.jobs["quality-tools"]
+        step, = [s for s in job["steps"] if "if" in s]
+        self.assertEqual(step["id"], "metrics")
+        self.assertEqual(step["run"], "python3 quality/check_metrics.py")
+        self.assertEqual(step["if"], "fromJSON(needs.changes.outputs.scope).metrics")
+        self.assertEqual(job["outputs"]["metrics"], "${{ steps.metrics.outcome }}")
 
     def test_service_dependencies_and_opt_in_suites_match_inventory(self):
         services = {name: set() for name in self.shards}
@@ -102,10 +110,13 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(upload["with"]["retention-days"], "1")
 
     def test_gate_accepts_only_planned_skips_and_rejects_missing_results(self):
-        for selected in (AREAS, {"backend", "metrics"}, {"frontend", "user", "metrics"}, set()):
+        for selected in (AREAS, {"tooling"}, {"frontend", "tooling"}, {"backend", "tooling", "metrics"},
+                         {"frontend", "user", "tooling", "metrics"}, set()):
             scope = {area: area in selected for area in AREAS}
             planned = {job: {"result": "success" if scope[area] else "skipped"}
                        for job, area in job_areas().items()}
+            if scope["tooling"]:
+                planned["quality-tools"]["outputs"] = {"metrics": "success" if scope["metrics"] else "skipped"}
             planned["changes"] = {"result": "success", "outputs": {"scope": json.dumps(scope)}}
             self.assertEqual(reconcile(planned)[1], [])
             for job in planned:
@@ -123,9 +134,14 @@ class WorkflowTest(unittest.TestCase):
                                 reconcile(checks)
                         else:
                             self.assertEqual(reconcile(checks)[1], [job])
+            if scope["tooling"]:
+                for outcome in (None, "failure", "cancelled", "skipped" if scope["metrics"] else "success"):
+                    planned["quality-tools"]["outputs"] = {"metrics": outcome} if outcome else {}
+                    self.assertEqual(reconcile(planned)[1], ["quality-tools"])
             for bad in ("", "null", "{}", json.dumps({**scope, "backend": "false"}),
                         json.dumps({**scope, "user": True, "frontend": False}),
-                        json.dumps({**scope, "backend": True, "metrics": False})):
+                        json.dumps({**scope, "backend": True, "tooling": False}),
+                        json.dumps({**scope, "backend": False, "frontend": False, "metrics": True})):
                 planned["changes"]["outputs"]["scope"] = bad
                 with self.assertRaises(ValueError):
                     reconcile(planned)
@@ -137,7 +153,7 @@ class WorkflowTest(unittest.TestCase):
         paths = b"backend/service/Foo.java\0frontend/apps/admin-web/src/new\nfile.ts\0"
         baseline.return_value = base, "whole PR"
         git.side_effect = [head.encode(), paths]
-        self.assertEqual(select("pull_request", base, head)[0], {"backend", "frontend", "admin", "metrics"})
+        self.assertEqual(select("pull_request", base, head)[0], {"backend", "frontend", "admin", "tooling", "metrics"})
         git.assert_called_with("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--")
 
     @patch("ci_scope.run_git")
