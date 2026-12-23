@@ -1,18 +1,28 @@
 package io.github.iy88.project2.qa.stream;
 
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.commonmark.ext.gfm.tables.TablesExtension;
+import org.commonmark.node.Node;
+import org.commonmark.node.Paragraph;
+import org.commonmark.node.Text;
+import org.commonmark.parser.IncludeSourceSpans;
+import org.commonmark.parser.Parser;
 
 /**
- * Incremental parser for the model citation protocol: a {@code [cite:1,2]} line or sentence suffix
- * after a body paragraph declares that paragraph's citation numbers. Paragraphs are buffered
- * until their boundary or citation line so the emitted part kind and citation order are final
- * before the first visible delta.
+ * Collects answer deltas until flush so later lines can resolve Markdown block ownership.
+ * A standalone marker binds the previous paragraph. A sentence suffix must belong to
+ * direct text in a top-level paragraph.
  */
 public final class QaCitationMarkdownParser {
+    private static final Parser MARKDOWN = Parser.builder()
+            .includeSourceSpans(IncludeSourceSpans.BLOCKS_AND_INLINES)
+            .extensions(List.of(TablesExtension.create())).build();
+    private static final Pattern TERMINATOR = Pattern.compile("([。！？.!?])[ \\t]*$");
     private static final Pattern MARKER =
             Pattern.compile("^[ \\t]*\\[cite:([1-9][0-9]*+(?:,[1-9][0-9]*+)*+)\\][ \\t]*$");
 
@@ -24,12 +34,11 @@ public final class QaCitationMarkdownParser {
     private record Fence(char marker, int length) { }
 
     private final Sink sink;
-    private final StringBuilder line = new StringBuilder();
+    private final StringBuilder answer = new StringBuilder();
     private final List<String> paragraphLines = new ArrayList<>();
     private final List<String> paragraphTokens = new ArrayList<>();
     private Fence fence;
     private boolean math;
-    private boolean pendingCr;
     private boolean blankAfterParagraph;
     private boolean markerAfterParagraph;
 
@@ -38,26 +47,48 @@ public final class QaCitationMarkdownParser {
     }
 
     public void accept(CharSequence text) {
-        if (text == null) {
-            return;
-        }
-        for (int index = 0; index < text.length(); index++) {
-            acceptChar(text.charAt(index));
+        if (text != null) {
+            answer.append(text);
         }
     }
 
     public void flush() {
-        if (line.length() > 0) {
-            String remaining = line.toString();
-            line.setLength(0);
-            processLine(remaining);
+        String source = answer.toString().replace("\r\n", "\n").replace('\r', '\n');
+        answer.setLength(0);
+        BitSet prose = topLevelText(source);
+        int offset = 0;
+        for (String line : source.lines().toList()) {
+            int marker = line.lastIndexOf("[cite:");
+            processLine(line, marker > 0 && prose.get(offset + marker) ? marker : -1);
+            offset += line.length() + 1;
         }
-        pendingCr = false;
-        if (!paragraphLines.isEmpty()) {
-            flushParagraph();
-        }
+        flushParagraph();
         fence = null;
         math = false;
+    }
+
+    private static BitSet topLevelText(String source) {
+        BitSet prose = new BitSet();
+        if (!source.contains("[cite:")) {
+            return prose;
+        }
+        Node document = MARKDOWN.parse(source);
+        for (Node block = document.getFirstChild(); block != null; block = block.getNext()) {
+            if (block instanceof Paragraph) {
+                markText(block, prose);
+            }
+        }
+        return prose;
+    }
+
+    private static void markText(Node block, BitSet prose) {
+        for (Node inline = block.getFirstChild(); inline != null; inline = inline.getNext()) {
+            if (inline instanceof Text) {
+                for (var span : inline.getSourceSpans()) {
+                    prose.set(span.getInputIndex(), span.getInputIndex() + span.getLength());
+                }
+            }
+        }
     }
 
     /** Returns marker numbers when the line is a syntactically valid independent marker line. */
@@ -78,32 +109,7 @@ public final class QaCitationMarkdownParser {
         return tokens;
     }
 
-    private void acceptChar(char value) {
-        if (pendingCr) {
-            pendingCr = false;
-            if (value == '\n') {
-                return;
-            }
-        }
-        if (value == '\n') {
-            emitBufferedLine();
-            return;
-        }
-        if (value == '\r') {
-            emitBufferedLine();
-            pendingCr = true;
-            return;
-        }
-        line.append(value);
-    }
-
-    private void emitBufferedLine() {
-        String current = line.toString();
-        line.setLength(0);
-        processLine(current);
-    }
-
-    private void processLine(String current) {
+    private void processLine(String current, int sentenceMarker) {
         if (fence != null) {
             paragraphLines.add(current);
             if (closesFence(current)) {
@@ -117,14 +123,8 @@ public final class QaCitationMarkdownParser {
             handleTextLine(current);
             return;
         }
-        int marker = current.lastIndexOf("[cite:");
-        if (marker > 0 && sentenceEndsBefore(current, marker)) {
-            List<String> suffix = parseMarkerNumbers(current.substring(marker));
-            if (suffix != null) {
-                handleTextLine(current.substring(0, marker).stripTrailing());
-                handleMarker(suffix);
-                return;
-            }
+        if (sentenceMarker > 0 && handleSentenceCitation(current, sentenceMarker)) {
+            return;
         }
         List<String> tokens = parseMarkerNumbers(current);
         if (tokens != null) {
@@ -138,9 +138,33 @@ public final class QaCitationMarkdownParser {
         handleTextLine(current);
     }
 
-    private static boolean sentenceEndsBefore(String current, int marker) {
-        String body = current.substring(0, marker).strip();
-        if (body.isEmpty() || "。！？.!?".indexOf(body.charAt(body.length() - 1)) < 0) {
+    private boolean handleSentenceCitation(String current, int marker) {
+        String body = current.substring(0, marker).stripTrailing();
+        if (body.isEmpty() || !isPlainProse(current.stripLeading())) {
+            return false;
+        }
+        String suffix = current.substring(marker);
+        Matcher punctuation = TERMINATOR.matcher(suffix);
+        if (punctuation.find()) {
+            if (body.contains("[cite:") || current.matches("^(?: {4}| {0,3}\\t).*")) {
+                return false;
+            }
+            body += punctuation.group(1);
+            suffix = suffix.substring(0, punctuation.start());
+        } else if (!TERMINATOR.matcher(body).find()) {
+            return false;
+        }
+        List<String> tokens = parseMarkerNumbers(suffix);
+        if (tokens == null) {
+            return false;
+        }
+        handleTextLine(body);
+        handleMarker(tokens);
+        return true;
+    }
+
+    private static boolean isPlainProse(String body) {
+        if (body.startsWith("~~~")) {
             return false;
         }
         return ">#|-+*".indexOf(body.charAt(0)) < 0 && !body.contains("|")

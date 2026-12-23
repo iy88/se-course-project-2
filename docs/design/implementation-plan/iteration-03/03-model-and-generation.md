@@ -30,7 +30,7 @@
 - 生成选项 v2 默认中档。按[百炼 DashScope 参数说明](https://help.aliyun.com/zh/model-studio/qwen-api-via-dashscope)，仅已验证的 `qwen3.8-flash` 开放四档。OFF 发送 `enable_thinking=false` 并省略 `reasoning_effort`，LOW、MEDIUM、HIGH 发送 `enable_thinking=true`，力度依次为 `low`、`medium`、`xhigh`。SDK 2.23.8 通过多模态请求的通用参数传入力度，不发送 `thinking_budget`。
 - 开启显式推理时使用 `max_completion_tokens` 限制思考和正文总量，出站上限为 `min(LLM_MAX_OUTPUT_TOKENS, 总上下文 − 完整输入上界 − 10)`。额度预占包含最多 10 Token 的供应商偏差。关闭思考使用 `max_tokens`。查询改写默认关闭，开启时规划仍独立控制思考开关、时间和 Token 上限。只计入供应商可信用量；模型思考仅接收供应商明确返回的相应输出、缺失为 null，不造摘要、不从正文猜测，查询改写内部输出与学生界面隔离。
 - 多查询召回保留查询与渠道来源，融合和资格复核后重排，按事实覆盖选择发送证据。配置统一从后端环境加载。默认 `qwen3.7-text-rerank` 预选阈值 `QA_RERANK_MIN_SCORE=0.60`，历史向量增强默认关闭。详见[真实重排预选摘要](../../../../experiments/qa-rerank-pilot/README.md)和[多轮对照工具](../../../../experiments/qa-retrieval/README.md)。
-- 独立 `[cite:1,2]` 行绑定紧邻前段，过滤本轮证据范围外的编号；允许稀疏编号且按回答版本冻结。SSE 在首 delta 前发送依据比较，引用实际绑定后写入回答级编号；`sourceSummaries` 保留全部实际发送证据，`finalCitations` 仅为正文合法引用子集。引用编号按各自回答版本解释。
+- 独立 `[cite:1,2]` 行绑定紧邻前段，普通正文句末标记按[公共契约](00-public-contract.md)绑定当前段落。过滤本轮证据范围外的编号；允许稀疏编号且按回答版本冻结。SSE 在首 delta 前发送依据比较，引用实际绑定后写入回答级编号；`sourceSummaries` 保留全部实际发送证据，`finalCitations` 仅为正文合法引用子集。引用编号按各自回答版本解释。
 
 ### 表格检索与引用复验
 

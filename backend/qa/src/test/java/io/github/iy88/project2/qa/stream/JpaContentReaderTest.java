@@ -23,6 +23,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class JpaContentReaderTest {
     @Test
@@ -65,8 +67,9 @@ class JpaContentReaderTest {
                 .extracting(QaViews.CitationView::availability).containsExactly("UNKNOWN", "UNKNOWN", "UNKNOWN");
     }
 
-    @Test
-    void readsRawChannelsAndAuthorizesOnlyLegalCitedOrdinals() {
+    @ParameterizedTest
+    @ValueSource(strings = { "正文。[cite:3]", "正文 [cite:3]。" })
+    void readsRawChannelsAndAuthorizesOnlyLegalCitedOrdinals(String sentence) {
         UUID answerId = UUID.randomUUID();
         UUID citation1 = UUID.randomUUID();
         UUID citation3 = UUID.randomUUID();
@@ -78,7 +81,7 @@ class JpaContentReaderTest {
                 citationRow(citation1, answerId, material, version, file, 0),
                 citationRow(citation3, answerId, material, version, file, 2),
                 citationRow(citation5, answerId, material, version, file, 4));
-        String content = "[cite:5]\n正文。[cite:3]\n[cite:0,5]\n\n说明。\n[cite:1,99]\r\n\r\n"
+        String content = "[cite:5]\n" + sentence + "\n[cite:0,5]\n\n说明。\n[cite:1,99]\r\n\r\n"
                 + "```text\n[cite:5]\n```\n\n[cite:01]\n行内 [cite:3]";
         List<String> statements = new ArrayList<>();
         EntityManager em = em(statements,
