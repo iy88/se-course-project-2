@@ -14,13 +14,7 @@ import { extractionStateLabels, formatFileSize, versionStatusLabels } from "../.
 
 export function ReviewBackLink({ onBack }: { onBack: () => void }) {
   return (
-    <button
-      type="button"
-      className="navigation-icon-link link-button"
-      onClick={onBack}
-      aria-label="返回"
-      title="返回"
-    >
+    <button type="button" className="back-link" onClick={onBack} aria-label="返回" title="返回">
       <NavigationIcon name="back" />
     </button>
   );

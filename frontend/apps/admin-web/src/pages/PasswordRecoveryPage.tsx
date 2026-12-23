@@ -14,17 +14,17 @@ export function PasswordRecoveryPage({ redirectTo }: { redirectTo?: string }) {
   const entry = useQuery(entryContextQuery);
   return (
     <section className="panel panel-narrow">
-      <div className="account-heading-row">
-        <h2>找回密码</h2>
+      <div className="back-heading">
         <Link
           to="/sign-in"
           search={{ redirect: redirectTo }}
-          className="navigation-icon-link back-link"
+          className="back-link"
           aria-label="返回登录"
           title="返回登录"
         >
           <NavigationIcon name="back" />
         </Link>
+        <h2>找回密码</h2>
       </div>
       {entry.isPending ? (
         <LoadingScreen label="正在准备找回密码…" />

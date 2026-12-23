@@ -958,6 +958,7 @@ test("课程和小节问答在首条消息前显示来源，刷新保留来源�
   await page.goto(`/qa?courseId=${course}`);
   await expect(welcome).toContainText("课程问答");
   await expect(welcome.getByRole("heading")).toHaveText("数据结构示例课");
+  await expect(page.locator(".qa-topbar-left > :first-child")).toHaveAccessibleName("返回课程");
   await expect(page.getByRole("link", { name: "返回课程" })).toHaveAttribute(
     "href",
     `/courses/${course}`,

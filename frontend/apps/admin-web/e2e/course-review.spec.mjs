@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 import { createCourseReviewDouble } from "./support/course-review-api.mjs";
@@ -98,6 +99,7 @@ test.describe("管理端课程审核与目录", () => {
 
     await page.getByRole("button", { name: "详情" }).click();
     await expect(page.getByRole("heading", { name: "课程审核详情" })).toBeVisible();
+    await expectBackHeading(page, "返回", "课程审核详情", "button");
     await expect(page.getByText("送审冻结的课程简介。")).toBeVisible();
     await expect(page.getByText("示例讲义").first()).toBeVisible();
     const cover = page.locator('section[aria-label="课程封面对比"]');

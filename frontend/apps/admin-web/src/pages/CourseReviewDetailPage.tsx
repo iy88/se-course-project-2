@@ -39,9 +39,9 @@ export function CourseReviewDetailPage({
   if (detail.isError) {
     return (
       <section className="panel">
-        <div className="panel-heading">
-          <h2>审核详情</h2>
+        <div className="back-heading">
           <ReviewBackLink onBack={onBack} />
+          <h2>审核详情</h2>
         </div>
         <div className="notice notice-error" role="alert">
           {courseReviewErrorMessage(detail.error, "审核详情加载失败，请重试。")}
@@ -59,9 +59,9 @@ export function CourseReviewDetailPage({
   const courseName = value.candidate?.content.name ?? value.previous?.content.name;
   return (
     <section className="panel">
-      <div className="panel-heading">
-        <h2>课程审核详情</h2>
+      <div className="back-heading">
         <ReviewBackLink onBack={onBack} />
+        <h2>课程审核详情</h2>
       </div>
       <ReviewRequestMeta request={request} courseName={courseName} />
       <PublicationStatusSection request={request} />

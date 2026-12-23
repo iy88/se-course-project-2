@@ -152,16 +152,11 @@ export function RecentBrowsingPage() {
   }
   return (
     <section className="page recent-browsing-page">
-      <header className="browse-page-head">
-        <h1>最近浏览</h1>
-        <Link
-          to="/dashboard"
-          className="navigation-icon-link back-link"
-          aria-label="返回学习空间"
-          title="返回学习空间"
-        >
+      <header className="browse-page-head back-heading">
+        <Link to="/dashboard" className="back-link" aria-label="返回学习空间" title="返回学习空间">
           <NavigationIcon name="back" />
         </Link>
+        <h1>最近浏览</h1>
       </header>
       <RecentBrowsingTimeline
         key={`${current.accountId}:${current.session.issuedAt}`}

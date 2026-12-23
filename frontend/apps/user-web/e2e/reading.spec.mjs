@@ -1,5 +1,7 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
+import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 import { READING_IDS, createReadingDouble } from "./support/fake-reading-api.mjs";
 
 const coursePath = `/courses/${READING_IDS.courseId}`;
@@ -24,6 +26,20 @@ async function startReading(page) {
   await signIn(page);
   return { account, reading };
 }
+
+test("无效的课程地址从左上角返回首页，无效小节从标题左侧返回目录", async ({ page }) => {
+  await createDiscoveryDouble().attach(page);
+  await startReading(page);
+  await page.goto("/courses/invalid");
+  await expect(page.getByRole("heading", { name: "页面未找到" })).toBeVisible();
+  const home = page.getByRole("link", { name: "返回", exact: true });
+  await expect(home).toHaveAttribute("href", "/");
+  await expect(page.locator(".not-found-page > :first-child")).toHaveClass("back-link");
+  await page.goto(sectionPath("invalid"));
+  const sectionBack = await expectBackHeading(page, "返回课程目录", "无法打开本节");
+  await sectionBack.click();
+  await expect(page).toHaveURL(/\/courses$/);
+});
 
 test("the published outline numbers unnumbered titles on desktop and mobile", async ({ page }) => {
   await startReading(page);

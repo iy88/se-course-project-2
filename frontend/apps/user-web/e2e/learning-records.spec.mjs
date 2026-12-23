@@ -166,7 +166,7 @@ test("account menu opens recent browsing through the protected route", async ({ 
   await expect(page.getByRole("heading", { name: "最近浏览", level: 1 })).toBeVisible();
 });
 
-test("recent browsing aligns its title and icon return link at opposite ends", async ({ page }) => {
+test("recent browsing places its return link immediately before the title", async ({ page }) => {
   await start(page);
   await page.goto("/recent-browsing");
   const title = page.getByRole("heading", { name: "最近浏览", level: 1 });
@@ -177,8 +177,8 @@ test("recent browsing aligns its title and icon return link at opposite ends", a
     const headerBox = await page.locator(".browse-page-head").boundingBox();
     const titleBox = await title.boundingBox();
     const backBox = await back.boundingBox();
-    expect(titleBox.x).toBeCloseTo(headerBox.x);
-    expect(backBox.x + backBox.width).toBeCloseTo(headerBox.x + headerBox.width);
+    expect(backBox.x).toBeCloseTo(headerBox.x);
+    expect(backBox.x + backBox.width).toBeLessThan(titleBox.x);
     expect(
       Math.abs(titleBox.y + titleBox.height / 2 - backBox.y - backBox.height / 2),
     ).toBeLessThan(1);

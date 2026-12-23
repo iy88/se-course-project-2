@@ -54,7 +54,7 @@ export function NotificationEmpty({
       {page > 1 ? (
         <button
           type="button"
-          className="button button-secondary button-sm navigation-icon-link"
+          className="back-link"
           aria-label="返回第 1 页"
           title="返回第 1 页"
           onClick={() => onPageChange(1)}

@@ -1,3 +1,4 @@
+import { NavigationIcon } from "@project2/ui/shell";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@project2/ui/notifications";
 import { Link } from "@tanstack/react-router";
@@ -99,11 +100,16 @@ export function TeacherFeedbackActions({
   const active = detail.stage === "pending" || detail.stage === "in_progress";
   return (
     <section className="feedback-section">
-      <div className="panel-heading">
-        <h2>处理反馈</h2>
-        <Link to="/teacher/feedback" className="link-button">
-          返回反馈处理列表
+      <div className="back-heading">
+        <Link
+          to="/teacher/feedback"
+          className="back-link"
+          aria-label="返回反馈处理列表"
+          title="返回反馈处理列表"
+        >
+          <NavigationIcon name="back" />
         </Link>
+        <h2>处理反馈</h2>
       </div>
       {handling.isError && (
         <p role="alert" className="notice notice-error">

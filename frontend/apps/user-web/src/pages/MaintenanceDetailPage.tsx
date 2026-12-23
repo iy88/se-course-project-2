@@ -20,11 +20,27 @@ import {
 
 const historyPageSize = 20;
 
+function MaintenanceBackLink() {
+  return (
+    <Link
+      to="/teacher/maintenance"
+      className="back-link"
+      aria-label="返回维护待办"
+      title="返回维护待办"
+    >
+      <NavigationIcon name="back" />
+    </Link>
+  );
+}
+
 function MaintenanceUnavailable({ message }: { message: string }) {
   return (
     <section className="page">
       <header className="page-head">
-        <h1>课程维护详情</h1>
+        <div className="back-heading">
+          <MaintenanceBackLink />
+          <h1>课程维护详情</h1>
+        </div>
       </header>
       <div className="panel">
         <div className="notice notice-error" role="alert">
@@ -38,14 +54,6 @@ function MaintenanceUnavailable({ message }: { message: string }) {
             title="返回站内通知"
           >
             <NavigationIcon name="notifications" />
-          </Link>
-          <Link
-            to="/teacher/maintenance"
-            className="navigation-icon-link button button-secondary"
-            aria-label="返回维护待办"
-            title="返回维护待办"
-          >
-            <NavigationIcon name="tasks" />
           </Link>
         </div>
       </div>
@@ -66,6 +74,12 @@ function MaintenanceLoading() {
 function MaintenanceLoadError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   return (
     <section className="page">
+      <header className="page-head">
+        <div className="back-heading">
+          <MaintenanceBackLink />
+          <h1>课程维护详情</h1>
+        </div>
+      </header>
       <div className="panel">
         <div className="notice notice-error" role="alert">
           {maintenanceErrorMessage(error, "维护事项加载失败，请重试。")}
@@ -110,7 +124,10 @@ function MaintenanceDetailContent({
   return (
     <section className="page">
       <header className="page-head">
-        <h1>课程维护详情</h1>
+        <div className="back-heading">
+          <MaintenanceBackLink />
+          <h1>课程维护详情</h1>
+        </div>
         <p className="lead">事项办结仅记录处理结论，课程修改仍按原有草稿、送审与发布流程进行。</p>
       </header>
       <div className="panel">
@@ -125,14 +142,7 @@ function MaintenanceDetailContent({
             >
               <NavigationIcon name="notifications" />
             </Link>
-            <Link
-              to="/teacher/maintenance"
-              className="navigation-icon-link button button-secondary button-sm"
-              aria-label="返回维护待办"
-              title="返回维护待办"
-            >
-              <NavigationIcon name="tasks" />
-            </Link>
+
             {canEditCourse ? (
               <Link
                 to="/teacher/courses/$courseId"

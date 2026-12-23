@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 import { MOCK_ENTRY_TOKEN, MOCK_PASSWORD } from "./support/admin-server.mjs";
@@ -44,6 +45,20 @@ test("激活链接保留原始 token，先检查状态再以管理端角色提�
   expect(server.state.session).toBeNull();
   await signIn(page, { email: INVITEE });
   await expectAccountList(page);
+});
+
+test("失效邀请在卡片标题左侧提供可用键盘操作的返回登录入口", async ({ page }) => {
+  const invitations = createInvitationFlow();
+  await mockAdminApi(page, { invitations });
+  await page.goto("/activate?token=" + "X".repeat(43));
+  await expect(page.getByText("请使用管理员邀请邮件中的链接。")).toBeVisible();
+  const back = await expectBackHeading(page, "返回登录", "邀请链接不可用");
+  await expect(page.locator(".panel-narrow > :first-child")).toHaveClass(/back-heading/);
+  await back.focus();
+  await expect(back).toHaveCSS("outline-style", "solid");
+  await back.press("Enter");
+  await expect(page).toHaveURL(/\/sign-in$/);
+  expect(invitations.requests).toHaveLength(0);
 });
 
 test("教师链接不能激活管理员，也不显示匿名恢复表单", async ({ page }) => {

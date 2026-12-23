@@ -18,17 +18,19 @@ import { firstSectionOf } from "../reading/prefetch-budget";
 function InvalidCourse() {
   return (
     <section className="status-card" role="alert">
-      <h2>无法打开该课程</h2>
+      <div className="back-heading">
+        <Link
+          to="/courses"
+          search={{}}
+          className="back-link"
+          aria-label="返回课程目录"
+          title="返回课程目录"
+        >
+          <NavigationIcon name="back" />
+        </Link>
+        <h2>无法打开该课程</h2>
+      </div>
       <p>课程地址无效，请从课程目录重新进入。</p>
-      <Link
-        to="/courses"
-        search={{}}
-        className="navigation-icon-link button"
-        aria-label="返回课程目录"
-        title="返回课程目录"
-      >
-        <NavigationIcon name="back" />
-      </Link>
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createCourseAuthoringDouble } from "./support/course-authoring-api.mjs";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
@@ -49,6 +50,7 @@ test("列表、创建课程与草稿各编辑区可用", async ({ page }) => {
   await page.locator("form").getByRole("button", { name: "创建课程" }).click();
   await expect(page.getByRole("heading", { name: "全新课程", level: 2 })).toBeVisible();
   await expect(page.getByText(/草稿版本 1/)).toBeVisible();
+  await expectBackHeading(page, "返回课程列表", "全新课程", "button");
   await page.getByRole("button", { name: "返回课程列表" }).click();
 
   await openCourse(page, "示例课程");
@@ -644,6 +646,11 @@ test("已下线课程按重新上线送审，不再提交首次上线", async ({
   await signIn(page);
   await openCourse(page, "已上线课程");
   await page.getByRole("tab", { name: "审核与发布" }).click();
+  await expect(
+    page
+      .locator(".panel-heading")
+      .filter({ has: page.getByRole("button", { name: "返回课程列表" }) }),
+  ).toContainText("已下线");
   await expect(page.locator(".detail-row", { hasText: "上线状态" })).toContainText("已下线");
   const sent = page.waitForRequest("**/courses/*/review-requests");
   await page.getByRole("button", { name: "提交重新上线审核" }).click();

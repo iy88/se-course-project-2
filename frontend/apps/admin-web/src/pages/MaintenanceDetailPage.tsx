@@ -19,11 +19,22 @@ import {
 
 const historyPageSize = 20;
 
+function MaintenanceBackLink() {
+  return (
+    <Link to="/maintenance" className="back-link" aria-label="返回维护待办" title="返回维护待办">
+      <NavigationIcon name="back" />
+    </Link>
+  );
+}
+
 function MaintenanceUnavailable() {
   return (
     <div className="page-stack">
       <section className="panel">
-        <h2>课程维护详情</h2>
+        <div className="back-heading">
+          <MaintenanceBackLink />
+          <h2>课程维护详情</h2>
+        </div>
         <div className="notice notice-error" role="alert">
           该事项已失效或你暂无访问权限
         </div>
@@ -35,14 +46,6 @@ function MaintenanceUnavailable() {
             title="返回站内通知"
           >
             <NavigationIcon name="notifications" />
-          </Link>
-          <Link
-            to="/maintenance"
-            className="navigation-icon-link button button-secondary"
-            aria-label="返回维护待办"
-            title="返回维护待办"
-          >
-            <NavigationIcon name="tasks" />
           </Link>
         </div>
       </section>
@@ -66,7 +69,10 @@ function MaintenanceLoadError({ error, onRetry }: { error: unknown; onRetry: () 
   return (
     <div className="page-stack">
       <section className="panel">
-        <h2>课程维护详情</h2>
+        <div className="back-heading">
+          <MaintenanceBackLink />
+          <h2>课程维护详情</h2>
+        </div>
         <div className="notice notice-error" role="alert">
           {maintenanceErrorMessage(error, "维护事项加载失败，请重试。")}
         </div>
@@ -108,7 +114,10 @@ function MaintenanceDetailContent({
     <div className="page-stack">
       <section className="panel">
         <div className="panel-heading">
-          <h2>课程维护详情</h2>
+          <div className="back-heading">
+            <MaintenanceBackLink />
+            <h2>课程维护详情</h2>
+          </div>
           <div className="actions">
             <Link
               to="/notifications"
@@ -117,14 +126,6 @@ function MaintenanceDetailContent({
               title="返回站内通知"
             >
               <NavigationIcon name="notifications" />
-            </Link>
-            <Link
-              to="/maintenance"
-              className="navigation-icon-link button button-secondary button-sm"
-              aria-label="返回维护待办"
-              title="返回维护待办"
-            >
-              <NavigationIcon name="tasks" />
             </Link>
           </div>
         </div>

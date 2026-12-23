@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 import { DISABLED_EMAIL, expectAccountList, signIn } from "./support/flow.mjs";
@@ -38,6 +39,7 @@ test.describe("管理端登录", () => {
     await page.goto("/sign-in");
     await page.getByRole("link", { name: "忘记密码？" }).click();
     await expect(page).toHaveURL(/\/forgot-password/);
+    await expectBackHeading(page, "返回登录", "找回密码");
     await page.getByRole("link", { name: "返回登录" }).click();
     await expect(page.getByRole("heading", { name: "管理员登录" })).toBeVisible();
     await page.getByRole("link", { name: "忘记密码？" }).click();

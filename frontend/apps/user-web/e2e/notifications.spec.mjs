@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { USER_ACTIVITY_IDS, createUserActivityDouble } from "./support/fake-activity-api.mjs";
@@ -180,6 +181,7 @@ test.describe("受保护的通知来源", () => {
     expect(activity.state.disputeCalls[0].body).toEqual({ reason: "结论依据不足" });
     await expect(page.getByText("处理中", { exact: true })).toBeVisible();
     await expect(page.getByText("结论依据不足", { exact: true })).toBeVisible();
+    await expectBackHeading(page, "返回上一页", "反馈详情", "button");
     await page.getByRole("button", { name: "返回上一页" }).click();
     await expect(page).toHaveURL(/\/notifications$/);
   });

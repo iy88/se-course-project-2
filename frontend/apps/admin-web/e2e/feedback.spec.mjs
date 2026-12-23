@@ -1,3 +1,4 @@
+import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 
@@ -116,6 +117,7 @@ test.describe("反馈列表与详情", () => {
   test("详情展示目标、证据摘要、处理历史与当前处理人", async ({ page }) => {
     await openFeedback(page);
     await openDetail(page, "示例课程 A");
+    await expectBackHeading(page, "返回反馈列表", "反馈详情");
     const detail = facts(page);
     await expect(detail).toContainText("示例课程 A");
     await expect(detail).toContainText("课程信息");

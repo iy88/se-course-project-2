@@ -59,22 +59,22 @@ export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
   return (
     <section className="page">
       <header className="page-head">
-        <div className="feedback-detail-heading">
-          <div className="feedback-heading-title">
-            <h1>反馈详情</h1>
-            <span className="feedback-stage" data-stage={value.stage}>
-              {feedbackStageLabel(value.stage)}
-            </span>
-          </div>
+        <div className="back-heading">
           <button
             type="button"
-            className="navigation-icon-link button button-secondary"
+            className="back-link"
             aria-label="返回上一页"
             title="返回上一页"
             onClick={goBack}
           >
             <NavigationIcon name="back" />
           </button>
+          <div className="feedback-heading-title">
+            <h1>反馈详情</h1>
+            <span className="feedback-stage" data-stage={value.stage}>
+              {feedbackStageLabel(value.stage)}
+            </span>
+          </div>
         </div>
       </header>
       <FeedbackReply detail={value} />

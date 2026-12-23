@@ -46,7 +46,18 @@ function FieldError({ id, message }: { id: string; message: string }) {
 function ActivationHeader({ title, lead }: { title: string; lead: string }) {
   return (
     <>
-      <h2>{title}</h2>
+      <div className="back-heading">
+        <Link
+          to="/sign-in"
+          search={{}}
+          className="back-link"
+          aria-label="返回登录"
+          title="返回登录"
+        >
+          <NavigationIcon name="back" />
+        </Link>
+        <h2>{title}</h2>
+      </div>
       <p className="panel-hint">{lead}</p>
     </>
   );
@@ -365,17 +376,6 @@ export function AdminActivationPage({ incomingToken }: { incomingToken?: string 
       ) : (
         <AdminInvitationFlow token={token} entry={entry.data} refreshEntry={refreshEntry} />
       )}
-      <div className="actions">
-        <Link
-          to="/sign-in"
-          search={{}}
-          className="navigation-icon-link back-link"
-          aria-label="返回登录"
-          title="返回登录"
-        >
-          <NavigationIcon name="back" />
-        </Link>
-      </div>
     </section>
   );
 }

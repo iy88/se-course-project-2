@@ -60,17 +60,17 @@ function AccountFacts({ account }: { account: AccountRecord }) {
 
 function AccountHeader() {
   return (
-    <div className="panel-heading">
-      <h2>账号详情</h2>
+    <div className="back-heading">
       <Link
         to="/accounts"
         search={{ page: 1, size: 20 }}
-        className="navigation-icon-link back-link"
+        className="back-link"
         aria-label="返回账号列表"
         title="返回账号列表"
       >
         <NavigationIcon name="back" />
       </Link>
+      <h2>账号详情</h2>
     </div>
   );
 }
