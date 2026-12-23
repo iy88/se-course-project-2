@@ -133,6 +133,7 @@ async function expectSectionMaterialReferences(page, reading) {
     page.locator(`[data-reference-id="${downloadReferenceId}"] .reading-reference-label`),
   ).toHaveText("模拟观测数据");
   const download = page.getByRole("link", { name: "打开资料（下载）" });
+  await expect(download).not.toHaveAttribute("target", "_blank");
   await expect(download).toHaveAttribute(
     "href",
     new RegExp(
@@ -145,6 +146,31 @@ async function expectSectionMaterialReferences(page, reading) {
   );
 }
 
+test("下载资料使用服务端中文文件名并保留当前阅读页", async ({ page }) => {
+  await startReading(page);
+  await page.goto(sectionPath(READING_IDS.sections.concept));
+  const download = page.getByRole("link", { name: "打开资料（下载）" });
+  await expect(download).toBeVisible();
+  const initial = page.url();
+  const count = page.context().pages().length;
+  await page.route("**/references/" + downloadReferenceId + "/open?*", (route) =>
+    route.fulfill({
+      headers: {
+        "Content-Disposition":
+          "attachment; filename*=UTF-8\x27\x27" + encodeURIComponent("课程练习.zip"),
+      },
+      contentType: "application/zip",
+      body: "fixture",
+    }),
+  );
+  const [file] = await Promise.all([
+    page.waitForEvent("download", { timeout: 5000 }),
+    download.click(),
+  ]);
+  expect(file.suggestedFilename()).toBe("课程练习.zip");
+  expect(page.context().pages()).toHaveLength(count);
+  expect(page.url()).toBe(initial);
+});
 test("a section opens directly and moves to the next and previous section", async ({ page }) => {
   const { reading } = await startReading(page);
   await page.goto(sectionPath(READING_IDS.sections.concept));

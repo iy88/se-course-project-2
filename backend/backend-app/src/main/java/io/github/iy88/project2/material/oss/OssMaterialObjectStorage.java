@@ -7,6 +7,8 @@ import io.github.iy88.project2.oss.OssConnection;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -84,8 +86,32 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
 
     @Override
     public String signGet(String objectKey, Instant expiresAt) {
+        return signRead(objectKey, null, expiresAt);
+    }
+
+    @Override
+    public String signDownload(String objectKey, String fileName, Instant expiresAt) {
+        return signRead(objectKey, downloadDisposition(fileName), expiresAt);
+    }
+
+    static String downloadDisposition(String fileName) {
+        String name = fileName.replaceAll("[\\p{Cc}\\p{Cf}/\\\\\"]", "_").strip();
+        if (name.isEmpty() || ".".equals(name) || "..".equals(name)) {
+            name = "download";
+        }
+        String fallback = name.replaceAll("[^A-Za-z0-9._ -]", "_");
+        String encoded = URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20")
+                .replace("*", "%2A");
+        return "attachment; filename=\"" + fallback + "\"; filename*=UTF-8''" + encoded;
+    }
+
+    private String signRead(String objectKey, String disposition, Instant expiresAt) {
         try {
-            var request = GetObjectRequest.newBuilder().bucket(bucket).key(objectKey).build();
+            var builder = GetObjectRequest.newBuilder().bucket(bucket).key(objectKey);
+            if (disposition != null) {
+                builder.responseContentDisposition(disposition);
+            }
+            var request = builder.build();
             return signer.presign(request, PresignOptions.newBuilder().expiration(expiresAt).build()).url();
         } catch (RuntimeException unavailable) {
             throw MaterialFailure.unavailable("Material storage is temporarily unavailable.");

@@ -752,6 +752,11 @@ class MaterialDerivedImagePersistenceIT {
         }
 
         @Override
+        public String signDownload(String objectKey, String fileName, Instant expiresAt) {
+            return signGet(objectKey, expiresAt);
+        }
+
+        @Override
         public String signGet(String objectKey, Instant expiresAt) {
             return "https://example.test/get";
         }
