@@ -1,5 +1,6 @@
+import type { NetworkNode } from "./use-category-colors";
 import { lazy, Suspense } from "react";
-import type { SemanticEdge, SemanticGraph, SemanticNode } from "./api";
+import type { SemanticEdge, SemanticGraph } from "./api";
 import { NetworkBackLink } from "./NetworkBackLink";
 import type { Pick } from "./NetworkDetails";
 
@@ -8,11 +9,12 @@ const Canvas = lazy(() => import("./NetworkCanvas"));
 type Props = {
   courseId?: string;
   availability: SemanticGraph["networkAvailability"];
-  nodes: SemanticNode[];
+  nodes: NetworkNode[];
   edges: SemanticEdge[];
   selection: string | null;
   focusNode: { key: string } | null;
-  resetKey: number;
+  embedded: boolean;
+  filtered: boolean;
   pick: Pick;
   open: Pick;
 };
@@ -24,7 +26,8 @@ export function NetworkStage({
   edges,
   selection,
   focusNode,
-  resetKey,
+  embedded,
+  filtered,
   pick,
   open,
 }: Props) {
@@ -39,7 +42,6 @@ export function NetworkStage({
           }
         >
           <Canvas
-            key={resetKey}
             nodes={nodes}
             edges={edges}
             selected={selection}
@@ -48,20 +50,24 @@ export function NetworkStage({
             onOpen={open}
           />
         </Suspense>
+      ) : filtered ? (
+        <div className="semantic-stage-state" role="status">
+          当前没有匹配的关联，可从节点列表选择课程或调整筛选。
+        </div>
       ) : (
-        <EmptyNetwork availability={availability} courseId={courseId} />
+        <EmptyNetwork embedded={embedded} availability={availability} courseId={courseId} />
       )}
     </div>
   );
 }
 
-function EmptyNetwork({ availability, courseId }: EmptyNetworkProps) {
+function EmptyNetwork({ availability, courseId, embedded }: EmptyNetworkProps) {
   const updating = availability === "UPDATING";
   return (
     <div className="semantic-stage-state">
       <div className="semantic-stage-message" role={updating ? "status" : undefined}>
         <div className="back-heading">
-          <NetworkBackLink courseId={courseId} />
+          {!embedded && <NetworkBackLink courseId={courseId} />}
           <h2>{updating ? "知识网络正在准备" : "暂无可浏览的知识网络"}</h2>
         </div>
         <p>
@@ -72,4 +78,8 @@ function EmptyNetwork({ availability, courseId }: EmptyNetworkProps) {
   );
 }
 
-type EmptyNetworkProps = { availability: Props["availability"]; courseId?: string };
+type EmptyNetworkProps = {
+  embedded: boolean;
+  availability: Props["availability"];
+  courseId?: string;
+};

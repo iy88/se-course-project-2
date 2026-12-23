@@ -1,14 +1,15 @@
+import type { NetworkNode } from "./use-category-colors";
 import { useLayoutEffect, useRef } from "react";
-import type { GraphScope, SemanticEdge, SemanticNode } from "./api";
+import type { GraphScope, SemanticEdge } from "./api";
 import { NodeDetails, NodeList, type Pick } from "./NetworkDetails";
 import type { useExpansions } from "./use-expansions";
 
 type Props = {
   scope: GraphScope;
-  nodes: Map<string, SemanticNode>;
+  embedded: boolean;
+  nodes: Map<string, NetworkNode>;
   edges: SemanticEdge[];
-  selected?: SemanticNode;
-  showDetails: boolean;
+  selected?: NetworkNode;
   hasProjection: boolean;
   expansions: ReturnType<typeof useExpansions>;
   locate: Pick;
@@ -17,36 +18,35 @@ type Props = {
 
 export function NetworkInspector({
   scope,
+  embedded,
   nodes,
   edges,
   selected,
-  showDetails,
   hasProjection,
   expansions,
   locate,
   onClose,
 }: Props) {
   const expanded = selected ? expansions.groups.has(selected.nodeKey) : false;
-  const panel = useRef<HTMLElement>(null);
+  const coursesOnly = [...nodes.values()].every((node) => node.nodeType === "COURSE");
   const selectedKey = selected?.nodeKey;
-  useLayoutEffect(() => {
-    if (!selectedKey) return;
-    panel.current?.scrollTo(0, 0);
-    if (showDetails && window.matchMedia("(max-width: 760px)").matches) {
-      panel.current
-        ?.querySelector<HTMLButtonElement>(".semantic-close")
-        ?.focus({ preventScroll: true });
-    }
-  }, [selectedKey, showDetails]);
+  const { panel, scroll, lastButton } = useInspectorPosition(selectedKey);
   return (
     <aside
       ref={panel}
-      className={`semantic-inspector${showDetails && selected ? " semantic-inspector-open" : ""}`}
+      onScroll={(event) => {
+        if (!selectedKey) scroll.current = event.currentTarget.scrollTop;
+      }}
+      className={`semantic-inspector${selected ? " semantic-inspector-open" : ""}`}
       aria-label="节点与详情"
     >
       {selected ? (
         <NodeDetails
           node={selected}
+          coursesOnly={coursesOnly}
+          currentCourse={
+            embedded && selected.nodeType === "COURSE" && selected.courseId === scope.courseId
+          }
           nodes={nodes}
           edges={edges}
           expanded={expanded}
@@ -58,10 +58,7 @@ export function NetworkInspector({
           }
           busy={expansions.busy}
           onPick={locate}
-          onClose={() => {
-            onClose();
-            panel.current?.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
-          }}
+          onClose={onClose}
           onExpand={() => {
             if (expanded) expansions.collapse(selected.nodeKey);
             else
@@ -73,12 +70,17 @@ export function NetworkInspector({
           }}
         />
       ) : (
-        <div className="semantic-inspector-intro">
-          <h2>节点详情</h2>
-          <p>选择课程或章节，查看关联并打开正文。</p>
-        </div>
+        <NodeList
+          nodes={[...nodes.values()]}
+          edges={edges}
+          coursesOnly={coursesOnly}
+          onPick={(key) => {
+            lastButton.current = key;
+            scroll.current = panel.current?.scrollTop ?? 0;
+            locate(key);
+          }}
+        />
       )}
-      <NodeList nodes={[...nodes.values()]} selected={selected?.nodeKey ?? null} onPick={locate} />
       {selected && expansions.groups.get(selected.nodeKey)?.pages.at(-1)?.nextCursor ? (
         <button
           type="button"
@@ -94,4 +96,28 @@ export function NetworkInspector({
       ) : null}
     </aside>
   );
+}
+
+function useInspectorPosition(selectedKey?: string) {
+  const panel = useRef<HTMLElement>(null);
+  const scroll = useRef(0);
+  const lastButton = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    if (selectedKey) {
+      element.scrollTop = 0;
+      element.querySelector<HTMLButtonElement>(".semantic-close")?.focus({ preventScroll: true });
+    } else {
+      element.scrollTop = scroll.current;
+      if (lastButton.current) {
+        const button = [...element.querySelectorAll<HTMLButtonElement>("button")].find(
+          (item) => item.dataset.node === lastButton.current,
+        );
+        button?.focus({ preventScroll: true });
+        lastButton.current = null;
+      }
+    }
+  }, [selectedKey]);
+  return { panel, scroll, lastButton };
 }

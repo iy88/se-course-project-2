@@ -1,12 +1,11 @@
 import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { CourseCoverBanner } from "../components/reading/CourseCoverBanner";
 import { FeedbackForm } from "../components/reading/FeedbackForm";
 import { TocColumn } from "../components/reading/CourseToc";
 import { ReadingFeedbackButton, ReadingHeader } from "../components/reading/ReadingHeader";
 import { ReadingLink } from "../components/reading/ReadingLink";
-import { NetworkLink } from "../features/semantic/NetworkLink";
 import { QaEntryLink } from "../features/qa/QaEntryLink";
 import { VisitNotice } from "../components/reading/VisitNotice";
 import { RetryPanel } from "../components/StatusPanel";
@@ -15,6 +14,10 @@ import { useLearningVisit } from "../hooks/use-learning-visit";
 import { readingErrorMessage } from "../messages";
 import { isResourceId } from "../reading/api";
 import { firstSectionOf } from "../reading/prefetch-budget";
+
+const ChapterNetwork = lazy(async () => ({
+  default: (await import("../features/semantic/SemanticNetworkPage")).ChapterNetwork,
+}));
 
 function InvalidCourse() {
   return (
@@ -73,7 +76,6 @@ export function CoursePage({ courseId }: { courseId: string }) {
             outline.data ? (
               <>
                 <QaEntryLink courseId={courseId} />
-                <NetworkLink courseId={courseId} />
                 {contentId ? (
                   <ReadingFeedbackButton
                     label="反馈课程信息"
@@ -120,6 +122,11 @@ export function CoursePage({ courseId }: { courseId: string }) {
             if (contentId) void visit.retry({ courseId, contentId });
           }}
         />
+        {contentId ? (
+          <Suspense fallback={null}>
+            <ChapterNetwork key={contentId} courseId={courseId} />
+          </Suspense>
+        ) : null}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.2
-Version-Datetime: 2026-12-23T19:52:00+08:00
+Version: 0.1.3
+Version-Datetime: 2026-12-23T21:49:10+08:00
 -->
 
 # 公共契约候选
@@ -84,7 +84,7 @@ LearnerScanRef = {upperAccountId?, scanOpenedAt}，由 statistics 在短事务�
 | GET /api/v1/courses/{courseId}/semantic-network | focusSectionId 可选，includeCrossCourse=true/false，projectionId 可选，cursor 可选，limit 默认60/最大100 | 同 GraphView；课内节点及已算近邻/跨课端点，展开/分页固定投影 |
 | GET /api/v1/semantic-network/nodes | q 标题文本、courseId 可选、cursor、limit 默认20/最大50 | 当前可见标题的普通数据库查找，NodeSummary；不调用向量/ES 语义搜索 |
 
-Node = nodeKey（COURSE:uuid 或 SECTION:courseUuid:sectionUuid）、nodeType、courseId、sectionId?、chapterId?、contentId、title；Edge = source、target、edgeType=COURSE_SIMILARITY / SECTION_LOCAL_SIMILARITY / SECTION_CROSS_SIMILARITY / COURSE_MEMBERSHIP、similarity?。结构边 score null；语义边端点按 canonical 顺序，双向去重。无正文或内部向量字段。GraphView 最多 100 节点/500 边，边只能连接同响应节点；聚焦/扩展可返回有界关联节点；每页附 projectionId，跨页收到旧代次用 409 SEMANTIC_PROJECTION_CHANGED、UI 提示更新并重新取首屏；cursor 签入过滤条件与投影标识，不包含私人正文。权限变化立即重验，即使版本不变仍删掉不可见边/节点，不泄露隐藏数量。不能让无资格结果占可见分页计数；候选不足如实返回。
+Node = nodeKey（COURSE:uuid 或 SECTION:courseUuid:sectionUuid）、nodeType、courseId、sectionId?、chapterId?、contentId、title、courseTitle、chapterTitle?、category（所属课程当前可见的 CourseCategory，缺失或停用时为 null）。图谱和标题搜索共用该结构。Edge = source、target、edgeType=COURSE_SIMILARITY / SECTION_LOCAL_SIMILARITY / SECTION_CROSS_SIMILARITY / COURSE_MEMBERSHIP、similarity?。结构边 score null；语义边端点按 canonical 顺序，双向去重。无正文或内部向量字段。GraphView 最多 100 节点/500 边，边只能连接同响应节点；聚焦/扩展可返回有界关联节点；每页附 projectionId，跨页收到旧代次用 409 SEMANTIC_PROJECTION_CHANGED、UI 提示更新并重新取首屏；cursor 签入过滤条件与投影标识，不包含私人正文。权限变化立即重验，即使版本不变仍删掉不可见边/节点，不泄露隐藏数量。不能让无资格结果占可见分页计数；候选不足如实返回。
 
 示例（合成 UUID 简写，仅描述结构，不是运行 fixture）：
 

@@ -1,62 +1,48 @@
-import type { Core, CoseLayoutOptions, ElementDefinition, Position } from "cytoscape";
-import type { SemanticEdge, SemanticNode } from "./api";
-import { edgeKey, groupKey } from "./model";
+import type { NetworkNode } from "./use-category-colors";
+import type { Core, ElementDefinition, Position } from "cytoscape";
+import type { SemanticEdge } from "./api";
+import { edgeKey } from "./model";
 
 const EDGE_CLASS: Record<SemanticEdge["edgeType"], string> = {
-  COURSE_SIMILARITY: "cross",
+  COURSE_SIMILARITY: "similar",
   SECTION_LOCAL_SIMILARITY: "local",
   SECTION_CROSS_SIMILARITY: "cross",
   COURSE_MEMBERSHIP: "membership",
 };
 
-const nodeColors = [
-  ["#edf6ff", "#2f6ca0"],
-  ["#e7f7f5", "#307779"],
-  ["#eef0ff", "#5669a3"],
-  ["#f1f7ff", "#466c9c"],
-];
-const avatarCache = new Map<string, string>();
-
-function courseAppearance(title: string) {
-  const glyph = [...title][0] ?? "课";
-  const [fill, stroke] = nodeColors[(glyph.codePointAt(0) ?? 0) % nodeColors.length];
-  const cached = avatarCache.get(glyph);
-  if (cached) return { avatar: cached, fill, stroke };
-  const canvas = document.createElement("canvas");
-  canvas.width = 72;
-  canvas.height = 72;
-  const brush = canvas.getContext("2d");
-  if (!brush) return { fill, stroke };
-  brush.fillStyle = stroke;
-  brush.font = "700 39px system-ui, sans-serif";
-  brush.textAlign = "center";
-  brush.textBaseline = "middle";
-  brush.fillText(glyph, 36, 38);
-  const avatar = canvas.toDataURL();
-  if (avatarCache.size < 128) avatarCache.set(glyph, avatar);
-  return { avatar, fill, stroke };
+// Keep the label inside the hit target. The list and inspector retain the full title.
+function label(title: string) {
+  const chars = Array.from(title.trim());
+  if (chars.reduce((width, char) => width + (/[ -~]/u.test(char) ? 0.55 : 1), 0) <= 10.4)
+    return title;
+  if (chars.length <= 18 && typeof Intl.Segmenter === "function") {
+    const splitAt = [...new Intl.Segmenter("zh", { granularity: "word" }).segment(title)]
+      .map((part) => part.index)
+      .filter(
+        (i) => i >= title.length - 10 && i <= 10 && i > 0 && !/[：，、。！？]/u.test(title[i]),
+      )
+      .sort((a, b) => Math.abs(a - title.length / 2) - Math.abs(b - title.length / 2))[0];
+    if (splitAt) return title.slice(0, splitAt).trimEnd() + "\n" + title.slice(splitAt).trimStart();
+  }
+  const middle = Math.min(10, Math.ceil(chars.length / 2));
+  const split = middle < 10 && /[：，、。！？]/u.test(chars[middle]) ? middle + 1 : middle;
+  return (
+    chars.slice(0, split).join("").trimEnd() +
+    "\n" +
+    chars
+      .slice(split, chars.length > 20 ? 19 : 20)
+      .join("")
+      .trimStart() +
+    (chars.length > 20 ? "…" : "")
+  );
 }
 
-function elementsFor(nodes: SemanticNode[], edges: SemanticEdge[]) {
+function elementsFor(nodes: NetworkNode[], edges: SemanticEdge[]) {
   const definitions = new Map<string, ElementDefinition>();
   for (const node of nodes) {
-    const parent = node.chapterId ? `chapter:${groupKey(node)}` : undefined;
-    if (parent && !definitions.has(parent)) {
-      definitions.set(parent, {
-        data: { id: parent, label: node.chapterTitle ?? "章节" },
-        classes: "chapter",
-        grabbable: false,
-      });
-    }
-    const course = node.nodeType === "COURSE";
     definitions.set(node.nodeKey, {
-      data: {
-        id: node.nodeKey,
-        label: node.title,
-        parent,
-        ...(course ? courseAppearance(node.title) : {}),
-      },
-      classes: course ? "course" : "section",
+      data: { id: node.nodeKey, label: label(node.title), fill: node.fill, stroke: node.stroke },
+      classes: node.nodeType === "COURSE" ? "course" : "section",
     });
   }
   for (const edge of edges) {
@@ -73,96 +59,161 @@ function elementsFor(nodes: SemanticNode[], edges: SemanticEdge[]) {
   return definitions;
 }
 
-function coseOptions(graph: Core, randomize: boolean): CoseLayoutOptions {
-  const compact = graph.width() < 560;
+// Stable tie breaks keep the hub and its neighbors independent of API row order.
+function components(graph: Core) {
+  const adjacency = new Map<string, Set<string>>();
+  graph.nodes().forEach((node) => {
+    adjacency.set(node.id(), new Set(node.neighborhood("node").map((n) => n.id())));
+  });
+  const degree = (id: string) => adjacency.get(id)?.size ?? 0;
+  const keys = [...adjacency.keys()].sort().sort((a, b) => degree(b) - degree(a));
+  const unseen = new Set(keys);
+  const groups: string[][] = [];
+  for (const root of keys) {
+    if (!unseen.delete(root)) continue;
+    const group = [root];
+    for (const key of group) {
+      const next = adjacency.get(key);
+      for (const other of keys) {
+        if (next?.has(other) && unseen.delete(other)) group.push(other);
+      }
+    }
+    // Place connected neighbors consecutively, including those reached in two hops.
+    const pending = group.splice(1);
+    while (pending.length) {
+      const last = adjacency.get(group[group.length - 1]);
+      const index = pending.findIndex((key) => last?.has(key));
+      group.push(...pending.splice(Math.max(0, index), 1));
+    }
+    groups.push(group);
+  }
+  return groups.sort((a, b) => b.length - a.length);
+}
+
+function orbit(index: number, total: number): Position {
+  if (index === 0) return { x: 0, y: 0 };
+  let ring = 1,
+    start = 1;
+  while (index >= start + 7 * ring) start += 7 * ring++;
+  const count = Math.min(total - start, 7 * ring);
+  const angle =
+    ((index - start) * 2 * Math.PI) / count + (count === 4 ? Math.PI / 4 : -Math.PI / 2);
+  return { x: Math.cos(angle) * ring * 302, y: Math.sin(angle) * ring * 130 };
+}
+
+function compactPosition(index: number, total: number): Position {
+  if (index === 0) return { x: 0, y: 0 };
+  const rows = Math.ceil((total - 1) / 2);
+  const row = Math.min(index - 1, total - 1 - index);
+  const single = index * 2 === total;
   return {
-    name: "cose",
-    animate: false,
-    fit: false,
-    randomize,
-    nodeDimensionsIncludeLabels: true,
-    nodeOverlap: compact ? 16 : 24,
-    nodeRepulsion: compact ? 1200 : 2200,
-    idealEdgeLength: compact ? 75 : 115,
-    componentSpacing: compact ? 44 : 92,
-    gravity: 0.26,
-    boundingBox:
-      randomize && !compact && !graph.nodes(".chapter").length
-        ? { x1: 0, y1: 0, w: graph.width() - 100, h: graph.height() - 90 }
-        : undefined,
+    x: single ? 0 : index * 2 < total ? 104 : -104,
+    y: (row - Math.ceil(rows / 2) + (row >= Math.ceil(rows / 2) ? 1 : 0)) * 98,
+  };
+}
+
+function groupLayout(keys: string[], compact: boolean) {
+  const position = compact && keys.length > 2 && keys.length <= 10 ? compactPosition : orbit;
+  const points = keys.map((_, i) => position(i, keys.length));
+  const xs = points.map((p) => p.x),
+    ys = points.map((p) => p.y);
+  const left = Math.min(...xs),
+    top = Math.min(...ys);
+  return {
+    width: Math.max(...xs) - left + 248,
+    height: Math.max(...ys) - top + 118,
+    place(graph: Core, x: number, y: number) {
+      keys.forEach((key, i) =>
+        graph.getElementById(key).position({ x: x + points[i].x - left, y: y + points[i].y - top }),
+      );
+    },
   };
 }
 
 export function layoutGraph(graph: Core) {
-  graph.layout(coseOptions(graph, true)).run();
+  const groups = components(graph).map((keys) => groupLayout(keys, graph.width() < 560));
+  const ratio = graph.width() / Math.max(1, graph.height());
+  const area = groups.reduce((sum, g) => sum + g.width * g.height, 0);
+  const rowWidth = Math.max(...groups.map((g) => g.width), Math.sqrt(area * ratio) * 1.12);
+  const rows: (typeof groups)[] = [];
+  let width = 0;
+  for (const group of groups) {
+    if (!rows.length || width + group.width > rowWidth) {
+      rows.push([]);
+      width = 0;
+    }
+    rows[rows.length - 1].push(group);
+    width += group.width;
+  }
+  graph.batch(() => {
+    let y = 0;
+    for (const row of rows) {
+      const height = Math.max(...row.map((g) => g.height));
+      let x = -row.reduce((sum, g) => sum + g.width, 0) / 2;
+      for (const group of row) {
+        group.place(graph, x, y + (height - group.height) / 2);
+        x += group.width;
+      }
+      y += height;
+    }
+  });
   fitGraph(graph);
 }
 
 export function fitGraph(graph: Core) {
   if (graph.nodes().empty()) return;
-  const compact = graph.width() < 560;
-  graph.fit(graph.elements(), compact ? 17 : 58);
-  if (graph.zoom() > 1.12) graph.zoom(1.12);
+  graph.fit(graph.elements(), graph.width() < 560 ? 12 : 34);
+  if (graph.zoom() > 1.15) graph.zoom(1.15);
   graph.center();
 }
 
-function viewportCenter(graph: Core): Position {
-  const { x, y } = graph.pan();
-  return {
-    x: (graph.width() / 2 - x) / graph.zoom(),
-    y: (graph.height() / 2 - y) / graph.zoom(),
-  };
+// Add newly expanded nodes without disturbing dragged nodes or the expansion anchor.
+function placeNew(graph: Core, added: string[], anchor: string | null) {
+  const occupied = graph
+    .nodes()
+    .map((n) => n)
+    .filter((n) => !added.includes(n.id()))
+    .map((n) => n.position());
+  const origin = (anchor && graph.getElementById(anchor).position()) || { x: 0, y: 0 };
+  let slot = 0;
+  for (const id of added) {
+    let point: Position;
+    do {
+      const offset = orbit(++slot, Infinity);
+      point = { x: origin.x + offset.x, y: origin.y + offset.y };
+    } while (occupied.some((p) => Math.abs(p.x - point.x) < 210 && Math.abs(p.y - point.y) < 92));
+    occupied.push(point);
+    graph.getElementById(id).position(point);
+  }
 }
 
 export function syncElements(
   graph: Core,
-  nodes: SemanticNode[],
+  nodes: NetworkNode[],
   edges: SemanticEdge[],
   anchor: string | null,
 ) {
-  const pinned = graph.nodes().not(".chapter");
-  const first = pinned.empty();
-  const anchorNode = anchor ? graph.getElementById(anchor) : null;
-  const center = anchorNode?.nonempty() ? anchorNode.position() : viewportCenter(graph);
   const definitions = elementsFor(nodes, edges);
-  let added = 0;
+  const added: string[] = [];
+  const removed = graph.elements().filter((element) => !definitions.has(element.id()));
   graph.batch(() => {
-    graph
-      .elements()
-      .filter((element) => !definitions.has(element.id()))
-      .remove();
+    removed.remove();
     for (const [id, definition] of definitions) {
       const existing = graph.getElementById(id);
       if (existing.nonempty()) {
         existing.data(definition.data);
         continue;
       }
-      if (definition.data.source || definition.classes === "chapter") {
-        graph.add(definition);
-        continue;
-      }
-      // Keep existing nodes stationary and place incoming nodes around the expansion anchor.
-      const angle = added * 2.399963;
-      const radius = 73 + 46 * Math.sqrt(added++);
-      graph.add({
-        ...definition,
-        position: {
-          x: center.x + radius * Math.cos(angle),
-          y: center.y + radius * Math.sin(angle),
-        },
-      });
+      if (!definition.data.source) added.push(id);
+      graph.add(definition);
     }
   });
-  if (first && nodes.length) {
+  if (added.length === nodes.length || (!anchor && (added.length || removed.nodes().length)))
     layoutGraph(graph);
-  } else if (added) {
-    // Existing leaves stay put while CoSE settles the newly added chapter groups.
-    const retained = pinned.filter((node) => !node.removed());
-    retained.lock();
-    graph.layout(coseOptions(graph, false)).run();
-    retained.unlock();
+  else if (added.length) {
+    placeNew(graph, added.sort(), anchor);
     fitGraph(graph);
-  }
+  } else if (removed.nodes().length) fitGraph(graph);
 }
 
 export function markSelection(graph: Core, selection: string | null) {
@@ -170,7 +221,7 @@ export function markSelection(graph: Core, selection: string | null) {
     const selected = selection ? graph.getElementById(selection) : null;
     graph.elements().removeClass("faded chosen emphasis");
     if (!selected?.nonempty()) return;
-    graph.elements().difference(selected.closedNeighborhood()).not(".chapter").addClass("faded");
+    graph.elements().difference(selected.closedNeighborhood()).addClass("faded");
     selected.addClass("chosen");
     selected.connectedEdges().addClass("emphasis");
   });

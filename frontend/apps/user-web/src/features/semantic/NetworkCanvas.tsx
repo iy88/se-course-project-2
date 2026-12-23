@@ -1,11 +1,12 @@
+import type { NetworkNode } from "./use-category-colors";
 import cytoscape, { type Core, type EventObject } from "cytoscape";
 import { useEffect, useRef } from "react";
-import type { SemanticEdge, SemanticNode } from "./api";
+import type { SemanticEdge } from "./api";
 import { graphStyle } from "./canvas-style";
 import { fitGraph, layoutGraph, markSelection, syncElements } from "./layout";
 
 type Props = {
-  nodes: SemanticNode[];
+  nodes: NetworkNode[];
   edges: SemanticEdge[];
   selected: string | null;
   focusNode: { key: string } | null;
@@ -46,8 +47,7 @@ export default function NetworkCanvas({
     const open = ({ target }: EventObject) => listeners.current.onOpen(target.id());
     core.on("tap", selectable, select);
     core.on("dbltap", selectable, open);
-    const observer = new ResizeObserver(() => core.resize());
-    observer.observe(element);
+    const observer = observeCanvas(core, element);
     return () => {
       observer.disconnect();
       core.removeListener("tap", selectable, select);
@@ -117,4 +117,18 @@ export default function NetworkCanvas({
       </div>
     </>
   );
+}
+
+function observeCanvas(core: Core, element: HTMLDivElement) {
+  let compact = element.clientWidth < 560;
+  const observer = new ResizeObserver(() => {
+    core.resize();
+    if (!core.nodes().length) return;
+    const nextCompact = element.clientWidth < 560;
+    if (compact !== nextCompact) layoutGraph(core);
+    else fitGraph(core);
+    compact = nextCompact;
+  });
+  observer.observe(element);
+  return observer;
 }

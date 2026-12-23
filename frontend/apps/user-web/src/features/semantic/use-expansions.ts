@@ -90,13 +90,5 @@ export function useExpansions(
     }
   }
 
-  function reset() {
-    active.current?.abort();
-    active.current = null;
-    setBusy(false);
-    setNotice(null);
-    setGroups(new Map());
-  }
-
-  return { groups, busy, notice, load, collapse, reset };
+  return { groups, busy, notice, load, collapse };
 }

@@ -113,14 +113,15 @@ class NetworkReader implements SemanticNetworkReadPort {
         if (course == null || !row.content().equals(course.contentId()) || row.epoch() != course.publicationEpoch()) {
             return null;
         }
+        var category = SemanticViews.Category.from(course);
         if (row.section() == null) {
             return new Node(row.key(), "COURSE", row.course(), null, null, row.content(), course.title(),
-                    course.title(), null);
+                    course.title(), null, category);
         }
         return course.sections().stream().filter(section -> section.sectionId().equals(row.section())
                 && section.chapterId().equals(row.chapter())).findFirst().map(section ->
                 new Node(row.key(), "SECTION", row.course(), row.section(), row.chapter(), row.content(),
-                        section.title(), course.title(), section.chapterTitle())).orElse(null);
+                        section.title(), course.title(), section.chapterTitle(), category)).orElse(null);
     }
 
     private List<Edge> edges(UUID projection, List<Node> nodes) {

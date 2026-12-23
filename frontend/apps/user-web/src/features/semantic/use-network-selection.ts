@@ -1,38 +1,28 @@
+import { useCategoryColors } from "./use-category-colors";
 import { courseHref } from "@project2/api-client";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useCallback, useMemo, useState } from "react";
 import type { GraphScope, SemanticGraph, SemanticNode } from "./api";
-import {
-  courseKey,
-  filterEdges,
-  graphElements,
-  sectionKey,
-  type Expansion,
-  type Filters,
-} from "./model";
-
-function initialSelection({ courseId, sectionId }: GraphScope) {
-  if (!courseId) return null;
-  return sectionId ? sectionKey(courseId, sectionId) : courseKey(courseId);
-}
+import { filterEdges, graphElements, sectionKey, type Expansion, type Filters } from "./model";
 
 export function useNetworkSelection(
   root: SemanticGraph,
   scope: GraphScope,
   filters: Filters,
   groups: Map<string, Expansion>,
+  embedded: boolean,
 ) {
   const navigate = useNavigate();
   const router = useRouter();
-  const [resetKey, setResetKey] = useState(0);
-  const seed = initialSelection(scope);
+  const seed =
+    scope.courseId && scope.sectionId ? sectionKey(scope.courseId, scope.sectionId) : null;
   const [selection, setSelection] = useState(seed);
   const [focusNode, setFocusNode] = useState<{ key: string } | null>(seed ? { key: seed } : null);
-  const [detailOpen, setDetailOpen] = useState(Boolean(scope.sectionId));
   const graph = useMemo(() => graphElements(root, [...groups.values()]), [root, groups]);
+  const visibleNodes = useCategoryColors(graph.nodes);
   const nodes = useMemo(
-    () => new Map(graph.nodes.map((node) => [node.nodeKey, node])),
-    [graph.nodes],
+    () => new Map(visibleNodes.map((node) => [node.nodeKey, node])),
+    [visibleNodes],
   );
   const strength = Math.max(root.minimumSimilarity, filters.strength);
   const edges = useMemo(
@@ -48,7 +38,6 @@ export function useNetworkSelection(
   function pick(key: string) {
     setSelection(key);
     setFocusNode(null);
-    setDetailOpen(true);
   }
 
   function locate(key: string) {
@@ -58,6 +47,7 @@ export function useNetworkSelection(
 
   function open(key: string) {
     const node = nodes.get(key);
+    if (embedded && node?.nodeType === "COURSE" && node.courseId === scope.courseId) return;
     if (node) router.history.push(courseHref(node.courseId, node.sectionId ?? undefined));
   }
 
@@ -69,30 +59,18 @@ export function useNetworkSelection(
   const close = useCallback(() => {
     setSelection(null);
     setFocusNode(null);
-    setDetailOpen(false);
   }, []);
 
-  function reset() {
-    setSelection(seed);
-    setFocusNode(seed ? { key: seed } : null);
-    setDetailOpen(false);
-    setResetKey((value) => value + 1);
-  }
-
   return {
-    visibleNodes: graph.nodes,
+    visibleNodes,
     nodes,
     edges,
     selected,
     focusNode,
-    detailOpen,
-    resetKey,
-    setScope,
     pick,
     locate,
     open,
     searchPick,
     close,
-    reset,
   };
 }

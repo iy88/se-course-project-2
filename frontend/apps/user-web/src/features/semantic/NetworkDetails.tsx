@@ -1,12 +1,15 @@
+import type { NetworkNode } from "./use-category-colors";
 import { ReadingLink } from "../../components/reading/ReadingLink";
-import type { SemanticEdge, SemanticNode } from "./api";
+import type { SemanticEdge } from "./api";
 import { edgeKey, edgeLabels, groupKey } from "./model";
 
 export type Pick = (key: string) => void;
 
 type DetailsProps = {
-  node: SemanticNode;
-  nodes: Map<string, SemanticNode>;
+  node: NetworkNode;
+  currentCourse: boolean;
+  coursesOnly: boolean;
+  nodes: Map<string, NetworkNode>;
   edges: SemanticEdge[];
   expanded: boolean;
   expandable: boolean;
@@ -18,6 +21,8 @@ type DetailsProps = {
 
 export function NodeDetails({
   node,
+  currentCourse,
+  coursesOnly,
   nodes,
   edges,
   expanded,
@@ -33,32 +38,17 @@ export function NodeDetails({
 
   return (
     <div className="semantic-node-details">
-      <header>
-        <div>
-          <p>
-            {node.nodeType === "COURSE"
-              ? "课程"
-              : [node.courseTitle, node.chapterTitle].filter(Boolean).join(" / ")}
-          </p>
-          <h2>{node.title}</h2>
-        </div>
-        <button
-          type="button"
-          className="semantic-close"
-          aria-label="关闭节点详情"
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </header>
+      <InspectorHeader node={node} coursesOnly={coursesOnly} onClose={onClose} />
       <div className="semantic-detail-actions">
-        <ReadingLink
-          courseId={node.courseId}
-          sectionId={node.sectionId ?? undefined}
-          className="button"
-        >
-          {node.nodeType === "COURSE" ? "打开课程" : "打开正文"}
-        </ReadingLink>
+        {!currentCourse && (
+          <ReadingLink
+            courseId={node.courseId}
+            sectionId={node.sectionId ?? undefined}
+            className="button"
+          >
+            {node.nodeType === "COURSE" ? "打开课程" : "打开正文"}
+          </ReadingLink>
+        )}
         {expandable ? (
           <button
             type="button"
@@ -76,39 +66,84 @@ export function NodeDetails({
           </button>
         ) : null}
       </div>
-      <h3>相关课程与章节</h3>
+      <div className="semantic-related-head">
+        <h3>{coursesOnly ? "关联课程" : "相关课程与章节"}</h3>
+        {related.some((edge) => edge.similarity != null) && <span>相似度</span>}
+      </div>
       {related.length === 0 ? (
         <p className="muted">当前筛选下没有关联。</p>
       ) : (
-        <>
-          <p className="semantic-score-label">关联强度以系数表示</p>
-          <ul className="semantic-related">
-            {related.map((edge) => {
-              const other = nodes.get(edge.source === node.nodeKey ? edge.target : edge.source);
-              if (!other) return null;
-              return (
-                <li key={edgeKey(edge)}>
-                  <button type="button" onClick={() => onPick(other.nodeKey)}>
-                    <span>
-                      <strong>{other.title}</strong>
-                      <small>{edgeLabels[edge.edgeType]}</small>
-                    </span>
-                    {edge.similarity !== null && edge.similarity !== undefined ? (
-                      <span className="semantic-score">{edge.similarity.toFixed(2)}</span>
-                    ) : null}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </>
+        <ul className="semantic-related">
+          {related.map((edge) => {
+            const other = nodes.get(edge.source === node.nodeKey ? edge.target : edge.source);
+            if (!other) return null;
+            return (
+              <li key={edgeKey(edge)}>
+                <button type="button" onClick={() => onPick(other.nodeKey)}>
+                  <i
+                    className="semantic-swatch"
+                    style={{ backgroundColor: other.fill, borderColor: other.stroke }}
+                  />
+                  <span>
+                    <strong>{other.title}</strong>
+                    {!coursesOnly && <small>{edgeLabels[edge.edgeType]}</small>}
+                  </span>
+                  {edge.similarity !== null && edge.similarity !== undefined ? (
+                    <span className="semantic-score">{edge.similarity.toFixed(2)}</span>
+                  ) : null}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );
 }
 
-function nodeGroups(nodes: SemanticNode[]) {
-  const groups = new Map<string, { label: string; entries: SemanticNode[] }>();
+function InspectorHeader({
+  node,
+  coursesOnly,
+  onClose,
+}: {
+  node: NetworkNode;
+  coursesOnly: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <>
+      <button type="button" className="semantic-close" onClick={onClose}>
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d="M15 5l-7 7 7 7" />
+        </svg>
+        {coursesOnly ? "返回课程列表" : "返回节点列表"}
+      </button>
+      <header>
+        <p>
+          <i
+            className="semantic-swatch"
+            style={{ backgroundColor: node.fill, borderColor: node.stroke }}
+          />
+          {node.nodeType === "COURSE"
+            ? (node.category?.name ?? "未分类")
+            : [node.courseTitle, node.chapterTitle].filter(Boolean).join(" / ")}
+        </p>
+        <h2>{node.title}</h2>
+      </header>
+    </>
+  );
+}
+
+function nodeGroups(nodes: NetworkNode[]) {
+  const groups = new Map<string, { label: string; entries: NetworkNode[] }>();
   for (const node of nodes) {
     const key = node.nodeType === "COURSE" ? "courses" : groupKey(node);
     const found = groups.get(key);
@@ -129,40 +164,55 @@ function nodeGroups(nodes: SemanticNode[]) {
 
 export function NodeList({
   nodes,
-  selected,
+  edges,
+  coursesOnly,
   onPick,
 }: {
-  nodes: SemanticNode[];
-  selected: string | null;
+  nodes: NetworkNode[];
+  edges: SemanticEdge[];
+  coursesOnly: boolean;
   onPick: Pick;
 }) {
+  const degree = new Map<string, number>();
+  for (const { source, target } of edges) {
+    for (const key of [source, target]) degree.set(key, (degree.get(key) ?? 0) + 1);
+  }
+  if (coursesOnly)
+    nodes.sort((a, b) => (degree.get(b.nodeKey) ?? 0) - (degree.get(a.nodeKey) ?? 0));
   return (
-    <details className="semantic-node-list">
-      <summary>
-        节点列表 <span>{nodes.length}</span>
-      </summary>
+    <div className="semantic-node-list">
+      <h2>{coursesOnly ? `课程列表（${nodes.length} 门）` : `节点列表（${nodes.length} 个）`}</h2>
       <div className="semantic-node-groups">
         {nodeGroups(nodes).map(([key, group]) => (
           <section key={key} aria-label={group.label}>
-            <h3>{group.label}</h3>
+            {coursesOnly ? (
+              <div className="semantic-list-head">
+                <span>课程名称</span>
+                <span>关联课程数</span>
+              </div>
+            ) : (
+              <h3>{group.label}</h3>
+            )}
             <ul>
               {group.entries.map((node) => (
                 <li key={node.nodeKey}>
                   <button
                     type="button"
-                    aria-pressed={selected === node.nodeKey}
+                    data-node={node.nodeKey}
                     onClick={() => onPick(node.nodeKey)}
-                    title={node.title}
+                    title={[node.category?.name, node.title].filter(Boolean).join(" · ")}
                   >
                     <i
-                      className={
-                        node.nodeType === "COURSE"
-                          ? "semantic-mark course"
-                          : "semantic-mark section"
-                      }
-                      aria-hidden="true"
+                      className="semantic-swatch"
+                      style={{ backgroundColor: node.fill, borderColor: node.stroke }}
                     />
                     <span>{node.title}</span>
+                    {coursesOnly && (
+                      <small>
+                        <span className="semantic-sr-only">关联课程 </span>
+                        {degree.get(node.nodeKey) ?? 0} 门
+                      </small>
+                    )}
                   </button>
                 </li>
               ))}
@@ -170,6 +220,6 @@ export function NodeList({
           </section>
         ))}
       </div>
-    </details>
+    </div>
   );
 }

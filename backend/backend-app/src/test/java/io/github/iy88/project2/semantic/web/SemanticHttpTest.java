@@ -78,6 +78,20 @@ class SemanticHttpTest {
     }
 
     @Test
+    void courseAndSectionNetworksExposeTheVisibleCategory() throws Exception {
+        var category = new SemanticViews.Category(UUID.randomUUID(), "数据库系统");
+        var node = new SemanticViews.Node("COURSE:" + course, "COURSE", course, null, null,
+                UUID.randomUUID(), "事务", "事务", null, category);
+        when(network.graph(eq(account), any(), any(), any(), eq(60))).thenReturn(new SemanticViews.Graph(
+                SemanticViews.Availability.READY, UUID.randomUUID(), null, List.of(node), List.of(), null, .65));
+        for (String path : List.of(NETWORK, sections)) {
+            mvc.perform(get(path).cookie(cookie)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.nodes[0].category.categoryId").value(category.categoryId().toString()))
+                    .andExpect(jsonPath("$.nodes[0].category.name").value("数据库系统"));
+        }
+    }
+
+    @Test
     void reportsFailedFirstBuildOnBothGraphRoutes() throws Exception {
         when(network.graph(eq(account), any(), any(), any(), anyInt())).thenThrow(new SemanticViews.Unavailable());
         for (String path : List.of(NETWORK, sections)) {

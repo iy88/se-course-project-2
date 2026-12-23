@@ -166,13 +166,16 @@ class SemanticProjectionIT {
         run(SemanticTaskType.NETWORK, GEN);
         var global = new Scope(null, null, false, null);
         var graph = reader.graph(account, global, null, null, 60);
-        assertThat(graph.nodes()).hasSize(2);
+        var category = new SemanticViews.Category(a.categoryId(), a.categoryName());
+        assertThat(graph.nodes()).extracting(SemanticViews.Node::category).containsExactlyInAnyOrder(category, null);
         assertThat(graph.edges()).singleElement().satisfies(edge -> {
             assertThat(edge.edgeType()).isEqualTo("COURSE_SIMILARITY");
             assertThat(edge.similarity()).isBetween(.89, .90);
         });
         var section = new Scope(a.courseId(), a.sections().getFirst().sectionId(), true, null);
         var focused = reader.graph(account, section, graph.projectionId(), null, 60);
+        assertThat(focused.nodes()).filteredOn(node -> a.courseId().equals(node.courseId()))
+                .extracting(SemanticViews.Node::category).isNotEmpty().containsOnly(category);
         assertThat(focused.edges()).extracting(SemanticViews.Edge::edgeType)
                 .contains("SECTION_LOCAL_SIMILARITY", "SECTION_CROSS_SIMILARITY", "COURSE_MEMBERSHIP");
         var first = reader.graph(account, global, null, null, 1);
@@ -183,7 +186,8 @@ class SemanticProjectionIT {
                 .isInstanceOf(SemanticViews.Invalid.class);
         when(catalog.searchTitles(eq(account), eq("A"), any(), eq(""), anyInt()))
                 .thenReturn(List.of(VectorNode.key(a.courseId(), null)));
-        assertThat(reader.search(account, "A", null, null, 20).items()).hasSize(1);
+        assertThat(reader.search(account, "A", null, null, 20).items())
+                .extracting(SemanticViews.Node::category).containsExactly(category);
         run(SemanticTaskType.NETWORK, GEN);
         assertThat(cache.hits.sum()).isPositive();
         assertThat(reader.graph(account, section, null, null, 60).edges())
@@ -419,8 +423,9 @@ class SemanticProjectionIT {
 
     private static CourseEntry course(String title) {
         UUID chapter = UUID.randomUUID();
-        return new CourseEntry(UUID.randomUUID(), UUID.randomUUID(), 1, title, "intro", null, null,
-                null, List.of(), NOW, List.of(new Section(chapter, "chapter", UUID.randomUUID(), title + "1"),
-                new Section(chapter, "chapter", UUID.randomUUID(), title + "2")));
+        return new CourseEntry(UUID.randomUUID(), UUID.randomUUID(), 1, title, "intro", null, UUID.randomUUID(),
+                "A".equals(title) ? "数据库系统" : null, List.of(), NOW,
+                List.of(new Section(chapter, "chapter", UUID.randomUUID(), title + "1"),
+                        new Section(chapter, "chapter", UUID.randomUUID(), title + "2")));
     }
 }

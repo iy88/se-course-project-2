@@ -71,8 +71,7 @@ class Recommendations implements RecommendationReadPort {
     private static Item card(ProfileStore.Item row, CourseEntry course, long students, String title) {
         Reason reason = title == null ? null : new Reason("RELATED_RECENT_SECTION", row.reason().courseId(),
                 row.reason().sectionId(), title);
-        var category = course.categoryName() == null ? null
-                : new SemanticViews.Category(course.categoryId(), course.categoryName());
+        var category = SemanticViews.Category.from(course);
         return new Item(course.courseId(), course.title(), course.intro(), category, course.tagIds(), course.coverUrl(),
                 new SemanticViews.AccessSummary(students), row.rank(), reason);
     }

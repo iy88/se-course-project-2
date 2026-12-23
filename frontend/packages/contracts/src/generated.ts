@@ -5064,6 +5064,7 @@ export interface components {
             title: string;
             courseTitle: string;
             chapterTitle: string | null;
+            category: components["schemas"]["CourseCategory"] | null;
         };
         SemanticEdge: {
             source: string;

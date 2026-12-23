@@ -15,15 +15,45 @@ export default function SemanticNetworkPage() {
   const search = route.useSearch();
   const identity = sessionIdentity(useSessionState());
   return identity ? (
-    <NetworkReader
-      key={`${identity.accountId}:${identity.session.issuedAt}:${search.courseId ?? ""}:${search.sectionId ?? ""}`}
-      scope={{ ...search, includeCrossCourse: Boolean(search.sectionId) }}
-      identity={identity}
-    />
+    <section className="semantic-page semantic-standalone-page">
+      <header className="semantic-heading">
+        <h1>{search.courseId ? "章节网络" : "课程网络"}</h1>
+      </header>
+      <NetworkReader
+        key={`${identity.accountId}:${identity.session.issuedAt}:${search.courseId ?? ""}:${search.sectionId ?? ""}`}
+        scope={{ ...search, includeCrossCourse: Boolean(search.sectionId) }}
+        identity={identity}
+      />
+    </section>
   ) : null;
 }
 
-function NetworkReader({ scope, identity }: { scope: GraphScope; identity: Identity }) {
+export function ChapterNetwork({ courseId }: { courseId: string }) {
+  const identity = sessionIdentity(useSessionState());
+  return identity ? (
+    <section className="semantic-page semantic-inline" aria-label="章节网络">
+      <header className="semantic-heading">
+        <h2>章节网络</h2>
+      </header>
+      <NetworkReader
+        key={`${identity.accountId}:${identity.session.issuedAt}:${courseId}`}
+        identity={identity}
+        scope={{ courseId, includeCrossCourse: false }}
+        embedded
+      />
+    </section>
+  ) : null;
+}
+
+function NetworkReader({
+  scope,
+  identity,
+  embedded = false,
+}: {
+  scope: GraphScope;
+  identity: Identity;
+  embedded?: boolean;
+}) {
   const [notice, setNotice] = useState("");
   const [reloading, setReloading] = useState(false);
   const [resetVersion, setResetVersion] = useState(0);
@@ -52,38 +82,36 @@ function NetworkReader({ scope, identity }: { scope: GraphScope; identity: Ident
     const inaccessible =
       query.error instanceof ApiError && [403, 404].includes(query.error.status ?? 0);
     return (
-      <section className="page semantic-page">
-        <header className="page-head">
-          <h1>知识网络</h1>
-        </header>
-        <div className="semantic-standalone" role="alert">
-          <div className="back-heading">
-            <NetworkBackLink courseId={inaccessible ? undefined : scope.courseId} />
-            <h2>{inaccessible ? "无法访问此知识网络" : "暂时无法读取知识网络"}</h2>
-          </div>
-          <p>{inaccessible ? "该课程或章节当前不可访问。" : "请重试，或返回课程继续学习。"}</p>
-          {!inaccessible ? (
-            <div className="semantic-detail-actions">
-              <button
-                type="button"
-                className="button button-secondary"
-                disabled={query.isFetching}
-                onClick={() => void query.refetch()}
-              >
-                重试知识网络
-              </button>
-            </div>
-          ) : null}
+      <div className="semantic-standalone" role="alert">
+        <div className="back-heading">
+          {!embedded && <NetworkBackLink courseId={inaccessible ? undefined : scope.courseId} />}
+          <h2>{inaccessible ? "无法访问此知识网络" : "暂时无法读取知识网络"}</h2>
         </div>
-      </section>
+        <p>
+          {inaccessible
+            ? "该课程或章节当前不可访问。"
+            : embedded
+              ? "可继续阅读本课。"
+              : "请重试，或返回课程继续学习。"}
+        </p>
+        {!inaccessible ? (
+          <div className="semantic-detail-actions">
+            <button
+              type="button"
+              className="button button-secondary"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            >
+              重试知识网络
+            </button>
+          </div>
+        ) : null}
+      </div>
     );
   }
 
   return (
-    <section className="page semantic-page">
-      <header className="page-head">
-        <h1>知识网络</h1>
-      </header>
+    <>
       {notice ? (
         <p className="semantic-notice" role="status">
           {notice}
@@ -96,12 +124,13 @@ function NetworkReader({ scope, identity }: { scope: GraphScope; identity: Ident
       ) : (
         <NetworkWorkspace
           key={`${query.dataUpdatedAt}:${resetVersion}`}
+          embedded={embedded}
           root={query.data}
           scope={scope}
           identity={identity}
           refresh={(changed) => void refresh(changed)}
         />
       )}
-    </section>
+    </>
   );
 }

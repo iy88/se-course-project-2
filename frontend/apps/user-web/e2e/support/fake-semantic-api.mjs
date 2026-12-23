@@ -30,6 +30,13 @@ export const courses = courseTitles.map((title, index) => {
   return {
     nodeKey: `COURSE:${courseId}`,
     nodeType: "COURSE",
+    category:
+      index === 7
+        ? null
+        : {
+            categoryId: syntheticId(60 + (index % 3)),
+            name: ["算法与数据结构", "数据库系统", "计算机系统"][index % 3],
+          },
     courseId,
     sectionId: null,
     chapterId: null,

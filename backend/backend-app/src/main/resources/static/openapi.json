@@ -22159,7 +22159,8 @@
           "contentId",
           "title",
           "courseTitle",
-          "chapterTitle"
+          "chapterTitle",
+          "category"
         ],
         "properties": {
           "nodeKey": {
@@ -22212,6 +22213,16 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CourseCategory"
               },
               {
                 "type": "null"

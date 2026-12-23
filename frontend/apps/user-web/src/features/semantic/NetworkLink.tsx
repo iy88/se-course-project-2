@@ -6,8 +6,8 @@ export function NetworkLink({ courseId, sectionId }: { courseId: string; section
       to="/semantic-network"
       search={{ courseId, sectionId }}
       className="reading-action semantic-reading-link"
-      aria-label="知识网络"
-      title="知识网络"
+      aria-label="章节网络"
+      title="章节网络"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="m6 8 5 4m3 0 4-4m-6 7v4" />

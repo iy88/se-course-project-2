@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.2
-Version-Datetime: 2026-12-23T19:52:00+08:00
+Version: 0.1.3
+Version-Datetime: 2026-12-23T21:49:10+08:00
 -->
 
 # 统一语义计算与异步投影
@@ -34,9 +34,9 @@ flowchart TD
 | Redis | 有 TTL/容量预算的临时查询缓存，故障只损失复用效率 |
 | RabbitMQ + Spring AMQP + PG Outbox | 事件登记、合并后到期派发、可靠重试/恢复 |
 | Spring Data JPA | 常规持久化；AVG、l2_normalize、<=>、LATERAL 与批量排名使用参数绑定原生 SQL，按 ADR-08 说明和实测 |
-| React/TS + TanStack Query/Router + Cytoscape.js | 现有页面接入；Cytoscape 内置 CoSE、compound nodes、图交互，按路由懒加载 |
+| React/TS + TanStack Query/Router + Cytoscape.js | 按需加载 Cytoscape，按连通分量设置稳定坐标，复用画布的选中、拖动、平移与缩放交互 |
 
-参考：[pgvector](https://github.com/pgvector/pgvector) 支持精确 kNN、AVG、l2_normalize 和 cosine distance；[Cytoscape.js](https://js.cytoscape.org/) 支持复合节点和 CoSE；[Redis 内存策略](https://redis.io/docs/latest/develop/reference/eviction/)；不引入新服务、图数据库、Quartz、Spark 或自研图布局。依赖版本在封板时按现有 lockfile、目标 PG 扩展和许可证验证并固定。
+参考：[pgvector](https://github.com/pgvector/pgvector) 支持精确 kNN、AVG、l2_normalize 和 cosine distance；[Cytoscape.js](https://js.cytoscape.org/) 支持预设位置与图交互；[Redis 内存策略](https://redis.io/docs/latest/develop/reference/eviction/)；不引入新服务、图数据库、Quartz、Spark 或自研力导向引擎。依赖版本在封板时按现有 lockfile、目标 PG 扩展和许可证验证并固定。
 
 ## 2. 向量定义与复用
 
