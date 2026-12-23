@@ -120,6 +120,7 @@ class QaAttachmentExtractionServiceTest {
         when(objects.findLocked(any())).thenAnswer(call -> Optional.ofNullable(objectStore.get(call.getArgument(0))));
         when(storage.allocateDerivedKey(any()))
                 .thenAnswer(call -> "prefix/derived/" + call.getArgument(0));
+        when(storage.probe("prefix/key")).thenReturn(Optional.of(metadata(null)));
         service = service(null, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
@@ -148,6 +149,43 @@ class QaAttachmentExtractionServiceTest {
         assertThat(extractionStore.values()).singleElement()
                 .satisfies(extraction -> assertThat(extraction.extractionStatus())
                         .isEqualTo(QaAttachmentExtractionState.READY));
+    }
+
+    @Test
+    void readyCacheCannotSupplyTextAtEarlierOssExpiryWhileOriginalStillExists() throws Exception {
+        QaAttachmentEntity attachment = readyTextAttachment();
+        when(storage.probe("prefix/key")).thenReturn(Optional.of(metadata(NOW)));
+
+        var expired = service.prepareMedia(ACTOR, SESSION, List.of(ref(attachment)), budget());
+
+        assertThat(expired.textSegments()).isEmpty();
+        assertThat(expired.images()).isEmpty();
+        assertThat(expired.missing()).extracting(QaMediaPort.MissingMedia::reason)
+                .containsExactly("ATTACHMENT_EXPIRED");
+        assertThat(attachment.expiresAt()).isEqualTo(NOW);
+        verify(storage).read("prefix/key", TEXT.length);
+        verify(tasks).cleanupAttachment(ATTACHMENT, NOW);
+    }
+
+    @Test
+    void readyCacheCannotSupplyTextDuringTransientOssFailureOrConfirmedAbsence() throws Exception {
+        QaAttachmentEntity attachment = readyTextAttachment();
+        when(storage.probe("prefix/key")).thenThrow(new IOException("unavailable"));
+
+        assertThatThrownBy(() -> service.prepareMedia(ACTOR, SESSION, List.of(ref(attachment)), budget()))
+                .isInstanceOfSatisfying(QaAttachmentFailure.class, failure -> {
+                    assertThat(failure.statusCode()).isEqualTo(503);
+                    assertThat(failure.code()).isEqualTo("STORAGE_UNAVAILABLE");
+                });
+        assertThat(attachment.objectMissingAt()).isNull();
+        assertThat(attachment.expiresAt()).isEqualTo(NOW.plusSeconds(3600));
+
+        doAnswer(call -> Optional.empty()).when(storage).probe("prefix/key");
+        var missing = service.prepareMedia(ACTOR, SESSION, List.of(ref(attachment)), budget());
+        assertThat(missing.textSegments()).isEmpty();
+        assertThat(missing.missing()).extracting(QaMediaPort.MissingMedia::reason)
+                .containsExactly("ATTACHMENT_EXPIRED");
+        verify(storage).read("prefix/key", TEXT.length);
     }
 
     @Test
@@ -540,8 +578,26 @@ class QaAttachmentExtractionServiceTest {
     }
 
     private QaAttachmentExtractionService service(ContentImageExtractor imageExtractor, Clock clock) {
+        var lifecycle = new QaAttachmentLifecycle(attachments, storage, tasks, transactionManager);
         return new QaAttachmentExtractionService(attachments, objects, extractions, segments, images, storage,
-                tasks, cleanup, extractor, imageExtractor, transactionManager, clock);
+                lifecycle, tasks, cleanup, extractor, imageExtractor, transactionManager, clock);
+    }
+
+    private QaAttachmentEntity readyTextAttachment() throws IOException {
+        QaAttachmentEntity attachment = attachment("text/plain");
+        QaAttachmentObjectEntity object = object("text/plain", TEXT);
+        when(attachments.findByIdAndSessionId(ATTACHMENT, SESSION)).thenReturn(Optional.of(attachment));
+        when(attachments.findLocked(ATTACHMENT, SESSION)).thenReturn(Optional.of(attachment));
+        when(objects.findById(OBJECT)).thenReturn(Optional.of(object));
+        when(objects.findLocked(OBJECT)).thenReturn(Optional.of(object));
+        when(storage.read("prefix/key", TEXT.length)).thenReturn(Optional.of(TEXT));
+        assertThat(service.prepareMedia(ACTOR, SESSION, List.of(ref(attachment)), budget()).textSegments())
+                .hasSize(1);
+        return attachment;
+    }
+
+    private static QaAttachmentStorage.ObjectMeta metadata(Instant expiresAt) {
+        return new QaAttachmentStorage.ObjectMeta(TEXT.length, "text/plain", NOW.minusSeconds(10), expiresAt);
     }
 
     private static QaAttachmentEntity attachment(String mediaType) {

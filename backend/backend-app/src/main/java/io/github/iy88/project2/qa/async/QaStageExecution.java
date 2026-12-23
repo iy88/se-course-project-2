@@ -85,30 +85,31 @@ final class QaStageExecution {
         if (path.ownerId() == null || !path.ownerId().equals(claim.actorId())) {
             throw new GenerationWorkFailure("QA_PATH_INVALID", false);
         }
-        QaPorts.DependencySet dependencySet = dependencies(claim, path);
+        QaPorts.DependencySet dependencySet = QaStageSupport.dependencies(claim, path);
         QaPorts.ProbeStamp stamp = guard.probe(dependencySet);
         guard.lockAndValidate(claim, dependencySet, stamp);
         guard.checkDeadline(deadline);
         GenerationWorkContext context = context(claim, deadline);
         return switch (claim.stage()) {
-            case PLAN -> planStage.execute(claim, path, context, deadline, dependencySet, stamp);
-            case QUERY_EMBEDDING -> embed(claim, path, deadline);
+            case PLAN -> planStage.execute(claim, path, context, deadline, dependencySet);
+            case QUERY_EMBEDDING -> embed(claim, path, deadline, dependencySet);
             case RERANK -> rerank(claim, path, context, deadline, dependencySet, stamp);
             case GENERATE -> generate(claim, path, context, deadline);
             default -> throw new GenerationWorkFailure(QaModelStageWorker.STALE_GENERATION, false);
         };
     }
 
-    private QaStageOutcome embed(QaStageClaim claim, QaPorts.FrozenPath path, Instant deadline) {
+    private QaStageOutcome embed(QaStageClaim claim, QaPorts.FrozenPath path, Instant deadline,
+            QaPorts.DependencySet dependencySet) {
         String question = RagPipeline.currentQuestion(path);
         if (!path.effectiveQueryRewriteEnabled()) {
-            return embedWithoutRewrite(claim, question, deadline);
+            return embedWithoutRewrite(claim, question, deadline, dependencySet);
         }
         String planFingerprint = QaStageSupport.planFingerprint(claim, path, settings);
         PersistedPlan plan = results.loadPlan(claim, planFingerprint);
         List<String> queries = retrievalQueries(question, plan.plan());
         RetrievalTarget target = QaRetrievalHistory.embeddingTarget(search, queryEmbedding);
-        List<RagPipeline.QueryVector> vectors = embedQueries(claim, queries, deadline);
+        List<RagPipeline.QueryVector> vectors = embedQueries(claim, queries, deadline, dependencySet);
         String fingerprint = GenerationStageFingerprints.embedding(question, claim.actorId(),
                 claim.answerVersionId(), planFingerprint, queries,
                 QaRetrievalHistory.targetProfile(target));
@@ -118,10 +119,10 @@ final class QaStageExecution {
     }
 
     private QaStageOutcome embedWithoutRewrite(QaStageClaim claim, String question,
-            Instant deadline) {
+            Instant deadline, QaPorts.DependencySet dependencySet) {
         String fingerprint = GenerationStageFingerprints.embedding(question, claim.actorId(),
                 claim.answerVersionId());
-        float[] vector = question.isBlank() ? new float[0] : embedOne(claim, question, deadline);
+        float[] vector = question.isBlank() ? new float[0] : embedOne(claim, question, deadline, dependencySet);
         QaStageSupport.validateVector(vector);
         String payload = resultCodec.encodeEmbedding(
                 new GenerationStageResultCodec.QueryEmbedding(fingerprint, vector, List.of(), null, null));
@@ -129,10 +130,10 @@ final class QaStageExecution {
     }
 
     private List<RagPipeline.QueryVector> embedQueries(QaStageClaim claim, List<String> queries,
-            Instant deadline) {
+            Instant deadline, QaPorts.DependencySet dependencySet) {
         List<RagPipeline.QueryVector> vectors = new ArrayList<>(queries.size());
         for (String query : queries) {
-            float[] vector = embedOne(claim, query, deadline);
+            float[] vector = embedOne(claim, query, deadline, dependencySet);
             if (vector == null || vector.length == 0) {
                 throw new GenerationWorkFailure(RagException.QUERY_VECTOR_INVALID, false);
             }
@@ -142,8 +143,10 @@ final class QaStageExecution {
         return List.copyOf(vectors);
     }
 
-    private float[] embedOne(QaStageClaim claim, String query, Instant deadline) {
+    private float[] embedOne(QaStageClaim claim, String query, Instant deadline, QaPorts.DependencySet dependencySet) {
         try {
+            guard.checkDeadline(deadline);
+            guard.refreshAndValidate(claim, dependencySet, null);
             guard.checkDeadline(deadline);
             return queryEmbedding.embed(query, claim.actorId(), claim.answerVersionId());
         } catch (GenerationWorkFailure failure) {
@@ -177,7 +180,7 @@ final class QaStageExecution {
             guard.checkDeadline(deadline);
             for (RagPipeline.RerankScore score : modelGateway.rerank(context, rerankQuery, candidates,
                     deadline, () -> {
-                        guard.lockAndValidate(claim, dependencySet, stamp, evidence);
+                        guard.refreshAndValidate(claim, dependencySet, evidence);
                         guard.checkDeadline(deadline);
                     })) {
                 scores.add(new GenerationStageResultCodec.Score(score.evidenceId(), score.score()));
@@ -229,11 +232,10 @@ final class QaStageExecution {
                 claim.generationId(), claim.sessionId(), claim.answerVersionId(), claim.streamAttemptId(),
                 claim.streamProducerExecutionEpoch(), claim.committedBatchNo(), deadline, batchPolicy,
                 clock, List.of());
-        QaPorts.DependencySet generateDependencies = dependencies(claim, path);
+        QaPorts.DependencySet generateDependencies = QaStageSupport.dependencies(claim, path);
         EvidenceSearchPort.Revalidation revalidation =
                 ragPipeline.generationRevalidation(path, outcome.evidence());
-        guard.lockAndValidate(claim, generateDependencies, guard.probe(generateDependencies),
-                revalidation);
+        guard.refreshAndValidate(claim, generateDependencies, revalidation);
         guard.checkDeadline(deadline);
         AtomicBoolean contentDeltaSeen = new AtomicBoolean();
         AtomicBoolean thinkingDeltaSeen = new AtomicBoolean();
@@ -242,8 +244,7 @@ final class QaStageExecution {
         modelGateway.generate(context, outcome.messages(), outcome.contextUsage().usedInputTokens(),
                 deadline, () -> {
                     guard.checkDeadline(deadline);
-                    guard.lockAndValidate(claim, generateDependencies, guard.probe(generateDependencies),
-                            revalidation);
+                    guard.refreshAndValidate(claim, generateDependencies, revalidation);
                     guard.checkDeadline(deadline);
                     if (publishSources) {
                         UUID previous = QaGenerationStreamPublisher.previousCompleteAnswerVersion(path);
@@ -422,12 +423,6 @@ final class QaStageExecution {
             }
         }
         return true;
-    }
-
-    private static QaPorts.DependencySet dependencies(QaStageClaim claim, QaPorts.FrozenPath path) {
-        Set<UUID> attachmentIds = path.attachmentIds() == null ? Set.of() : path.attachmentIds();
-        return new QaPorts.DependencySet(claim.actorId(), claim.sessionId(), claim.orderedContext(),
-                attachmentIds);
     }
 
     private static GenerationWorkContext context(QaStageClaim claim, Instant deadline) {

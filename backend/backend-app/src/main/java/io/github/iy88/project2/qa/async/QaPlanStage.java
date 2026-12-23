@@ -40,7 +40,7 @@ final class QaPlanStage {
     }
 
     QaStageOutcome execute(QaStageClaim claim, QaPorts.FrozenPath path, GenerationWorkContext context,
-            Instant deadline, QaPorts.DependencySet dependencies, QaPorts.ProbeStamp stamp) {
+            Instant deadline, QaPorts.DependencySet dependencies) {
         String question = RagPipeline.currentQuestion(path);
         String fingerprint = QaStageSupport.planFingerprint(claim, path, settings);
         if (!path.effectiveQueryRewriteEnabled()) {
@@ -65,7 +65,7 @@ final class QaPlanStage {
         try {
             String output = gateway.plan(context, prompt.messages(), prompt.inputTokens(),
                     settings.planSettings().maxOutputTokens(), planDeadline,
-                    () -> beforeProvider(claim, dependencies, stamp, planDeadline, deadline));
+                    () -> beforeProvider(claim, dependencies, planDeadline, deadline));
             guard.checkDeadline(deadline);
             if (!clock.instant().isBefore(planDeadline)) {
                 return success(fingerprint, fallback(fingerprint, question, "PLAN_TIMEOUT"));
@@ -84,8 +84,8 @@ final class QaPlanStage {
     }
 
     private void beforeProvider(QaStageClaim claim, QaPorts.DependencySet dependencies,
-            QaPorts.ProbeStamp stamp, Instant planDeadline, Instant deadline) {
-        guard.lockAndValidate(claim, dependencies, stamp);
+            Instant planDeadline, Instant deadline) {
+        guard.refreshAndValidate(claim, dependencies, null);
         guard.checkDeadline(deadline);
         if (!clock.instant().isBefore(planDeadline)) {
             throw new GenerationWorkFailure(PLAN_DEADLINE_REACHED, false);

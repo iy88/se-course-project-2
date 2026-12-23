@@ -72,6 +72,11 @@ final class QaStageGuard {
         lockAndValidate(claim, dependencySet, stamp, null);
     }
 
+    void refreshAndValidate(QaStageClaim claim, QaPorts.DependencySet dependencySet,
+            EvidenceSearchPort.Revalidation evidence) {
+        lockAndValidate(claim, dependencySet, probe(dependencySet), evidence);
+    }
+
     void lockAndValidate(QaStageClaim claim, QaPorts.DependencySet dependencySet,
             QaPorts.ProbeStamp stamp, EvidenceSearchPort.Revalidation evidence) {
         try {

@@ -262,6 +262,22 @@ class QaPlanStageWorkerTest {
     }
 
     @Test
+    void planReprobesAttachmentDependenciesInProviderCallback() {
+        usePath(true, true, List.of(userMessage("复合问题")));
+        var expired = new QaPorts.ProbeStamp("oss-cutoff-crossed");
+        when(dependencies.probe(any())).thenReturn(new QaPorts.ProbeStamp("current"), expired);
+        when(dependencies.validateLockedDependenciesInTx(any(), eq(expired)))
+                .thenReturn(new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                        "ATTACHMENT_UNAVAILABLE"));
+
+        worker.processModel(QaGenerationTopology.MODEL_GENERATE, modelTask(currentStage));
+
+        assertThat(currentStage.taskState()).isEqualTo(TaskState.FAILED);
+        assertThat(currentStage.failureCode()).isEqualTo("QA_DEPENDENCY_INVALID");
+        verify(dependencies, times(2)).probe(any());
+    }
+
+    @Test
     void budgetDenialNeverFallsBackToSimpleQuestion() {
         usePath(true, true, List.of(userMessage("问题")));
         doThrow(new GenerationWorkFailure("MODEL_BUDGET_BUDGET_EXCEEDED", false)).when(gateway)

@@ -10,6 +10,8 @@ import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.rag.RagException;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import java.time.Instant;
+import java.util.Set;
+import java.util.UUID;
 
 final class QaStageSupport {
     private QaStageSupport() {
@@ -28,6 +30,11 @@ final class QaStageSupport {
         return generation.executionDeadline() != null
                 && generation.executionDeadline().isBefore(generation.generationDeadline())
                 ? generation.executionDeadline() : generation.generationDeadline();
+    }
+
+    static QaPorts.DependencySet dependencies(QaStageClaim claim, QaPorts.FrozenPath path) {
+        Set<UUID> attachmentIds = path.attachmentIds() == null ? Set.of() : path.attachmentIds();
+        return new QaPorts.DependencySet(claim.actorId(), claim.sessionId(), claim.orderedContext(), attachmentIds);
     }
 
     static void validateVector(float[] vector) {

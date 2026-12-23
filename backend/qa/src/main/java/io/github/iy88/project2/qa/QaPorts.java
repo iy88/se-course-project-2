@@ -97,6 +97,8 @@ public interface QaPorts {
     }
 
     record DependencyResult(DependencyState state, String reason) {
+        public static final String NEW_ATTACHMENT_UNAVAILABLE = "NEW_ATTACHMENT_UNAVAILABLE";
+
         public static DependencyResult valid() {
             return new DependencyResult(DependencyState.VALID, null);
         }

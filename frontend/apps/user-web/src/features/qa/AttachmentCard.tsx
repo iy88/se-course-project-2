@@ -37,14 +37,14 @@ function AttachmentExpiry({ expired, expiresAt }: { expired: boolean; expiresAt:
  * the server remains authoritative for 410/503 outcomes.
  */
 export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: AttachmentCardProps) {
-  const [failedPreview, setFailedPreview] = useState<string>();
-  const expired =
-    useExpired(attachment.expiresAt, attachment.availability === "EXPIRED") ||
-    failedPreview === attachment.attachmentId;
+  const [failedPreviewHref, setFailedPreviewHref] = useState<string>();
+  const expired = useExpired(attachment.expiresAt, attachment.availability === "EXPIRED");
   const href =
     !expired && sessionId
       ? qaAttachmentOpenHref({ sessionId, attachmentId: attachment.attachmentId })
       : undefined;
+  const previewHref =
+    href !== failedPreviewHref && attachment.mediaType.startsWith("image/") ? href : undefined;
 
   return (
     <article
@@ -53,15 +53,15 @@ export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: Atta
       data-attachment-available={!expired}
     >
       <div className="qa-attachment-card-icon" aria-hidden="true">
-        {href && attachment.mediaType.startsWith("image/") ? (
+        {previewHref ? (
           <img
-            key={href}
-            src={href}
+            key={previewHref}
+            src={previewHref}
             alt=""
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={() => setFailedPreview(attachment.attachmentId)}
+            onError={() => setFailedPreviewHref(previewHref)}
           />
         ) : (
           mediaLabel(attachment.mediaType)

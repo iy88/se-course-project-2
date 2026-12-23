@@ -9,12 +9,14 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.ContentImageExtractor;
 import io.github.iy88.project2.contracts.course.ContentTextExtractor;
+import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaSessionAttachmentTestConfiguration;
 import io.github.iy88.project2.qa.QaViews;
+import io.github.iy88.project2.qa.access.QaDependencyAccess;
 import io.github.iy88.project2.qa.rag.QaMediaPort;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -66,6 +69,8 @@ class QaAttachmentPersistenceIT {
     private static final Instant OSS_EXPIRY = Instant.parse("2027-01-21T00:00:00Z");
     private static final byte[] IMAGE = {(byte) 0x89, 0x50, 0x4E, 0x47, 1};
 
+    private final AtomicReference<Instant> now = new AtomicReference<>(NOW);
+    private final Clock clock = mock(Clock.class);
     private JdbcTemplate adminJdbc;
     private JdbcTemplate jdbc;
     private String database;
@@ -116,11 +121,14 @@ class QaAttachmentPersistenceIT {
         context.registerBean(ContentTextExtractor.class, () -> textExtractor);
         context.registerBean(ContentImageExtractor.class,
                 () -> (fileName, mediaType, bytes) -> imageExtractor.extract(fileName, mediaType, bytes));
-        context.registerBean(Clock.class, () -> Clock.fixed(NOW, ZoneOffset.UTC));
+        when(clock.instant()).thenAnswer(ignored -> now.get());
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        context.registerBean(Clock.class, () -> clock);
         context.register(JpaConfiguration.class, QaAttachmentRepository.class, QaAttachmentObjectRepository.class,
                 QaAttachmentUploadRepository.class, QaAttachmentExtractionRepository.class,
                 QaAttachmentTextSegmentRepository.class, QaAttachmentImageRepository.class,
-                QaAttachmentService.class, QaAttachmentExtractionService.class, QaAttachmentCleanup.class,
+                QaAttachmentService.class, QaAttachmentLifecycle.class, QaAttachmentExtractionService.class,
+                QaAttachmentCleanup.class,
                 QaAttachmentPorts.class, QaAttachmentOrphanCleanup.class);
         context.refresh();
         service = context.getBean(QaAttachmentService.class);
@@ -187,25 +195,72 @@ class QaAttachmentPersistenceIT {
     }
 
     @Test
-    void previewReplacesAnOldEstimateAndClearsItWhenOssNoLongerReportsIt() {
+    void previewRetainsEarlierCutoffWhenOssHeaderDisappearsOrReportsLaterDate() {
         byte[] bytes = AttachmentSamples.rawPdf(1);
         var ticket = begin("a.pdf", "application/pdf", bytes);
         storage.put("application/pdf", bytes);
         storage.reportedExpiry = NOW.plusSeconds(86_400);
         var view = service.confirmUpload(ACTOR, SESSION, ticket.uploadId());
         assertThat(view.expiresAt()).isEqualTo(storage.reportedExpiry);
-        for (Instant revised : new Instant[] {OSS_EXPIRY, null}) {
+        Instant earlier = NOW.plusSeconds(120);
+        for (Instant revised : new Instant[] {earlier, null, OSS_EXPIRY}) {
             storage.reportedExpiry = revised;
             service.openAttachment(ACTOR, SESSION, view.attachmentId());
-            assertThat(service.confirmUpload(ACTOR, SESSION, ticket.uploadId()).expiresAt()).isEqualTo(revised);
+            assertThat(service.confirmUpload(ACTOR, SESSION, ticket.uploadId()).expiresAt()).isEqualTo(earlier);
         }
         var ports = context.getBean(QaAttachmentPorts.class);
         var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         tx.executeWithoutResult(status -> ports.revokeForSessionInTx(SESSION, NOW));
-        assertThat(jdbc.queryForObject("SELECT revoked AND expires_at IS NULL FROM qa_attachment WHERE id = ?",
-                Boolean.class, view.attachmentId())).isTrue();
+        assertThat(jdbc.queryForObject("SELECT revoked AND expires_at = ? FROM qa_attachment WHERE id = ?",
+                Boolean.class, Timestamp.from(earlier), view.attachmentId())).isTrue();
         assertThat(cleanup.cleanupExpiredAttachments(NOW, 10)).isEqualTo(1);
         assertThat(storage.size()).isZero();
+    }
+
+    @Test
+    void earlierOssCutoffRejectsNewAndHistoricalUseWithReadyCacheAndOriginalStillPresent() {
+        byte[] bytes = "already extracted".getBytes(StandardCharsets.UTF_8);
+        var ticket = begin("notes.txt", "text/plain", bytes);
+        storage.put("text/plain", bytes);
+        var view = service.confirmUpload(ACTOR, SESSION, ticket.uploadId());
+        UUID attachmentId = view.attachmentId();
+        var ref = new QaPorts.AttachmentRef(attachmentId, view.filename(), view.mediaType(), view.sizeBytes(),
+                view.expiresAt(), true, objectId(attachmentId));
+        var budget = new QaMediaPort.MediaBudget(4, 1024, 4096);
+        assertThat(extraction.prepareMedia(ACTOR, SESSION, List.of(ref), budget).textSegments()).hasSize(1);
+
+        var access = new QaDependencyAccess(mock(QaPorts.ContentReader.class), mock(MaterialSourcePorts.class),
+                context.getBean(QaAttachmentRepository.class), context.getBean(QaAttachmentObjectRepository.class),
+                context.getBean(QaAttachmentLifecycle.class), clock);
+        var historical = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of(attachmentId));
+        var selection = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of(attachmentId),
+                Set.of(attachmentId));
+        var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        storage.failProbe = true;
+        assertThatThrownBy(() -> access.probe(historical)).isInstanceOfSatisfying(QaAttachmentFailure.class,
+                failure -> assertThat(failure.statusCode()).isEqualTo(503));
+        assertThat(service.confirmUpload(ACTOR, SESSION, ticket.uploadId()).expiresAt()).isEqualTo(OSS_EXPIRY);
+
+        storage.failProbe = false;
+        Instant earlier = NOW.plusSeconds(120);
+        storage.reportedExpiry = earlier;
+        now.set(earlier);
+        var observed = access.probe(selection);
+        var selected = tx.execute(status -> access.validateLockedDependenciesInTx(selection, observed));
+        assertThat(selected).isEqualTo(new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                        QaPorts.DependencyResult.NEW_ATTACHMENT_UNAVAILABLE));
+
+        storage.reportedExpiry = null;
+        var missingHeader = access.probe(historical);
+        var locked = tx.execute(status -> access.validateLockedDependenciesInTx(historical, missingHeader));
+        assertThat(locked).isEqualTo(new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                "ATTACHMENT_UNAVAILABLE"));
+        assertThat(service.confirmUpload(ACTOR, SESSION, ticket.uploadId()).expiresAt()).isEqualTo(earlier);
+        var media = extraction.prepareMedia(ACTOR, SESSION, List.of(ref), budget);
+        assertThat(media.textSegments()).isEmpty();
+        assertThat(media.missing()).extracting(QaMediaPort.MissingMedia::reason).containsExactly("ATTACHMENT_EXPIRED");
+        assertThat(storage.size()).isEqualTo(1);
+        assertThat(count("qa_attachment_extraction")).isEqualTo(1);
     }
 
     @Test
@@ -617,6 +672,7 @@ class QaAttachmentPersistenceIT {
         private volatile Runnable afterDerivedPut = () -> { };
         private String lastKey;
         private Instant reportedExpiry = OSS_EXPIRY;
+        private boolean failProbe;
 
         void put(String mediaType, byte[] content) {
             if (lastKey == null) {
@@ -676,7 +732,10 @@ class QaAttachmentPersistenceIT {
         }
 
         @Override
-        public Optional<ObjectMeta> probe(String objectKey) {
+        public Optional<ObjectMeta> probe(String objectKey) throws IOException {
+            if (failProbe) {
+                throw new IOException("OSS temporarily unavailable.");
+            }
             Stored stored = objects.get(objectKey);
             if (stored == null) {
                 return Optional.empty();

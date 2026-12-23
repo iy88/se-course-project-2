@@ -50,7 +50,10 @@ final class QaRetrievalHistory {
         }
         List<String> texts = historyUserTexts(path, question);
         List<HistoryVector> vectors = new ArrayList<>(texts.size());
+        QaPorts.DependencySet dependencies = QaStageSupport.dependencies(claim, path);
         for (String text : texts) {
+            guard.checkDeadline(deadline);
+            guard.refreshAndValidate(claim, dependencies, null);
             guard.checkDeadline(deadline);
             float[] vector;
             try {

@@ -238,6 +238,22 @@ class QaPathAndAcceptanceIT {
     }
 
     @Test
+    void newAttachmentExpiringAtLockedValidationDoesNotArchiveSession() {
+        UUID sessionId = fixture.service.createSession(OWNER,
+                new CreateSessionCommand("DIRECT", null, null, null)).sessionId();
+        UUID attachmentId = UUID.randomUUID();
+        fixture.attachments.add(sessionId, attachmentId, "draft.pdf", Instant.now().plusSeconds(3600), true);
+        fixture.dependencies.result = new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                QaPorts.DependencyResult.NEW_ATTACHMENT_UNAVAILABLE);
+
+        assertRejectedWithoutWrites(sessionId, 410, "ATTACHMENT_EXPIRED",
+                new GenerationCommand(UUID.randomUUID(), "ASK", "带附件提问", List.of(attachmentId),
+                        new GenerationBase(null, "0"), null));
+
+        assertThat(fixture.service.getSession(OWNER, sessionId, null).archivedAt()).isNull();
+    }
+
+    @Test
     void preflightDispositionDecides202EquivalentOverLimit422AndUnavailable503WithoutPartialWrites() {
         QaSessionService service = fixture.service;
         UUID sessionId = service.createSession(OWNER, new CreateSessionCommand("DIRECT", null, null, null))

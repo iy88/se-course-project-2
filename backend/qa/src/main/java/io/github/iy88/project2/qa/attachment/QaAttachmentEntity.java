@@ -95,8 +95,12 @@ public class QaAttachmentEntity {
         return revoked;
     }
 
-    void syncExpiry(Instant estimate) {
+    boolean recordEarlierExpiry(Instant estimate) {
+        if (estimate == null || (expiresAt != null && !estimate.isBefore(expiresAt))) {
+            return false;
+        }
         expiresAt = estimate;
+        return true;
     }
 
     public void markObjectMissing(Instant now) {

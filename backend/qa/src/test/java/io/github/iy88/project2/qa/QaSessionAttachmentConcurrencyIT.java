@@ -12,6 +12,7 @@ import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
+import io.github.iy88.project2.qa.attachment.QaAttachmentLifecycle;
 import io.github.iy88.project2.qa.attachment.QaAttachmentPorts;
 import io.github.iy88.project2.qa.attachment.QaAttachmentService;
 import io.github.iy88.project2.qa.attachment.QaAttachmentStorage;
@@ -107,7 +108,7 @@ class QaSessionAttachmentConcurrencyIT {
         context.register(QaPersistenceIT.JpaIntegrationConfiguration.class, QaRepository.class,
                 QaSessionService.class, QaGenerationService.class, QaSessionPorts.class,
                 QaSnapshotAssembler.class, QaSessionAttachmentGuard.class, QaAttachmentService.class,
-                QaAttachmentPorts.class, QaAttachmentTasks.class, JpaRuntimeStateStore.class,
+                QaAttachmentLifecycle.class, QaAttachmentPorts.class, QaAttachmentTasks.class, JpaRuntimeStateStore.class,
                 PostgresOutboxNotification.class, JpaOutboxStore.class);
         context.refresh();
         transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));

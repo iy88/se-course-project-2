@@ -359,6 +359,7 @@ class QaAttachmentServiceTest {
         QaAttachmentObjectEntity object = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf", NOW);
         object.confirm(PDF.length, CHECKSUM, "application/pdf");
         when(attachments.findByIdAndSessionId(ATTACHMENT, SESSION)).thenReturn(Optional.of(live));
+        when(attachments.findLocked(ATTACHMENT, SESSION)).thenReturn(Optional.of(live));
         when(objects.findById(OBJECT)).thenReturn(Optional.of(object));
         when(storage.probe("prefix/key")).thenReturn(Optional.of(
                 new QaAttachmentStorage.ObjectMeta(PDF.length, "application/pdf", NOW, live.expiresAt())));
@@ -379,24 +380,52 @@ class QaAttachmentServiceTest {
     }
 
     @Test
-    void unknownLifecycleExpiryAllowsPreviewButNoSignatureMeansExpired() throws IOException {
+    void missingExpiryHeaderKeepsKnownCutoffForSignedPreview() throws IOException {
+        Instant cutoff = NOW.plusSeconds(120);
+        var attachment = new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf",
+                "application/pdf", PDF.length, NOW, NOW.plusSeconds(3600));
+        var current = new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf",
+                "application/pdf", PDF.length, NOW, cutoff);
+        var object = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf", NOW);
+        object.confirm(PDF.length, CHECKSUM, "application/pdf");
+        when(attachments.findByIdAndSessionId(ATTACHMENT, SESSION)).thenReturn(Optional.of(attachment));
+        when(attachments.findLocked(ATTACHMENT, SESSION)).thenReturn(Optional.of(current));
+        when(objects.findById(OBJECT)).thenReturn(Optional.of(object));
+        when(storage.probe("prefix/key")).thenReturn(Optional.of(
+                new QaAttachmentStorage.ObjectMeta(PDF.length, "application/pdf", NOW)));
+        when(storage.signGet("prefix/key", cutoff)).thenReturn("https://bucket.example/get");
+
+        assertThat(service.openAttachment(ACTOR, SESSION, ATTACHMENT)).isEqualTo("https://bucket.example/get");
+        assertThat(current.expiresAt()).isEqualTo(cutoff);
+        verify(storage).signGet("prefix/key", cutoff);
+        verify(tasks, never()).cleanupAttachment(any(), any());
+    }
+
+    @Test
+    void signingFailureIsRetryableWhenLifecycleExpiryIsUnknown() throws IOException {
         var live = new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf",
                 "application/pdf", PDF.length, NOW, null);
         var object = new QaAttachmentObjectEntity(OBJECT, "prefix/key", "application/pdf", NOW);
         object.confirm(PDF.length, CHECKSUM, "application/pdf");
         when(attachments.findByIdAndSessionId(ATTACHMENT, SESSION)).thenReturn(Optional.of(live));
+        when(attachments.findLocked(ATTACHMENT, SESSION)).thenReturn(Optional.of(live));
         when(objects.findById(OBJECT)).thenReturn(Optional.of(object));
         when(storage.probe("prefix/key")).thenReturn(Optional.of(
                 new QaAttachmentStorage.ObjectMeta(PDF.length, "application/pdf", NOW)));
         when(storage.signGet("prefix/key", NOW.plusSeconds(300)))
-                .thenReturn("https://bucket.example/view").thenReturn(null)
-                .thenThrow(QaAttachmentFailure.storageUnavailable());
-        assertThat(service.openAttachment(ACTOR, SESSION, ATTACHMENT)).endsWith("/view");
-        for (int index = 0; index < 2; index++) {
+                .thenReturn(null, " ")
+                .thenThrow(new IllegalStateException("signing temporarily failed"))
+                .thenReturn("https://bucket.example/view");
+        for (int index = 0; index < 3; index++) {
             assertThatThrownBy(() -> service.openAttachment(ACTOR, SESSION, ATTACHMENT))
-                    .isInstanceOfSatisfying(QaAttachmentFailure.class,
-                            failure -> assertThat(failure.statusCode()).isEqualTo(410));
+                    .isInstanceOfSatisfying(QaAttachmentFailure.class, failure -> {
+                        assertThat(failure.statusCode()).isEqualTo(503);
+                        assertThat(failure.code()).isEqualTo("STORAGE_UNAVAILABLE");
+                    });
         }
+        assertThat(service.openAttachment(ACTOR, SESSION, ATTACHMENT)).endsWith("/view");
+        assertThat(live.objectMissingAt()).isNull();
+        verify(tasks, never()).cleanupAttachment(any(), any());
         verify(storage, never()).delete(any());
     }
 
@@ -457,7 +486,8 @@ class QaAttachmentServiceTest {
     }
 
     private QaAttachmentService customService(long ttlSeconds, long maxBytes, long uploadTtl, long readTtl) {
-        return new QaAttachmentService(uploads, objects, attachments, storage, tasks, readPorts,
+        var lifecycle = new QaAttachmentLifecycle(attachments, storage, tasks, transactionManager);
+        return new QaAttachmentService(uploads, objects, attachments, storage, lifecycle, tasks, readPorts,
                 transactionManager, Clock.fixed(NOW, ZoneOffset.UTC), ttlSeconds, maxBytes, uploadTtl,
                 readTtl, guard, null, QaAttachmentLimits.defaults());
     }

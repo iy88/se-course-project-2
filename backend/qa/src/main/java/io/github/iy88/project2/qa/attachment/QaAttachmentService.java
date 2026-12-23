@@ -49,6 +49,7 @@ public class QaAttachmentService {
     private final QaAttachmentObjectRepository objects;
     private final QaAttachmentRepository attachments;
     private final QaAttachmentStorage storage;
+    private final QaAttachmentLifecycle lifecycle;
     private final QaAttachmentTasks tasks;
     private final ObjectProvider<QaPorts.QaReadPort> readPorts;
     private final QaAttachmentSessionGuard sessionGuard;
@@ -63,7 +64,8 @@ public class QaAttachmentService {
 
     @Autowired
     public QaAttachmentService(QaAttachmentUploadRepository uploads, QaAttachmentObjectRepository objects,
-            QaAttachmentRepository attachments, QaAttachmentStorage storage, QaAttachmentTasks tasks,
+            QaAttachmentRepository attachments, QaAttachmentStorage storage, QaAttachmentLifecycle lifecycle,
+            QaAttachmentTasks tasks,
             ObjectProvider<QaPorts.QaReadPort> readPorts, PlatformTransactionManager transactionManager,
             Clock clock, @Value("${QA_ATTACHMENT_UPLOAD_WINDOW_SECONDS:86400}") long uploadWindowSeconds,
             @Value("${QA_ATTACHMENT_MAX_BYTES:10485760}") long maxBytes,
@@ -71,14 +73,16 @@ public class QaAttachmentService {
             @Value("${QA_ATTACHMENT_READ_URL_TTL_SECONDS:300}") long readUrlTtlSeconds,
             QaAttachmentSessionGuard sessionGuard,
             ObjectProvider<QaAttachmentPdfInspector> pdfInspectors) {
-        this(uploads, objects, attachments, storage, tasks, readPorts, transactionManager, clock, uploadWindowSeconds,
+        this(uploads, objects, attachments, storage, lifecycle, tasks, readPorts, transactionManager, clock,
+                uploadWindowSeconds,
                 maxBytes, uploadUrlTtlSeconds, readUrlTtlSeconds,
                 sessionGuard,
                 pdfInspectors == null ? null : pdfInspectors.getIfAvailable(), QaAttachmentLimits.defaults());
     }
 
     QaAttachmentService(QaAttachmentUploadRepository uploads, QaAttachmentObjectRepository objects,
-            QaAttachmentRepository attachments, QaAttachmentStorage storage, QaAttachmentTasks tasks,
+            QaAttachmentRepository attachments, QaAttachmentStorage storage, QaAttachmentLifecycle lifecycle,
+            QaAttachmentTasks tasks,
             ObjectProvider<QaPorts.QaReadPort> readPorts, PlatformTransactionManager transactionManager,
             Clock clock, long uploadWindowSeconds, long maxBytes, long uploadUrlTtlSeconds, long readUrlTtlSeconds,
             QaAttachmentSessionGuard sessionGuard, QaAttachmentPdfInspector pdfInspector,
@@ -90,6 +94,7 @@ public class QaAttachmentService {
         this.objects = objects;
         this.attachments = attachments;
         this.storage = storage;
+        this.lifecycle = lifecycle;
         this.tasks = tasks;
         this.readPorts = readPorts;
         this.sessionGuard = Objects.requireNonNull(sessionGuard, "sessionGuard");
@@ -187,52 +192,22 @@ public class QaAttachmentService {
         if (object.objectState() != QaAttachmentObjectState.CONFIRMED) {
             throw QaAttachmentFailure.attachmentExpired();
         }
-        QaAttachmentStorage.ObjectMeta meta;
-        try {
-            var found = storage.probe(object.immutableKey());
-            if (found.isEmpty()) {
-                markMissing(sessionId, attachmentId, now);
-                throw QaAttachmentFailure.attachmentExpired();
-            }
-            meta = found.get();
-        } catch (IOException unavailable) {
-            throw QaAttachmentFailure.storageUnavailable();
-        }
-        if (!storedObjectMatches(attachment, meta)) {
-            markMissing(sessionId, attachmentId, now);
+        QaAttachmentStorage.ObjectMeta meta = lifecycle.probe(object).orElse(null);
+        if (meta == null || !storedObjectMatches(attachment, meta)) {
+            markMissing(sessionId, attachmentId, clock.instant());
             throw QaAttachmentFailure.attachmentExpired();
         }
+        QaAttachmentEntity current = lifecycle.synchronizeLocked(attachment, meta.expiresAt());
+        now = clock.instant();
+        if (!current.availableAt(now)) {
+            throw QaAttachmentFailure.attachmentExpired();
+        }
+        Instant expiry = current.expiresAt();
         Instant signedExpiry = now.plusSeconds(readUrlTtlSeconds);
-        Instant expiry = meta.expiresAt();
-        if (expiry != null && !expiry.isAfter(attachment.storedAt())) {
-            throw QaAttachmentFailure.attachmentExpired();
-        }
-        if (!java.util.Objects.equals(expiry, attachment.expiresAt())) {
-            syncExpiry(sessionId, attachmentId, expiry);
-        }
         if (expiry != null && signedExpiry.isAfter(expiry)) {
             signedExpiry = expiry;
         }
-        if (!signedExpiry.isAfter(now)) {
-            throw QaAttachmentFailure.attachmentExpired();
-        }
         return signRead(object, signedExpiry);
-    }
-
-    private void syncExpiry(UUID sessionId, UUID attachmentId, Instant expiry) {
-        transactions.executeWithoutResult(status -> {
-            var current = attachments.findLocked(attachmentId, sessionId)
-                    .orElseThrow(QaAttachmentFailure::notFound);
-            if (!current.availableAt(clock.instant())) {
-                throw QaAttachmentFailure.attachmentExpired();
-            }
-            if (!java.util.Objects.equals(expiry, current.expiresAt())) {
-                current.syncExpiry(expiry);
-                if (expiry != null) {
-                    tasks.cleanupAttachment(attachmentId, expiry);
-                }
-            }
-        });
     }
 
     private static boolean storedObjectMatches(QaAttachmentEntity attachment,
@@ -246,10 +221,10 @@ public class QaAttachmentService {
         try {
             url = storage.signGet(object.immutableKey(), signedExpiry);
         } catch (RuntimeException unavailable) {
-            throw QaAttachmentFailure.attachmentExpired();
+            throw QaAttachmentFailure.storageUnavailable();
         }
         if (url == null || url.isBlank()) {
-            throw QaAttachmentFailure.attachmentExpired();
+            throw QaAttachmentFailure.storageUnavailable();
         }
         return url;
     }

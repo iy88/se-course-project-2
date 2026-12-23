@@ -363,6 +363,30 @@ public class QaModelStageWorkerTest {
     }
 
     @Test
+    void attachmentCutoffAtGenerationSendGuardPreventsPublishingPreparedInput() {
+        worker.processModel(stage.route(), modelTask(stage));
+        worker.processCompleted(completedReceipt(stage));
+        QaGenerationModelStageEntity rerankStage = activeStage();
+        worker.processModel(rerankStage.route(), modelTask(rerankStage));
+        worker.processCompleted(completedReceipt(rerankStage));
+        QaGenerationModelStageEntity generateStage = activeStage();
+        var current = new QaPorts.ProbeStamp("current");
+        var expired = new QaPorts.ProbeStamp("oss-cutoff-crossed");
+        when(dependencies.probe(any())).thenReturn(current, current, expired);
+        when(dependencies.validateLockedDependenciesInTx(any(), eq(expired)))
+                .thenReturn(new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                        "ATTACHMENT_UNAVAILABLE"));
+
+        worker.processModel(generateStage.route(), modelTask(generateStage));
+
+        assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
+        assertThat(generateStage.failureCode()).isEqualTo("QA_DEPENDENCY_INVALID");
+        verify(gateway).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
+        verify(streams, never()).sources(any(), any());
+        verify(streams, never()).delta(any(), any());
+    }
+
+    @Test
     void generationRestoresPersistedOriginalBatchWithoutRecallAndKeepsMedia() {
         when(media.readForEvidence(any(), any(), any())).thenReturn(new QaMediaPort.PreparedMedia(
                 List.of(new QaMediaPort.InlineMedia(UUID.randomUUID(), null, null, evidenceOne.materialId(),
