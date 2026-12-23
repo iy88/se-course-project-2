@@ -32,6 +32,7 @@ public class QaAttachmentEntity {
 
     @Column(name = "expires_at")
     private Instant expiresAt;
+    private boolean revoked;
 
     @Column(name = "object_missing_at")
     private Instant objectMissingAt;
@@ -87,7 +88,15 @@ public class QaAttachmentEntity {
     }
 
     public boolean availableAt(Instant now) {
-        return objectMissingAt == null && expiresAt != null && expiresAt.isAfter(now);
+        return !revoked && objectMissingAt == null && (expiresAt == null || expiresAt.isAfter(now));
+    }
+
+    boolean revoked() {
+        return revoked;
+    }
+
+    void syncExpiry(Instant estimate) {
+        expiresAt = estimate;
     }
 
     public void markObjectMissing(Instant now) {
@@ -96,11 +105,12 @@ public class QaAttachmentEntity {
         }
     }
 
-    /** Revokes future access while preserving the database expiry invariant. */
-    public void revokeAt(Instant now) {
-        Instant at = now.isAfter(storedAt) ? now : storedAt.plusMillis(1);
-        if (expiresAt == null || at.isBefore(expiresAt)) {
-            expiresAt = at;
+    /** Explicit revocation never invents or overwrites an OSS lifecycle date. */
+    boolean revokeIfAvailable(Instant now) {
+        if (!availableAt(now)) {
+            return false;
         }
+        revoked = true;
+        return true;
     }
 }

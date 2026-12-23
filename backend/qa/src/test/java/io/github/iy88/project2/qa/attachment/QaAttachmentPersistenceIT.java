@@ -63,6 +63,7 @@ class QaAttachmentPersistenceIT {
     private static final UUID SESSION = UUID.fromString("00000000-0000-4000-8000-000000000082");
     private static final UUID OTHER_SESSION = UUID.fromString("00000000-0000-4000-8000-000000000083");
     private static final Instant NOW = Instant.parse("2026-12-21T05:00:00Z");
+    private static final Instant OSS_EXPIRY = Instant.parse("2027-01-21T00:00:00Z");
     private static final byte[] IMAGE = {(byte) 0x89, 0x50, 0x4E, 0x47, 1};
 
     private JdbcTemplate adminJdbc;
@@ -167,6 +168,47 @@ class QaAttachmentPersistenceIT {
     }
 
     @Test
+    void lifecycleMetadataControlsConfirmationReplayAndHistoryAcrossAllMediaTypes() throws IOException {
+        var ports = context.getBean(QaAttachmentPorts.class);
+        for (var sample : AttachmentSamples.supported()) {
+            for (Instant expiry : new Instant[] {OSS_EXPIRY, null}) {
+                var ticket = begin(sample.name(), sample.type(), sample.content());
+                storage.reportedExpiry = expiry;
+                storage.put(sample.type(), sample.content());
+                var view = service.confirmUpload(ACTOR, SESSION, ticket.uploadId());
+                assertThat(view.expiresAt()).as(sample.name()).isEqualTo(expiry);
+                assertThat(view.availability()).isEqualTo("AVAILABLE");
+                assertThat(service.confirmUpload(ACTOR, SESSION, ticket.uploadId()).expiresAt()).isEqualTo(expiry);
+                assertThat(service.openAttachment(ACTOR, SESSION, view.attachmentId())).contains("signed.example.test");
+                var history = ports.readForSnapshot(ACTOR, SESSION, List.of(view.attachmentId()));
+                assertThat(history).singleElement().satisfies(ref -> assertThat(ref.expiresAt()).isEqualTo(expiry));
+            }
+        }
+    }
+
+    @Test
+    void previewReplacesAnOldEstimateAndClearsItWhenOssNoLongerReportsIt() {
+        byte[] bytes = AttachmentSamples.rawPdf(1);
+        var ticket = begin("a.pdf", "application/pdf", bytes);
+        storage.put("application/pdf", bytes);
+        storage.reportedExpiry = NOW.plusSeconds(86_400);
+        var view = service.confirmUpload(ACTOR, SESSION, ticket.uploadId());
+        assertThat(view.expiresAt()).isEqualTo(storage.reportedExpiry);
+        for (Instant revised : new Instant[] {OSS_EXPIRY, null}) {
+            storage.reportedExpiry = revised;
+            service.openAttachment(ACTOR, SESSION, view.attachmentId());
+            assertThat(service.confirmUpload(ACTOR, SESSION, ticket.uploadId()).expiresAt()).isEqualTo(revised);
+        }
+        var ports = context.getBean(QaAttachmentPorts.class);
+        var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        tx.executeWithoutResult(status -> ports.revokeForSessionInTx(SESSION, NOW));
+        assertThat(jdbc.queryForObject("SELECT revoked AND expires_at IS NULL FROM qa_attachment WHERE id = ?",
+                Boolean.class, view.attachmentId())).isTrue();
+        assertThat(cleanup.cleanupExpiredAttachments(NOW, 10)).isEqualTo(1);
+        assertThat(storage.size()).isZero();
+    }
+
+    @Test
     void concurrentBeginRequestsReuseOneUploadRow() throws Exception {
         UUID requestId = UUID.randomUUID();
         QaAttachmentService.BeginUpload request = request(requestId, "race.txt", "text/plain",
@@ -218,16 +260,16 @@ class QaAttachmentPersistenceIT {
         assertThat(count("qa_attachment_extraction")).isEqualTo(1);
         assertThat(count("qa_attachment_text_segment")).isEqualTo(1);
 
-        cleanup.processAttachmentCleanup(view.attachmentId(), NOW.plusSeconds(86_401));
+        cleanup.processAttachmentCleanup(view.attachmentId(), OSS_EXPIRY.plusSeconds(1));
         assertThat(count("qa_attachment_extraction")).isZero();
         assertThat(count("qa_attachment_text_segment")).isZero();
         assertThat(count("qa_attachment_image")).isZero();
         assertThat(count("qa_attachment")).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT object_missing_at IS NOT NULL FROM qa_attachment WHERE id = ?",
-                Boolean.class, view.attachmentId())).isTrue();
+                Boolean.class, view.attachmentId())).isFalse();
         assertThat(jdbc.queryForObject("SELECT object_state FROM qa_attachment_object WHERE id = ?",
-                String.class, objectId(view.attachmentId()))).isEqualTo("DELETED");
-        assertThat(storage.size()).isZero();
+                String.class, objectId(view.attachmentId()))).isEqualTo("CONFIRMED");
+        assertThat(storage.size()).isEqualTo(1);
     }
 
     @Test
@@ -264,8 +306,9 @@ class QaAttachmentPersistenceIT {
         TransactionTemplate transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         transactions.executeWithoutResult(status -> ports.revokeForSessionInTx(SESSION, NOW.plusSeconds(1)));
         assertThat(jdbc.queryForObject(
-                "SELECT expires_at <= ? FROM qa_attachment WHERE id = ?", Boolean.class,
-                java.sql.Timestamp.from(NOW.plusSeconds(1)), view.attachmentId())).isTrue();
+                "SELECT revoked FROM qa_attachment WHERE id = ?", Boolean.class, view.attachmentId())).isTrue();
+        assertThat(jdbc.queryForObject("SELECT expires_at FROM qa_attachment WHERE id = ?",
+                Timestamp.class, view.attachmentId())).isEqualTo(Timestamp.from(view.expiresAt()));
 
         cleanup.processAttachmentCleanup(view.attachmentId(), NOW.plusSeconds(2));
         assertThat(count("qa_attachment_extraction")).isZero();
@@ -315,7 +358,8 @@ class QaAttachmentPersistenceIT {
                 SELECT count(*) FROM qa_attachment_object WHERE object_state = 'CONFIRMED'
                 """, Integer.class)).isEqualTo(2);
 
-        // Original confirmed missing must not leave derived objects or PG manifests behind.
+        // Simulate the lifecycle deleting the original before the next probe.
+        storage.objects.remove(storage.lastKey);
         jdbc.update("UPDATE qa_attachment SET object_missing_at = ? WHERE id = ?",
                 java.sql.Timestamp.from(NOW.plusSeconds(5)), view.attachmentId());
         cleanup.processAttachmentCleanup(view.attachmentId(), NOW.plusSeconds(10));
@@ -572,6 +616,7 @@ class QaAttachmentPersistenceIT {
         private volatile Runnable beforeDerivedPut = () -> { };
         private volatile Runnable afterDerivedPut = () -> { };
         private String lastKey;
+        private Instant reportedExpiry = OSS_EXPIRY;
 
         void put(String mediaType, byte[] content) {
             if (lastKey == null) {
@@ -627,7 +672,7 @@ class QaAttachmentPersistenceIT {
                 return Optional.empty();
             }
             byte[] header = java.util.Arrays.copyOf(stored.content(), Math.min(64, stored.content().length));
-            return Optional.of(new ObjectStat(stored.content().length, stored.mediaType(), sha256(stored.content()), header, stored.lastModified(), stored.content()));
+            return Optional.of(new ObjectStat(stored.content().length, stored.mediaType(), sha256(stored.content()), header, stored.lastModified(), stored.content(), reportedExpiry));
         }
 
         @Override
@@ -636,7 +681,7 @@ class QaAttachmentPersistenceIT {
             if (stored == null) {
                 return Optional.empty();
             }
-            return Optional.of(new ObjectMeta(stored.content().length, stored.mediaType(), stored.lastModified()));
+            return Optional.of(new ObjectMeta(stored.content().length, stored.mediaType(), stored.lastModified(), reportedExpiry));
         }
 
         @Override
@@ -656,7 +701,7 @@ class QaAttachmentPersistenceIT {
             if (bytes.isEmpty()) {
                 return Optional.empty();
             }
-            return Optional.of(new ObjectStat(stat.sizeBytes(), stat.contentType(), stat.checksum(), stat.header(), stat.lastModified(), bytes.get()));
+            return Optional.of(new ObjectStat(stat.sizeBytes(), stat.contentType(), stat.checksum(), stat.header(), stat.lastModified(), bytes.get(), stat.expiresAt()));
         }
 
         @Override

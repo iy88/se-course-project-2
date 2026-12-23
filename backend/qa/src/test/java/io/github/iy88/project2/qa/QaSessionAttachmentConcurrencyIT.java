@@ -175,7 +175,7 @@ class QaSessionAttachmentConcurrencyIT {
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM qa_attachment a JOIN qa_session s ON s.id = a.session_id
                 JOIN async_outbox o ON o.payload_ref = ? AND o.available_at = s.deleted_at
-                WHERE a.id = ? AND a.expires_at = s.deleted_at
+                WHERE a.id = ? AND a.revoked AND a.expires_at IS NULL
                 """, Integer.class, "attachment:" + winners.attachmentId(), winners.attachmentId())).isEqualTo(1);
         for (UUID uploadId : new UUID[] {winners.uploadId(), toConfirm}) {
             assertThatThrownBy(() -> attachments.confirmUpload(OWNER, sessionId, uploadId))

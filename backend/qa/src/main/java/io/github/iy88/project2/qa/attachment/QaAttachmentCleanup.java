@@ -153,13 +153,17 @@ public class QaAttachmentCleanup {
         if (attachment == null) {
             return null;
         }
-        boolean due = attachment.objectMissingAt() != null
+        boolean due = attachment.revoked() || attachment.objectMissingAt() != null
                 || (attachment.expiresAt() != null && !attachment.expiresAt().isAfter(now));
         if (!due) {
             return null;
         }
+        // Only explicit revocation deletes a live original. OSS owns natural expiry.
+        if (!attachment.revoked() && attachment.objectMissingAt() == null) {
+            return new PendingDelete(List.of());
+        }
         TreeSet<UUID> objectIds = new TreeSet<>();
-        if (attachment.objectId() != null) {
+        if (attachment.revoked() && attachment.objectId() != null) {
             objectIds.add(attachment.objectId());
         }
         for (QaAttachmentExtractionEntity extraction : extractions.findByAttachmentId(attachmentId)) {
@@ -282,7 +286,7 @@ public class QaAttachmentCleanup {
     private void finishAttachmentDelete(UUID attachmentId, UUID sessionId, Instant now,
             List<PendingObject> pending) {
         QaAttachmentEntity attachment = attachments.findLocked(attachmentId, sessionId).orElse(null);
-        if (attachment != null) {
+        if (attachment != null && attachment.revoked() && !pending.isEmpty()) {
             attachment.markObjectMissing(now);
             attachments.save(attachment);
         }
@@ -293,6 +297,10 @@ public class QaAttachmentCleanup {
                 objects.save(object);
             }
         }
+        purgeExtraction(attachmentId);
+    }
+
+    private void purgeExtraction(UUID attachmentId) {
         for (QaAttachmentExtractionEntity extraction : extractions.findByAttachmentId(attachmentId)) {
             segments.deleteByExtractionId(extraction.id());
             images.deleteByExtractionId(extraction.id());

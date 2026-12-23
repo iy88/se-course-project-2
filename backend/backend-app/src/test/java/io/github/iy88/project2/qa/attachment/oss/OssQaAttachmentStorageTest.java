@@ -27,10 +27,15 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.env.MockEnvironment;
 
 class OssQaAttachmentStorageTest {
     private static final Instant WRITE_TIME = Instant.parse("2026-12-21T04:00:00Z");
+    private static final String EXPIRATION_HEADER = "expiry-date=\"Sat, 23 Jan 2027 00:00:00 GMT\", rule-id=\"qa\"";
+    private static final Instant LIFECYCLE_EXPIRY = Instant.parse("2027-01-23T00:00:00Z");
     private static final byte[] PAYLOAD = "hello oss".getBytes(StandardCharsets.UTF_8);
 
     @Test
@@ -73,12 +78,13 @@ class OssQaAttachmentStorageTest {
     }
 
     @Test
-    void probeUsesHeadObjectAndReturnsWriteTimeWithoutDownloadingBody() throws Exception {
+    void probeUsesHeadObjectAndReturnsWriteTimeAndExpiryWithoutDownloadingBody() throws Exception {
         OSSClient client = mock(OSSClient.class);
         HeadObjectResult head = mock(HeadObjectResult.class);
         when(client.headObject(any(HeadObjectRequest.class))).thenReturn(head);
         when(head.contentLength()).thenReturn((long) PAYLOAD.length);
         when(head.contentType()).thenReturn("text/plain");
+        when(head.expiration()).thenReturn(EXPIRATION_HEADER);
         stubHeadInstant(head, WRITE_TIME);
         OssQaAttachmentStorage storage = storage(client);
 
@@ -87,6 +93,7 @@ class OssQaAttachmentStorageTest {
         assertThat(meta.sizeBytes()).isEqualTo(PAYLOAD.length);
         assertThat(meta.contentType()).isEqualTo("text/plain");
         assertThat(meta.lastModified()).isEqualTo(WRITE_TIME);
+        assertThat(meta.expiresAt()).isEqualTo(LIFECYCLE_EXPIRY);
         verify(client).headObject(any(HeadObjectRequest.class));
         verify(client, never()).getObject(any(GetObjectRequest.class));
     }
@@ -110,9 +117,10 @@ class OssQaAttachmentStorageTest {
     }
 
     @Test
-    void inspectReadsOnceWithinBoundAndReturnsContentAndWriteTime() throws Exception {
+    void inspectReadsOnceWithinBoundAndReturnsContentWriteTimeAndExpiry() throws Exception {
         OSSClient client = mock(OSSClient.class);
         GetObjectResult result = getResult(PAYLOAD, "text/plain", WRITE_TIME);
+        when(result.expiration()).thenReturn(EXPIRATION_HEADER);
         when(client.getObject(any(GetObjectRequest.class))).thenReturn(result);
         OssQaAttachmentStorage storage = storage(client);
         String expectedChecksum = HexFormat.of().formatHex(
@@ -125,7 +133,9 @@ class OssQaAttachmentStorageTest {
         assertThat(stat.checksum()).isEqualTo(expectedChecksum);
         assertThat(stat.contentType()).isEqualTo("text/plain");
         assertThat(stat.lastModified()).isEqualTo(WRITE_TIME);
+        assertThat(stat.expiresAt()).isEqualTo(LIFECYCLE_EXPIRY);
         verify(client).getObject(any(GetObjectRequest.class));
+        verify(client, never()).headObject(any(HeadObjectRequest.class));
     }
 
     @Test
@@ -133,6 +143,7 @@ class OssQaAttachmentStorageTest {
         OSSClient client = mock(OSSClient.class);
         byte[] larger = "123456789".getBytes(StandardCharsets.UTF_8);
         GetObjectResult result = getResult(larger, "text/plain", WRITE_TIME);
+        when(result.expiration()).thenReturn(EXPIRATION_HEADER);
         when(client.getObject(any(GetObjectRequest.class))).thenReturn(result);
         OssQaAttachmentStorage storage = storage(client);
 
@@ -141,6 +152,29 @@ class OssQaAttachmentStorageTest {
         assertThat(stat.sizeBytes()).isEqualTo(5);
         assertThat(stat.checksum()).isNull();
         assertThat(stat.content()).isEmpty();
+        assertThat(stat.expiresAt()).isEqualTo(LIFECYCLE_EXPIRY);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "rule-id=\"qa\"", "expiry-date=\"invalid\", rule-id=\"qa\""})
+    void missingOrMalformedExpirationStaysUnknownForPdfGetAndHead(String expiration) throws Exception {
+        OSSClient client = mock(OSSClient.class);
+        GetObjectResult result = getResult(PAYLOAD, "application/pdf", WRITE_TIME);
+        when(result.expiration()).thenReturn(expiration);
+        when(client.getObject(any(GetObjectRequest.class))).thenReturn(result);
+        HeadObjectResult head = mock(HeadObjectResult.class);
+        when(head.contentLength()).thenReturn((long) PAYLOAD.length);
+        when(head.contentType()).thenReturn("application/pdf");
+        when(head.expiration()).thenReturn(expiration);
+        stubHeadInstant(head, WRITE_TIME);
+        when(client.headObject(any(HeadObjectRequest.class))).thenReturn(head);
+        OssQaAttachmentStorage storage = storage(client);
+
+        assertThat(storage.inspect("prefix/file.pdf", PAYLOAD.length).orElseThrow().expiresAt()).isNull();
+        assertThat(storage.probe("prefix/file.pdf").orElseThrow().expiresAt()).isNull();
+        verify(client).getObject(any(GetObjectRequest.class));
+        verify(client).headObject(any(HeadObjectRequest.class));
     }
 
     @Test

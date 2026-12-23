@@ -3,18 +3,33 @@ import type { AttachmentCardProps } from "@project2/api-client";
 import { qaAttachmentOpenHref } from "@project2/api-client";
 import { formatExpiry, formatFileSize, mediaLabel } from "./qa-component-utils";
 
-function useExpired(expiresAt: string, serverExpired: boolean): boolean {
-  const expiresMs = Date.parse(expiresAt);
-  const valid = Number.isFinite(expiresMs);
-  const [expired, setExpired] = useState(() => serverExpired || (valid && Date.now() >= expiresMs));
+function useExpired(expiresAt: string | null, serverExpired: boolean): boolean {
+  const deadline = expiresAt ? Date.parse(expiresAt) : NaN;
+  const [elapsed, setElapsed] = useState<number | null>(null);
   useEffect(() => {
-    setExpired(serverExpired || (valid && Date.now() >= expiresMs));
-    if (serverExpired || !valid || Date.now() >= expiresMs) return;
-    const delay = Math.min(expiresMs - Date.now(), 2_147_483_647);
-    const timer = window.setTimeout(() => setExpired(true), delay);
+    if (serverExpired || !Number.isFinite(deadline)) return;
+    let timer: number;
+    const check = () => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) setElapsed(deadline);
+      else timer = window.setTimeout(check, Math.min(remaining, 2_147_483_647));
+    };
+    check();
     return () => window.clearTimeout(timer);
-  }, [expiresAt, expiresMs, serverExpired, valid]);
-  return expired;
+  }, [deadline, serverExpired]);
+  return serverExpired || elapsed === deadline || deadline <= Date.now();
+}
+
+function AttachmentExpiry({ expired, expiresAt }: { expired: boolean; expiresAt: string | null }) {
+  if (!expired && !expiresAt) return null;
+  return (
+    <>
+      <span aria-hidden="true">·</span>
+      <span title={expired ? undefined : (expiresAt ?? undefined)}>
+        {expired || !expiresAt ? "文件已过期" : `有效期至 ${formatExpiry(expiresAt)}`}
+      </span>
+    </>
+  );
 }
 
 /**
@@ -22,7 +37,10 @@ function useExpired(expiresAt: string, serverExpired: boolean): boolean {
  * the server remains authoritative for 410/503 outcomes.
  */
 export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: AttachmentCardProps) {
-  const expired = useExpired(attachment.expiresAt, attachment.availability === "EXPIRED");
+  const [failedPreview, setFailedPreview] = useState<string>();
+  const expired =
+    useExpired(attachment.expiresAt, attachment.availability === "EXPIRED") ||
+    failedPreview === attachment.attachmentId;
   const href =
     !expired && sessionId
       ? qaAttachmentOpenHref({ sessionId, attachmentId: attachment.attachmentId })
@@ -35,7 +53,19 @@ export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: Atta
       data-attachment-available={!expired}
     >
       <div className="qa-attachment-card-icon" aria-hidden="true">
-        {mediaLabel(attachment.mediaType)}
+        {href && attachment.mediaType.startsWith("image/") ? (
+          <img
+            key={href}
+            src={href}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setFailedPreview(attachment.attachmentId)}
+          />
+        ) : (
+          mediaLabel(attachment.mediaType)
+        )}
       </div>
       <div className="qa-attachment-card-body">
         <p className="qa-attachment-card-name" title={attachment.filename}>
@@ -45,10 +75,7 @@ export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: Atta
           <span>{mediaLabel(attachment.mediaType)}</span>
           <span aria-hidden="true">·</span>
           <span>{formatFileSize(attachment.sizeBytes)}</span>
-          <span aria-hidden="true">·</span>
-          <span title={`有效期至 ${attachment.expiresAt}`}>
-            {expired ? "文件已过期" : `有效期至 ${formatExpiry(attachment.expiresAt)}`}
-          </span>
+          <AttachmentExpiry expired={expired} expiresAt={attachment.expiresAt} />
         </p>
       </div>
       <div className="qa-attachment-card-actions">

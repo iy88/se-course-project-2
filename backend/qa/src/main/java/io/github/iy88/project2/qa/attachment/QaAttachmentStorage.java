@@ -13,10 +13,19 @@ import java.util.UUID;
 public interface QaAttachmentStorage {
     record SignedUpload(String url, Map<String, String> requiredHeaders) { }
 
-    record ObjectMeta(long sizeBytes, String contentType, Instant lastModified) { }
+    record ObjectMeta(long sizeBytes, String contentType, Instant lastModified, Instant expiresAt) {
+        public ObjectMeta(long sizeBytes, String contentType, Instant lastModified) {
+            this(sizeBytes, contentType, lastModified, null);
+        }
+    }
 
     record ObjectStat(long sizeBytes, String contentType, String checksum, byte[] header,
-            Instant lastModified, byte[] content) {
+            Instant lastModified, byte[] content, Instant expiresAt) {
+        public ObjectStat(long sizeBytes, String contentType, String checksum, byte[] header,
+                Instant lastModified, byte[] content) {
+            this(sizeBytes, contentType, checksum, header, lastModified, content, null);
+        }
+
         public ObjectStat {
             header = header == null ? new byte[0] : header.clone();
             content = content == null ? new byte[0] : content.clone();

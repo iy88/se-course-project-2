@@ -256,7 +256,8 @@ CREATE TABLE public.qa_attachment (
     media_type VARCHAR(255) NOT NULL,
     size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
     stored_at TIMESTAMPTZ NOT NULL,
-    expires_at TIMESTAMPTZ NOT NULL,
+    expires_at TIMESTAMPTZ,
+    revoked boolean NOT NULL DEFAULT false,
     object_missing_at TIMESTAMPTZ,
     CONSTRAINT uq_qa_attachment_session_id UNIQUE (session_id, id),
     CONSTRAINT qa_attachment_session_fk FOREIGN KEY (session_id)

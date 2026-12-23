@@ -595,7 +595,7 @@ public final class RagPipeline {
                         "ATTACHMENT_UNAVAILABLE"));
                 continue;
             }
-            if (ref.expiresAt() == null || !ref.expiresAt().isAfter(now)) {
+            if (ref.expiresAt() != null && !ref.expiresAt().isAfter(now)) {
                 missing.add(new QaMediaPort.MissingMedia(ref.attachmentId(), null, null,
                         "ATTACHMENT_EXPIRED"));
                 continue;
