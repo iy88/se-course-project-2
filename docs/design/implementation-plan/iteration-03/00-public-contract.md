@@ -64,6 +64,8 @@ AttachmentView {attachmentId,filename,mediaType,sizeBytes,expiresAt|null,availab
 
 CitationView {citationId,answerVersionId,materialId,materialVersionId,materialFileId,titleSnapshot,fileNameSnapshot,courseTitleSnapshot?,locators:[{unitRef,start?,end?}],availability:AVAILABLE|UNAVAILABLE|UNKNOWN,ordinal}；`ordinal` 是本轮实际发送证据在模型输入中的 1-based 编号，允许稀疏（例如 1、3），同一回答内唯一且稳定。打开按实际权威资格，不在响应提供长期 URL 或裸对象键。`sourceSummaries` 列出这些已发送依据；证据摘录或图预览如需呈现须按当前资格获取，不能仅靠历史来源快照暴露资料正文。首版引用面板只保证名称、定位、状态和打开，不保证额外缩略图 API。
 
+**引用位置。** 按 [Q-07](../../decisions/questions/Q-07-问答句末引用位置.md) 和[问答与历史接口](../../detailed-design/interfaces/问答与历史.md)，独立行标记绑定前一段。顶层普通正文行尾的单个标记可放在中英文句号、问号或感叹号前后，如 `正文 [cite:1]。` 和 `正文。[cite:1]`。服务端和双端按完整 Markdown 判断标记归属。引用块和列表续行保留字面标记，脱离这些结构后的普通正文恢复识别。展示保留句末标点，复制与存储保留原文。
+
 **依据与引用分离。** 回答版本持久化三个不同口径：①来源版本集合（实际送入模型的材料版本/依据，含未被正文引用的依据）；②已发送证据清单（`sourceSummaries[]`，含稳定 1-based ordinal、定位与不可变元数据）；③实际正文引用（仅正文中合法 `[cite:n]` 标记与本轮已发送编号的交集）。`finalCitations[]` 只投影③，是已发送证据的真子集/子集，不能覆盖①或②。服务端按原文计算合法编号集合并做归属/授权，不信任客户端自报已引用，不从 URL 授权。管理端、问答历史、只读反馈证据共用同一渲染器与安全 Markdown 路径；思考不属于反馈证据。
 
 ```json

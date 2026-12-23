@@ -37,7 +37,7 @@
 | T01 | 冻结入口枚举/归属与列表快照形状；空白/未删除/本人分页语义沿用 00 公共契约 |
 | T02 | ASK/EDIT/REGENERATE、requestId 重放/异负载、忙槽、旧路径、base/已删 tail、选项冻结；回滚无事件/账目；D1 区分新附件与历史依赖 |
 | T03 | 新选附件失效不归档（QA-NEW-ATTACHMENT-EXPIRED）；历史依赖失效 409 SESSION_ARCHIVED；未知 503；待提取/超限/零生成调用语义见 01/02/03 |
-| T04 | snapshot→sources→delta(THINKING/CONTENT)→terminal、空思考 null、双通道、跨帧 cite、稀疏编号、失败前缀/重放、非法 delta 形状拒绝、SSE 配额/背压/撤权/删水位（KEY runtime/session lease row + QA-STREAM/相关夹具） |
+| T04 | snapshot→sources→delta(THINKING/CONTENT)→terminal、空思考 null、双通道、跨帧 cite、[Q-07](../../decisions/questions/Q-07-问答句末引用位置.md) 句末标点前后引用、引用块与列表续行排除、空行后正文恢复、稀疏编号、失败前缀/重放、非法 delta 形状拒绝、SSE 配额/背压/撤权/删水位（KEY runtime/session lease row + QA-STREAM/相关夹具） |
 | T05 | 版本切换/指定版本只读返回同一 thinking/content 原文；上一完整回答依据变化相对正确；忙/旧修订/刷新 |
 | T06 | 删除/归档与受理/反馈锁序、恢复头/字段、活动依赖保护、指针回退、已绑定证据保留；D1/D7 无静默复活 |
 | T07 | QA-08 精确版本/file/locator、稀疏 3 号、同页不同文件、换版/撤下/他人/未引用/非法编号；302 前事实、重放/异目标 |

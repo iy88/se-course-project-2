@@ -5,6 +5,7 @@ import axios from "axios";
 import {
   createApiClient,
   parseQaCitationOrdinals,
+  qaCitationProjection,
   quotaResetFingerprintInput,
   resolveQaCitationOrdinals,
 } from "../src/index.ts";
@@ -39,6 +40,39 @@ test("shared citation parser handles cross-frame, sparse and fenced markers", ()
   for (const sample of fx.citationMarkerCases.invalid) {
     assert.deepEqual(parseQaCitationOrdinals(sample.content), sample.expected, sample.name);
   }
+});
+
+test("sentence projection keeps punctuation and leaves unbound markers untouched", () => {
+  const sources = [{ ordinal: 3 }];
+  const view = qaCitationProjection("温差为 4.8℃ [cite:3]。", sources);
+  assert.deepEqual(view.lines, ["温差为 4.8℃。", "[cite:3]"]);
+  assert.deepEqual([...view.markerLines], [1]);
+  assert.deepEqual(view.ordinals, [3]);
+  const unbound = "未绑定 [cite:9]。";
+  assert.deepEqual(qaCitationProjection(unbound, sources).lines, [unbound]);
+});
+
+test("streamed quote and list continuations stay literal before a cited paragraph", () => {
+  const sources = [1, 2, 3].map((ordinal) => ({ ordinal }));
+  const frames = ["> 引文\r", "\n续行 [ci", "te:1]。\r\n\r\n- 列表\n  续行 [cite:2]", "。"];
+  let content = "";
+  for (const frame of frames) {
+    content += frame;
+    assert.deepEqual(qaCitationProjection(content, sources).ordinals, []);
+  }
+  const view = qaCitationProjection(content + "\n\n正文 [cite:3]。", sources);
+  assert.deepEqual(view.ordinals, [3]);
+  assert.deepEqual(view.lines, [
+    "> 引文",
+    "续行 [cite:1]。",
+    "",
+    "- 列表",
+    "  续行 [cite:2]。",
+    "",
+    "正文。",
+    "[cite:3]",
+  ]);
+  assert.deepEqual([...view.markerLines], [7]);
 });
 
 test("quota reset fingerprint canonicalizes sorted account epochs and all fields", () => {
