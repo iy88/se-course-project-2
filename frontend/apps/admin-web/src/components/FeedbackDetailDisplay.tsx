@@ -1,3 +1,4 @@
+import { feedbackTransferReason, feedbackAuditOutcome } from "@project2/ui/feedback-labels";
 import { parseFeedbackSearch } from "../search";
 import { NavigationIcon } from "@project2/ui/shell";
 import { ApiError, type FeedbackDispute } from "@project2/api-client";
@@ -148,7 +149,7 @@ export function FeedbackFacts({
       )}
       {targetVersionOf(detail) ? row("目标版本", targetVersionOf(detail)) : null}
       {descriptionOf(detail) ? row("提交说明", descriptionOf(detail)) : null}
-      {row("转派原因", detail.transferReason ?? "无")}
+      {row("转派原因", feedbackTransferReason(detail.transferReason))}
       {row(
         "待处理转派申请",
         pendingTransferRequest === undefined
@@ -233,7 +234,7 @@ export function MaterialRevisions({ detail }: { detail: FeedbackDetail }) {
                 <td>{revision.materialId}</td>
                 <td>{versionText(revision.currentAvailableVersion)}</td>
                 <td>{versionText(revision.candidateVersion)}</td>
-                <td>{revision.auditOutcome}</td>
+                <td>{feedbackAuditOutcome(revision.auditOutcome)}</td>
                 <td>{revision.visibleReasonSummary}</td>
               </tr>
             ))}

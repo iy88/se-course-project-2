@@ -189,12 +189,29 @@ test("普通待办同时展示兜底原因和待转派标记", async ({ page }) 
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");
   const item = server.state.feedback[0];
-  item.transferReason = "暂无合格维护人";
+  item.transferReason = "NO_ELIGIBLE_MAINTAINER";
+  const [, , disputed, queued, assigned, future] = server.state.feedback;
+  disputed.transferReason = "DISPUTE_ESCALATED";
+  queued.transferReason = "ADMIN_QUEUE";
+  assigned.transferReason = "请复查 PDF_RENDER 的图例。";
+  future.transferReason = "UNKNOWN_ROUTING_REASON";
   item.updatedAt = "2026-12-05T02:00:00Z";
   await page.goto(FEEDBACK_BASE);
   await expect(page.getByLabel("阶段")).toBeVisible();
   await expect(rowWithCell(page, item.targetLabel)).toContainText("暂无合格维护人");
   await expect(rowWithCell(page, "示例课程 A · 第 2 章 · 第 1 节")).toContainText("待转派");
+  await expect(rowWithCell(page, disputed.targetLabel)).toContainText(
+    "提交人提出异议，已转交管理员复核",
+  );
+  await expect(rowWithCell(page, queued.targetLabel)).toContainText("等待管理员处理");
+  await expect(rowWithCell(page, assigned.targetLabel)).toContainText(assigned.transferReason);
+  await expect(rowWithCell(page, future.targetLabel)).toContainText("系统已调整分派");
+  await expect(page.locator("tbody")).not.toContainText(
+    /ADMIN_QUEUE|DISPUTE_ESCALATED|NO_ELIGIBLE_MAINTAINER|UNKNOWN_ROUTING_REASON/,
+  );
+  await openDetail(page, item.targetLabel);
+  await expect(facts(page)).toContainText("暂无合格维护人，已转交管理员处理");
+  await expect(facts(page)).not.toContainText(item.transferReason);
 });
 test("仅当前处理人可见只读问答证据，改派后隐藏", async ({ page }) => {
   const { server } = await openFeedback(page);

@@ -10,6 +10,7 @@
     "./notification-badge": "./src/notification-badge.tsx",
     "./notification-inbox": "./src/notification-inbox.tsx",
     "./maintenance-types": "./src/maintenance-types.ts",
+    "./feedback-labels": "./src/feedback-labels.ts",
     "./maintenance-labels": "./src/maintenance-labels.ts",
     "./maintenance-queue": "./src/maintenance-queue.tsx",
     "./maintenance-detail": "./src/maintenance-detail.tsx",

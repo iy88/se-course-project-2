@@ -185,6 +185,29 @@ test.describe("受保护的通知来源", () => {
   });
 });
 
+test("维护历史翻译系统事件和自动关闭原因，保留人工说明", async ({ page }) => {
+  const { activity } = await setup(page);
+  const id = USER_ACTIVITY_IDS.maintenance.shared;
+  const event = { occurredAt: "2026-12-03T02:00:00Z", actorType: "SYSTEM" };
+  activity.state.maintenanceEvents[id] = [
+    { ...event, seq: 1, action: "TRANSFER_AUTO_CLOSED", reason: "TARGET_INELIGIBLE" },
+    { ...event, seq: 2, action: "FUTURE_ACTION", reason: "FUTURE_REASON" },
+    {
+      ...event,
+      seq: 3,
+      actorType: "USER",
+      action: "RETURNED_TO_POOL",
+      reason: "请先处理 PDF_RENDER。",
+    },
+  ];
+  await page.goto("/teacher/maintenance/" + id);
+  const history = page.locator(".maintenance-history");
+  await expect(history).toContainText("移交对象已不再具备维护资格");
+  await expect(history).toContainText("事项更新");
+  await expect(history).toContainText("请先处理 PDF_RENDER。");
+  await expect(history).not.toContainText(/TARGET_INELIGIBLE|FUTURE_/);
+});
+
 test.describe("课程维护工作台", () => {
   test("课程没有其他合格维护人时说明原因，隐藏移交表单", async ({ page }) => {
     const { activity } = await setup(page);

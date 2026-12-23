@@ -1,9 +1,10 @@
+import { feedbackTransferReason } from "@project2/ui/feedback-labels";
 import type { FeedbackInboxItem, FeedbackInboxPage } from "../api";
-import { feedbackStageLabels, feedbackTypeLabel, formatDateTime } from "../labels";
+import { feedbackStageLabel, feedbackTypeLabel, formatDateTime } from "../labels";
 import { Pagination } from "./Pagination";
 
 function stageCell(item: FeedbackInboxItem) {
-  const stage = feedbackStageLabels[item.stage];
+  const stage = feedbackStageLabel(item.stage);
   return item.pendingTransferRequest ? `${stage}（待转派）` : stage;
 }
 
@@ -50,7 +51,9 @@ export function FeedbackInboxTable({
                 <td>
                   {stageCell(item)}
                   {!item.pendingTransferRequest && item.transferReason && (
-                    <div className="muted feedback-transfer-reason">{item.transferReason}</div>
+                    <div className="muted feedback-transfer-reason">
+                      {feedbackTransferReason(item.transferReason)}
+                    </div>
                   )}
                 </td>
                 <td>{formatDateTime(item.submittedAt)}</td>

@@ -1,3 +1,4 @@
+import { feedbackTransferReason, feedbackAuditOutcome } from "@project2/ui/feedback-labels";
 import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
@@ -167,7 +168,7 @@ export function FeedbackFacts({ detail }: { detail: FeedbackDetail }) {
             {assignee ? `${assignee.name}（${feedbackHandlerRoleLabel(assignee.role)}）` : "未分派"}
           </DetailRow>
           {detail.transferReason ? (
-            <DetailRow label="转派原因">{detail.transferReason}</DetailRow>
+            <DetailRow label="转派原因">{feedbackTransferReason(detail.transferReason)}</DetailRow>
           ) : null}
           <DetailRow label="反馈编号">{detail.feedbackId}</DetailRow>
           {version ? <DetailRow label="目标版本">{version}</DetailRow> : null}
@@ -265,7 +266,7 @@ export function MaterialRevisions({ revisions }: { revisions: readonly MaterialR
                 <td>{revision.materialId}</td>
                 <td>{versionText(revision.currentAvailableVersion)}</td>
                 <td>{versionText(revision.candidateVersion)}</td>
-                <td>{revision.auditOutcome}</td>
+                <td>{feedbackAuditOutcome(revision.auditOutcome)}</td>
                 <td>{revision.visibleReasonSummary}</td>
               </tr>
             ))}

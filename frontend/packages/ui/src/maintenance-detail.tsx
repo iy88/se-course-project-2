@@ -3,6 +3,7 @@ import {
   formatMaintenanceDateTime,
   maintenanceDispositionLabel,
   maintenanceEventActionLabel,
+  maintenanceEventReason,
   maintenanceQueueStateLabel,
 } from "./maintenance-labels";
 import type { MaintenanceEvent, MaintenanceItem } from "./maintenance-types";
@@ -44,6 +45,7 @@ export function MaintenanceItemFacts({ item }: { item: MaintenanceItem }) {
 }
 
 function EventItem({ event }: { event: MaintenanceEvent }) {
+  const reason = maintenanceEventReason(event);
   const actor = event.actor?.displayName ?? (event.actorType === "SYSTEM" ? "系统" : "未知账号");
   return (
     <li className="history-timeline-entry">
@@ -64,7 +66,7 @@ function EventItem({ event }: { event: MaintenanceEvent }) {
         </p>
       ) : null}
       {event.targetUser ? <p>目标账号：{event.targetUser.displayName}</p> : null}
-      {event.reason ? <p>原因：{event.reason}</p> : null}
+      {reason ? <p>原因：{reason}</p> : null}
       {event.progress ? <p>进展：{event.progress}</p> : null}
       {event.conclusion ? <p>结论：{event.conclusion}</p> : null}
       {event.transferId ? (
