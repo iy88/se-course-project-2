@@ -48,6 +48,12 @@ class FeedbackQaBridgeIT {
             "label", "fileId", "relatedMaterials", "questionVersionId", "answerVersionId",
             "citationId", "text");
 
+    private static Set<String> withCitationOrdinal() {
+        var keys = new java.util.HashSet<>(EVIDENCE_KEYS);
+        keys.add("ordinal");
+        return keys;
+    }
+
     private AdminSettings admin;
     private String database;
     private JdbcTemplate adminJdbc;
@@ -151,6 +157,19 @@ class FeedbackQaBridgeIT {
         return feedbackId;
     }
 
+    private static void verifyEvidenceKeys(JsonNode handlerJson, QaSeed seed) {
+        for (JsonNode item : handlerJson.get("evidence")) {
+            if ("citation".equals(item.path("targetType").asText())) {
+                assertThat(keys(item)).isSubsetOf(withCitationOrdinal());
+                int expected = item.path("citationId").asText().equals(seed.citations().get(0).citationId().toString())
+                        ? 1 : 3;
+                assertThat(item.path("ordinal").asInt()).isEqualTo(expected);
+            } else {
+                assertThat(keys(item)).isSubsetOf(EVIDENCE_KEYS);
+            }
+        }
+    }
+
     private static void verifyHandlerEvidenceProjections(Fixture f, UUID student, QaSeed seed,
             UUID admin1, UUID admin2, UUID feedbackId) throws Exception {
         CitationSeed secondCitation = seed.citations().get(1);
@@ -221,9 +240,7 @@ class FeedbackQaBridgeIT {
         JsonNode handlerJson = mapper.valueToTree(detail);
         assertThat(mapper.writeValueAsString(detail)).doesNotContain("内部思考", "先核对定义",
                 "系统通知");
-        for (JsonNode item : handlerJson.get("evidence")) {
-            assertThat(keys(item)).isSubsetOf(EVIDENCE_KEYS);
-        }
+        verifyEvidenceKeys(handlerJson, seed);
         assertThat(keys(handlerJson)).doesNotContain("thinking", "planning", "attachments",
                 "objectKey", "putUrl", "sources", "context", "sessionId");
         var projection = f.qaPort().readFeedbackEvidence(feedbackId, admin1);
