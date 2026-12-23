@@ -55,7 +55,7 @@
 - 由负责人核对要发布的提交，然后在本地执行 `git push gitea main`。在 Jenkins 配置 Pipeline script from SCM：Gitea SSH 仓库 `git@192.168.3.223:iy88/se-course-project-2.git`，分支 `*/main`，脚本 `Jenkinsfile`，凭据 `project2-gitea-readonly`。Jenkinsfile 使用相同的内网地址；Job 不需要另设环境变量。GitHub Actions 独立跑开发检查；Jenkins 不读 GitHub、不查 Actions 状态。
 - 使用 Jenkins 当前可用的 Linux 节点，不要求专用标签。复用 Project1 已注册的 Jenkins Tools：`jdk-27`、`maven-3.10.1`、`node-latest`。Agent 须有 Python 3.12+、Bash、GNU coreutils、Git、SSH 和 `frontend/package.json` 指定版本的 pnpm；Node 与 `.node-version` 一致。启用 Pipeline、SSH Agent、Generic Webhook Trigger 插件，预先登记 Gitea 与 `ubuntu-pve` 的 SSH 主机密钥。
 - Jenkins 检出任务开始时的 Gitea `main`，先运行部署工具的单测和 Shell 语法检查，再并行构建前后端、打包并自动部署。应用单测、IT 与 E2E 留在 GitHub CI。后端执行 Jenkins Tools 提供的 `mvn -Dmaven.test.skip=true clean package`，前端执行冻结锁文件安装及生产构建。两端 SPA、应用和维护 JAR 绑定同一个 Gitea SHA，工作区产物随构建结束清理。
-- 打包脚本同时核对并放入 `scripts/deploy/release-contract.json`（MQ 协议版本、必要队列和新队列清单）；发布器用它与当前活动发布和数据库状态做发布／回退兼容预检。
+- 打包脚本同时核对并放入 `scripts/deploy/release-contract.json`（MQ 协议版本、必要队列和回退前须排空的队列清单）；发布器用它与当前活动发布和数据库状态做发布／回退兼容预检。
 - Jenkins 记录实际检出的 SHA，并用 Jenkinsfile 指定的 `deploy@192.168.3.221`（`ubuntu-pve`）和 Jenkins 凭据 `project2-deploy-ssh` 上传同一 SHA 的发布包。任务与目标机分别串行；多次推送时以每次任务实际检出的 `main` 为准。首次初始化完成后，Job 的 **Build Now** 也走同一条发布路径。
 
 ### 配置部署触发
@@ -156,7 +156,7 @@ sudo /bin/bash -eu -c '
 ## MQ／DB 兼容预检与回退
 
 - **数据库兼容**：候选发布只能在前一发布迁移链基础上向前新增，不能删除或修改已存在的 Flyway 脚本内容。部署预检读取候选维护 JAR 的嵌套迁移脚本和线上数据库 `flyway_schema_history`；回退要求数据库已应用迁移集合与目标旧发布完全一致，否则拒绝回退并转为前向修复。
-- **MQ 兼容**：发布要求当前 RabbitMQ 发布／消费账号可连接目标 vhost、发布合同声明的队列全部存在，且候选与当前活动发布／状态的 `mqProtocolVersion` 一致；拓扑版本从数据库 `async_runtime_state` 读取并记录到 `release-state.json`。回退要求当前拓扑版本与目标发布记录一致。目标发布记录、协议或拓扑版本缺失时拒绝回退。另要求 `runtime.recover`、`statistics.material-open` 等新队列已清空；预检用消费账号只读查看队列，若只能通过读取消息确认则立即 requeue，不 ACK 消息。
+- **MQ 兼容**：发布要求当前 RabbitMQ 发布／消费账号可连接目标 vhost、发布合同声明的队列全部存在，且候选与当前活动发布／状态的 `mqProtocolVersion` 一致；拓扑版本从数据库 `async_runtime_state` 读取并记录到 `release-state.json`。回退要求当前拓扑版本与目标发布记录一致。目标发布记录、协议或拓扑版本缺失时拒绝回退。回退时核对当前和目标版本的 `drainQueues` 并集。先暂停新增语义工作，核实当前恢复代次的语义事件和任务没有待投递的 Outbox 记录，确认消费者已完成在途处理。语义路由键与队列名不一一对应，不能仅凭队列深度判断待投递数。预检要求语义事件队列和四个任务分片全部排空。死信队列必须存在，允许保留失败记录供排查。不要为通过预检清除死信。
 - **回退命令**：人工确认授权和维护窗口后，由授权操作员运行 `/usr/local/sbin/project2-release rollback`（回退来源优先 `recovery.conf`，否则 `previous.conf`）。命令持有同一发布锁，先做数据库版本、拓扑、MQ 协议、新队列在途工作预检；通过后进入维护态、停止并禁用当前及目标端口并集上的全部 unit、将目标 slots 指向目标发布、启动目标全部角色、逐一健康检查、切回目标路由并冒烟，再启用目标 unit、更新 `release-state.json` 并在成功后删除 `recovery.conf`。回退绝不执行 `db migrate`。预检失败时线上状态不变；执行中失败保持维护态并停止目标候选，需核验现场后重试或前向修复。
 - **维护发布不自动回退**：维护发布失败时旧实例不会自动重启；数据库或 MQ 不兼容时按前向修复或同恢复点恢复处理，不切回旧程序。旧发布包和 `previous.conf` 始终保留供核对。
 
@@ -176,7 +176,7 @@ java -jar maintenance.jar mq init --env-file=/etc/project2/maintenance.env --int
 java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --interactive
 ```
 
-3. 在 RabbitMQ Management 按候选 `mq init`／`mq provision` 核对项目专属 vhost、交换机、下表 quorum 队列、绑定与运行账号权限：发布账号只能写 `project2.task`（direct）和 `project2.event`（topic），消费账号只能读 `project2.(task|event|dead).*` 队列。逐项确认消费者在线且无积压；对资料提取／清理、头像清理、站内通知、恢复提示、资料访问投影与资格变化等链路，至少各做一次真实投递并核对结果。
+3. 在 RabbitMQ Management 按候选 `mq init`／`mq provision` 核对项目专属 vhost、交换机、下表 quorum 队列、绑定与运行账号权限：发布账号只能写 `project2.task`（direct）、`project2.event`（topic）和 `project2.dead`（direct），消费账号只能读 `project2.(task|event|dead).*` 队列。首次发布语义功能前用候选维护工具预建下表的六条语义队列。缺少任一条时，预检会在停机和切流前拒绝发布。对资料提取／清理、头像清理、站内通知、恢复提示、资料访问投影与资格变化等链路，至少各做一次真实投递并核对结果。
 
 | 交换机 | 队列 | Routing key |
 | --- | --- | --- |
@@ -192,10 +192,13 @@ java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --int
 | `project2.task` | `project2.task.statistics.material-open` | `statistics.material-open` |
 | `project2.event` | `project2.event.identity.changed.course.0` | `identity.changed.course.0` |
 | `project2.event` | `project2.event.identity.changed.feedback.0` | `identity.changed.feedback.0` |
+| `project2.event` | `project2.event.semantic` | `semantic.course.changed`、`semantic.learning.confirmed`、`semantic.generation.changed`、`semantic.account.invalidated` |
+| `project2.task` | `project2.task.semantic.0` 至 `project2.task.semantic.3` | 每个分片 n 分别绑定 `semantic.vector.project.n`、`semantic.network.refresh.n`、`semantic.personal.refresh.n`、`semantic.corpus.recommend.refresh.n`，n 取 0 至 3 |
+| `project2.dead` | `project2.dead.semantic` | `semantic.failed` |
 | — | `project2.dead.quarantine` | 隔离队列（`mq init` 创建，无绑定） |
 
 4. 用 ES 运行账号确认仅部署前缀内具备 `create_index`、`index`、`read`、`maintenance`、`view_index_metadata`、`delete`、`delete_index`。教学演示按下节手动准备。启动后核对 OSS 对象与业务引用、课程搜索和资料下载。需重建的投影在启动后由当前候选重新索引并核验。
-5. 由发布负责人手动触发候选 Jenkins 发布，确认预检、迁移校验、2+2+1 实例健康、Nginx 上游和双站冒烟通过。检查上表全部队列的消费者和积压。用受控课程与资料走审核、自动投递、核验、上线、检索与退役，核对只移除退役范围。匿名与登录分别搜同一词并跳页，验证同版复用、同代更新后重搜、回填并返回第 1 页、过期后自动重建并继续翻页。失败时停止放量，保持维护态，按 [I02 发布前重建与恢复](#i02-发布前重建与恢复)使用同一恢复点恢复。
+5. 由发布负责人手动触发候选 Jenkins 发布，确认预检、迁移校验、2+2+1 实例健康、Nginx 上游和双站冒烟通过。检查上表业务队列的消费者和积压，单独核查死信和隔离记录。用受控课程与资料走审核、自动投递、核验、上线、检索与退役，核对只移除退役范围。匿名与登录分别搜同一词并跳页，验证同版复用、同代更新后重搜、回填并返回第 1 页、过期后自动重建并继续翻页。失败时停止放量，保持维护态，按 [I02 发布前重建与恢复](#i02-发布前重建与恢复)使用同一恢复点恢复。
 
 ## 教学演示数据
 

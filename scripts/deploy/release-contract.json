@@ -21,7 +21,13 @@
     "project2.task.model.rerank.0",
     "project2.task.model.generate.0",
     "project2.task.model.completed.qa.0",
-    "project2.event.qa.question-accepted.statistics.0"
+    "project2.event.qa.question-accepted.statistics.0",
+    "project2.event.semantic",
+    "project2.task.semantic.0",
+    "project2.task.semantic.1",
+    "project2.task.semantic.2",
+    "project2.task.semantic.3",
+    "project2.dead.semantic"
   ],
   "drainQueues": [
     "project2.task.runtime.recover",
@@ -33,6 +39,11 @@
     "project2.task.model.rerank.0",
     "project2.task.model.generate.0",
     "project2.task.model.completed.qa.0",
-    "project2.event.qa.question-accepted.statistics.0"
+    "project2.event.qa.question-accepted.statistics.0",
+    "project2.event.semantic",
+    "project2.task.semantic.0",
+    "project2.task.semantic.1",
+    "project2.task.semantic.2",
+    "project2.task.semantic.3"
   ]
 }
