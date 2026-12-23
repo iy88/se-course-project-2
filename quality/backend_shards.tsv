@@ -1,5 +1,6 @@
 module	engine	fqcn	shard	dependencies	elapsed_seconds	historical_tests	historical_skipped
 account	surefire	io.github.iy88.project2.account.admin.AccountActiveAdministratorReaderTest	unit	-	0.038	2	0
+account	surefire	io.github.iy88.project2.account.admin.AccountDirectoryQueryTest	unit	-	0.763	1	0
 account	surefire	io.github.iy88.project2.account.enrollment.AccountEnrollmentInvitationTest	unit	-	4.641	4	0
 account	surefire	io.github.iy88.project2.account.kernel.AccountEmailTest	unit	-	0.020	2	0
 account	surefire	io.github.iy88.project2.account.kernel.AccountIdentityChangeServiceTest	unit	-	0.360	2	0
