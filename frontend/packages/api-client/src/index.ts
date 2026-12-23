@@ -354,9 +354,15 @@ function accountLifecycleMethods(request: AccountRequest) {
 function adminAccountMethods(request: AccountRequest) {
   const accounts = "/admin/accounts";
   const applications = "/admin/teacher-applications";
+  const list = (query?: AccountListQuery) =>
+    request<Schemas["AdminAccountViewPage"]>(accounts, { query });
+  const searchAccounts = (filters: AccountListQuery) => (query: string, page: number) =>
+    list({ ...filters, accountStatus: "ENABLED", query: query || undefined, page, size: 20 });
   return {
-    list: (query?: AccountListQuery) =>
-      request<Schemas["AdminAccountViewPage"]>(accounts, { query }),
+    list,
+    searchTeachers: searchAccounts({ role: "TEACHER", teacherQualificationStatus: "APPROVED" }),
+    searchAdministrators: searchAccounts({ role: "ADMIN" }),
+    searchMaterialTeachers: searchAccounts({ role: "TEACHER" }),
     detail: (id: string) => request<Schemas["AdminAccountView"]>(`${accounts}/${segment(id)}`),
     quotaDetail: (id: string) =>
       request<Schemas["AccountQuotaDetail"]>(`${accounts}/${segment(id)}/llm-quota`),

@@ -11273,7 +11273,8 @@
         "type": "object",
         "required": [
           "transferId",
-          "targetAccountId"
+          "targetAccountId",
+          "targetDisplayName"
         ],
         "properties": {
           "transferId": {
@@ -11283,6 +11284,9 @@
           "targetAccountId": {
             "type": "string",
             "format": "uuid"
+          },
+          "targetDisplayName": {
+            "type": "string"
           },
           "requestedAt": {
             "type": "string",
@@ -11304,7 +11308,8 @@
           "revision",
           "allowedActions",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "transferCandidates"
         ],
         "properties": {
           "itemId": {
@@ -11383,6 +11388,31 @@
                 "type": "null"
               }
             ]
+          },
+          "transferCandidates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "accountId",
+                "displayName",
+                "email"
+              ],
+              "properties": {
+                "accountId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "displayName": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string",
+                  "format": "email"
+                }
+              },
+              "additionalProperties": false
+            }
           },
           "allowedActions": {
             "type": "array",

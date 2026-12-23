@@ -57,12 +57,14 @@ function FeedbackHandlingSection({
   feedbackId,
   revision,
   stage,
+  qa,
   assignee,
   currentAccountId,
 }: {
   feedbackId: string;
   revision: number | undefined;
   stage: string;
+  qa: boolean;
   assignee: FeedbackDetail["assignee"];
   currentAccountId: string | undefined;
 }) {
@@ -82,7 +84,12 @@ function FeedbackHandlingSection({
       {canAccept ? <AcceptanceSection feedbackId={feedbackId} revision={revision} /> : null}
       <section className="feedback-section">
         <h3>分派</h3>
-        <FeedbackAssignmentForm feedbackId={feedbackId} revision={revision} />
+        <FeedbackAssignmentForm
+          key={feedbackId}
+          feedbackId={feedbackId}
+          revision={revision}
+          qa={qa}
+        />
       </section>
       {canConclude || stage === "replied" ? (
         <section className="feedback-section">
@@ -136,6 +143,7 @@ export function FeedbackDetailPanel({
       <FeedbackHandlingSection
         feedbackId={value.feedbackId}
         revision={value.revision}
+        qa={value.targetType === "answer" || value.targetType === "citation"}
         stage={value.stage}
         assignee={value.assignee}
         currentAccountId={identity?.accountId}

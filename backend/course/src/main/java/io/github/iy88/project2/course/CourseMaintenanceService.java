@@ -90,7 +90,7 @@ public class CourseMaintenanceService extends CourseSupport {
         long total = repo.maintenanceCount(effectiveStatus, disposition, actor.accountId(), actor.admin());
         List<CourseViews.MaintenanceItem> items = new ArrayList<>();
         for (CourseMaintenanceItemEntity row : rows) {
-            items.add(view(row, actor));
+            items.add(view(row, actor, false));
         }
         return new CourseViews.MaintenancePage(items, page, size, total);
     }
@@ -100,7 +100,7 @@ public class CourseMaintenanceService extends CourseSupport {
         CourseMaintenanceItemEntity item = repo.maintenanceItem(itemId, false).orElseThrow(() ->
                 CourseFailure.notFound("MAINTENANCE_ITEM_NOT_FOUND", "Maintenance item not found."));
         authorize(item, actor);
-        return view(item, actor);
+        return view(item, actor, true);
     }
 
     @Transactional
@@ -122,7 +122,7 @@ public class CourseMaintenanceService extends CourseSupport {
         var receipt = repo.maintenanceCommandReceipt(itemId, actor.accountId(), key);
         if (receipt.isPresent()) {
             requireMatchingReceipt(receipt.get(), fingerprint);
-            return view(item, actor);
+            return view(item, actor, true);
         }
         if (!OPEN.equals(item.status)) {
             throw CourseFailure.conflict("ITEM_CLOSED", "The maintenance item is closed.");
@@ -157,7 +157,7 @@ public class CourseMaintenanceService extends CourseSupport {
         saved.createdAt = now;
         repo.persist(saved);
         repo.flush();
-        return view(item, actor);
+        return view(item, actor, true);
     }
 
     private void requireMatchingReceipt(CourseMaintenanceCommandReceiptEntity receipt, String fingerprint) {
@@ -383,18 +383,28 @@ public class CourseMaintenanceService extends CourseSupport {
         throw CourseFailure.forbidden();
     }
 
-    private CourseViews.MaintenanceItem view(CourseMaintenanceItemEntity item, Actor actor) {
+    private CourseViews.MaintenanceItem view(CourseMaintenanceItemEntity item, Actor actor, boolean detail) {
         CourseEntity course = repo.course(item.courseId, false).orElse(null);
         CourseMaintenanceTransferEntity pending = repo.pendingTransfer(item.id).orElse(null);
+        List<String> actions = allowedActions(item, actor, pending);
+        List<CourseViews.MaintenanceCandidate> candidates = List.of();
+        if (detail && actions.contains("REQUEST_TRANSFER")) {
+            candidates = accountNames.transferCandidates(repo.maintainers(item.courseId).stream()
+                    .map(row -> row.accountId)
+                    .filter(id -> !id.equals(actor.accountId()))
+                    .toList());
+        }
         return new CourseViews.MaintenanceItem(item.id, item.courseId, course == null ? "" : course.name,
                 item.sourceReviewRequestId, item.requirement, item.disposition, item.status,
                 item.assigneeId == null ? null : account(item.assigneeId), item.revision, item.progress,
                 item.conclusion, pending == null ? null : new CourseViews.MaintenanceTransfer(pending.id,
-                        pending.targetAccountId, pending.requestedAt),
-                allowedActions(item, actor), item.createdAt, item.updatedAt, item.closedAt);
+                        pending.targetAccountId, displayNames(List.of(pending.targetAccountId))
+                                .getOrDefault(pending.targetAccountId, "目标维护人"), pending.requestedAt),
+                candidates, actions, item.createdAt, item.updatedAt, item.closedAt);
     }
 
-    private List<String> allowedActions(CourseMaintenanceItemEntity item, Actor actor) {
+    private List<String> allowedActions(CourseMaintenanceItemEntity item, Actor actor,
+            CourseMaintenanceTransferEntity pending) {
         if (!OPEN.equals(item.status)) {
             return List.of();
         }
@@ -410,7 +420,6 @@ public class CourseMaintenanceService extends CourseSupport {
             }
             return actions;
         }
-        CourseMaintenanceTransferEntity pending = repo.pendingTransfer(item.id).orElse(null);
         if (pending != null) {
             if (canResolveTransfer(actor, item, pending)) {
                 actions.add("ACCEPT_TRANSFER");

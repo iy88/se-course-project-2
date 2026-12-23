@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./account-picker": "./src/account-picker.tsx",
     "./not-found-page": "./src/not-found-page.tsx",
     "./notifications": "./src/notifications.tsx",
     "./notification-badge": "./src/notification-badge.tsx",

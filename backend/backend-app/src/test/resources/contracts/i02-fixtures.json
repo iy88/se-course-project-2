@@ -1285,6 +1285,7 @@
           "disposition": "SHARED_POOL",
           "status": "OPEN",
           "revision": 0,
+          "transferCandidates": [],
           "allowedActions": [],
           "createdAt": "2026-12-11T04:00:00Z",
           "updatedAt": "2026-12-11T04:00:00Z"
@@ -1307,6 +1308,7 @@
           "disposition": "SHARED_POOL",
           "status": "OPEN",
           "revision": 0,
+          "transferCandidates": [],
           "allowedActions": [],
           "createdAt": "2026-12-11T04:00:00Z",
           "updatedAt": "2026-12-11T04:00:00Z"

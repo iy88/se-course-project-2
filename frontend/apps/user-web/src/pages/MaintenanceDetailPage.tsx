@@ -1,3 +1,4 @@
+import { api } from "../api";
 import { NavigationIcon } from "@project2/ui/shell";
 import {
   isMaintenanceUnavailableError,
@@ -6,11 +7,7 @@ import {
   type CourseMaintenanceItem,
 } from "@project2/api-client/maintenance";
 import { MaintenanceActionControls } from "@project2/ui/maintenance-actions";
-import {
-  MaintenanceHistoryView,
-  MaintenanceItemFacts,
-  maintenanceAccountNames,
-} from "@project2/ui/maintenance-detail";
+import { MaintenanceHistoryView, MaintenanceItemFacts } from "@project2/ui/maintenance-detail";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { canUse, type Identity } from "../identity";
@@ -19,7 +16,6 @@ import {
   useMaintenanceHistory,
   useMaintenanceIdentity,
   useMaintenanceItem,
-  useMaintenanceTargets,
 } from "../features/course-maintenance/hooks";
 
 const historyPageSize = 20;
@@ -96,7 +92,6 @@ function MaintenanceDetailContent({
   value,
   transferId,
   identity,
-  targets,
   action,
   history,
   historyPage,
@@ -105,17 +100,12 @@ function MaintenanceDetailContent({
   value: CourseMaintenanceItem;
   transferId?: string;
   identity: Identity | null;
-  targets: ReturnType<typeof useMaintenanceTargets>;
   action: ReturnType<typeof useMaintenanceAction>;
   history: ReturnType<typeof useMaintenanceHistory>;
   historyPage: number;
   onHistoryPageChange: (page: number) => void;
 }) {
   const transferScoped = transferId !== undefined;
-  const accountNames = maintenanceAccountNames(
-    [...targets.teachers, ...targets.maintainers],
-    value.assignee,
-  );
   const canEditCourse = identity !== null && canUse(identity, "teacher");
   return (
     <section className="page">
@@ -157,12 +147,12 @@ function MaintenanceDetailContent({
             ) : null}
           </div>
         </div>
-        <MaintenanceItemFacts item={value} accountNames={accountNames} />
+        <MaintenanceItemFacts item={value} />
         <MaintenanceActionControls
           item={value}
           transferScoped={transferScoped}
           originalTransferId={transferId}
-          targets={targets}
+          targets={{ searchTeachers: api.adminAccounts.searchTeachers }}
           describeError={(failure) => maintenanceErrorMessage(failure)}
           onAction={async (body, idempotencyKey) => {
             await action.mutateAsync({ itemId: value.itemId, body, idempotencyKey });
@@ -198,7 +188,6 @@ export function MaintenanceDetailPage({
   const validId = isMaintenanceUuid(itemId);
   const item = useMaintenanceItem(identity, validId ? itemId : "");
   const action = useMaintenanceAction(identity);
-  const targets = useMaintenanceTargets(identity, item.data);
   const [historyPage, setHistoryPage] = useState(1);
   const history = useMaintenanceHistory(
     identity,
@@ -227,7 +216,6 @@ export function MaintenanceDetailPage({
       value={value}
       transferId={transferId}
       identity={identity}
-      targets={targets}
       action={action}
       history={history}
       historyPage={historyPage}

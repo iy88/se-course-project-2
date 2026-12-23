@@ -5,21 +5,7 @@ import {
   maintenanceEventActionLabel,
   maintenanceQueueStateLabel,
 } from "./maintenance-labels";
-import type { MaintenanceAccount, MaintenanceEvent, MaintenanceItem } from "./maintenance-types";
-
-export function maintenanceAccountNames(
-  accounts: readonly MaintenanceAccount[],
-  assignee?: MaintenanceAccount | null,
-): Record<string, string> {
-  const names: Record<string, string> = {};
-  for (const entry of accounts) {
-    names[entry.accountId] = entry.displayName;
-  }
-  if (assignee) {
-    names[assignee.accountId] = assignee.displayName;
-  }
-  return names;
-}
+import type { MaintenanceEvent, MaintenanceItem } from "./maintenance-types";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -30,17 +16,9 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-export function MaintenanceItemFacts({
-  item,
-  accountNames,
-}: {
-  item: MaintenanceItem;
-  accountNames?: Readonly<Record<string, string>>;
-}) {
+export function MaintenanceItemFacts({ item }: { item: MaintenanceItem }) {
   const transfer = item.pendingTransfer;
-  const targetName = transfer
-    ? (accountNames?.[transfer.targetAccountId] ?? transfer.targetAccountId)
-    : undefined;
+  const targetName = transfer?.targetDisplayName ?? "目标维护人";
   return (
     <dl className="detail maintenance-detail">
       <Row label="课程">{item.courseName}</Row>

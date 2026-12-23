@@ -6,7 +6,6 @@ import {
   CompleteActionForm,
   ProgressActionForm,
   TransferRequestForm,
-  type MaintenanceAccountOption,
   type MaintenanceTargetOptions,
 } from "./maintenance-action-forms";
 import type { MaintenanceActionRunner } from "./maintenance-action-controller";
@@ -17,7 +16,7 @@ import {
   returnToPoolActionBody,
 } from "./maintenance-action-payload";
 
-export type { MaintenanceAccountOption, MaintenanceTargetOptions };
+export type { MaintenanceTargetOptions };
 
 const buttonClassNames = {
   primary: "button",
@@ -101,12 +100,10 @@ function HandlingActions({
 function TransferActions({
   item,
   selection,
-  targets,
   runner,
 }: {
   item: MaintenanceItem;
   selection: ReturnType<typeof selectMaintenanceActions>;
-  targets?: MaintenanceTargetOptions;
   runner: MaintenanceActionRunner;
 }) {
   const { staleInvitation, showAccept, showReject, showWithdraw, showRequest, currentTransferId } =
@@ -161,7 +158,7 @@ function TransferActions({
           ) : null}
         </div>
       ) : null}
-      {showRequest ? <TransferRequestForm item={item} targets={targets} runner={runner} /> : null}
+      {showRequest ? <TransferRequestForm item={item} runner={runner} /> : null}
     </div>
   );
 }
@@ -204,7 +201,7 @@ export function MaintenanceActionControls({
         <HandlingActions item={item} selection={selection} targets={targets} runner={runner} />
       ) : null}
       {selection.hasTransferActions ? (
-        <TransferActions item={item} selection={selection} targets={targets} runner={runner} />
+        <TransferActions item={item} selection={selection} runner={runner} />
       ) : null}
     </section>
   );

@@ -186,6 +186,22 @@ test.describe("受保护的通知来源", () => {
 });
 
 test.describe("课程维护工作台", () => {
+  test("课程没有其他合格维护人时说明原因，隐藏移交表单", async ({ page }) => {
+    const { activity } = await setup(page);
+    const item = activity.state.maintenance[USER_ACTIVITY_IDS.maintenance.shared];
+    Object.assign(item, {
+      disposition: "ASSIGNED",
+      assignee: { accountId: "00000000-0000-4000-8000-000000000002", displayName: "示例教师" },
+      allowedActions: ["REQUEST_TRANSFER", "UPDATE_PROGRESS"],
+      transferCandidates: [],
+    });
+    await page.goto(`/teacher/maintenance/${item.itemId}`);
+    await expect(page.getByText("本课程暂无其他可接收移交的维护人。")).toBeVisible();
+    await expect(page.getByLabel("按邮箱或昵称搜索")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "发起移交" })).toHaveCount(0);
+    await expect(page.getByLabel("处理进展")).toBeEnabled();
+  });
+
   test("教师从共享池接手、退回、更新进展、发起/撤回移交并办结", async ({ page }) => {
     const { activity } = await setup(page);
     await page.goto("/teacher/maintenance");
@@ -218,8 +234,21 @@ test.describe("课程维护工作台", () => {
     await expect(page.getByText("负责人变更：示例教师 → 示例教师")).toHaveCount(0);
     await expect(page.getByText("负责人变更：无 → 示例教师").first()).toBeVisible();
 
-    await page.getByLabel("目标维护人").selectOption("00000000-0000-4000-8000-000000000006");
+    const filter = page.getByLabel("按邮箱或昵称搜索");
+    const candidates = page.getByLabel("目标维护人");
+    await filter.fill("missing@example.test");
+    await expect(candidates).toBeDisabled();
+    await expect(candidates).toContainText("没有匹配的账号");
+    await expect(page.getByRole("button", { name: "发起移交" })).toBeDisabled();
+    await filter.fill(" OTHER@EXAMPLE.TEST ");
+    await expect(candidates).not.toContainText("00000000-0000");
+    await candidates.selectOption({ label: "示例维护教师（other@example.test）" });
+    const transfer = page.waitForRequest("**/maintenance-items/*/actions");
     await page.getByRole("button", { name: "发起移交" }).click();
+    expect((await transfer).postDataJSON().targetAccountId).toBe(
+      "00000000-0000-4000-8000-000000000006",
+    );
+    await expect(page.locator(".detail").first()).toContainText("移交给 示例维护教师");
     await expect(page.locator(".detail").first()).toContainText("待确认移交");
     await page.getByRole("button", { name: "撤回移交" }).click();
     await expect(page.locator(".detail").first()).not.toContainText("待确认移交");

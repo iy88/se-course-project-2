@@ -29,6 +29,19 @@ function facts(page) {
   return page.locator(".detail").first();
 }
 
+test("按邮箱重新分派，提交处理人 UUID", async ({ page }) => {
+  const { server } = await openFeedback(page);
+  await openDetail(page, "示例课程 A");
+  await page.getByLabel("分派操作").selectOption("reassign");
+  await page.getByLabel("按邮箱或昵称搜索").fill("teacher@example.test");
+  await page.getByLabel("新处理人").selectOption({ label: "示例教师（teacher@example.test）" });
+  await page.getByLabel("分派原因").fill("由课程维护人跟进");
+  const assigned = page.waitForRequest("**/feedbacks/*/assignment");
+  await page.getByRole("button", { name: "提交分派" }).click();
+  expect((await assigned).postDataJSON().assigneeId).toBe(server.accountIds.teacher);
+  await expect(page.getByText("已更新处理人。")).toBeVisible();
+});
+
 test.describe("反馈列表与详情", () => {
   test("列表分页、筛选后回到第 1 页并可清除", async ({ page }) => {
     const { inbox } = await openFeedback(page);

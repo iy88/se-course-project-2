@@ -1,3 +1,5 @@
+import type { AccountOption } from "./account-picker";
+
 export type MaintenanceAccount = {
   accountId: string;
   displayName: string;
@@ -17,6 +19,7 @@ export type MaintenanceActionName =
 export type MaintenanceTransfer = {
   transferId: string;
   targetAccountId: string;
+  targetDisplayName: string;
   requestedAt?: string;
 };
 
@@ -33,6 +36,7 @@ export type MaintenanceItem = {
   progress?: string | null;
   conclusion?: string | null;
   pendingTransfer?: MaintenanceTransfer | null;
+  transferCandidates: readonly AccountOption[];
   allowedActions: readonly MaintenanceActionName[];
   createdAt: string;
   updatedAt: string;

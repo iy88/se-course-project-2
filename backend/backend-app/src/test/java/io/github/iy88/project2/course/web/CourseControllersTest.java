@@ -222,6 +222,11 @@ class CourseControllersTest {
         when(identityPort.findIdentity(id)).thenReturn(Optional.of(teacher));
         assertThat(adapter.displayNames(List.of(id))).containsEntry(id, "教师");
         assertThat(adapter.eligibleMaintainer(id)).isTrue();
+        assertThat(adapter.transferCandidates(List.of(id, UUID.randomUUID())))
+                .singleElement().satisfies(candidate -> {
+                    assertThat(candidate.accountId()).isEqualTo(id);
+                    assertThat(candidate.email()).isEqualTo("teacher@example.test");
+                });
         assertThat(adapter.administrator(id)).isFalse();
         AccountSessionIdentity.AccountIdentity admin = new AccountSessionIdentity.AccountIdentity(id,
                 "admin@example.test", "管理员", AccountSessionIdentity.Role.ADMIN,
@@ -234,6 +239,7 @@ class CourseControllersTest {
                 AccountSessionIdentity.TeacherQualificationStatus.APPROVED,
                 AccountSessionIdentity.AccountStatus.DISABLED, AccessLevel.TEACHER, 1, 1)));
         assertThat(adapter.eligibleMaintainer(id)).isFalse();
+        assertThat(adapter.transferCandidates(List.of(id))).isEmpty();
         when(identityPort.findIdentity(id)).thenThrow(new AccountSessionIdentity.Unavailable(null));
         assertThatThrownBy(() -> adapter.displayNames(List.of(id)))
                 .isInstanceOfSatisfying(CourseFailure.class,

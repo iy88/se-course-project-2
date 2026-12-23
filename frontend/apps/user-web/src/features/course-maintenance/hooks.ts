@@ -9,7 +9,6 @@ import {
 import { api } from "../../api";
 import { protectedQueryKey, type Identity } from "../../identity";
 import { sessionIdentity, useSessionState } from "../../session";
-import { courseAuthoringApi } from "../course-authoring/api";
 
 export type MaintenanceQueueTab = {
   id: string;
@@ -129,52 +128,4 @@ export function useMaintenanceAction(identity: Identity | null) {
       }
     },
   });
-}
-
-export function useMaintenanceTargets(
-  identity: Identity | null,
-  item: CourseMaintenanceItem | undefined,
-) {
-  const allowed = item?.allowedActions ?? [];
-  const needsTeachers = Boolean(item && allowed.includes("ASSIGN_FALLBACK"));
-  const needsMaintainers = Boolean(item && allowed.includes("REQUEST_TRANSFER"));
-  const teachers = useQuery({
-    queryKey: identity
-      ? protectedQueryKey(identity, "maintenance", "eligible-teachers")
-      : fallbackKey("eligible-teachers"),
-    queryFn: () =>
-      api.adminAccounts.list({
-        page: 1,
-        size: 100,
-        role: "TEACHER",
-        teacherQualificationStatus: "APPROVED",
-        accountStatus: "ENABLED",
-      }),
-    enabled: identity !== null && needsTeachers,
-    retry: false,
-  });
-  const maintainers = useQuery({
-    queryKey: identity
-      ? protectedQueryKey(identity, "maintenance", "maintainers", item?.courseId ?? "none")
-      : fallbackKey("maintainers", item?.courseId ?? "none"),
-    queryFn: () => courseAuthoringApi.getDraft(item?.courseId ?? ""),
-    enabled: identity !== null && needsMaintainers && Boolean(item?.courseId),
-    retry: false,
-  });
-  return {
-    teachers: (teachers.data?.items ?? []).map((entry) => ({
-      accountId: entry.accountId,
-      displayName: entry.displayName,
-    })),
-    teachersLoading: needsTeachers && teachers.isPending,
-    teachersError: teachers.isError,
-    teachersRetry: () => void teachers.refetch(),
-    maintainers: (maintainers.data?.maintainers ?? []).map((entry) => ({
-      accountId: entry.accountId,
-      displayName: entry.displayName,
-    })),
-    maintainersLoading: needsMaintainers && maintainers.isPending,
-    maintainersError: maintainers.isError,
-    maintainersRetry: () => void maintainers.refetch(),
-  };
 }

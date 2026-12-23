@@ -2488,6 +2488,7 @@ export interface components {
             transferId: string;
             /** Format: uuid */
             targetAccountId: string;
+            targetDisplayName: string;
             /** Format: date-time */
             requestedAt?: string;
         };
@@ -2509,6 +2510,13 @@ export interface components {
             progress?: string | null;
             conclusion?: string | null;
             pendingTransfer?: components["schemas"]["CourseMaintenanceTransfer"] | null;
+            transferCandidates: {
+                /** Format: uuid */
+                accountId: string;
+                displayName: string;
+                /** Format: email */
+                email: string;
+            }[];
             allowedActions: ("CLAIM" | "ASSIGN_FALLBACK" | "REQUEST_TRANSFER" | "ACCEPT_TRANSFER" | "REJECT_TRANSFER" | "WITHDRAW_TRANSFER" | "RETURN_TO_POOL" | "UPDATE_PROGRESS" | "COMPLETE")[];
             /** Format: date-time */
             createdAt: string;

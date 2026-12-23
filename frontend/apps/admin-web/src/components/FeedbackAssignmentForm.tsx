@@ -1,6 +1,7 @@
+import { AccountPicker } from "@project2/ui/account-picker";
 import { toast } from "@project2/ui/notifications";
 import { useRef, useState, type FormEvent } from "react";
-import type { FeedbackAssignmentRequest } from "../api";
+import { api, type FeedbackAssignmentRequest } from "../api";
 import { useFeedbackAssignment } from "../hooks/use-feedback";
 import { apiStatusMessage } from "../messages";
 
@@ -12,13 +13,40 @@ const assignmentActions: readonly { value: AssignmentAction; label: string }[] =
   { value: "reassign", label: "重新分派" },
 ];
 
-const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+function AssignmentActionSelect({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: AssignmentAction;
+  disabled: boolean;
+  onChange: (action: AssignmentAction) => void;
+}) {
+  return (
+    <label className="field">
+      <span>分派操作</span>
+      <select
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value as AssignmentAction)}
+      >
+        {assignmentActions.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 /** FB-06: the operator states the action and the reason; a reassignment names the new handler. */
 export function FeedbackAssignmentForm({
   feedbackId,
   revision,
+  qa,
 }: {
+  qa: boolean;
   feedbackId: string;
   revision: number;
 }) {
@@ -37,8 +65,8 @@ export function FeedbackAssignmentForm({
       return;
     }
     const target = assigneeId.trim();
-    if (action === "reassign" && !uuidPattern.test(target)) {
-      setError("请填写有效的处理人账号 ID。");
+    if (action === "reassign" && !target) {
+      setError("请选择处理人。");
       return;
     }
     setError(undefined);
@@ -63,24 +91,27 @@ export function FeedbackAssignmentForm({
 
   return (
     <form className="form" onSubmit={submit}>
-      <label className="field">
-        <span>分派操作</span>
-        <select
-          value={action}
-          onChange={(event) => setAction(event.target.value as AssignmentAction)}
-        >
-          {assignmentActions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <AssignmentActionSelect
+        value={action}
+        disabled={assignment.isPending}
+        onChange={(next) => {
+          setAction(next);
+          setAssigneeId("");
+          setError(undefined);
+        }}
+      />
       {action === "reassign" ? (
-        <label className="field">
-          <span>处理人账号 ID</span>
-          <input value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)} />
-        </label>
+        <>
+          <AccountPicker
+            label="新处理人"
+            search={qa ? api.adminAccounts.searchAdministrators : api.adminAccounts.searchTeachers}
+            searchAdmins={qa ? undefined : api.adminAccounts.searchAdministrators}
+            value={assigneeId}
+            onChange={setAssigneeId}
+            disabled={assignment.isPending}
+          />
+          {!qa ? <p className="panel-hint">请选择反馈对象的当前合格维护人。</p> : null}
+        </>
       ) : null}
       <label className="field field-wide">
         <span>分派原因</span>
@@ -97,7 +128,11 @@ export function FeedbackAssignmentForm({
         </p>
       ) : null}
       <div className="actions">
-        <button type="submit" className="button button-primary" disabled={assignment.isPending}>
+        <button
+          type="submit"
+          className="button button-primary"
+          disabled={assignment.isPending || (action === "reassign" && !assigneeId)}
+        >
           提交分派
         </button>
       </div>

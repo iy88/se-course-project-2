@@ -23,6 +23,26 @@ function detailWithEvidence(evidence, assigneeId = ADMIN_ID) {
   };
 }
 
+test("问答反馈按邮箱搜索时只提供管理员", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  await page.route(`**/api/v1/feedbacks/${FEEDBACK_ID}`, (route) =>
+    route.fulfill({ json: detailWithEvidence([]) }),
+  );
+  await page.goto("/feedback");
+  await page
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "示例课程 A", exact: true }) })
+    .getByRole("button", { name: "查看" })
+    .click();
+  await page.getByLabel("分派操作").selectOption("reassign");
+  await expect(page.getByLabel("账号角色")).toHaveCount(0);
+  await page.getByLabel("按邮箱或昵称搜索").fill("example.test");
+  const choices = page.getByLabel("新处理人");
+  await expect(choices).toContainText("admin@example.test");
+  await expect(choices).not.toContainText("teacher@example.test");
+});
+
 test("admin read-only evidence shares the safe raw renderer and never shows thinking or unauthorized content", async ({
   page,
 }) => {

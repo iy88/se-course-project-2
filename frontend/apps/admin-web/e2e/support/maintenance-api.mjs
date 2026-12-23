@@ -76,6 +76,7 @@ function maintenanceItems(teacherSummary, adminSummary) {
       pendingTransfer: {
         transferId: MAINTENANCE_TRANSFER_IDS.newer,
         targetAccountId: adminSummary.accountId,
+        targetDisplayName: adminSummary.displayName,
         requestedAt: "2026-12-04T02:00:00Z",
       },
       allowedActions: ["ACCEPT_TRANSFER", "REJECT_TRANSFER"],
@@ -178,7 +179,7 @@ function pushEvent(state, itemId, event) {
 }
 
 export function maintenanceListView(item) {
-  return { ...item };
+  return { ...item, transferCandidates: [] };
 }
 
 function findItem(state, itemId) {
@@ -308,6 +309,7 @@ function applyTransferAction({ state, item, body, adminSummary }) {
       item.pendingTransfer = {
         transferId,
         targetAccountId: body.targetAccountId,
+        targetDisplayName: target.displayName,
         requestedAt: now(),
       };
       item.allowedActions = ["WITHDRAW_TRANSFER", "RETURN_TO_POOL", "UPDATE_PROGRESS", "COMPLETE"];

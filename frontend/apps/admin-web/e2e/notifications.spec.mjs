@@ -117,6 +117,80 @@ test.describe("管理端通知来源", () => {
   });
 });
 
+test("兜底指派区分加载失败、暂无教师和邮箱无匹配，重试保留搜索词", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  const teacher = server.state.accounts.find(
+    (account) => account.accountId === server.accountIds.teacher,
+  );
+  teacher.accountStatus = "DISABLED";
+  await page.goto(`/maintenance/${server.maintenanceIds.fallback}`);
+  const choices = page.getByLabel("指派教师");
+  await expect(choices).toContainText("暂无可选账号");
+  await expect(choices).toBeDisabled();
+  teacher.accountStatus = "ENABLED";
+  const search = page.getByLabel("按邮箱或昵称搜索");
+  await search.fill("missing@example.test");
+  await expect(choices).toContainText("没有匹配的账号");
+  await page.route("**/admin/accounts?*", (route) =>
+    route.fulfill({ status: 503, json: { code: "DEPENDENCY_UNAVAILABLE" } }),
+  );
+  await search.fill(teacher.email);
+  await expect(page.getByText("查询账号失败。")).toBeVisible();
+  await expect(page.getByRole("button", { name: "指派教师" })).toBeDisabled();
+  await page.unroute("**/admin/accounts?*");
+  await page.getByRole("button", { name: "重试" }).click();
+  await expect(choices).toContainText(teacher.email);
+  await expect(search).toHaveValue(teacher.email);
+  await expect(choices).toHaveValue("");
+});
+
+test("兜底指派翻页清空旧选择，邮箱检索回到首页并找到第 101 名教师", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  const teacher = server.state.accounts.find(
+    (account) => account.accountId === server.accountIds.teacher,
+  );
+  for (let i = 1; i <= 100; i++) {
+    server.state.accounts.push({
+      ...teacher,
+      accountId: `77777777-7777-4777-8777-${String(i).padStart(12, "0")}`,
+      email: `teacher${i}@example.test`,
+    });
+  }
+  await page.goto(`/maintenance/${server.maintenanceIds.fallback}`);
+  const form = page.locator("form").filter({ has: page.getByLabel("指派教师") });
+  const choices = page.getByLabel("指派教师");
+  const submit = page.getByRole("button", { name: "指派教师" });
+  const previous = form.getByRole("button", { name: "上一页" });
+  const next = form.getByRole("button", { name: "下一页" });
+  await expect(previous).toBeDisabled();
+  await expect(choices).not.toContainText("teacher100@example.test");
+  await choices.selectOption(server.accountIds.teacher);
+  await expect(submit).toBeEnabled();
+  await next.click();
+  await expect(form).toContainText("第 2 页，共 101 个账号");
+  await expect(choices).toHaveValue("");
+  await expect(submit).toBeDisabled();
+  await previous.click();
+  await expect(form).toContainText("第 1 页，共 101 个账号");
+  for (let pageNo = 2; pageNo <= 6; pageNo++) {
+    await next.click();
+    await expect(form).toContainText(`第 ${pageNo} 页，共 101 个账号`);
+  }
+  await expect(next).toBeDisabled();
+  await expect(choices).toContainText("teacher100@example.test");
+  await page.getByLabel("按邮箱或昵称搜索").fill("teacher100@example.test");
+  await expect(choices.locator("option")).toHaveCount(2);
+  await expect(next).toHaveCount(0);
+  await choices.selectOption({ label: "示例教师（teacher100@example.test）" });
+  await submit.click();
+  await expect(page.getByText("已指派教师处理该事项。")).toBeVisible();
+  expect(server.state.maintenanceActionCalls.at(-1).body.targetAccountId).toBe(
+    "77777777-7777-4777-8777-000000000100",
+  );
+});
+
 test.describe("管理端课程维护兜底与处理", () => {
   test("管理员从兜底队列指派教师，并从共享池接手事项", async ({ page }) => {
     const server = await mockAdminApi(page);
@@ -134,7 +208,20 @@ test.describe("管理端课程维护兜底与处理", () => {
     await fallbackRow.getByRole("button", { name: "查看" }).click();
     await expect(page).toHaveURL(new RegExp(`/maintenance/${server.maintenanceIds.fallback}$`));
 
-    await page.getByLabel("指派教师").selectOption(server.accountIds.teacher);
+    const search = page.getByLabel("按邮箱或昵称搜索");
+    const results = page.getByLabel("指派教师");
+    await results.selectOption(server.accountIds.teacher);
+    const query = page.waitForRequest(
+      (req) => new URL(req.url()).searchParams.get("query") === "teacher@example.test",
+    );
+    await search.fill("teacher@example.test");
+    await expect(page.getByRole("button", { name: "指派教师" })).toBeDisabled();
+    const params = new URL((await query).url()).searchParams;
+    expect(params.get("role")).toBe("TEACHER");
+    expect(params.get("teacherQualificationStatus")).toBe("APPROVED");
+    expect(params.get("accountStatus")).toBe("ENABLED");
+    await results.selectOption({ label: "示例教师（teacher@example.test）" });
+    await expect(results).not.toContainText(server.accountIds.teacher);
     await page.getByRole("button", { name: "指派教师" }).click();
     await expect(page.getByText("已指派教师处理该事项。")).toBeVisible();
     await expect(page.locator(".detail").first()).toContainText("示例教师");
