@@ -16,6 +16,7 @@ export type AppPath =
   | "/notifications"
   | "/feedback"
   | "/qa"
+  | "/teacher/feedback"
   | "/teacher/maintenance"
   | `/feedback/${string}`
   | `/teacher/maintenance/${string}`
@@ -104,6 +105,7 @@ export const protectedPaths: readonly AppPath[] = [
   "/account",
   "/notifications",
   "/feedback",
+  "/teacher/feedback",
   "/teacher/maintenance",
   "/teacher",
   "/teacher-qualification-applications",
@@ -144,6 +146,7 @@ const exactEntryRules: Record<string, (identity: Identity) => boolean> = {
   "/recent-browsing": studentEntry,
   "/teacher-qualification-applications": studentEntry,
   "/feedback": studentEntry,
+  "/teacher/feedback": (identity) => identity.accessLevel === "TEACHER",
   "/teacher/maintenance": teacherEntry,
   "/teacher": teacherEntry,
   "/account": allowAnyAuthenticated,

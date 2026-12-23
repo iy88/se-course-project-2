@@ -97,8 +97,8 @@ class FeedbackPersistenceIT {
                 assertThat(submitted.duplicate()).isFalse();
                 UUID feedbackId = submitted.feedbackId();
 
-                var replay = submissions.submit(student, AccessLevel.STUDENT, "key-1", request);
-                assertThat(replay.feedbackId()).isEqualTo(feedbackId);
+                assertThat(submissions.submit(student, AccessLevel.STUDENT, "key-1", request).feedbackId())
+                        .isEqualTo(feedbackId);
 
                 assertThatThrownBy(() -> submissions.submit(student, AccessLevel.STUDENT, "key-1",
                         new FeedbackCommands.SubmitFeedback("course", course, "course_metadata", "另一段说明",
@@ -113,12 +113,15 @@ class FeedbackPersistenceIT {
 
                 var accepted = handling.accept(maintainer, AccessLevel.TEACHER, feedbackId, null);
                 assertThat(accepted.stage()).isEqualTo("in_progress");
-                var acceptedRevision = accepted.revision();
 
                 var transfer = handling.assign(maintainer, AccessLevel.TEACHER, feedbackId,
-                        new FeedbackCommands.Assignment("request_transfer", "需要课程负责人复核", acceptedRevision,
+                        new FeedbackCommands.Assignment("request_transfer", "需要课程负责人复核", accepted.revision(),
                                 null));
                 assertThat(transfer.pendingTransferRequest()).isNotNull();
+                var handler = (FeedbackViews.HandlerFeedbackDetail) queries.detail(
+                        maintainer, AccessLevel.TEACHER, feedbackId);
+                assertThat(handler.pendingTransferRequest().requestId())
+                        .isEqualTo(transfer.pendingTransferRequest().requestId());
                 var takeover = handling.assign(administrator, AccessLevel.ADMIN, feedbackId,
                         new FeedbackCommands.Assignment("take_over", "管理员接管", transfer.revision(), null));
                 assertThat(takeover.assignee().id()).isEqualTo(administrator);

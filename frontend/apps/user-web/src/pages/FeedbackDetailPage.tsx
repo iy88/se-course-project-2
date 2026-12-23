@@ -1,6 +1,7 @@
 import { NavigationIcon } from "@project2/ui/shell";
 import { useRouter } from "@tanstack/react-router";
-import { isFeedbackUuid } from "../features/feedback/api";
+import { TeacherFeedbackActions } from "../features/feedback/TeacherFeedbackActions";
+import { isFeedbackUuid, type FeedbackDetail } from "../features/feedback/api";
 import { FeedbackDisputeSection } from "../features/feedback/FeedbackDisputeForm";
 import {
   FeedbackDetailLoadError,
@@ -15,6 +16,15 @@ import {
 import { feedbackStageLabel } from "../features/feedback/labels";
 import "../features/feedback/feedback-detail.css";
 import { useFeedbackDetail, useFeedbackIdentity } from "../features/feedback/hooks";
+
+function isTeacherAssignment(value: FeedbackDetail, accountId: string) {
+  return (
+    value.assignee?.id === accountId &&
+    "evidence" in value &&
+    value.targetType !== "answer" &&
+    value.targetType !== "citation"
+  );
+}
 
 export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
   const router = useRouter();
@@ -42,7 +52,9 @@ export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
   const value = detail.data;
   if (!value) return <FeedbackDetailUnavailable />;
   const revisions = "materialRevisions" in value ? value.materialRevisions : [];
-  const canDispute = "canDispute" in value && value.canDispute;
+  const assigned =
+    identity?.accessLevel === "TEACHER" && isTeacherAssignment(value, identity.accountId);
+  const canDispute = !("evidence" in value) && "canDispute" in value && value.canDispute;
 
   return (
     <section className="page">
@@ -70,6 +82,9 @@ export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
         <FeedbackFacts detail={value} />
         <FeedbackHistoryPanel detail={value} />
         <MaterialRevisions revisions={revisions} />
+        {assigned && (
+          <TeacherFeedbackActions key={value.feedbackId} detail={value} identity={identity} />
+        )}
         <FeedbackDisputeSection
           feedbackId={value.feedbackId}
           identity={identity}

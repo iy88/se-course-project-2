@@ -76,7 +76,8 @@ public final class FeedbackViews {
     public record HandlerFeedbackDetail(UUID feedbackId, String type, String stage, long revision, String targetType,
             FeedbackAssignee assignee, String transferReason, FeedbackConclusion conclusion,
             FeedbackEvidenceSummary evidenceSummary, UUID targetVersion, String description,
-            List<FeedbackDispute> disputes, boolean canDispute, List<Evidence> evidence)
+            List<FeedbackDispute> disputes, boolean canDispute, List<Evidence> evidence,
+            FeedbackPendingTransfer pendingTransferRequest)
             implements FeedbackDetail { }
 
     public record AdminFeedbackDetail(UUID feedbackId, String type, String stage, long revision, String targetType,

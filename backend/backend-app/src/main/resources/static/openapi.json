@@ -18781,6 +18781,16 @@
           "canDispute": {
             "type": "boolean"
           },
+          "pendingTransferRequest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedbackPendingTransfer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evidence": {
             "type": "array",
             "items": {

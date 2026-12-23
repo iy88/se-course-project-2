@@ -112,7 +112,8 @@ public class FeedbackQueries {
                 feedback.assignee(), feedback.transferReason(), feedback.conclusion(),
                 FeedbackViews.evidenceSummary(feedback, materials.size()), targetVersion(feedback),
                 feedback.description(), FeedbackViews.disputes(feedbacks.events(feedback.id())),
-                feedback.stage() == FeedbackStage.REPLIED, evidence);
+                feedback.stage() == FeedbackStage.REPLIED, evidence,
+                pendingTransfers(List.of(feedback)).get(feedback.id()));
     }
 
     private static UUID targetVersion(FeedbackEntity feedback) {

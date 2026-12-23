@@ -4288,6 +4288,7 @@ export interface components {
             description: string;
             disputes: components["schemas"]["FeedbackDispute"][];
             canDispute: boolean;
+            pendingTransferRequest?: components["schemas"]["FeedbackPendingTransfer"] | null;
             evidence: components["schemas"]["FeedbackEvidence"][];
         };
         FeedbackDetail: components["schemas"]["StudentFeedbackDetail"] | components["schemas"]["HandlerFeedbackDetail"] | {
