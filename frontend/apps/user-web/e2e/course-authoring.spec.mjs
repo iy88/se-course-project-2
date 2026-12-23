@@ -131,6 +131,78 @@ test("课程封面可上传、预览并移除", async ({ page }) => {
   expect(courses.state.drafts.get(courseId).draftRevision).toBe(5);
 });
 
+test("教师端在资料 PUT 响应丢失后确认原票据并绑定资料", async ({ page }) => {
+  await createAccountDouble().attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  const courseId = courses.courseIds.draft;
+  const { materialId, fileName, mediaType } = courses.materials[1];
+  const fileId = "44444444-4444-4444-8444-444444444441";
+  const uploadId = "44444444-4444-4444-8444-444444444442";
+  const putUrl = "https://storage.example.test/teacher-material.pdf";
+  const requiredHeaders = { "content-type": mediaType };
+  let putCount = 0;
+  await page.route(`**/courses/${courseId}/draft/materials`, async (route) => {
+    expect(route.request().headers()["idempotency-key"]).toBeTruthy();
+    await route.fulfill({
+      status: 201,
+      json: {
+        materialId,
+        versionId: fileId,
+        upload: {
+          fileId,
+          uploadId,
+          fileName,
+          putUrl,
+          requiredHeaders,
+          expiresAt: "2030-01-01T00:00:00Z",
+        },
+      },
+    });
+  });
+  await page.route(putUrl, async (route) => {
+    if (route.request().method() === "OPTIONS") {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          "access-control-allow-origin": "*",
+          "access-control-allow-methods": "PUT",
+          "access-control-allow-headers": "content-type",
+        },
+      });
+      return;
+    }
+    expect(route.request().method()).toBe("PUT");
+    putCount += 1;
+    await route.abort("connectionreset");
+  });
+  await page.route(`**/material-files/${fileId}/confirm`, async (route) => {
+    expect(putCount).toBe(1);
+    expect(route.request().postDataJSON()).toEqual({ uploadId });
+    await route.fulfill({
+      json: { fileId, objectId: uploadId, uploadState: "CONFIRMED", extractionState: "WAITING" },
+    });
+  });
+
+  await signIn(page);
+  await openCourse(page, "示例课程");
+  await page.getByRole("tab", { name: "资料绑定" }).click();
+  await page.getByRole("button", { name: "添加资料" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: "新建资料并上传" }).click();
+  await dialog.getByLabel("资料名称").fill(fileName);
+  await dialog
+    .locator('input[type="file"]')
+    .setInputFiles({ name: fileName, mimeType: mediaType, buffer: Buffer.from("sample PDF") });
+  await dialog.getByRole("button", { name: "上传并确认" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() =>
+      courses.state.drafts.get(courseId).bindings.some((item) => item.materialId === materialId),
+    )
+    .toBe(true);
+});
+
 test("草稿展示等待生效的共享资料版本并支持新建资料入口", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);

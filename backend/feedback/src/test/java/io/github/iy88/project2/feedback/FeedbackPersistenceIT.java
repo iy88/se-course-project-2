@@ -230,6 +230,8 @@ class FeedbackPersistenceIT {
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(FeedbackPorts.TargetEvidence.class, () -> evidence);
+        context.registerBean(FeedbackPorts.TargetDescriptions.class,
+                () -> (target, materials) -> new FeedbackPorts.TargetDescription(List.of(), List.of()));
         context.registerBean(FeedbackPorts.MaterialRevisions.class,
                 () -> (feedbackId, materialIds) -> List.of());
         context.registerBean(QaFeedbackScenario.class, () -> new QaFeedbackScenario(new JdbcTemplate(source),

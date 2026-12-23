@@ -230,6 +230,11 @@ public class QaAttachmentCleanup {
         if (object == null || !eligibleForObjectCleanup(object, now, discard)) {
             return null;
         }
+        if (!discard && object.objectState() == QaAttachmentObjectState.STAGED
+                && extractions.executionLive(object.derivedExecutionEpoch(),
+                        now.minus(QaAttachmentExtractionService.CLAIM_TIMEOUT))) {
+            return null;
+        }
         if (attachments.existsByObjectId(objectId) || uploads.existsByObjectId(objectId)
                 || images.existsByObjectId(objectId)) {
             return null;

@@ -78,7 +78,7 @@ class MaterialMessagingTest {
     @Test
     void aDuplicateReceiptDoesNotRunExtractionAgain() {
         UUID versionId = UUID.randomUUID();
-        when(receipts.claim(any(), any())).thenReturn(false);
+        when(receipts.completed(any())).thenReturn(true);
         MessageEnvelope envelope = new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK, "1",
                 MaterialTasks.PRODUCER, MaterialTasks.EXTRACTION_TYPE, versionId, 1, versionId,
                 MaterialTasks.EXCHANGE, MaterialTasks.EXTRACT_ROUTING_KEY, 1, versionId + ":0", null, null);

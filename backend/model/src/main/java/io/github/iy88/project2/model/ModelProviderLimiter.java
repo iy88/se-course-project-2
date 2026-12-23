@@ -59,6 +59,11 @@ public interface ModelProviderLimiter {
     /** Revalidates the permit immediately before outbound dispatch. Failures are treated as denial. */
     boolean verify(Permit permit, Instant now);
 
+    /** Extends only the in-flight slot. This must not reopen dispatch or consume a new minute budget. */
+    default boolean renew(Permit permit) {
+        return false;
+    }
+
     void release(String permitRef);
 
     /** Releases a permit using its routed quota group. */

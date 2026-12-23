@@ -142,6 +142,6 @@ public class MaterialExtractionRecovery {
     }
 
     private boolean expired(MaterialExtractionEntity extraction, Instant now) {
-        return extraction.startedAt() == null || !extraction.startedAt().isAfter(now.minus(claimTimeout));
+        return !extraction.leaseLiveAt(now.minus(claimTimeout));
     }
 }

@@ -332,7 +332,7 @@ async function avatarFilePicker(page, avatar) {
   };
 }
 
-test("binds an avatar only after signed upload and confirmation; delete sends the new revision", async ({
+test("confirms an avatar after a lost signed upload response; delete sends the new revision", async ({
   page,
 }) => {
   await signedIn(page);
@@ -366,9 +366,11 @@ test("binds an avatar only after signed upload and confirmation; delete sends th
     if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers });
     expect(route.request().method()).toBe("PUT");
     expect(route.request().headers().cookie).toBeUndefined();
+    expect(route.request().headers().referer).toBeUndefined();
     expect(route.request().headers()["x-csrf-token"]).toBeUndefined();
+    expect(route.request().headers()["content-type"]).toBe("image/jpeg");
     uploaded = true;
-    return route.fulfill({ status: 200, headers });
+    return route.abort("connectionreset");
   });
   await page.route(`**/api/v1/account/profile/avatar-uploads/${id}/confirm`, (route) => {
     expect(uploaded).toBe(true);

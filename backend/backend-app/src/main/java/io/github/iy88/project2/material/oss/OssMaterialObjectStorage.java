@@ -41,9 +41,10 @@ public final class OssMaterialObjectStorage implements MaterialObjectStorage, Au
         String secret = required(environment, "OSS_ACCESS_KEY_SECRET");
         bucket = required(environment, "OSS_MATERIAL_BUCKET");
         prefix = required(environment, "OSS_PREFIX");
-        client = OssConnection.open(region, endpoint, id, secret);
+        var timeouts = OssConnection.Timeouts.fromProperties(environment::getProperty);
+        client = OssConnection.open(region, endpoint, id, secret, List.of(), timeouts);
         String browserEndpoint = "https://oss-" + region + ".aliyuncs.com";
-        signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"));
+        signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"), timeouts);
     }
 
     private static String required(Environment environment, String key) {

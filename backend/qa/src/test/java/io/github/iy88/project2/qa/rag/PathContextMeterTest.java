@@ -42,6 +42,27 @@ class PathContextMeterTest {
         assertThat(usage.remainingInputTokens()).isEqualTo(836L);
         assertThat(usage.maxOutputTokens()).isEqualTo(100L);
         assertThat(usage.countKind()).isEqualTo("EXACT");
+        assertThat(usage.nonThinkingInputLimitTokens()).isNull();
+    }
+
+    @Test
+    void reportsBothEffectiveLimitsWithOnePathMeasurement() {
+        List<List<QaPorts.MessageRef>> requested = new ArrayList<>();
+        PathContextReader reader = (sessionId, orderedPath) -> {
+            requested.add(orderedPath);
+            return path(List.of());
+        };
+        var nonThinking = new RagPipeline.ModelLimits(1500, 1400, 100);
+        PathContextMeter meter = new PathContextMeter(reader, "sys", LIMITS, nonThinking);
+
+        var preflight = meter.preflight(SESSION, List.of(), "q", List.of(UUID.randomUUID()));
+
+        assertThat(requested).containsExactly(List.of());
+        assertThat(preflight.disposition()).isEqualTo(QaPorts.ContextPreflightDisposition.DEFERRED_ATTACHMENT);
+        assertThat(preflight.usage().usedInputTokens()).isEqualTo(36L);
+        assertThat(preflight.usage().effectiveInputLimitTokens()).isEqualTo(900L);
+        assertThat(preflight.usage().nonThinkingInputLimitTokens()).isEqualTo(1400L);
+        assertThat(preflight.usage().remainingInputTokens()).isEqualTo(864L);
     }
 
     @Test
@@ -109,6 +130,7 @@ class PathContextMeterTest {
         assertThat(usage.effectiveInputLimitTokens()).isNull();
         assertThat(usage.remainingInputTokens()).isNull();
         assertThat(usage.maxOutputTokens()).isNull();
+        assertThat(usage.nonThinkingInputLimitTokens()).isNull();
     }
 
     private static QaPorts.FrozenPath path(List<QaPorts.FrozenMessage> messages) {

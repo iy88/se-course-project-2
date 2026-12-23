@@ -205,6 +205,7 @@ CREATE TABLE public.material_extraction (
     char_count integer,
     content_hash varchar(64),
     started_at timestamptz,
+    lease_heartbeat_at timestamptz,
     finished_at timestamptz,
     failure_reason text,
     next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),

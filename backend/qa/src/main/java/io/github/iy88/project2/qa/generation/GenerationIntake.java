@@ -154,12 +154,12 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
                 && generation.accessLevel() == request.accessLevel()
                 && generation.payloadHash().equals(request.payloadHash())
                 && stored.requested().equals(request.requestedOptions())
-                && generation.generationDeadline().equals(request.deadline());
+                && generation.intakeDeadline().equals(request.deadline());
     }
 
     private static QaPorts.GenerationHandle handle(QaGenerationEntity generation) {
         return new QaPorts.GenerationHandle(generation.id(), generation.questionVersionId(),
                 generation.answerVersionId(), generation.requestId(), generation.payloadHash(),
-                generation.generationDeadline(), generation.generationOptions());
+                generation.intakeDeadline(), generation.generationOptions());
     }
 }

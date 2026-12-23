@@ -98,7 +98,8 @@ class QaSessionAttachmentConcurrencyIT {
         context.registerBean(QaAttachmentStorage.class, () -> storage);
         context.registerBean(QaPorts.QaEventPort.class, () -> events);
         context.registerBean(QaPorts.DependencyAccess.class, () -> dependencies);
-        context.registerBean(QaTestDoubles.FakeGenerationIntake.class, QaTestDoubles.FakeGenerationIntake::new);
+        context.registerBean(QaTestDoubles.FakeGenerationIntake.class, () -> new QaTestDoubles.FakeGenerationIntake());
+        context.registerBean(QaGenerationOptions.Policy.class, QaGenerationOptions.Policy::dashScopeVerified);
         context.registerBean(QaPorts.ContentReader.class, QaTestDoubles.FakeContentReader::new);
         context.registerBean(QaPorts.ContextMeter.class, QaTestDoubles.FakeContextMeter::new);
         context.registerBean(QaPorts.UsageProjection.class, QaTestDoubles.FakeUsageProjection::new);

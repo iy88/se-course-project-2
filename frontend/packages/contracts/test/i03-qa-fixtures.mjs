@@ -84,7 +84,7 @@ export const generationOptions = {
     queryRewriteEnabled: true,
     thinkingLevel: "OFF",
   },
-  version: "qa-generation-options-v1",
+  version: "qa-generation-options-v2",
 };
 
 export const generationOptionsDefault = {
@@ -102,9 +102,9 @@ export const generationOptionsDefault = {
 export const generationCapabilities = {
   queryRewriteEnabledSupported: true,
   queryRewriteEnabledDefault: false,
-  supportedThinkingLevels: ["OFF"],
-  defaultThinkingLevel: "PROVIDER_DEFAULT",
-  optionsVersion: "qa-generation-options-v1",
+  supportedThinkingLevels: ["OFF", "LOW", "MEDIUM", "HIGH"],
+  defaultThinkingLevel: "MEDIUM",
+  optionsVersion: "qa-generation-options-v2",
 };
 
 export const attachmentView = {

@@ -12,11 +12,11 @@ import java.util.Set;
 
 /**
  * Frozen generation options shared by QA intake, snapshot reads, messaging payloads and model
- * execution. {@code queryRewriteEnabled} and {@code thinkingLevel} are resolved independently;
- * omitting the thinking level preserves the provider default instead of inventing a level.
+ * execution. {@code queryRewriteEnabled} and {@code thinkingLevel} are resolved independently.
  */
 public final class QaGenerationOptions {
-    public static final String OPTIONS_VERSION = "qa-generation-options-v1";
+    public static final String OPTIONS_VERSION = "qa-generation-options-v2";
+    public static final String LEGACY_OPTIONS_VERSION = "qa-generation-options-v1";
     public static final String PROVIDER_DEFAULT = "PROVIDER_DEFAULT";
     public static final String UNSUPPORTED_CODE = "QA_MODEL_OPTION_UNSUPPORTED";
     public static final String CONFLICT_CODE = "REQUEST_ID_REUSED";
@@ -37,17 +37,7 @@ public final class QaGenerationOptions {
         }
     }
 
-    /** Fixed v1 budgets mapped to the verified qwen3.8-flash provider parameter. */
-    public static Integer thinkingBudget(String level) {
-        return switch (level) {
-            case "LOW" -> 256;
-            case "MEDIUM" -> 512;
-            case "HIGH" -> 1024;
-            default -> null;
-        };
-    }
-
-    /** Normalized caller request. A null thinking level means the provider default is preserved. */
+    /** Normalized caller request. A null thinking level means the caller omitted the option. */
     public record Request(Boolean queryRewriteEnabled, ThinkingLevel thinkingLevel) {
         public Request {
             queryRewriteEnabled = queryRewriteEnabled != null && queryRewriteEnabled;
@@ -67,10 +57,6 @@ public final class QaGenerationOptions {
             if (!PROVIDER_DEFAULT.equals(thinkingLevel)) {
                 ThinkingLevel.valueOf(thinkingLevel);
             }
-        }
-
-        public static Effective defaults() {
-            return new Effective(false, PROVIDER_DEFAULT);
         }
 
         /** The provider parameter derived from this frozen value; null preserves provider default. */
@@ -93,8 +79,13 @@ public final class QaGenerationOptions {
             supportedThinkingLevels = Set.copyOf(supportedThinkingLevels);
         }
 
-        /** No explicit thinking level has been verified; omitting it preserves provider default. */
+        /** The v1 policy used to reconstruct legacy provider-default snapshots. */
         public static Policy providerDefaultOnly() {
+            return new Policy(LEGACY_OPTIONS_VERSION, true, Set.of());
+        }
+
+        /** No thinking level has been verified for this model. */
+        public static Policy unverifiedModel() {
             return new Policy(OPTIONS_VERSION, true, EnumSet.noneOf(ThinkingLevel.class));
         }
 
@@ -111,6 +102,11 @@ public final class QaGenerationOptions {
                 }
             }
             return List.copyOf(names);
+        }
+
+        private ThinkingLevel defaultThinkingLevel() {
+            return LEGACY_OPTIONS_VERSION.equals(version) || version.startsWith(LEGACY_OPTIONS_VERSION + ":")
+                    ? null : ThinkingLevel.MEDIUM;
         }
     }
 
@@ -201,7 +197,8 @@ public final class QaGenerationOptions {
             throw new UnsupportedOptionException("options.queryRewriteEnabled",
                     "Query rewrite is not supported by the configured model");
         }
-        ThinkingLevel level = normalized.thinkingLevel();
+        ThinkingLevel level = normalized.thinkingLevel() == null
+                ? policy.defaultThinkingLevel() : normalized.thinkingLevel();
         if (level != null && !policy.supportedThinkingLevels().contains(level)) {
             throw new UnsupportedOptionException("options.thinkingLevel",
                     "Thinking level " + level.name() + " is not supported by the configured model");
@@ -255,8 +252,10 @@ public final class QaGenerationOptions {
 
     public static QaViews.GenerationCapabilitiesView capabilities(Policy policy) {
         Objects.requireNonNull(policy, "policy");
+        ThinkingLevel defaultLevel = policy.defaultThinkingLevel();
         return new QaViews.GenerationCapabilitiesView(policy.queryRewriteSupported(), false,
-                policy.supportedThinkingLevelNames(), PROVIDER_DEFAULT, policy.version());
+                policy.supportedThinkingLevelNames(), defaultLevel == null ? PROVIDER_DEFAULT : defaultLevel.name(),
+                policy.version());
     }
 
     public static Resolved fromView(QaViews.GenerationOptionsView view, Policy policy) {
@@ -270,8 +269,9 @@ public final class QaGenerationOptions {
                 fingerprint(requested, effective, view.version()));
     }
 
-    public static String versionFor(String generationModel, int promptVersion, String profile) {
-        return OPTIONS_VERSION + ":" + generationModel + ":prompt-" + promptVersion + ":" + digest(profile);
+    public static String versionFor(String optionsVersion, String generationModel, int promptVersion,
+            String profile) {
+        return optionsVersion + ":" + generationModel + ":prompt-" + promptVersion + ":" + digest(profile);
     }
 
     private static String digest(String value) {

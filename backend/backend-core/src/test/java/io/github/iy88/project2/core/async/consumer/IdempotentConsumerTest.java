@@ -78,6 +78,10 @@ class IdempotentConsumerTest {
         assertEquals(DeliveryDisposition.PROCESSED,
                 consumer.consumeCleanup(task, "cleanup", "object", Instant.now(), () -> !transactions.active));
         assertEquals(1, receipts.claimed.size());
+        assertEquals(DeliveryDisposition.DUPLICATE, consumer.consumeDurable(task, "cleanup", "object",
+                Instant.now(), () -> {
+                    throw new AssertionError("completed work ran again");
+                }));
     }
 
     private record OpenRuntime(UUID epoch) implements RuntimeStateStore {
@@ -110,6 +114,11 @@ class IdempotentConsumerTest {
     private static final class InMemoryReceipts implements ConsumerReceiptStore {
 
         private final Set<ConsumerReceiptKey> claimed = new HashSet<>();
+
+        @Override
+        public boolean completed(ConsumerReceiptKey key) {
+            return claimed.contains(key);
+        }
 
         @Override
         public boolean claim(ConsumerReceiptKey key, Instant claimedAt) {

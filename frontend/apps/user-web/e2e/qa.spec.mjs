@@ -1,35 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { createReadingDouble, READING_IDS } from "./support/fake-reading-api.mjs";
-import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
 import {
   QA_IDS,
   citation,
   completedSnapshot,
   contextUsage,
-  createQaDouble,
   knownUsage,
   unknownUsage,
 } from "./support/fake-qa-api.mjs";
-
-async function setup(page, { email = "student@example.test" } = {}) {
-  const account = createAccountDouble();
-  account.signInAs(email);
-  const discovery = createDiscoveryDouble({ empty: true });
-  const qa = createQaDouble();
-  await account.attach(page);
-  await discovery.attach(page);
-  await qa.attach(page);
-  return { account, discovery, qa };
-}
-
-function sseFrame(id, event, data) {
-  const lines = [];
-  if (id !== null) lines.push(`id: ${id}`);
-  lines.push(`event: ${event}`);
-  lines.push(`data: ${JSON.stringify(data)}`);
-  return `${lines.join("\n")}\n\n`;
-}
+import { contextLimitAlert, setupQaPage as setup, sseFrame } from "./support/setup-qa-page.mjs";
 
 const userMessage = (overrides = {}) => ({
   messageId: QA_IDS.question,
@@ -61,6 +40,7 @@ test("新会话延迟创建，超限和额度拒绝保留草稿", async ({ page 
   await expect(page.getByRole("heading", { name: "有什么可以帮你？" })).toBeVisible();
   const groups = page.locator(".qa-history-group h3");
   await expect(groups).toHaveText(["今天", "昨天", "更早"]);
+  await expect(page.getByRole("button", { name: "生成选项，思考强度中" })).toHaveText("思考 · 中");
   expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
 
   const input = page.getByRole("textbox", { name: "输入问题" });
@@ -71,7 +51,11 @@ test("新会话延迟创建，超限和额度拒绝保留草稿", async ({ page 
     message: "本轮输入超出模型上下文上限，请缩短输入或新建会话。",
   });
   await page.getByRole("button", { name: "发送" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "本轮输入超出上下文上限" })).toBeVisible();
+  const alert = contextLimitAlert(page);
+  await expect(alert.getByRole("link", { name: "新建对话" })).toHaveAttribute("href", "/qa");
+  await page.getByRole("button", { name: "预览" }).click();
+  await alert.getByRole("button", { name: "编辑问题" }).click();
+  await expect(input).toBeFocused();
   await expect(input).toHaveValue("什么是低通滤波？");
 
   qa.failNextGeneration({
@@ -101,13 +85,16 @@ test("新会话延迟创建，超限和额度拒绝保留草稿", async ({ page 
     operation: "ASK",
     text: "什么是低通滤波？",
     base: { tailAnswerVersionId: null, historyRevision: "0" },
+    options: { queryRewriteEnabled: false, thinkingLevel: "MEDIUM" },
   });
 });
 
 test("渲染会话、引用面板、上下文圆环、编辑分支和重新生成", async ({ page }) => {
   const { qa } = await setup(page);
   await page.goto(`/qa/${QA_IDS.session}`);
-  await expect(page.getByRole("heading", { name: "数据结构", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "解释低通滤波", level: 1 })).toBeVisible();
+  await expect(page.locator(".qa-origin-line")).toContainText("数据结构");
+  await expect(page.locator(".qa-topbar").getByRole("status")).toHaveCount(0);
   const messageList = page.locator(".qa-message-list");
   await expect(page.locator("[data-aui-thread-root]")).toHaveCount(1);
   await expect(messageList.getByText("解释低通滤波")).toBeVisible();
@@ -259,10 +246,17 @@ test("删除用户消息及归档只读和失败回答重试", async ({ page }) 
     archivedAt: new Date().toISOString(),
     archiveReason: "SOURCE_EXPIRED",
   });
-  qa.seedSession(archivedSnapshot, { title: "已归档会话" });
+  qa.seedSession(archivedSnapshot, { title: "低通滤波的原理与应用" });
   await page.goto(`/qa/${QA_IDS.earlierSession}`);
-  await expect(page.getByText("会话已归档，仅可继续阅读。").first()).toBeVisible();
-  await expect(page.getByText(/引用的资料版本已更新或撤下/)).toBeVisible();
+  await expect(page.locator(".qa-topbar h1")).toHaveText("低通滤波的原理与应用");
+  await expect(page.locator(".qa-topbar").getByRole("status")).toHaveText("已归档");
+  await expect(page.locator(".qa-thread")).not.toContainText("已归档");
+  await expect(page.locator(".qa-composer-area")).toHaveCount(0);
+  await expect(page.locator(".qa-topbar").getByRole("link", { name: "新建问答" })).toHaveAttribute(
+    "href",
+    "/qa",
+  );
+  await expect(page.locator(".qa-main")).not.toContainText("SOURCE_EXPIRED");
   await expect(page.getByRole("textbox", { name: "输入问题" })).toHaveCount(0);
   const archivedMessages = page.locator(".qa-message-list");
   await expect(archivedMessages.getByRole("button", { name: "编辑" })).toHaveCount(0);
@@ -272,6 +266,33 @@ test("删除用户消息及归档只读和失败回答重试", async ({ page }) 
   await expect(archivedCitation).toBeVisible();
   await expect(archivedCitation.getByRole("button", { name: "反馈引用" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "新建问答" }).first()).toBeVisible();
+});
+
+test("窄屏归档会话保留标题、归档标签和新建入口，历史未加载也有标题", async ({ page }) => {
+  const { qa } = await setup(page);
+  const title = "我想下次课接着核对这些临时资料，原件和观测笔记该怎样保存？";
+  const snapshot = completedSnapshot({
+    archivedAt: new Date().toISOString(),
+    archiveReason: "ATTACHMENT_UNAVAILABLE",
+  });
+  snapshot.messages[0].text = title;
+  qa.seedSession(snapshot, { title });
+  await page.route("**/api/v1/qa/sessions?**", (route) =>
+    route.fulfill({ json: { items: [], page: 1, size: 20, total: 0 } }),
+  );
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto(`/qa/${QA_IDS.session}`);
+  const bar = page.locator(".qa-topbar");
+  await expect(bar.getByRole("heading")).toHaveText(title);
+  await expect(bar.getByRole("status")).toHaveText("已归档");
+  await expect(bar.getByRole("link", { name: "返回课程" })).toBeInViewport();
+  await expect(page.locator(".qa-main")).not.toContainText("ATTACHMENT_UNAVAILABLE");
+  expect(await bar.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  const create = bar.getByRole("link", { name: "新建问答" });
+  await expect(create).toBeInViewport();
+  await create.click();
+  await expect(page.getByRole("textbox", { name: "输入问题" })).toBeVisible();
+  await expect(bar.getByRole("status")).toHaveCount(0);
 });
 
 test("SSE 增量幂等、完成事件与游标缺口重连", async ({ page }) => {
@@ -471,6 +492,7 @@ test("历史分组、分页、删除与移动端抽屉和长历史", async ({ pa
   await expect(page.locator(".qa-history-item")).toHaveCount(25);
 
   await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
   await page.mouse.move(640, 420);
   const deleteSession = page.getByRole("button", { name: "删除会话 解释低通滤波" });
   await expect(deleteSession).toHaveCSS("opacity", "0");
@@ -483,6 +505,42 @@ test("历史分组、分页、删除与移动端抽屉和长历史", async ({ pa
     (item) => item.method === "DELETE" && item.pathname === `/api/v1/qa/sessions/${QA_IDS.session}`,
   );
   expect(deletion).toBeTruthy();
+});
+
+test("长会话只滚动消息，页面、标题栏和输入区保持在视口内", async ({ page }) => {
+  const { qa } = await setup(page);
+  const snapshot = completedSnapshot();
+  snapshot.messages[1].content = "观测结果与温差变化。\n\n".repeat(60);
+  qa.seedSession(snapshot, { title: "温差变化" });
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.locator(".qa-topbar h1")).toHaveText("温差变化");
+  const scroll = page.locator(".qa-message-scroll");
+  for (const [width, height] of [
+    [1792, 1048],
+    [1280, 520],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect
+      .poll(() => scroll.evaluate((node) => node.scrollHeight > node.clientHeight))
+      .toBe(true);
+    const sizes = await scroll.evaluate((node) => {
+      const header = document.querySelector(".app-header");
+      const workspace = document.querySelector(".qa-workspace");
+      node.scrollTop = 80;
+      return {
+        document: document.documentElement.scrollHeight,
+        header: header.offsetHeight,
+        workspace: workspace.offsetHeight,
+        scrollTop: node.scrollTop,
+        bottom: document.querySelector(".qa-composer-area").getBoundingClientRect().bottom,
+      };
+    });
+    expect(sizes.header + sizes.workspace).toBe(height);
+    expect(sizes.document).toBe(height);
+    expect(sizes.bottom).toBeCloseTo(height, 0);
+    expect(sizes.scrollTop).toBe(80);
+  }
 });
 
 test("长历史与移动端历史抽屉保持滚动位置", async ({ page }) => {
@@ -800,27 +858,6 @@ test("新对话的输入框、附件提示与额度刷新不创建会话", async
   expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
 });
 
-test("新会话可预设思考和查询改写，点击附件不丢失首问选项", async ({ page }) => {
-  const { qa } = await setup(page);
-  await page.goto("/qa");
-  await page.getByRole("button", { name: /生成选项/ }).click();
-  await page.getByRole("slider", { name: "思考强度" }).press("End");
-  const rewrite = page.getByRole("switch", { name: "查询改写" });
-  await rewrite.hover();
-  await expect(page.getByRole("tooltip")).toContainText("额外消耗额度");
-  await rewrite.click();
-  await expect(rewrite).toBeChecked();
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "添加附件" }).click();
-  await (await chooser).setFiles([]);
-  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
-  await page.getByRole("textbox", { name: "输入问题" }).fill("如何理解低通滤波？");
-  await page.getByRole("button", { name: "发送", exact: true }).click();
-  await expect
-    .poll(() => qa.state.requests.find((item) => item.body?.operation === "ASK")?.body.options)
-    .toEqual({ queryRewriteEnabled: true, thinkingLevel: "HIGH" });
-});
-
 test("选择和拖入文件均按服务端限额校验，超限不建会话", async ({ page }) => {
   const { qa } = await setup(page);
   await page.route("**/qa/capabilities", (route) =>
@@ -848,66 +885,6 @@ test("选择和拖入文件均按服务端限额校验，超限不建会话", as
     .dispatchEvent("drop", { dataTransfer: transfer });
   await expect(page.getByRole("alert")).toContainText("最多添加 1 个附件");
   expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
-});
-
-test("生成选项浮在按钮上方，不撑高输入框，只提交支持的档位", async ({ page }) => {
-  const { qa } = await setup(page);
-  qa.seedSession(
-    completedSnapshot({
-      generationOptionsCapabilities: {
-        queryRewriteEnabledSupported: true,
-        queryRewriteEnabledDefault: false,
-        supportedThinkingLevels: ["LOW", "HIGH"],
-        defaultThinkingLevel: "PROVIDER_DEFAULT",
-        optionsVersion: "qa-generation-options-v1",
-      },
-    }),
-  );
-  await page.goto(`/qa/${QA_IDS.session}`);
-  const editor = page.getByRole("textbox", { name: "输入问题" });
-  await editor.fill("请再举个例子");
-  const trigger = page.getByRole("button", { name: /生成选项/ });
-  const form = page.getByRole("form", { name: "提问输入区" });
-  const panel = page.getByRole("group", { name: "生成选项" });
-  const slider = page.getByRole("slider", { name: "思考强度" });
-  const box = await form.boundingBox();
-  await trigger.click();
-  await expect(panel).toBeVisible();
-  const expanded = await form.boundingBox();
-  expect(expanded.height).toBeCloseTo(box.height, 0);
-  const popover = await panel.boundingBox();
-  expect(popover.width).toBeLessThan(300);
-  const context = await form.locator(".qa-context-ring").boundingBox();
-  const preview = await form.locator(".qa-preview-toggle").boundingBox();
-  const toggle = await trigger.boundingBox();
-  expect(popover.y + popover.height).toBeLessThan(toggle.y);
-  expect(popover.x + popover.width).toBeCloseTo(toggle.x + toggle.width, 0);
-  expect(context.x).toBeLessThan(toggle.x);
-  expect(preview.x).toBeGreaterThan(toggle.x);
-  await expect(panel.getByRole("button", { name: "中", exact: true })).toHaveCount(0);
-  await slider.press("End");
-  await expect(slider).toHaveAttribute("aria-valuetext", "高");
-  await page.getByRole("button", { name: "恢复默认设置" }).click();
-  await expect(slider).toHaveAttribute("aria-valuetext", "默认");
-  await panel.getByRole("button", { name: "低", exact: true }).click();
-  await page.getByRole("switch", { name: "查询改写" }).click();
-  await page.setViewportSize({ width: 320, height: 600 });
-  const bounds = await panel.boundingBox();
-  expect(bounds.x).toBeGreaterThan(0);
-  expect(bounds.x + bounds.width).toBeLessThan(320);
-  expect(bounds.y + bounds.height).toBeLessThan((await trigger.boundingBox()).y);
-  await page.getByRole("switch", { name: "查询改写" }).hover();
-  const tip = await panel.getByRole("tooltip").boundingBox();
-  expect(tip.x).toBeGreaterThanOrEqual(0);
-  expect(tip.x + tip.width).toBeLessThanOrEqual(320);
-  await page.keyboard.press("Escape");
-  await expect(panel).toBeHidden();
-  await expect(trigger).toBeFocused();
-  await expect(trigger).toContainText("低");
-  await page.getByRole("button", { name: "发送", exact: true }).click();
-  await expect
-    .poll(() => qa.state.requests.find((item) => item.body?.operation === "ASK")?.body.options)
-    .toEqual({ queryRewriteEnabled: true, thinkingLevel: "LOW" });
 });
 
 test("输入区拖入文件会校验类型，上传确认前阻止重复添加和发送", async ({ page }) => {
@@ -1016,7 +993,8 @@ test("资料问答校验所在小节和版本，首问只发送资料来源，�
   expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
   await page.getByRole("textbox", { name: "输入问题" }).fill("请解释图中的标记");
   await page.getByRole("button", { name: "发送", exact: true }).click();
-  await expect(page.locator(".qa-topbar h1")).toHaveText("示例资料");
+  await expect(page.locator(".qa-topbar h1")).toHaveText("请解释图中的标记");
+  await expect(page.locator(".qa-origin-line")).toContainText("示例资料");
   await expect(page.getByRole("link", { name: "返回小节" })).toHaveAttribute(
     "href",
     `/courses/${courseId}/sections/${sectionId}`,

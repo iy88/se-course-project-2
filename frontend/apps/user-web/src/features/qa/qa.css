@@ -3,8 +3,8 @@
   --qa-reading: 800px;
   display: flex;
   position: relative;
-  height: calc(100dvh - 4rem);
-  min-height: 520px;
+  flex: 1 1 0;
+  min-height: 0;
   overflow: hidden;
   background: var(--surface);
 }
@@ -256,6 +256,7 @@
 }
 
 .qa-topbar .qa-icon-button {
+  flex: none;
   inline-size: 38px;
   block-size: 38px;
   color: var(--ink-soft);
@@ -278,6 +279,23 @@
   padding-left: 0.15rem;
 }
 
+.qa-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.qa-archived-badge {
+  flex: none;
+  padding: 0.1rem 0.5rem;
+  border-radius: 6px;
+  background: #fff3d6;
+  color: #795000;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .qa-topbar-title h1 {
   margin: 0;
   overflow: hidden;
@@ -293,6 +311,56 @@
   white-space: nowrap;
   color: var(--muted);
   font-size: 0.76rem;
+}
+
+.qa-topbar-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.qa-topbar-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-height: 34px;
+  padding: 0.35rem 0.85rem 0.35rem 0.65rem;
+  border-radius: 999px;
+  color: var(--brand-strong);
+  background: var(--brand-50);
+  font-size: 0.86rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.qa-topbar-new svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.qa-topbar-new:is(:hover, :focus-visible) {
+  background: #d9eaff;
+  text-decoration: none;
+}
+
+@media (max-width: 600px) {
+  .qa-topbar-actions {
+    gap: 0.2rem;
+  }
+
+  .qa-topbar-actions a {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .qa-topbar-actions a span {
+    display: none;
+  }
 }
 
 .qa-origin-link,
@@ -373,25 +441,6 @@
 .qa-center-actions {
   display: flex;
   gap: 0.5rem;
-}
-
-.qa-archived-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.65rem 0.85rem;
-  border: 1px solid #f0d58c;
-  border-radius: 10px;
-  background: #fff9e8;
-  color: #6b4a00;
-  font-size: 0.86rem;
-}
-
-.qa-archived-reason {
-  margin-top: 0.15rem;
-  color: #86681f;
-  font-size: 0.8rem;
 }
 
 /* ---------- message scroll & list ---------- */
@@ -913,6 +962,12 @@
   gap: 0.35rem;
 }
 
+.qa-context-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .qa-composer-error {
   margin: 0;
 }
@@ -1044,21 +1099,6 @@
 
 .qa-send-button.is-ready:hover {
   background: var(--brand-strong);
-}
-
-.qa-composer-readonly {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  width: 100%;
-  max-width: var(--qa-reading);
-  margin: 0 auto;
-  padding: 0.65rem 0.85rem;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: #fafbfc;
-  font-size: 0.86rem;
 }
 
 /* ---------- attachments ---------- */
@@ -1391,8 +1431,8 @@
 }
 
 .qa-backdrop {
-  position: fixed;
-  inset: 4rem 0 0 0;
+  position: absolute;
+  inset: 0;
   z-index: 60;
   border: 0;
   background: rgb(16 32 58 / 35%);
@@ -1496,19 +1536,16 @@
 @media (max-width: 760px) {
   .qa-workspace {
     --qa-gutter: 0.75rem;
-    height: calc(100dvh - 4rem);
-    min-height: 0;
   }
 
   .qa-sidebar {
-    position: fixed;
-    inset: 4rem auto 0 0;
+    position: absolute;
+    inset: 0 auto 0 0;
     z-index: 70;
     display: flex;
     width: min(84vw, 320px);
     max-width: 320px;
     height: auto;
-    max-height: calc(100dvh - 4rem);
     transform: translateX(-105%);
     transition: transform 0.2s ease;
     box-shadow: 8px 0 24px rgb(16 32 58 / 20%);

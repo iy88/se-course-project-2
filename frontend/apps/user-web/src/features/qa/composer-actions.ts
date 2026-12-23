@@ -1,5 +1,9 @@
-import { generationOptionsRequest, type QaGenerationOptionsDraft } from "@project2/api-client";
-import { qaErrorMessage, snapshotFromError } from "./api";
+import {
+  ApiError,
+  generationOptionsRequest,
+  type QaGenerationOptionsDraft,
+} from "@project2/api-client";
+import { CONTEXT_LIMIT_CODE, qaErrorMessage, snapshotFromError } from "./api";
 import type { QaAttachmentView, QaGenerationAccepted, QaSessionSnapshot } from "./types";
 import {
   acceptAndApply,
@@ -8,6 +12,8 @@ import {
   type ConversationHandle,
   type EditingDraft,
 } from "./workspace-requests";
+
+export type ComposerError = string | { code: typeof CONTEXT_LIMIT_CODE; answerId?: string };
 
 type Runtime = {
   options?: QaGenerationOptionsDraft;
@@ -21,7 +27,7 @@ type Runtime = {
   conversation: ConversationHandle;
   invalidateHistory: () => void;
   setSending: (value: boolean) => void;
-  setComposerError: (value: string | null) => void;
+  setComposerError: (value: ComposerError | null) => void;
   setActionError: (value: string | null) => void;
   setNotice: (value: string | null) => void;
   setDraft: (value: string) => void;
@@ -53,15 +59,15 @@ async function executeRequest(
   }
 }
 
-function reportFailure(
-  runtime: Runtime,
-  error: unknown,
-  setField: (message: string) => void,
-  requestEpoch: number,
-) {
+function reportFailure(runtime: Runtime, error: unknown, requestEpoch: number, answerId?: string) {
   if (runtime.conversation.epoch() !== requestEpoch) return;
   const errorSnapshot = snapshotFromError(error);
   if (errorSnapshot) runtime.conversation.applySnapshot(errorSnapshot, requestEpoch);
+  if (error instanceof ApiError && error.code === CONTEXT_LIMIT_CODE) {
+    runtime.setComposerError({ code: CONTEXT_LIMIT_CODE, answerId });
+    return;
+  }
+  const setField = answerId ? runtime.setActionError : runtime.setComposerError;
   setField(qaErrorMessage(error));
 }
 
@@ -87,7 +93,7 @@ export async function performSubmit(runtime: Runtime) {
   );
   const result = await executeRequest(request.requestId, request, runtime);
   if ("error" in result) {
-    reportFailure(runtime, result.error, runtime.setComposerError, result.requestEpoch);
+    reportFailure(runtime, result.error, result.requestEpoch);
   } else {
     runtime.setDraft("");
     runtime.setAttachments([]);
@@ -114,7 +120,7 @@ export async function performRegenerate(runtime: Runtime, messageId: string) {
   };
   const result = await executeRequest(request.requestId, request, runtime);
   if ("error" in result) {
-    reportFailure(runtime, result.error, runtime.setActionError, result.requestEpoch);
+    reportFailure(runtime, result.error, result.requestEpoch, messageId);
   }
   runtime.sendingRef.current = false;
   runtime.setSending(false);

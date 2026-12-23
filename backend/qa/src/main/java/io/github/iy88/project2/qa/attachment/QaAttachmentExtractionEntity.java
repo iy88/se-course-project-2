@@ -36,6 +36,9 @@ public class QaAttachmentExtractionEntity {
     @Column(name = "started_at")
     private Instant startedAt;
 
+    @Column(name = "lease_heartbeat_at")
+    private Instant leaseHeartbeatAt;
+
     @Column(name = "completed_at")
     private Instant completedAt;
 
@@ -92,6 +95,16 @@ public class QaAttachmentExtractionEntity {
         return startedAt;
     }
 
+    boolean leaseLiveAt(Instant staleBefore) {
+        Instant renewedAt = leaseHeartbeatAt == null ? startedAt : leaseHeartbeatAt;
+        return extractionStatus == QaAttachmentExtractionState.EXTRACTING
+                && renewedAt != null && renewedAt.isAfter(staleBefore);
+    }
+
+    void renewLease(Instant now) {
+        leaseHeartbeatAt = now;
+    }
+
     public Instant completedAt() {
         return completedAt;
     }
@@ -117,6 +130,7 @@ public class QaAttachmentExtractionEntity {
         attempt++;
         executionEpoch = epoch;
         startedAt = now;
+        leaseHeartbeatAt = now;
         completedAt = null;
         failureCode = null;
         retryable = false;

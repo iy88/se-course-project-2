@@ -35,8 +35,10 @@ import io.github.iy88.project2.material.version.MaterialVersionEntity;
 import io.github.iy88.project2.material.version.MaterialVersionRepository;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -114,7 +116,7 @@ class MaterialDerivedImagesUnitTest {
         MaterialExtractions service = new MaterialExtractions(extractions, blocks, images, blockImages, files,
                 versions, objects, storage, extractor, imageExtractor, tasks,
                 new MaterialExtractionLimits(32 * 1024, 64 * 1024, List.of(Duration.ofSeconds(5))),
-                transactionManager());
+                transactionManager(), Clock.fixed(NOW, ZoneOffset.UTC), 120_000);
         service.run(VERSION, 0, NOW);
 
         verify(storage, times(2)).put(anyString(), anyString(), any());
@@ -160,7 +162,7 @@ class MaterialDerivedImagesUnitTest {
         MaterialExtractions service = new MaterialExtractions(extractions, blocks, images, blockImages, files,
                 versions, objects, storage, extractor, imageExtractor, tasks,
                 new MaterialExtractionLimits(32 * 1024, 64 * 1024, List.of(Duration.ofSeconds(5))),
-                transactionManager());
+                transactionManager(), Clock.fixed(NOW, ZoneOffset.UTC), 120_000);
         service.run(VERSION, 0, NOW);
 
         verify(images, never()).persist(any());

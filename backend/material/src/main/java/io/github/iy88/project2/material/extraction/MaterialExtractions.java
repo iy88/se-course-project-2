@@ -1,5 +1,6 @@
 package io.github.iy88.project2.material.extraction;
 
+import io.github.iy88.project2.core.async.runtime.WorkLease;
 import io.github.iy88.project2.material.kernel.MaterialExtractionState;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
 import io.github.iy88.project2.material.kernel.MaterialUploadState;
@@ -16,6 +17,7 @@ import io.github.iy88.project2.material.version.MaterialVersionRepository;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,6 +30,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -50,9 +53,12 @@ public class MaterialExtractions {
     private final MaterialTextExtractor extractor;
     private final MaterialImageExtractor imageExtractor;
     private static final Duration DERIVED_CLEANUP_GRACE = Duration.ofMinutes(30);
+    private static final Duration NO_PROGRESS_TIMEOUT = Duration.ofMinutes(5);
 
     private final MaterialTasks tasks;
     private final MaterialExtractionLimits limits;
+    private final Clock clock;
+    private final Duration claimTimeout;
     private final org.springframework.transaction.support.TransactionTemplate requiresNewTx;
     private final org.springframework.transaction.support.TransactionTemplate notSupportedTx;
 
@@ -62,7 +68,8 @@ public class MaterialExtractions {
             MaterialFileRepository files, MaterialVersionRepository versions, MaterialObjectRepository objects,
             MaterialObjectStorage storage, MaterialTextExtractor extractor, MaterialImageExtractor imageExtractor,
             MaterialTasks tasks, MaterialExtractionLimits limits,
-            org.springframework.transaction.PlatformTransactionManager transactionManager) {
+            org.springframework.transaction.PlatformTransactionManager transactionManager, Clock clock,
+            @Value("${MATERIAL_EXTRACTION_CLAIM_TIMEOUT_MS:120000}") long claimTimeoutMs) {
         this.extractions = extractions;
         this.blocks = blocks;
         this.images = images;
@@ -75,6 +82,11 @@ public class MaterialExtractions {
         this.imageExtractor = imageExtractor;
         this.tasks = tasks;
         this.limits = limits;
+        this.clock = clock;
+        if (claimTimeoutMs < 1) {
+            throw new IllegalArgumentException("Material extraction claim timeout must be positive.");
+        }
+        this.claimTimeout = Duration.ofMillis(claimTimeoutMs);
         this.requiresNewTx = transactionManager == null ? null : newTemplate(transactionManager,
                 org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.notSupportedTx = transactionManager == null ? null : newTemplate(transactionManager,
@@ -87,7 +99,7 @@ public class MaterialExtractions {
             MaterialObjectStorage storage, MaterialTextExtractor extractor, MaterialImageExtractor imageExtractor,
             MaterialTasks tasks, MaterialExtractionLimits limits) {
         this(extractions, blocks, images, blockImages, files, versions, objects, storage, extractor, imageExtractor,
-                tasks, limits, null);
+                tasks, limits, null, null, 120_000);
     }
 
     private static org.springframework.transaction.support.TransactionTemplate newTemplate(
@@ -143,7 +155,7 @@ public class MaterialExtractions {
     public boolean recoverExpiredClaim(UUID versionId, int attempt, Instant now, Duration claimTimeout) {
         MaterialExtractionEntity extraction = extractions.attempt(versionId, attempt).orElse(null);
         if (extraction == null || extraction.status() != MaterialExtractionState.RUNNING
-                || (extraction.startedAt() != null && extraction.startedAt().isAfter(now.minus(claimTimeout)))) {
+                || extraction.leaseLiveAt(now.minus(claimTimeout))) {
             return false;
         }
         MaterialExtractionEntity latest = extractions.latest(versionId).orElse(null);
@@ -221,57 +233,136 @@ public class MaterialExtractions {
     }
 
     /**
-     * Runs one claimed extraction attempt. The caller acknowledges the message after this
-     * transaction commits; stale attempts only end their own record.
+     * The attempt row is the durable claim. A worker exit leaves RUNNING state for reconciliation
+     * and external reads and parsing run without a database transaction.
      */
-    @Transactional
     public void run(UUID versionId, int attempt, Instant now) {
+        runWithoutTx(() -> {
+            Claim claim = runNewTx(() -> claim(versionId, attempt, now));
+            if (claim != null) {
+                execute(claim, now);
+            }
+            return null;
+        });
+    }
+
+    private Claim claim(UUID versionId, int attempt, Instant now) {
         MaterialExtractionEntity extraction = extractions.attempt(versionId, attempt).orElse(null);
         if (extraction == null || extraction.status() != MaterialExtractionState.WAITING) {
-            return;
+            return null;
         }
-        MaterialExtractionEntity latest = extractions.latest(versionId).orElse(null);
-        if (latest != null && !latest.id().equals(extraction.id())) {
+        if (!isLatest(extraction)) {
             extraction.failed("The extraction attempt was superseded.", now);
-            return;
+            return null;
         }
         MaterialVersionEntity version = versions.find(versionId, false).orElse(null);
         MaterialFileEntity file = files.active(versionId, true).orElse(null);
         if (version == null || file == null || file.objectId() == null) {
             extraction.failed("The confirmed original is missing.", now);
-            return;
+            return null;
         }
         if (!matchesSource(version, file, extraction.sourceFileSetFingerprint())) {
-            return;
+            return null;
         }
-        extraction.start(now, "project2-material-text", "1");
-        PreparedExtraction prepared;
-        try {
-            prepared = prepareExtraction(extraction.id(), file, now);
-        } catch (PermanentExtractionException permanent) {
-            extraction.failed(permanent.getMessage(), now);
-            file.extraction(MaterialExtractionState.FAILED);
-            return;
-        } catch (RuntimeException unexpected) {
-            LOG.warn("Material extraction failed ({})", unexpected.getClass().getSimpleName());
-            failOrRetry(extraction, version, file, "Extraction failed.", now);
-            return;
-        }
-        if (prepared == null) {
-            failOrRetry(extraction, version, file, "The original object could not be read.", now);
-            return;
-        }
-        List<LockedDerivedImage> locked = lockStagedImages(extraction.id(), prepared.staged());
-        if (locked == null) {
-            failOrRetry(extraction, version, file, "The derived image staging expired.", now);
-            return;
-        }
-        // Manifest rows commit only after all external object writes have succeeded.
-        persistExtraction(extraction, file, prepared.units(), locked, now);
+        var object = objects.find(file.objectId(), false).orElse(null);
+        Instant startedAt = currentTime(now);
+        extraction.start(startedAt, "project2-material-text", "1");
+        file.extraction(MaterialExtractionState.RUNNING);
+        return new Claim(versionId, attempt, extraction.id(), file, object == null ? null : object.objectKey());
     }
 
-    private PreparedExtraction prepareExtraction(UUID extractionId, MaterialFileEntity file, Instant now) {
-        byte[] content = read(file);
+    private void execute(Claim claim, Instant fallbackTime) {
+        try (WorkLease lease = WorkLease.start(WorkLease.interval(claimTimeout), NO_PROGRESS_TIMEOUT,
+                () -> renew(claim, fallbackTime))) {
+            execute(claim, fallbackTime, lease);
+        }
+    }
+
+    private void execute(Claim claim, Instant fallbackTime, WorkLease lease) {
+        PreparedExtraction prepared;
+        try {
+            prepared = prepareExtraction(claim, fallbackTime, lease);
+        } catch (PermanentExtractionException permanent) {
+            lease.check();
+            finish(claim, fallbackTime, null, permanent.getMessage(), true);
+            return;
+        } catch (RuntimeException unexpected) {
+            lease.check();
+            LOG.warn("Material extraction failed ({})", unexpected.getClass().getSimpleName());
+            finish(claim, fallbackTime, null, "Extraction failed.", false);
+            return;
+        }
+        lease.check();
+        finish(claim, fallbackTime, prepared, "The original object could not be read.", false);
+    }
+
+    private boolean renew(Claim claim, Instant fallbackTime) {
+        return Boolean.TRUE.equals(runNewTx(() -> {
+            MaterialExtractionEntity extraction = extractions.attempt(claim.versionId(), claim.attempt()).orElse(null);
+            Instant now = currentTime(fallbackTime);
+            if (!owns(extraction, claim, now) || !isLatest(extraction)) {
+                return false;
+            }
+            extraction.renewLease(now);
+            return true;
+        }));
+    }
+
+    private void finish(Claim claim, Instant fallbackTime, PreparedExtraction prepared,
+            String failure, boolean permanent) {
+        runNewTx(() -> {
+            MaterialExtractionEntity extraction = extractions.attempt(claim.versionId(), claim.attempt()).orElse(null);
+            if (!owns(extraction, claim, currentTime(fallbackTime))) {
+                return null;
+            }
+            MaterialVersionEntity version = versions.find(claim.versionId(), false).orElse(null);
+            MaterialFileEntity file = files.active(claim.versionId(), true).orElse(null);
+            Instant now = currentTime(fallbackTime);
+            if (!owns(extraction, claim, now)) {
+                return null;
+            }
+            if (!isLatest(extraction) || version == null || file == null
+                    || !matchesSource(version, file, extraction.sourceFileSetFingerprint())) {
+                extraction.failed("The extraction attempt was superseded.", now);
+                return null;
+            }
+            if (permanent) {
+                extraction.failed(failure, now);
+                file.extraction(MaterialExtractionState.FAILED);
+                return null;
+            }
+            if (prepared == null) {
+                failOrRetry(extraction, version, file, failure, now);
+                return null;
+            }
+            List<LockedDerivedImage> locked = lockStagedImages(extraction.id(), prepared.staged());
+            if (locked == null) {
+                failOrRetry(extraction, version, file, "The derived image staging expired.", now);
+                return null;
+            }
+            persistExtraction(extraction, file, prepared.units(), locked, now);
+            return null;
+        });
+    }
+
+    private boolean owns(MaterialExtractionEntity extraction, Claim claim, Instant now) {
+        return extraction != null && extraction.id().equals(claim.extractionId())
+                && extraction.leaseLiveAt(now.minus(claimTimeout));
+    }
+
+    private boolean isLatest(MaterialExtractionEntity extraction) {
+        return extractions.latest(extraction.materialVersionId())
+                .map(latest -> latest.id().equals(extraction.id())).orElse(true);
+    }
+
+    private Instant currentTime(Instant fallback) {
+        return clock == null ? fallback : clock.instant();
+    }
+
+    private PreparedExtraction prepareExtraction(Claim claim, Instant fallbackTime, WorkLease lease) {
+        MaterialFileEntity file = claim.file();
+        byte[] content = read(claim.objectKey(), file.sizeBytes());
+        lease.progress();
         if (content == null) {
             return null;
         }
@@ -280,9 +371,11 @@ public class MaterialExtractions {
                     "The original object size does not match the confirmed size.");
         }
         MaterialTextExtractor.Result result = extractor.extract(file.fileName(), file.mediaType(), content);
+        lease.progress();
         MaterialImageExtractor.Result imageResult = imageResult(file, content);
+        lease.progress();
         List<MaterialTextExtractor.Unit> units = mergeUnits(file, result, imageResult);
-        List<StagedDerivedImage> staged = stageDerivedImages(extractionId, imageResult, now);
+        List<StagedDerivedImage> staged = stageDerivedImages(claim, imageResult, fallbackTime, lease);
         return new PreparedExtraction(units, staged);
     }
 
@@ -377,21 +470,24 @@ public class MaterialExtractions {
         return locked;
     }
 
-    private List<StagedDerivedImage> stageDerivedImages(UUID extractionId,
-            MaterialImageExtractor.Result imageResult, Instant now) {
+    private List<StagedDerivedImage> stageDerivedImages(Claim claim,
+            MaterialImageExtractor.Result imageResult, Instant fallbackTime, WorkLease lease) {
         List<StagedDerivedImage> staged = new ArrayList<>();
         UUID epoch = UUID.randomUUID();
+        Instant now = currentTime(fallbackTime);
         Instant expiresAt = now.plus(DERIVED_CLEANUP_GRACE);
         try {
             for (MaterialImageExtractor.ExtractedImage derived : imageResult.images()) {
+                lease.progress();
                 if (derived == null || derived.content().length == 0) {
                     continue;
                 }
                 UUID objectId = UUID.randomUUID();
                 String objectKey = storage.allocateKey(objectId);
                 MaterialObjectEntity object = new MaterialObjectEntity(objectId, objectKey, derived.mediaType(), now);
-                object.stage(extractionId, epoch, expiresAt);
+                object.stage(claim.extractionId(), epoch, expiresAt);
                 runNewTx(() -> {
+                    requireStagingClaim(claim, fallbackTime);
                     objects.persist(object);
                     // The stage row and cleanup intent survive a publication rollback together.
                     tasks.cleanup(objectId, objectKey, expiresAt);
@@ -402,7 +498,9 @@ public class MaterialExtractions {
             runWithoutTx(() -> {
                 try {
                     for (StagedDerivedImage item : staged) {
-                        putStagedImage(extractionId, item, now);
+                        lease.progress();
+                        putStagedImage(claim, item, fallbackTime);
+                        lease.progress();
                     }
                 } catch (IOException unavailable) {
                     throw new IllegalStateException("Derived material image storage failed.", unavailable);
@@ -416,8 +514,17 @@ public class MaterialExtractions {
         return staged;
     }
 
-    private void putStagedImage(UUID extractionId, StagedDerivedImage item, Instant now) throws IOException {
+    private void requireStagingClaim(Claim claim, Instant fallbackTime) {
+        MaterialExtractionEntity extraction = extractions.attempt(claim.versionId(), claim.attempt()).orElse(null);
+        if (!owns(extraction, claim, currentTime(fallbackTime)) || !isLatest(extraction)) {
+            throw new IllegalStateException("Material extraction claim is stale.");
+        }
+    }
+
+    private void putStagedImage(Claim claim, StagedDerivedImage item, Instant fallbackTime) throws IOException {
+        UUID extractionId = claim.extractionId();
         runNewTx(() -> {
+            requireStagingClaim(claim, fallbackTime);
             objects.find(item.objectId(), true).orElseThrow().startDerivedPut(extractionId, item.epoch());
             return null;
         });
@@ -428,7 +535,7 @@ public class MaterialExtractions {
             if (!object.stagedFor(extractionId, item.epoch())) {
                 // Cleanup may have deleted the key before the provider acknowledged this PUT.
                 object.claimCleanup();
-                tasks.cleanup(object.id(), object.objectKey(), now);
+                tasks.cleanup(object.id(), object.objectKey(), currentTime(fallbackTime));
             }
             return null;
         });
@@ -462,6 +569,9 @@ public class MaterialExtractions {
     private <T> T runWithoutTx(java.util.function.Supplier<T> work) {
         return notSupportedTx == null ? work.get() : notSupportedTx.execute(status -> work.get());
     }
+
+    private record Claim(UUID versionId, int attempt, UUID extractionId, MaterialFileEntity file,
+            String objectKey) { }
 
     private record StagedDerivedImage(UUID objectId, String objectKey, UUID epoch,
             MaterialImageExtractor.ExtractedImage image) { }
@@ -499,14 +609,13 @@ public class MaterialExtractions {
         tasks.extraction(version.id(), nextAttempt, nextAttempt + 1, due);
     }
 
-    private byte[] read(MaterialFileEntity file) {
+    private byte[] read(String objectKey, long sizeBytes) {
+        if (objectKey == null) {
+            return null;
+        }
         try {
-            var stored = objects.find(file.objectId(), false).orElse(null);
-            if (stored == null) {
-                return null;
-            }
             byte[][] holder = new byte[1][];
-            storage.read(stored.objectKey(), file.sizeBytes(), content -> holder[0] = content);
+            storage.read(objectKey, sizeBytes, content -> holder[0] = content);
             return holder[0];
         } catch (IOException unavailable) {
             LOG.warn("Material object read failed ({})", unavailable.getClass().getSimpleName());

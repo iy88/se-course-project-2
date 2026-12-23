@@ -74,7 +74,15 @@ body {
   padding: 0 0 3.2rem;
 }
 
-.app-main.qa-main {
+.app:has(> .qa-layout > .qa-workspace) {
+  height: 100dvh;
+  min-height: 0;
+}
+
+.app-main.qa-layout {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   padding: 0;
 }
 

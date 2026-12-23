@@ -831,7 +831,7 @@ class QaPersistenceIT {
             context.registerBean(QaPorts.FeedbackAuthorizer.class, () -> authorizer);
             context.registerBean(QaPorts.ActivityRouter.class, () -> activityRoute);
             context.registerBean(QaGenerationOptions.Policy.class,
-                    () -> QaGenerationOptions.Policy.dashScopeVerified());
+                    () -> intake.optionsPolicy);
             context.register(JpaIntegrationConfiguration.class, QaRepository.class,
                     QaSnapshotAssembler.class, QaGenerationService.class, QaSessionService.class, QaSessionPorts.class,
                     QaFeedbackService.class, QaActivityOutbox.class, QaActivityReader.class, JpaRuntimeStateStore.class,

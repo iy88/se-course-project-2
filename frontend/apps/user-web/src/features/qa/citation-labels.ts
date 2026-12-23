@@ -6,7 +6,11 @@ export function citationAvailabilityLabel(availability: QaCitationView["availabi
   return "暂时无法确认";
 }
 
-export function citationDisplayTitle(citation: QaCitationView): string {
+export function citationDisplayTitle(citation: {
+  titleSnapshot: string | null;
+  fileNameSnapshot: string | null;
+  locators: QaCitationView["locators"];
+}): string {
   const title = citation.titleSnapshot?.trim() ?? "";
   // Indexed material titles may start with the exact locator of the source block.
   const ref = citation.locators.find(({ unitRef }) => title.startsWith(unitRef + " "))?.unitRef;

@@ -98,6 +98,22 @@ function describeSource(origin: QaOrigin, pending: boolean): Source | null {
   };
 }
 
+function materialSectionHint(
+  preview: QaCreateSessionRequest | undefined,
+  origin: QaOrigin | undefined,
+  titles: QaTitleSnapshots | null | undefined,
+  sourceSectionId?: string,
+) {
+  // Section IDs are navigation hints only for materials. Never add them to QA-01.
+  if (preview?.origin !== "MATERIAL" || !titles?.sectionTitle) return undefined;
+  if (!origin) return sourceSectionId;
+  return origin.type === "MATERIAL" &&
+    origin.courseId === preview.courseId &&
+    origin.materialVersionId === preview.materialVersionId
+    ? sourceSectionId
+    : undefined;
+}
+
 export function QaSourceProvider({
   identity,
   entry,
@@ -120,16 +136,7 @@ export function QaSourceProvider({
     staleTime: 30_000,
   });
 
-  // Section IDs are navigation hints only for materials. Never add them to QA-01.
-  const materialSection =
-    preview?.origin === "MATERIAL" &&
-    titles.data?.sectionTitle &&
-    (!origin ||
-      (origin.type === "MATERIAL" &&
-        origin.courseId === preview.courseId &&
-        origin.materialVersionId === preview.materialVersionId))
-      ? sourceSectionId
-      : undefined;
+  const materialSection = materialSectionHint(preview, origin, titles.data, sourceSectionId);
   const current = origin
     ? { ...origin, sectionId: origin.sectionId ?? materialSection }
     : preview && {

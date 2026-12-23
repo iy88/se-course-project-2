@@ -77,32 +77,33 @@ class GenerationProviderContractTest {
 
     @Test
     void validatesFrozenOptionsCapabilitiesAndCallMetadata() {
+        var effort = GenerationProvider.ReasoningEffort.MEDIUM;
         var options = new GenerationProvider.GenerationOptions(64, 0.2, 0.8,
-                new GenerationProvider.ThinkingOptions(true, 128));
+                new GenerationProvider.ThinkingOptions(true, effort));
         var request = new GenerationProvider.GenerationRequest(
                 List.of(GenerationProvider.Message.user("hi")), "qwen3.8-flash", options);
         assertEquals(64, request.maxOutputTokens());
         assertEquals(0.2, request.temperature());
         assertEquals(0.8, request.topP());
         assertEquals(Boolean.TRUE, request.enableThinking());
-        assertEquals(128, request.thinkingBudgetTokens());
+        assertEquals(effort, request.reasoningEffort());
         assertEquals(options, request.options());
         assertThrows(IllegalArgumentException.class,
                 () -> new GenerationProvider.GenerationOptions(0, null, null,
                         GenerationProvider.ThinkingOptions.NONE));
         assertThrows(IllegalArgumentException.class,
                 () -> new GenerationProvider.GenerationOptions(64, null, null,
-                        new GenerationProvider.ThinkingOptions(false, 10)));
+                        new GenerationProvider.ThinkingOptions(false, effort)));
         assertThrows(IllegalArgumentException.class,
-                () -> new GenerationProvider.ThinkingOptions(true, 0));
+                () -> new GenerationProvider.ThinkingOptions(null, effort));
         var capabilities = new GenerationProvider.ProviderCapabilities(
                 Set.of("qwen3.8-flash"), Set.of());
         assertTrue(capabilities.supportsEnableThinking("qwen3.8-flash"));
         assertFalse(capabilities.supportsEnableThinking("other"));
-        assertFalse(capabilities.supportsThinkingBudget("qwen3.8-flash"));
+        assertFalse(capabilities.supportsReasoningEffort("qwen3.8-flash"));
         assertThrows(IllegalArgumentException.class,
                 () -> new GenerationProvider.ProviderCapabilities(Set.of(),
-                        Set.of("budget-only")));
+                        Set.of("effort-only")));
         var metadata = new GenerationProvider.CallMetadata("dashscope", "qwen3.8-flash", options,
                 options, Duration.ofMillis(12));
         assertEquals(12L, metadata.elapsedMillis());

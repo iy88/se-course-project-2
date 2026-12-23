@@ -12,6 +12,7 @@ import io.github.iy88.project2.account.verification.AccountEmailCodes.Purpose;
 import io.github.iy88.project2.account.verification.AccountEmailCodes;
 import io.github.iy88.project2.account.verification.AccountInvitationLinks;
 import io.github.iy88.project2.account.verification.AccountVerificationDelivery;
+import io.github.iy88.project2.smtp.MailDelivery.Result;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.http.ApiFailure;
 import io.github.iy88.project2.http.RateLimited;
@@ -274,11 +275,13 @@ class AccountLifecycleSecurityIT {
             var issued = rig.security.requestEntry(EMAIL, Purpose.PASSWORD_RESET, NONCE, IP, "retry");
             var attempts = new ArrayList<String>();
             var mailer = new AccountVerificationDelivery(rig.store, rig.crypto, rig.outbox,
-                    (recipient, subject, body) -> {
+                    (recipient, subject, body, beginSubmission) -> {
                         attempts.add(body);
                         if (attempts.size() == 1) {
-                            throw new IllegalStateException("Synthetic transport failure");
+                            return Result.NOT_SENT;
                         }
+                        assertThat(beginSubmission.getAsBoolean()).isTrue();
+                        return Result.ACCEPTED;
                     }, fixture.clock, fixture.transactions(), Rig.LINKS);
             assertThat(mailer.deliver(issued.first())).isEqualTo(DeliveryDisposition.PROCESSED);
             assertThat(mailer.deliver(issued.first())).isEqualTo(DeliveryDisposition.DUPLICATE);
@@ -481,8 +484,12 @@ class AccountLifecycleSecurityIT {
                     new AccountVerificationSettings(invitationTtl, emailVerificationTtl, Duration.ofDays(1)),
                     AccountRateLimitSettings.from(RuntimeTestProperties.environment()),
                     fixture.service(fixture.redis, null), revoker, fixture.transactions());
-            delivery = new AccountVerificationDelivery(store, crypto, outbox, (recipient, subject, body) ->
-                    inbox.put(recipient, body), fixture.clock, fixture.transactions(), LINKS);
+            delivery = new AccountVerificationDelivery(store, crypto, outbox,
+                    (recipient, subject, body, beginSubmission) -> {
+                        assertThat(beginSubmission.getAsBoolean()).isTrue();
+                        inbox.put(recipient, body);
+                        return Result.ACCEPTED;
+                    }, fixture.clock, fixture.transactions(), LINKS);
         }
 
         void deliver(String email) {

@@ -339,9 +339,9 @@
             },
             "effective": {
               "queryRewriteEnabled": false,
-              "thinkingLevel": "PROVIDER_DEFAULT"
+              "thinkingLevel": "MEDIUM"
             },
-            "version": "qa-generation-options-v1"
+            "version": "qa-generation-options-v2"
           },
           "createdAt": "2026-12-19T00:00:00Z"
         }

@@ -132,7 +132,7 @@ class AccountMailDeliveryIT {
     }
 
     @Test
-    void smtpAcceptanceWithoutPersistedResultReusesTheSameMail() throws Exception {
+    void unknownSmtpResultPreventsAutomaticResubmissionAndKeepsTheCodeUsable() throws Exception {
         var env = environment();
         var probe = new ProbeMail(env.smtp());
         probe.failAfterAcceptance();
@@ -152,23 +152,17 @@ class AccountMailDeliveryIT {
             var firstRow = verification(fixture, verification);
             assertThat(firstRow.deliveryAttempts()).isEqualTo(1);
             assertThat(firstRow.deliveredAt()).isNull();
-            assertThat(firstRow.protectedCode()).isNotNull();
-            assertThat(outbox(fixture, verification, 2).publishState()).isEqualTo("PENDING");
+            assertThat(firstRow.protectedCode()).isNull();
+            assertThat(firstRow.deliveryOutcome()).isEqualTo("UNKNOWN");
+            assertThat(count(fixture, "async_outbox", "event_or_task_id", verification)).isEqualTo(1);
             assertThat(probe.sends()).isEqualTo(1);
 
-            fixture.clock.tick(Duration.ofSeconds(31));
-            rig.publish();
-            rig.consume(Set.of(outbox(fixture, verification, 2).messageId()));
-            var second = rig.await(student, CODE_SUBJECT);
-            if (!code(second).equals(code)) {
-                throw new IllegalStateException("Retry changed the verification code");
-            }
-            var secondRow = verification(fixture, verification);
-            assertThat(secondRow.expiresAt()).isEqualTo(firstRow.expiresAt());
-            assertThat(secondRow.deliveryAttempts()).isEqualTo(2);
-            assertThat(secondRow.deliveredAt()).isNotNull();
-            assertThat(secondRow.protectedCode()).isNull();
-            assertThat(probe.sends()).isEqualTo(2);
+            var envelope = envelope(fixture, verification, 1);
+            fixture.clock.tick(Duration.ofSeconds(61));
+            assertThat(rig.publish(envelope)).isEqualTo(RabbitPublisher.Outcome.CONFIRMED);
+            rig.consumeOne(envelope.messageId());
+            assertThat(verification(fixture, verification)).isEqualTo(firstRow);
+            assertThat(probe.sends()).isEqualTo(1);
 
             register(mvc, entry, student, code);
             assertThat(account(fixture, student).role()).isEqualTo("STUDENT");
@@ -418,11 +412,12 @@ class AccountMailDeliveryIT {
 
     private static Verification verification(SessionTestFixture fixture, UUID id) {
         return fixture.jdbc().queryForObject("""
-                SELECT expires_at, delivered_at, consumed_at, protected_code, delivery_attempts, invitation_id
+                SELECT expires_at, delivered_at, consumed_at, protected_code, delivery_attempts, invitation_id,
+                       delivery_outcome
                 FROM public.account_email_verification WHERE id=?
                 """, (row, index) -> new Verification(id, instant(row, "expires_at"), instant(row, "delivered_at"),
                 instant(row, "consumed_at"), row.getString("protected_code"), row.getInt("delivery_attempts"),
-                row.getObject("invitation_id", UUID.class)), id);
+                row.getObject("invitation_id", UUID.class), row.getString("delivery_outcome")), id);
     }
 
     private static Outbox outbox(SessionTestFixture fixture, UUID event, int dispatch) {
@@ -548,7 +543,7 @@ class AccountMailDeliveryIT {
     private record Session(Cookie cookie, String csrf) { }
 
     private record Verification(UUID id, Instant expiresAt, Instant deliveredAt, Instant consumedAt,
-            String protectedCode, int deliveryAttempts, UUID invitationId) { }
+            String protectedCode, int deliveryAttempts, UUID invitationId, String deliveryOutcome) { }
 
     private record Outbox(UUID messageId, String publishState, int publishAttempts, Instant nextPublishAt) { }
 
@@ -574,14 +569,15 @@ class AccountMailDeliveryIT {
         }
 
         @Override
-        public void sendHtml(String recipient, String subject, String html) {
-            // Accept the message through the real adapter first, then fail the completion write.
-            delegate.sendHtml(recipient, subject, html);
+        public Result sendHtml(String recipient, String subject, String html,
+                java.util.function.BooleanSupplier beginSubmission) {
+            Result result = delegate.sendHtml(recipient, subject, html, beginSubmission);
             sends.incrementAndGet();
-            if (failAfterAcceptance) {
+            if (failAfterAcceptance && result == Result.ACCEPTED) {
                 failAfterAcceptance = false;
                 throw new IllegalStateException("Synthetic post-acceptance failure");
             }
+            return result;
         }
     }
 

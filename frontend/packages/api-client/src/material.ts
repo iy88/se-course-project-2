@@ -1,5 +1,10 @@
 import type { Options } from "./index";
 import type { components } from "@project2/contracts";
+import {
+  putObject,
+  UPLOAD_CONFIRM_TIMEOUT_MS,
+  type ObjectUploadOptions,
+} from "@project2/api-client/object-upload";
 
 type Schemas = components["schemas"];
 
@@ -113,8 +118,7 @@ function materialAuthoringMethods(request: MaterialRequest) {
       request<ConfirmedMaterialUpload>(`/material-files/${resourceId(fileId)}/confirm`, {
         method: "POST",
         body,
-        // Confirming hashes the uploaded original server-side; 10 s is too short for a near-limit file.
-        timeout: 180_000,
+        timeout: UPLOAD_CONFIRM_TIMEOUT_MS,
       }),
     submitMaterialVersion: (
       versionId: string,
@@ -219,28 +223,7 @@ export function materialMethods(request: MaterialRequest) {
   };
 }
 
-export type MaterialObjectUploadResult = {
-  /** Storage response status when one arrived; absent for network errors and idle aborts. */
-  status?: number;
-  /** True when the no-progress watchdog aborted the PUT request. */
-  timedOut: boolean;
-};
-
-export type MaterialObjectUploadOptions = {
-  /** Maximum wait without upload progress or a response before aborting the PUT. */
-  idleTimeoutMs: number;
-  onProgress?: (percent: number) => void;
-  onConfirming?: () => void;
-  /** Test seam; production uses the browser XMLHttpRequest. */
-  createRequest?: () => XMLHttpRequest;
-};
-
-function positiveIdleTimeout(value: number): number {
-  if (!Number.isFinite(value) || value < 1) {
-    throw new TypeError("Expected a positive upload idle timeout.");
-  }
-  return value;
-}
+type MaterialObjectUploadOptions = ObjectUploadOptions & { onConfirming?: () => void };
 
 function hasHttpStatus(error: unknown): boolean {
   return (
@@ -252,106 +235,6 @@ function hasHttpStatus(error: unknown): boolean {
 }
 
 /**
- * Sends one file to its signed HTTPS object URL without the session cookie. The idle watchdog
- * starts before send, resets only when the uploaded byte count actually grows, and stays armed
- * after the final upload frame so a response must still arrive within the configured window.
- * There is deliberately no absolute request timeout.
- */
-export function putMaterialObject(
-  ticket: MaterialUploadTicket,
-  file: Blob,
-  options: MaterialObjectUploadOptions,
-): Promise<MaterialObjectUploadResult> {
-  let idleTimeoutMs: number;
-  try {
-    idleTimeoutMs = positiveIdleTimeout(options.idleTimeoutMs);
-  } catch (error) {
-    return Promise.reject(error);
-  }
-  let target: URL;
-  try {
-    target = new URL(ticket.putUrl);
-  } catch {
-    return Promise.reject(new Error("上传地址不可用，请重新申请上传。"));
-  }
-  if (target.protocol !== "https:" || target.username !== "" || target.password !== "") {
-    return Promise.reject(new Error("上传地址不可用，请重新申请上传。"));
-  }
-
-  return new Promise<MaterialObjectUploadResult>((resolve, reject) => {
-    let request: XMLHttpRequest;
-    try {
-      request = options.createRequest ? options.createRequest() : new XMLHttpRequest();
-      request.open("PUT", target);
-      request.withCredentials = false;
-      for (const [name, value] of Object.entries(ticket.requiredHeaders)) {
-        request.setRequestHeader(name, value);
-      }
-    } catch (error) {
-      reject(error);
-      return;
-    }
-
-    let settled = false;
-    let timedOut = false;
-    let lastLoaded = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    const clearTimer = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-    };
-    const finish = (status?: number) => {
-      if (settled) return;
-      settled = true;
-      clearTimer();
-      resolve({ status, timedOut });
-    };
-    const arm = () => {
-      clearTimer();
-      timer = setTimeout(() => {
-        timer = undefined;
-        if (settled) return;
-        settled = true;
-        timedOut = true;
-        clearTimer();
-        try {
-          request.abort();
-        } finally {
-          resolve({ status: undefined, timedOut: true });
-        }
-      }, idleTimeoutMs);
-    };
-
-    request.upload.onprogress = (event) => {
-      if (settled || event.loaded <= lastLoaded) return;
-      lastLoaded = event.loaded;
-      arm();
-      if (event.lengthComputable && event.total > 0) {
-        options.onProgress?.(Math.min(100, Math.round((event.loaded / event.total) * 100)));
-      }
-    };
-    // Keep a finite idle window for the response after the final upload frame.
-    request.upload.onload = () => {
-      if (!settled) arm();
-    };
-    request.onload = () => finish(request.status);
-    request.onerror = () => finish(undefined);
-    request.onabort = () => finish(undefined);
-    request.ontimeout = () => finish(undefined);
-
-    arm();
-    try {
-      request.send(file);
-    } catch {
-      finish(undefined);
-    }
-  });
-}
-
-/**
  * Uploads a material file and lets the server confirmation decide the outcome even when the PUT
  * response was lost or aborted. A storage rejection keeps its own message; a non-HTTP confirmation
  * failure stops the flow with clear guidance, while explicit server rejections stay untouched.
@@ -360,9 +243,9 @@ export async function uploadAndConfirmMaterial(
   ticket: MaterialUploadTicket,
   file: Blob,
   confirm: () => Promise<unknown>,
-  options: MaterialObjectUploadOptions,
+  options: MaterialObjectUploadOptions = {},
 ): Promise<void> {
-  const result = await putMaterialObject(ticket, file, options);
+  const result = await putObject(ticket, file, options);
   if (
     result.status !== undefined &&
     result.status >= 400 &&

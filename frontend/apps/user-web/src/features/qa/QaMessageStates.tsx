@@ -1,8 +1,6 @@
 import { NavigationIcon } from "@project2/ui/shell";
 import { useQaSource } from "./QaSource";
 import { qaErrorMessage } from "./api";
-import type { QaSessionSnapshot } from "./types";
-import { ArchiveReason } from "./workspace-utils";
 
 export function QaWelcome({ emptySession }: { emptySession: boolean }) {
   const source = useQaSource();
@@ -37,20 +35,6 @@ export function QaWelcome({ emptySession }: { emptySession: boolean }) {
         </>
       )}
     </section>
-  );
-}
-
-export function QaArchivedBanner({ snapshot }: { snapshot: QaSessionSnapshot }) {
-  return (
-    <div className="qa-archived-banner" role="status">
-      <div>
-        <strong>会话已归档，仅可继续阅读。</strong>
-        <p className="qa-archived-reason">
-          <ArchiveReason reason={snapshot.archiveReason} />
-          ，历史消息与引用仍可查看。
-        </p>
-      </div>
-    </div>
   );
 }
 

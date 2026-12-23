@@ -5,7 +5,8 @@ import type {
   QaGenerationOptionsDraft,
 } from "@project2/api-client";
 import { ComposerInput } from "./ComposerInput";
-import { ComposerEditingBanner } from "./ComposerPanels";
+import type { ComposerError } from "./composer-actions";
+import { ComposerEditingBanner, ComposerErrorBanner } from "./ComposerPanels";
 import { QaGenerationOptionsControl } from "./QaGenerationOptionsControl";
 import { ComposerToolbar } from "./ComposerToolbar";
 import type { QaComponents } from "./component-types";
@@ -31,7 +32,8 @@ export type QaComposerProps = {
   onSubmit: (text: string) => void;
   contextUsage: QaContextUsage | null;
   streamStatus: QaSseStatus;
-  error: string | null;
+  error: ComposerError | null;
+  onEditRejectedAnswer?: () => void;
   components: QaComponents;
   options?: QaGenerationOptionsDraft;
   onOptionsChange?: (options: QaGenerationOptionsDraft) => void;
@@ -39,15 +41,12 @@ export type QaComposerProps = {
 };
 
 function canSubmitComposer(
-  disabled: boolean,
-  sending: boolean,
-  generating: boolean,
-  attachmentBusy: boolean,
+  blocked: boolean,
   editing: boolean,
   draft: string,
   attachments: QaAttachmentView[],
 ): boolean {
-  if (disabled || sending || generating || attachmentBusy) return false;
+  if (blocked) return false;
   if (editing) return draft.trim() !== "";
   return draft.trim() !== "" || attachments.some((item) => item.availability === "AVAILABLE");
 }
@@ -71,6 +70,7 @@ export function QaComposer({
   contextUsage,
   streamStatus,
   error,
+  onEditRejectedAnswer,
   components,
   options,
   onOptionsChange,
@@ -83,15 +83,9 @@ export function QaComposer({
     onOptionsChange,
     capabilities,
   );
-  const canSubmit = canSubmitComposer(
-    disabled,
-    sending,
-    generating,
-    attachmentBusy,
-    editing,
-    draft,
-    attachments,
-  );
+  const actionDisabled = disabled || sending || generating;
+  const blocked = actionDisabled || attachmentBusy;
+  const canSubmit = canSubmitComposer(blocked, editing, draft, attachments);
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -107,7 +101,7 @@ export function QaComposer({
 
   const pickerProps: AttachmentPickerProps = {
     sessionId,
-    disabled: disabled || sending || generating,
+    disabled: actionDisabled,
     value: attachments,
     attachmentLimits,
     onChange: onAttachmentsChange,
@@ -117,11 +111,12 @@ export function QaComposer({
 
   return (
     <form className="qa-composer" onSubmit={handleSubmit} aria-label="提问输入区">
-      {error ? (
-        <p className="qa-composer-error notice notice-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <ComposerErrorBanner
+        error={error}
+        disabled={blocked}
+        focusDraft={editor.focusDraft}
+        onEditRejectedAnswer={onEditRejectedAnswer}
+      />
       <div className={`qa-composer-box${editing ? " is-editing" : ""}`}>
         {editing ? <ComposerEditingBanner onCancelEdit={onCancelEdit} /> : null}
         <AttachmentPicker {...pickerProps} />
@@ -139,7 +134,7 @@ export function QaComposer({
             <QaGenerationOptionsControl
               value={effectiveOptions}
               capabilities={capabilities}
-              disabled={disabled || sending || generating}
+              disabled={actionDisabled}
               onChange={updateOptions}
             />
           }
@@ -147,6 +142,7 @@ export function QaComposer({
           onTogglePreview={editor.togglePreview}
           streamStatus={streamStatus}
           contextUsage={contextUsage}
+          thinkingLevel={effectiveOptions.thinkingLevel}
           editing={editing}
           sending={sending}
           generating={generating}

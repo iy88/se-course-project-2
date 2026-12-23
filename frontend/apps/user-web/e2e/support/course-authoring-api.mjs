@@ -3,7 +3,7 @@
 // course taxonomy choices, review/offline requests and withdraw. State lives in memory only.
 
 import { randomUUID } from "node:crypto";
-import { handleCoverRequest } from "./course-cover-api.mjs";
+import { coverStorageOrigin, handleCoverRequest } from "./course-cover-api.mjs";
 
 const TEACHER = {
   accountId: "00000000-0000-4000-8000-000000000002",
@@ -738,8 +738,23 @@ function handleRequest(state, request) {
 }
 
 async function attachDouble(page, state, handle) {
+  await page.route(`${coverStorageOrigin}/course-cover-upload/*`, async (route) => {
+    const request = route.request();
+    const headers = {
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "PUT",
+      "access-control-allow-headers": "content-type",
+    };
+    if (request.method() === "OPTIONS") {
+      await route.fulfill({ status: 204, headers });
+      return;
+    }
+    const path = new URL(request.url()).pathname;
+    const result = handle({ method: request.method(), path });
+    await route.fulfill({ ...result, headers });
+  });
   await page.route(
-    /\/api\/v1\/(?:me\/courses|courses(?:\/.*)?|course-cover-upload\/[^/]+|course-taxonomy|review-requests\/[^/]+\/withdraw)(?:\?.*)?$/u,
+    /\/api\/v1\/(?:me\/courses|courses(?:\/.*)?|course-taxonomy|review-requests\/[^/]+\/withdraw)(?:\?.*)?$/u,
     async (route) => {
       const request = route.request();
       const url = new URL(request.url());

@@ -7,10 +7,13 @@ import {
   FeedbackDetailLoading,
   FeedbackDetailUnavailable,
   FeedbackFacts,
+  FeedbackReply,
   FeedbackHistoryPanel,
   MaterialRevisions,
   isFeedbackUnavailable,
 } from "../features/feedback/FeedbackDetailDisplay";
+import { feedbackStageLabel } from "../features/feedback/labels";
+import "../features/feedback/feedback-detail.css";
 import { useFeedbackDetail, useFeedbackIdentity } from "../features/feedback/hooks";
 
 export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
@@ -45,7 +48,12 @@ export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
     <section className="page">
       <header className="page-head">
         <div className="feedback-detail-heading">
-          <h1>反馈详情</h1>
+          <div className="feedback-heading-title">
+            <h1>反馈详情</h1>
+            <span className="feedback-stage" data-stage={value.stage}>
+              {feedbackStageLabel(value.stage)}
+            </span>
+          </div>
           <button
             type="button"
             className="navigation-icon-link button button-secondary"
@@ -56,12 +64,9 @@ export function FeedbackDetailPage({ feedbackId }: { feedbackId: string }) {
             <NavigationIcon name="back" />
           </button>
         </div>
-        <p className="lead">查看反馈进展、处理结论与异议记录。</p>
       </header>
-      <div className="panel">
-        <div className="panel-heading">
-          <h2>反馈详情</h2>
-        </div>
+      <FeedbackReply detail={value} />
+      <div className="panel feedback-content">
         <FeedbackFacts detail={value} />
         <FeedbackHistoryPanel detail={value} />
         <MaterialRevisions revisions={revisions} />

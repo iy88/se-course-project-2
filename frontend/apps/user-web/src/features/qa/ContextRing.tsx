@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import type { QaThinkingLevel } from "@project2/api-client";
 import type { QaContextUsage } from "./types";
 
 function compactTokens(value: number): string {
@@ -11,7 +12,13 @@ function compactTokens(value: number): string {
   return String(Math.round(value));
 }
 
-export function effectiveInputLimit(usage: QaContextUsage): number | null {
+export function effectiveInputLimit(
+  usage: QaContextUsage,
+  thinkingLevel: QaThinkingLevel | null = null,
+): number | null {
+  if (thinkingLevel === "OFF" && typeof usage.nonThinkingInputLimitTokens === "number") {
+    return usage.nonThinkingInputLimitTokens;
+  }
   if (typeof usage.effectiveInputLimitTokens === "number") return usage.effectiveInputLimitTokens;
   if (typeof usage.contextLimitTokens !== "number") return null;
   return typeof usage.maxOutputTokens === "number"
@@ -27,8 +34,11 @@ type RingModel = {
   ariaLabel: string;
 };
 
-function ringModel(usage: QaContextUsage | null | undefined): RingModel {
-  const limit = usage ? effectiveInputLimit(usage) : null;
+function ringModel(
+  usage: QaContextUsage | null | undefined,
+  thinkingLevel: QaThinkingLevel | null,
+): RingModel {
+  const limit = usage ? effectiveInputLimit(usage, thinkingLevel) : null;
   const used = usage?.usedInputTokens ?? null;
   const known =
     usage !== null &&
@@ -104,12 +114,18 @@ function useDismissOnOutside(
   }, [open, setOpen, container]);
 }
 
-export function ContextRing({ usage }: { usage: QaContextUsage | null | undefined }) {
+export function ContextRing({
+  usage,
+  thinkingLevel,
+}: {
+  usage: QaContextUsage | null | undefined;
+  thinkingLevel: QaThinkingLevel | null;
+}) {
   const tooltipId = useId();
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   useDismissOnOutside(open, setOpen, container);
-  const model = ringModel(usage);
+  const model = ringModel(usage, thinkingLevel);
   const radius = 9;
   const circumference = 2 * Math.PI * radius;
   const dashOffset =

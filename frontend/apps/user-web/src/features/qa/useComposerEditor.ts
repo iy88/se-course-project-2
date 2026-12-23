@@ -6,7 +6,7 @@ export function useComposerEditor(draft: string, editing: boolean) {
   const [preview, setPreview] = useState(false);
 
   useEffect(() => {
-    if (!editing) setPreview(false);
+    setPreview(false);
   }, [editing]);
 
   useEffect(() => {
@@ -17,8 +17,8 @@ export function useComposerEditor(draft: string, editing: boolean) {
   }, [draft, preview]);
 
   useEffect(() => {
-    if (editing) textareaRef.current?.focus();
-  }, [editing]);
+    if (editing && !preview) textareaRef.current?.focus();
+  }, [editing, preview]);
 
   function restoreSelection() {
     const textarea = textareaRef.current;
@@ -45,5 +45,10 @@ export function useComposerEditor(draft: string, editing: boolean) {
     setPreview(true);
   }
 
-  return { preview, textareaRef, togglePreview };
+  function focusDraft() {
+    if (preview) togglePreview();
+    else textareaRef.current?.focus();
+  }
+
+  return { preview, textareaRef, togglePreview, focusDraft };
 }

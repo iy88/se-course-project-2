@@ -96,6 +96,7 @@ final class QaStagePersistence {
         if (!stage.beginRun(task.dispatchNo(), now)) {
             return null;
         }
+        generation.progress(now);
         stageStore.saveAndFlush(stage);
         List<QaPorts.MessageRef> ordered = orderedContext(generation.id());
         return new QaStageClaim(stage.taskId(), stage.itemId(), generation.id(), generation.sessionId(),

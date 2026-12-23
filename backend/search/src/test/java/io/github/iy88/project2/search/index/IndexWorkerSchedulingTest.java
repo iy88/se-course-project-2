@@ -37,6 +37,7 @@ class IndexWorkerSchedulingTest {
         when(projection.exists("index")).thenReturn(true);
         when(store.cleanupStillSafe(any())).thenReturn(true);
         when(store.isCurrentRecovery(any())).thenReturn(true);
+        when(store.renewCleanup(any())).thenReturn(true);
         var claims = new java.util.ArrayList<Optional<IndexExecutionStore.Claim>>();
         for (int index = 0; index < 9; index++) {
             claims.add(Optional.of(claim(index)));

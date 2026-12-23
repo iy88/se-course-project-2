@@ -4,6 +4,7 @@ import type { Identity } from "../../identity";
 import { useQaAssistantRuntime } from "./assistant-runtime";
 import type { QaComponents } from "./component-types";
 import { useMyQuota } from "../account/quota";
+import { useQaHistory } from "./hooks";
 import { QaHistorySidebar } from "./QaHistorySidebar";
 import { QaSourceProvider } from "./QaSource";
 import { QaMainColumn } from "./QaMainColumn";
@@ -82,6 +83,24 @@ function useQaWorkspaceState(
   };
 }
 
+function WorkspaceQuota({
+  identity,
+  components,
+}: Pick<QaWorkspaceProps, "identity" | "components">) {
+  const quotaQuery = useMyQuota(identity);
+  const QuotaIndicator = components.QuotaIndicator;
+
+  return (
+    <QuotaIndicator
+      view={quotaQuery.data ?? null}
+      admin={identity.accessLevel === "ADMIN"}
+      loading={quotaQuery.isFetching}
+      failed={quotaQuery.isError}
+      onRefresh={() => void quotaQuery.refetch()}
+    />
+  );
+}
+
 export function QaWorkspace({
   identity,
   initialSessionId,
@@ -107,9 +126,10 @@ export function QaWorkspace({
     newSession,
     runtime,
   } = state;
-  const quotaQuery = useMyQuota(identity);
-  const QuotaIndicator = components.QuotaIndicator;
-
+  const history = useQaHistory(identity);
+  const sessionTitle = history.data?.items.find(
+    (item) => item.sessionId === snapshot?.sessionId,
+  )?.title;
   return (
     <div
       className={`qa-workspace${ui.historyCollapsed ? " history-collapsed" : ""}${actions.citationPanel ? " has-citation" : ""}`}
@@ -123,21 +143,14 @@ export function QaWorkspace({
         />
       ) : null}
       <QaHistorySidebar
+        history={history}
         identity={identity}
         currentSessionId={gateway.activeSessionId}
         mobileOpen={ui.mobileHistoryOpen}
         onCloseMobile={() => ui.setMobileHistoryOpen(false)}
         onNavigate={() => ui.setMobileHistoryOpen(false)}
         onAfterDeleteCurrent={() => gateway.navigate("/qa")}
-        footer={
-          <QuotaIndicator
-            view={quotaQuery.data ?? null}
-            admin={identity.accessLevel === "ADMIN"}
-            loading={quotaQuery.isFetching}
-            failed={quotaQuery.isError}
-            onRefresh={() => void quotaQuery.refetch()}
-          />
-        }
+        footer={<WorkspaceQuota identity={identity} components={components} />}
       />
       <AssistantRuntimeProvider runtime={runtime}>
         <QaSourceProvider
@@ -147,6 +160,7 @@ export function QaWorkspace({
           origin={snapshot?.origin}
         >
           <QaMainColumn
+            sessionTitle={sessionTitle}
             snapshot={snapshot}
             newSession={newSession}
             historyCollapsed={ui.historyCollapsed}

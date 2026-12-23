@@ -17,15 +17,18 @@ public class MaterialCleanupRecovery {
     private final MaterialObjectRepository objects;
     private final MaterialTasks tasks;
     private final Duration redispatchDelay;
+    private final Duration claimTimeout;
 
     public MaterialCleanupRecovery(MaterialObjectRepository objects, MaterialTasks tasks,
-            @Value("${MATERIAL_REDISPATCH_DELAY_MS:30000}") long redispatchDelayMs) {
-        if (redispatchDelayMs < 1) {
+            @Value("${MATERIAL_REDISPATCH_DELAY_MS:30000}") long redispatchDelayMs,
+            @Value("${MATERIAL_EXTRACTION_CLAIM_TIMEOUT_MS:120000}") long claimTimeoutMs) {
+        if (redispatchDelayMs < 1 || claimTimeoutMs < 1) {
             throw new IllegalArgumentException("Material recovery delays must be positive.");
         }
         this.objects = objects;
         this.tasks = tasks;
         this.redispatchDelay = Duration.ofMillis(redispatchDelayMs);
+        this.claimTimeout = Duration.ofMillis(claimTimeoutMs);
     }
 
     @Transactional(readOnly = true)
@@ -33,7 +36,8 @@ public class MaterialCleanupRecovery {
         if (limit < 1) {
             throw new IllegalArgumentException("Recovery batch size must be positive.");
         }
-        return objects.cleanupPending(now, limit).stream().map(MaterialObjectEntity::id).toList();
+        return objects.cleanupPending(now, now.minus(claimTimeout), limit)
+                .stream().map(MaterialObjectEntity::id).toList();
     }
 
     @Transactional

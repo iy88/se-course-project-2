@@ -6,6 +6,7 @@ if (regression) {
   regression.testIgnore = [
     "**/screenshots.spec.mjs",
     "**/qa.spec.mjs",
+    "**/qa-options.spec.mjs",
     "**/qa-screenshots.spec.mjs",
   ];
 }

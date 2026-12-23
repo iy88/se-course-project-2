@@ -165,7 +165,8 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
     public boolean confirmDispatch(UUID callId, Instant now) {
         return entities.createNativeQuery("""
                 UPDATE public.model_attempt a
-                SET outbound_state = 'SENT', sent_at = :now
+                SET outbound_state = 'SENT', sent_at = :now,
+                    lease_expires_at = a.provider_permit_expires_at
                 WHERE a.call_id = :callId AND a.outbound_state = 'AUTHORIZED' AND a.outcome = 'PREPARED'
                   AND a.sent_at IS NULL AND a.ended_at IS NULL
                   AND (a.send_before IS NULL OR a.send_before > :now)
@@ -181,6 +182,32 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                       WHERE i.id = a.item_id AND i.task_id = a.task_id
                         AND i.state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT')))
                 """).setParameter("now", now).setParameter("callId", callId).executeUpdate() > 0;
+    }
+
+    @Override
+    @Transactional
+    public boolean renew(UUID callId, Instant now, Instant until) {
+        boolean renewed = entities.createNativeQuery("""
+                UPDATE public.model_attempt a
+                SET lease_expires_at = GREATEST(lease_expires_at, :until)
+                WHERE call_id = :callId AND outbound_state = 'SENT' AND outcome = 'PREPARED'
+                  AND ended_at IS NULL AND lease_expires_at > :now
+                  AND (task_id IS NULL OR EXISTS (
+                      SELECT 1 FROM public.model_task t
+                      WHERE t.id = a.task_id AND t.execution_epoch = a.execution_epoch AND t.state = 'RUNNING'))
+                """).setParameter("now", now).setParameter("until", until)
+                .setParameter("callId", callId).executeUpdate() == 1;
+        if (renewed) {
+            entities.createNativeQuery("""
+                    UPDATE public.model_task t
+                    SET execution_deadline = GREATEST(t.execution_deadline, :until),
+                        deadline = GREATEST(t.deadline, :until)
+                    FROM public.model_attempt a
+                    WHERE a.call_id = :callId AND a.purpose = 'QA_GENERATION'
+                      AND t.id = a.task_id AND t.execution_epoch = a.execution_epoch AND t.state = 'RUNNING'
+                    """).setParameter("until", until).setParameter("callId", callId).executeUpdate();
+        }
+        return renewed;
     }
 
     @Override
@@ -404,9 +431,10 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                 WHERE purpose IN ('QA_QUERY', 'QA_RERANK', 'QA_GENERATION', 'QA_PLAN')
                   AND outbound_state IN ('AUTHORIZED', 'SENT') AND outcome = 'PREPARED'
                   AND ended_at IS NULL
-                  AND COALESCE(send_before, authorized_at, started_at) < :cutoff
+                  AND (lease_expires_at <= :now OR (lease_expires_at IS NULL
+                       AND COALESCE(send_before, authorized_at, started_at) < :cutoff))
                 ORDER BY started_at, call_id LIMIT 100 FOR UPDATE SKIP LOCKED
-                """).setParameter("cutoff", cutoff).getResultList();
+                """).setParameter("cutoff", cutoff).setParameter("now", now).getResultList();
         int recovered = 0;
         for (Object item : rows) {
             Object[] row = (Object[]) item;

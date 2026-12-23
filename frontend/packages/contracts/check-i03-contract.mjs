@@ -350,6 +350,15 @@ assert.equal(schemas.BudgetMode.enum.includes("ADMIN_EXEMPT"), true);
 
 // ---- Design fixtures ----
 assertMatches("design QA-ASK request", schemas.GenerationRequest, designCase("QA-ASK").request);
+assert.deepEqual(schemas.QaGenerationOptionsRequest.default, {
+  queryRewriteEnabled: false,
+  thinkingLevel: "MEDIUM",
+});
+assert.equal(designCase("QA-OPTIONS-DEFAULT").expect.effective.thinkingLevel, "MEDIUM");
+assert.equal(
+  designCase("QA-OPTIONS-HISTORY").generationOptions.effective.thinkingLevel,
+  "PROVIDER_DEFAULT",
+);
 for (const id of ["QA-OPTIONS-ASK", "QA-OPTIONS-DEFAULT"]) {
   const item = designCase(id);
   assertMatches("design " + id + " request", schemas.GenerationRequest, item.request);
@@ -385,13 +394,15 @@ assert.equal(
     100,
   designContext.expect.usedPercent,
 );
+const windowUsage = designContext.contextUsage;
+assert.equal(windowUsage.nonThinkingInputLimitTokens, 991808);
+assert.equal(windowUsage.effectiveInputLimitTokens, 983616);
 assert.equal(
-  Math.min(
-    designContext.contextUsage.contextLimitTokens - designContext.contextUsage.maxOutputTokens,
-    designContext.contextUsage.effectiveInputLimitTokens,
-  ),
-  designContext.contextUsage.effectiveInputLimitTokens,
+  windowUsage.remainingInputTokens,
+  windowUsage.effectiveInputLimitTokens - windowUsage.usedInputTokens,
 );
+assert.equal(windowUsage.contextLimitTokens - windowUsage.nonThinkingInputLimitTokens, 8192);
+assert.equal(windowUsage.contextLimitTokens - windowUsage.effectiveInputLimitTokens - 10, 16374);
 // D2: every design stream event uses the frozen two-channel raw delta contract.
 const designStream = designCase("QA-STREAM");
 assert.ok(designStream.events.some((event) => event.event === "sources"));
@@ -740,8 +751,8 @@ assertRejects("QA-05 options missing version", schemas.QaGenerationOptionsView, 
 assertRejects("QA-05 capabilities missing supported levels", schemas.QaGenerationCapabilities, {
   queryRewriteEnabledSupported: true,
   queryRewriteEnabledDefault: false,
-  defaultThinkingLevel: "PROVIDER_DEFAULT",
-  optionsVersion: "qa-generation-options-v1",
+  defaultThinkingLevel: "MEDIUM",
+  optionsVersion: "qa-generation-options-v2",
 });
 assertMatches(
   "QA-05 default options view with null requested level",

@@ -32,8 +32,7 @@ public final class ContextMeter {
                 upperBound |= count.kind() == QaPorts.CountKind.UPPER_BOUND;
             }
         }
-        long effective = Math.min((long) limits.inputLimitTokens(),
-                (long) limits.contextLimitTokens() - limits.maxOutputTokens());
+        long effective = limits.effectiveInputLimitTokens();
         long remaining = Math.max(0L, effective - used);
         return new QaViews.ContextUsage(used, (long) limits.contextLimitTokens(), effective, remaining,
                 (long) limits.maxOutputTokens(),
@@ -43,8 +42,7 @@ public final class ContextMeter {
     public QaViews.ContextUsage enforce(List<RagMessage> messages, RagPipeline.ModelLimits limits) {
         QaViews.ContextUsage usage = measure(messages, limits);
         long used = usage.usedInputTokens() == null ? Long.MAX_VALUE : usage.usedInputTokens();
-        if (used > limits.inputLimitTokens()
-                || used > (long) limits.contextLimitTokens() - limits.maxOutputTokens()) {
+        if (used > limits.effectiveInputLimitTokens()) {
             throw new RagException(RagException.CONTEXT_LIMIT_EXCEEDED,
                     "The model input exceeds the configured context limits");
         }

@@ -111,6 +111,12 @@ final class QaFeedbackScenario implements QaFeedbackEvidence {
     }
 
     @Override
+    public FeedbackViews.FeedbackQuestion ownerContext(UUID feedbackId, UUID ownerId, UUID questionVersionId,
+            UUID answerVersionId, List<UUID> citationIds, List<UUID> materialIds) {
+        return null;
+    }
+
+    @Override
     public ReadOnlyEvidence readFeedbackEvidence(UUID feedbackId, UUID viewer) {
         assertThat(access.canReadEvidence(feedbackId, viewer)).isTrue();
         assertThat(jdbc.queryForObject(

@@ -320,6 +320,41 @@ class ModelAttemptPersistenceIT {
             UUID requestId, UUID streamAttemptId, long executionEpoch) { }
 
     @Test
+    void heartbeatsFenceRecoveryUntilWorkerDisappearsWithoutReopeningDispatch() {
+        var tasks = context.getBean(ModelTaskService.class);
+        var attempts = context.getBean(ModelAttemptStore.class);
+        var budget = context.getBean(RecordingBudget.class);
+        var task = submitAndClaim(tasks, "heartbeat");
+        var call = UUID.randomUUID();
+        var expires = BASE.plusSeconds(60);
+        attempts.prepareAuthorized(preparedCall(call, task.id(), task.items().getFirst().id(),
+                task.executionEpoch(), BASE, call, expires, SNAPSHOT_RATES, randomRef("heartbeat")),
+                authorizationRequest(call, UUID.randomUUID(), "test", BASE.plusSeconds(1), expires,
+                        BASE.plusSeconds(120)), budget);
+        assertThat(attempts.renew(call, BASE, expires)).isFalse();
+        assertThat(attempts.confirmDispatch(call, BASE)).isTrue();
+        for (int seconds = 15; seconds <= 300; seconds += 15) {
+            Instant now = BASE.plusSeconds(seconds);
+            assertThat(attempts.renew(call, now, now.plusSeconds(60))).isTrue();
+            attempts.recoverExpired(now, Duration.ofSeconds(90), budget);
+            assertThat(attemptRow(call).get("outcome")).isEqualTo("PREPARED");
+        }
+        assertThat(jdbc.queryForObject("""
+                SELECT execution_deadline >= ? AND deadline >= ?
+                FROM public.model_task WHERE id = ?
+                """, Boolean.class, java.sql.Timestamp.from(BASE.plusSeconds(360)),
+                java.sql.Timestamp.from(BASE.plusSeconds(360)), task.id())).isTrue();
+        assertThat(attempts.confirmDispatch(call, BASE.plusSeconds(300))).isFalse();
+        Instant stale = BASE.plusSeconds(361);
+        assertThat(attempts.renew(call, stale, stale.plusSeconds(60))).isFalse();
+        attempts.recoverExpired(stale, Duration.ofSeconds(90), budget);
+        attempts.recoverExpired(stale, Duration.ofSeconds(90), budget);
+        assertThat(attemptRow(call).get("outcome")).isEqualTo("UNKNOWN");
+        assertThat(budget.releases).filteredOn(release -> release.attemptId().equals(call)).hasSize(1);
+        assertThat(budget.authorizationRequests).hasSize(1);
+    }
+
+    @Test
     void attemptStoreEnforcesOneTimeDispatchAndRollsBackConflictingReceipt() {
         var tasks = context.getBean(ModelTaskService.class);
         var attempts = context.getBean(ModelAttemptStore.class);

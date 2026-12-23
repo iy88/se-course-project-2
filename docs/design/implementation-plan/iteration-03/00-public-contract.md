@@ -51,7 +51,7 @@ GenerationRequest 为判别联合，各操作可独立携带 `options`：
 - ASK {requestId,operation:"ASK",text?,attachmentIds?,base:{tailAnswerVersionId|null,historyRevision}}；文本非空或已确认有效附件至少一项。
 - EDIT {requestId,operation:"EDIT",targetMessageId,text,attachmentIds?}；目标为本人用户版本；省略附件继承原集合，[] 清空；原问题已有依赖仍纳入历史校验。
 - REGENERATE {requestId,operation:"REGENERATE",targetMessageId}；目标为未删终态回答；手动失败重试走此操作。
-- options {queryRewriteEnabled?,thinkingLevel?}。Rewrite 默认关闭，Thinking 省略时沿用供应商默认。显式档位取 OFF、LOW、MEDIUM、HIGH，按服务端公布能力选择。当前选项调整只用于下一次新的受理，同键重放使用冻结值。
+- options {queryRewriteEnabled?,thinkingLevel?}。查询改写默认关闭。新请求省略思考强度时，保留 requested.thinkingLevel 为 null，effective.thinkingLevel 为 MEDIUM。可选档位为 OFF、LOW、MEDIUM、HIGH，按 QA-14 公布的能力选择。模型不支持解析后的档位时返回 422 QA_MODEL_OPTION_UNSUPPORTED。选项只影响下一次提问、编辑或重新生成。同键重放使用冻结值，历史 v1 的 PROVIDER_DEFAULT 保持供应商默认语义。
 - 202 {questionVersionId,answerVersionId,historyRevision,requestId,sync:"CURRENT"|"REFRESH_REQUIRED",streamUrl,snapshot?}。同会话 requestId + 规范负载 hash 重放返回原 IDs/当前同步视图；异负载 409 REQUEST_ID_REUSED。先去重再判忙；已删除结果不复活（404）。普通 ASK 旧路径/修订仍在服务端当前完整路径后追加并返回 REFRESH_REQUIRED；客户端不得再次发送。引用本人已删 tail 时 409 HISTORY_CHANGED。分支操作返回新路径快照。单活动生成槽覆盖排队、运行和等待重试；冲突 409 GENERATION_IN_PROGRESS。EDIT/REGENERATE 原祖先路径固定；删除只删用户目标及全部后代，不删同级；过期修订 409 HISTORY_CHANGED，助手消息删除 422。
 - 续作前先区分首次新选附件与历史依赖：新选附件未确认、他人/跨会话不可见按 404，过期沿用 410 ATTACHMENT_EXPIRED，规格非法 422 INVALID_REQUEST，存储未知 503；均不修改会话归档状态、不创建版本/任务/预算。历史依赖（完整路径、目标原问题及原回答，包括编辑前的原附件和实际送入但未被正文引用的依据）任一已被替代、撤下、确证缺失或临时附件过期 → 同事务归档、修订/事件推进，409 SESSION_ARCHIVED + snapshot，无新消息/任务/预算；未知故障 503，不归档。读历史/有效原文继续可用；归档禁止生成/编辑/切换写/新问答反馈，删除整会话仍按保留规则。软删除不撤销先绑定的合法反馈证据。已准入请求按 DEC-118 冻结，不在成功终态复核来源。
 - 422 QA_CONTEXT_LIMIT_EXCEEDED（可在受理前确定）；503 QA_CONTEXT_COUNT_UNAVAILABLE；受理后才发现走失败终态。429 MODEL_BUDGET_EXCEEDED（Retry-After 对应耗尽窗）；429 MODEL_BUDGET_CONCURRENCY_LIMITED（非窗口到期承诺）；已受理后走终态失败码。供应商限流与用户额度不可混淆。
@@ -80,13 +80,13 @@ CitationView {citationId,answerVersionId,materialId,materialVersionId,materialFi
   "failureCode": null,
   "generationOptions": {
     "requested": {"queryRewriteEnabled": false, "thinkingLevel": null},
-    "effective": {"queryRewriteEnabled": false, "thinkingLevel": "PROVIDER_DEFAULT"},
-    "version": "qa-generation-options-v1"
+    "effective": {"queryRewriteEnabled": false, "thinkingLevel": "MEDIUM"},
+    "version": "qa-generation-options-v2"
   }
 }
 ```
 
-QueryTokenUsage {inputTokens|null,outputTokens|null,cacheHitInputTokens|null,inputStatus,outputStatus,cacheHitStatus}，每字段 PENDING|KNOWN|PARTIAL|UNKNOWN；缓存命中是输入子集。ContextUsage {usedInputTokens|null,contextLimitTokens|null,effectiveInputLimitTokens|null,remainingInputTokens|null,maxOutputTokens|null,countKind:EXACT|UPPER_BOUND|UNAVAILABLE}；contextLimitTokens 表示模型总上下文，实际有效输入上限 = min(模型输入上限,总上下文-maxOutputTokens)，百分比按有效输入上限算。未计量不显示零。当前路径仅系统+历史有效消息；发送前再计本轮证据、附件、问题和协议开销。无压缩、截断或摘要替代。
+QueryTokenUsage {inputTokens|null,outputTokens|null,cacheHitInputTokens|null,inputStatus,outputStatus,cacheHitStatus}，每字段 PENDING|KNOWN|PARTIAL|UNKNOWN；缓存命中是输入子集。ContextUsage {usedInputTokens|null,contextLimitTokens|null,effectiveInputLimitTokens|null,nonThinkingInputLimitTokens?|null,remainingInputTokens|null,maxOutputTokens|null,countKind:EXACT|UPPER_BOUND|UNAVAILABLE}。快照按开启思考的输入上限报告默认余量，关闭时用 nonThinkingInputLimitTokens 重新计算余量和百分比，旧快照缺少该字段时沿用 effectiveInputLimitTokens。maxOutputTokens 是配置上限，按本次剩余上下文动态收紧。未计量不显示零。当前路径仅系统+历史有效消息；发送前再计本轮证据、附件、问题和协议开销。无压缩、截断或摘要替代。
 
 **QA-09 最小投影 ReadOnlyEvidence**：{contentAuthorized:boolean,evidenceCount:int,questionVersionId,answerVersionId,citationIds:[UUID],questionText:string,answerContent:string,citations:[CitationView]}。只含提交时绑定范围内的原问题、回答正文（`answerContent`，强制不含 `thinking`）及绑定引用元数据；`citationIds` 与 `citations` 只保留绑定交集，`answerContent` 是原始 Markdown 字符串并由共同渲染器解析。禁止返回思考、规划输出、系统/应用上下文、未绑定引用、完整供模历史或其他分支；未接手管理员只拿阶段/类型/处理摘要，无正文。撤销或改派后按当前处理资格 403/404，不泄露对象存在性。
 

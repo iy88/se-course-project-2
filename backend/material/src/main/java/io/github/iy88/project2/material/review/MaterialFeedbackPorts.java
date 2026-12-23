@@ -89,6 +89,11 @@ public class MaterialFeedbackPorts implements FeedbackPorts.TargetEvidence, Feed
                 List.of(new FeedbackPorts.RelatedMaterial(material.id(), version.id())), maintainers(material));
     }
 
+    @Transactional(readOnly = true)
+    public List<String> feedbackTitles(List<UUID> materialIds) {
+        return materials.byIds(materialIds).stream().map(MaterialEntity::name).sorted().toList();
+    }
+
     private static MaterialFailure missingReferenceOpen() {
         return MaterialFailure.notFound("FEEDBACK_TARGET_NOT_FOUND", "Open the published material reference first.");
     }

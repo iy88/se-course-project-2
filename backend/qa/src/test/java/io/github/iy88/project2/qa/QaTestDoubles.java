@@ -223,12 +223,21 @@ final class QaTestDoubles {
 
     static final class FakeGenerationIntake implements QaPorts.GenerationIntake,
             QaPorts.GenerationOptionsReader {
+        final QaGenerationOptions.Policy optionsPolicy;
         final ConcurrentMap<String, QaPorts.GenerationHandle> byRequest = new ConcurrentHashMap<>();
         final ConcurrentMap<UUID, UUID> activeBySession = new ConcurrentHashMap<>();
         final List<QaPorts.NewGeneration> created =
                 Collections.synchronizedList(new ArrayList<>());
         final Set<UUID> activeVersionIds = ConcurrentHashMap.newKeySet();
         volatile RuntimeException failNextCreate;
+
+        FakeGenerationIntake() {
+            this(QaGenerationOptions.Policy.dashScopeVerified());
+        }
+
+        FakeGenerationIntake(QaGenerationOptions.Policy optionsPolicy) {
+            this.optionsPolicy = optionsPolicy;
+        }
 
         @Override
         public QaPorts.GenerationHandle createInTx(QaPorts.NewGeneration generation) {
@@ -258,7 +267,7 @@ final class QaTestDoubles {
 
         @Override
         public QaGenerationOptions.Resolved resolve(QaGenerationOptions.Request requested) {
-            return QaGenerationOptions.resolve(requested, QaGenerationOptions.Policy.dashScopeVerified());
+            return QaGenerationOptions.resolve(requested, optionsPolicy);
         }
 
         @Override
@@ -284,7 +293,7 @@ final class QaTestDoubles {
 
         @Override
         public QaViews.GenerationCapabilitiesView capabilities() {
-            return QaGenerationOptions.capabilities(QaGenerationOptions.Policy.dashScopeVerified());
+            return QaGenerationOptions.capabilities(optionsPolicy);
         }
 
         @Override

@@ -30,7 +30,7 @@ function currentSession(identity: IdentityResult, check: IdentityCheck): Session
 
 function mainClassName(noMatch: boolean, qaWorkspace: boolean, accountEntry: boolean): string {
   if (noMatch) return "app-main not-found-main";
-  if (qaWorkspace) return "app-main qa-main";
+  if (qaWorkspace) return "app-main qa-layout";
   if (accountEntry) return "app-main auth-main";
   return "app-main";
 }

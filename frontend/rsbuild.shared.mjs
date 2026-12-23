@@ -25,7 +25,10 @@ export function materialDefines() {
     "PUBLIC_MATERIAL_UPLOAD_TIMEOUT_MS",
     process.env.PUBLIC_MATERIAL_UPLOAD_TIMEOUT_MS ?? "45000",
   );
-  return { __MATERIAL_SETTINGS__: JSON.stringify({ pageSizes, pageSize, uploadTimeoutMs }) };
+  return {
+    __MATERIAL_SETTINGS__: JSON.stringify({ pageSizes, pageSize }),
+    __OBJECT_UPLOAD_IDLE_TIMEOUT_MS__: JSON.stringify(uploadTimeoutMs),
+  };
 }
 
 export function createAppConfig({ title }) {

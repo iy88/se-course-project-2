@@ -234,15 +234,12 @@ public final class QaModelCallGateway {
         Objects.requireNonNull(beforeProvider, "beforeProvider");
         Objects.requireNonNull(onDelta, "onDelta");
         Objects.requireNonNull(seal, "seal");
-        var options = frozenOptions(context);
+        var limits = settings.limitsFor(context.generationOptions());
         long measuredInput = new ContextMeter(settings.tokenCounter())
-                .enforce(messages, settings.limits()).usedInputTokens();
-        long replyTokens = options.maxOutputTokens()
-                + (options.thinkingBudgetTokens() == null ? 0L : options.thinkingBudgetTokens());
-        if (measuredInput + replyTokens > settings.limits().contextLimitTokens()) {
-            throw new GenerationWorkFailure(RagException.CONTEXT_LIMIT_EXCEEDED, false);
-        }
-        long estimatedTokens = Math.addExact(Math.max(measuredInput, estimatedInputTokens), replyTokens);
+                .enforce(messages, limits).usedInputTokens();
+        long input = Math.max(measuredInput, estimatedInputTokens);
+        var options = frozenOptions(context, limits, input);
+        long estimatedTokens = Math.addExact(input, provider.outputTokenUpperBound(options));
         UUID retryOfCallId = retryOfCallId(context, "GENERATE");
         QaModelCalls.QaCall call = call(context, settings.generationModel(),
                 ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION,
@@ -256,33 +253,37 @@ public final class QaModelCallGateway {
                 beforeProvider, onDelta, seal).execute(calls);
     }
 
-    private GenerationProvider.GenerationOptions frozenOptions(GenerationWorkContext context) {
+    private GenerationProvider.GenerationOptions frozenOptions(GenerationWorkContext context,
+            RagPipeline.ModelLimits limits, long input) {
         var effective = context.generationOptions().effective();
         GenerationProvider.ThinkingOptions thinking = QaGenerationOptions.PROVIDER_DEFAULT
                 .equals(effective.thinkingLevel()) ? requestedThinking
                 : new GenerationProvider.ThinkingOptions(effective.providerEnableThinking(),
-                QaGenerationOptions.thinkingBudget(effective.thinkingLevel()));
+                        switch (QaGenerationOptions.ThinkingLevel.valueOf(effective.thinkingLevel())) {
+                            case OFF -> null;
+                            case LOW -> GenerationProvider.ReasoningEffort.LOW;
+                            case MEDIUM -> GenerationProvider.ReasoningEffort.MEDIUM;
+                            case HIGH -> GenerationProvider.ReasoningEffort.HIGH;
+                        });
         String model = settings.generationModel();
         GenerationProvider.ProviderCapabilities capabilities = provider.capabilities();
         if (capabilities == null) {
             capabilities = GenerationProvider.ProviderCapabilities.none();
         }
-        boolean supportsEnableThinking = capabilities.supportsEnableThinking(model);
-        boolean supportsThinkingBudget = capabilities.supportsThinkingBudget(model);
-        if (thinking.enableThinking() != null
-                && !supportsEnableThinking) {
+        if (thinking.enableThinking() != null && !capabilities.supportsEnableThinking(model)) {
             throw new GenerationWorkFailure("MODEL_THINKING_UNSUPPORTED", false);
         }
-        if (thinking.thinkingBudgetTokens() != null && !supportsThinkingBudget) {
-            throw new GenerationWorkFailure("MODEL_THINKING_BUDGET_UNSUPPORTED", false);
+        if (thinking.reasoningEffort() != null && !capabilities.supportsReasoningEffort(model)) {
+            throw new GenerationWorkFailure("MODEL_REASONING_EFFORT_UNSUPPORTED", false);
         }
-        Boolean enable = supportsEnableThinking ? thinking.enableThinking() : null;
-        Integer budget = supportsThinkingBudget ? thinking.thinkingBudgetTokens() : null;
-        if (budget != null && !Boolean.TRUE.equals(enable)) {
-            budget = null;
+        var ceiling = new GenerationProvider.GenerationOptions(limits.maxOutputTokens(), null, null, thinking);
+        long available = limits.contextLimitTokens() - input;
+        long tolerance = provider.outputTokenUpperBound(ceiling) - ceiling.maxOutputTokens();
+        long cap = Math.min(ceiling.maxOutputTokens(), available - tolerance);
+        if (input > limits.effectiveInputLimitTokens() || cap < 1) {
+            throw new GenerationWorkFailure(RagException.CONTEXT_LIMIT_EXCEEDED, false);
         }
-        return new GenerationProvider.GenerationOptions(settings.limits().maxOutputTokens(), null,
-                null, new GenerationProvider.ThinkingOptions(enable, budget));
+        return new GenerationProvider.GenerationOptions((int) cap, null, null, thinking);
     }
 
     private QaModelCalls.QaCall call(GenerationWorkContext context, String model,

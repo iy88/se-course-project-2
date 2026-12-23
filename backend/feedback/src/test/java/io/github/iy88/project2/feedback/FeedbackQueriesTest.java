@@ -30,7 +30,8 @@ class FeedbackQueriesTest {
     private final FeedbackRepository feedbacks = mock(FeedbackRepository.class);
     private final FeedbackPorts.MaterialRevisions revisions = mock(FeedbackPorts.MaterialRevisions.class);
     private final QaEvidenceScope scope = new QaEvidenceScope(feedbacks, () -> java.util.Set.of(MAINTAINER));
-    private final FeedbackQueries queries = new FeedbackQueries(feedbacks, revisions, Optional.empty(), scope);
+    private final FeedbackQueries queries = new FeedbackQueries(feedbacks, revisions, Optional.empty(), scope,
+            (target, materials) -> new FeedbackPorts.TargetDescription(List.of("物理", "测量"), List.of()));
     private FeedbackEntity feedback;
 
     @BeforeEach
@@ -79,6 +80,8 @@ class FeedbackQueriesTest {
         var student = (FeedbackViews.StudentFeedbackDetail) detail;
         assertThat(student.stage()).isEqualTo("pending");
         assertThat(student.targetType()).isEqualTo("section");
+        assertThat(student.targetLabel()).isEqualTo("第一节");
+        assertThat(student.coursePath()).containsExactly("物理", "测量");
         assertThat(student.canDispute()).isFalse();
         assertThat(student.evidenceSummary().count()).isEqualTo(2);
         assertThat(student.materialRevisions()).singleElement().satisfies(revision -> {

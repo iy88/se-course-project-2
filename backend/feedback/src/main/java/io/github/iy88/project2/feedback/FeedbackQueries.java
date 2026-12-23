@@ -20,9 +20,11 @@ public class FeedbackQueries {
     private final FeedbackPorts.MaterialRevisions revisions;
     private final Optional<QaFeedbackEvidence> qa;
     private final QaEvidenceScope qaScope;
+    private final FeedbackPorts.TargetDescriptions descriptions;
 
     FeedbackQueries(FeedbackRepository feedbacks, FeedbackPorts.MaterialRevisions revisions,
-            Optional<QaFeedbackEvidence> qa, QaEvidenceScope qaScope) {
+            Optional<QaFeedbackEvidence> qa, QaEvidenceScope qaScope, FeedbackPorts.TargetDescriptions descriptions) {
+        this.descriptions = descriptions;
         this.qa = qa;
         this.qaScope = qaScope;
         this.feedbacks = feedbacks;
@@ -76,12 +78,26 @@ public class FeedbackQueries {
 
     private FeedbackViews.StudentFeedbackDetail studentDetail(FeedbackEntity feedback) {
         List<FeedbackViews.FeedbackRelatedMaterial> materials = feedbacks.relatedMaterials(feedback.id());
+        var target = feedback.type().isQa() ? new FeedbackPorts.TargetDescription(List.of(), List.of())
+                : descriptions.describe(new FeedbackPorts.Target(feedback.targetType(), feedback.targetId(),
+                        feedback.targetCourseId(), feedback.targetContentId()),
+                        materials.stream().map(FeedbackViews.FeedbackRelatedMaterial::materialId).toList());
         return new FeedbackViews.StudentFeedbackDetail(feedback.id(), feedback.type().wireValue(),
                 feedback.stage().wireValue(), feedback.revision(), feedback.type().targetWireValue(),
                 feedback.assignee(), feedback.transferReason(), feedback.conclusion(),
                 FeedbackViews.evidenceSummary(feedback, materials.size()), targetVersion(feedback),
                 feedback.description(), FeedbackViews.disputes(feedbacks.events(feedback.id())),
-                feedback.stage() == FeedbackStage.REPLIED, materialRevisions(feedback, materials));
+                feedback.stage() == FeedbackStage.REPLIED, materialRevisions(feedback, materials),
+                feedback.targetLabel(), target.coursePath(), target.relatedMaterialTitles(), ownerContext(feedback));
+    }
+
+    private FeedbackViews.FeedbackQuestion ownerContext(FeedbackEntity feedback) {
+        if (!feedback.type().isQa() || feedback.qa == null) {
+            return null;
+        }
+        return qa.map(port -> port.ownerContext(feedback.id(), feedback.submitterId(),
+                feedback.qa.questionVersionId(), feedback.qa.answerVersionId(), feedback.qa.citationIds(),
+                feedback.qa.materialIds())).orElse(null);
     }
 
     private FeedbackViews.HandlerFeedbackDetail handlerDetail(FeedbackEntity feedback) {

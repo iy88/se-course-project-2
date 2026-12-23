@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -101,8 +102,12 @@ class AccountVerificationRabbitIT extends AbstractAccountRabbitIT {
         private final List<SentMail> sent = new CopyOnWriteArrayList<>();
 
         @Override
-        public void sendHtml(String recipient, String subject, String html) {
+        public Result sendHtml(String recipient, String subject, String html, BooleanSupplier beginSubmission) {
+            if (!beginSubmission.getAsBoolean()) {
+                return Result.NOT_SENT;
+            }
             sent.add(new SentMail(recipient, subject));
+            return Result.ACCEPTED;
         }
 
         List<SentMail> sent() {

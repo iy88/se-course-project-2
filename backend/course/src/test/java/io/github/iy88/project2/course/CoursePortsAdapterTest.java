@@ -957,6 +957,25 @@ class CoursePortsAdapterTest {
         assertThat(evidence.currentMaintainerIds()).isEmpty();
     }
 
+    @Test
+    void feedbackUsesTheReportedRevisionAndDoesNotGuessBetweenSharedMaterialReferences() {
+        var snapshot = content(id(1), id(2), "物理", null);
+        when(repo.content(id(1))).thenReturn(Optional.of(snapshot));
+        when(repo.chapters(id(1))).thenReturn(List.of(chapter(id(1), id(3), 0, "实验")));
+        when(repo.section(id(1), id(4))).thenReturn(Optional.of(section(id(1), id(3), id(4), 0, "测量", "")));
+        var reportedSection = new Target(TargetType.SECTION, id(4), id(2), id(1));
+        assertThat(adapter().feedbackPath(reportedSection, List.of())).containsExactly("物理", "实验");
+        var file = new Target(TargetType.MATERIAL, id(5), id(2), id(1));
+        var first = reference(id(1), id(4), id(6), id(7), id(8), "PDF");
+        var second = reference(id(1), id(9), id(10), id(7), id(8), "PDF");
+        when(repo.references(id(1))).thenReturn(List.of(first));
+        assertThat(adapter().feedbackPath(file, List.of(id(8)))).containsExactly("物理", "实验", "测量");
+        when(repo.references(id(1))).thenReturn(List.of(first, second));
+        assertThat(adapter().feedbackPath(file, List.of(id(8)))).containsExactly("物理");
+        snapshot.kind = "DRAFT";
+        assertThat(adapter().feedbackPath(reportedSection, List.of())).isEmpty();
+    }
+
     private static final class TestNames implements CourseAccountNames {
         private final Set<UUID> admins = new HashSet<>();
         private final Map<UUID, String> display = new HashMap<>();

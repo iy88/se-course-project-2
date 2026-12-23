@@ -511,7 +511,15 @@ class QaAttachmentExtractionServiceTest {
         try {
             Future<?> late = pool.submit(() -> first.prepareMedia(ACTOR, SESSION, List.of(ref(attachment)), budget()));
             assertThat(firstEntered.await(5, TimeUnit.SECONDS)).isTrue();
-            clock.advance(Duration.ofSeconds(180));
+            clock.advance(Duration.ofSeconds(90));
+            var active = extractionStore.values().iterator().next();
+            active.renewLease(clock.instant());
+            clock.advance(Duration.ofSeconds(90));
+            assertThatThrownBy(() -> second.prepareMedia(ACTOR, SESSION, List.of(ref(attachment)), budget()))
+                    .isInstanceOfSatisfying(QaAttachmentFailure.class,
+                            failure -> assertThat(failure.statusCode()).isEqualTo(503));
+            assertThat(active.attempt()).isEqualTo(1);
+            clock.advance(Duration.ofSeconds(30));
             var current = second.prepareMedia(ACTOR, SESSION, List.of(ref(attachment)), budget());
             assertThat(current.textSegments()).singleElement()
                     .extracting(QaMediaPort.TextSegment::text).isEqualTo("result");

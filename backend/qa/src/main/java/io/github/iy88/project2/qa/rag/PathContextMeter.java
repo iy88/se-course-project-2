@@ -18,20 +18,34 @@ public final class PathContextMeter implements QaPorts.ContextMeter {
     private final PathContextReader pathReader;
     private final ContextMeter meter;
     private final String systemPrompt;
-    private final RagPipeline.ModelLimits limits;
+    private final RagPipeline.ModelLimits thinkingLimits;
+    private final Long nonThinkingInputLimitTokens;
 
     public PathContextMeter(PathContextReader pathReader, String systemPrompt,
             RagPipeline.ModelLimits limits) {
+        this(pathReader, systemPrompt, limits, null);
+    }
+
+    public PathContextMeter(PathContextReader pathReader, String systemPrompt,
+            RagPipeline.ModelLimits thinkingLimits, RagPipeline.ModelLimits nonThinkingLimits) {
         // Current-path messages are text-only; an unexpected image overflows and fails closed.
-        this(pathReader, new Utf8UpperBoundTokenCounter(Long.MAX_VALUE), systemPrompt, limits);
+        this(pathReader, new Utf8UpperBoundTokenCounter(Long.MAX_VALUE), systemPrompt, thinkingLimits,
+                nonThinkingLimits);
     }
 
     public PathContextMeter(PathContextReader pathReader, TokenCounter counter,
             String systemPrompt, RagPipeline.ModelLimits limits) {
+        this(pathReader, counter, systemPrompt, limits, null);
+    }
+
+    private PathContextMeter(PathContextReader pathReader, TokenCounter counter, String systemPrompt,
+            RagPipeline.ModelLimits thinkingLimits, RagPipeline.ModelLimits nonThinkingLimits) {
         this.pathReader = pathReader;
         this.meter = new ContextMeter(Objects.requireNonNull(counter, "counter"));
         this.systemPrompt = systemPrompt == null ? "" : systemPrompt;
-        this.limits = limits;
+        this.thinkingLimits = thinkingLimits;
+        this.nonThinkingInputLimitTokens = nonThinkingLimits == null ? null
+                : nonThinkingLimits.effectiveInputLimitTokens();
     }
 
     @Override
@@ -61,7 +75,7 @@ public final class PathContextMeter implements QaPorts.ContextMeter {
 
     private QaViews.ContextUsage measureKnown(UUID sessionId, List<QaPorts.MessageRef> orderedPath,
             String pendingQuestionText) {
-        if (pathReader == null || limits == null || sessionId == null || orderedPath == null) {
+        if (pathReader == null || thinkingLimits == null || sessionId == null || orderedPath == null) {
             return QaViews.ContextUsage.unavailable();
         }
         QaPorts.FrozenPath path;
@@ -82,8 +96,13 @@ public final class PathContextMeter implements QaPorts.ContextMeter {
             QaPorts.FrozenPath effective = new QaPorts.FrozenPath(path.ownerId(), path.origin(),
                     path.historyRevision(), messages, path.attachmentIds(), path.orderedRefs(),
                     path.requestedQueryRewriteEnabled(), path.effectiveQueryRewriteEnabled());
-            QaViews.ContextUsage usage = meter.measureCurrentPath(effective, systemPrompt, limits);
-            return usage == null ? QaViews.ContextUsage.unavailable() : usage;
+            QaViews.ContextUsage usage = meter.measureCurrentPath(effective, systemPrompt, thinkingLimits);
+            if (nonThinkingInputLimitTokens == null || usage.usedInputTokens() == null) {
+                return usage;
+            }
+            return new QaViews.ContextUsage(usage.usedInputTokens(), usage.contextLimitTokens(),
+                    usage.effectiveInputLimitTokens(), usage.remainingInputTokens(), usage.maxOutputTokens(),
+                    usage.countKind(), nonThinkingInputLimitTokens);
         } catch (RuntimeException unavailable) {
             return QaViews.ContextUsage.unavailable();
         }

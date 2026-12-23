@@ -8,8 +8,10 @@ import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider.ReasoningEffort;
 import io.github.iy88.project2.model.QaModelCalls;
 import io.github.iy88.project2.qa.QaGenerationOptions;
+import io.github.iy88.project2.qa.QaGenerationOptions.ThinkingLevel;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.async.QaModelStageWorker;
 import io.github.iy88.project2.qa.generation.GenerationStage;
@@ -30,6 +32,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class QaModelCallGatewayTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
@@ -190,18 +194,22 @@ class QaModelCallGatewayTest {
                 new GenerationProvider.GenerationDelta(GenerationProvider.DeltaKind.CONTENT, "[]}"));
         provider.generationReply = new GenerationProvider.GenerationResult("plan-req", "stop",
                 new GenerationProvider.Usage(20L, 10L, 30L, 0L), "", "");
+        provider.capabilities = new GenerationProvider.ProviderCapabilities(
+                Set.of("general-model"), Set.of("general-model"));
         QaModelCallGateway gateway = newGateway(provider, calls, settings());
         AtomicBoolean beforeCalled = new AtomicBoolean();
         AtomicBoolean beforeObserved = new AtomicBoolean();
         provider.beforeStreamCheck = () -> beforeObserved.set(beforeCalled.get());
 
-        String output = gateway.plan(context(), List.of(RagMessage.system("plan"),
+        String output = gateway.plan(context(ThinkingLevel.HIGH), List.of(RagMessage.system("plan"),
                 RagMessage.user("question", List.of())), 60L, 40, DEADLINE,
                 () -> beforeCalled.set(true));
 
         assertThat(output).isEqualTo("{\"subqueries\":[]}");
         assertThat(beforeObserved).isTrue();
         assertThat(provider.generationRequest.maxOutputTokens()).isEqualTo(40);
+        assertThat(provider.generationRequest.enableThinking()).isFalse();
+        assertThat(provider.generationRequest.reasoningEffort()).isNull();
         QaModelCalls.QaCall call = calls.calls.getFirst();
         assertThat(call.operation()).isEqualTo(ModelUsagePort.Operation.GENERATION);
         assertThat(call.purpose()).isEqualTo(ModelUsagePort.Purpose.QA_PLAN);
@@ -299,7 +307,7 @@ class QaModelCallGatewayTest {
         assertThat(provider.generationRequest.options()).isNotNull();
         assertThat(provider.generationRequest.options().maxOutputTokens()).isEqualTo(200);
         assertThat(provider.generationRequest.options().enableThinking()).isNull();
-        assertThat(provider.generationRequest.options().thinkingBudgetTokens()).isNull();
+        assertThat(provider.generationRequest.options().reasoningEffort()).isNull();
     }
 
     @Test
@@ -322,13 +330,12 @@ class QaModelCallGatewayTest {
 
         provider.capabilities = new GenerationProvider.ProviderCapabilities(
                 Set.of("general-model"), Set.of());
-        QaModelCallGateway budgetDenied = newGateway(provider, calls, settings(),
-                new GenerationProvider.ThinkingOptions(true, 64));
-        assertThatThrownBy(() -> budgetDenied.generate(context(), messages, 20L, DEADLINE, () -> { },
+        QaModelCallGateway effortDenied = newGateway(provider, calls, settings());
+        assertThatThrownBy(() -> effortDenied.generate(context(ThinkingLevel.MEDIUM), messages, 20L, DEADLINE, () -> { },
                 ignored -> { }, ignored -> 1L, UUID.randomUUID(), UUID.randomUUID()))
                 .isInstanceOf(GenerationWorkFailure.class)
                 .satisfies(failure -> assertThat(((GenerationWorkFailure) failure).failureCode())
-                        .isEqualTo("MODEL_THINKING_BUDGET_UNSUPPORTED"));
+                        .isEqualTo("MODEL_REASONING_EFFORT_UNSUPPORTED"));
         assertThat(calls.calls).isEmpty();
         assertThat(provider.generationRequest).isNull();
 
@@ -337,8 +344,85 @@ class QaModelCallGatewayTest {
         enabled.generate(context(), messages, 20L, DEADLINE, () -> { }, ignored -> { },
                 ignored -> 1L, UUID.randomUUID(), UUID.randomUUID());
         assertThat(provider.generationRequest.options().enableThinking()).isTrue();
-        assertThat(provider.generationRequest.options().thinkingBudgetTokens()).isNull();
+        assertThat(provider.generationRequest.options().reasoningEffort()).isNull();
         assertThat(calls.calls).hasSize(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"OFF, false, , 300", "LOW, true, LOW, 310", "MEDIUM, true, MEDIUM, 310", "HIGH, true, HIGH, 310"})
+    void mapsFrozenThinkingLevelsAndReservesTheProviderOutputBound(ThinkingLevel level,
+            boolean enableThinking, ReasoningEffort effort, long reservedTokens) {
+        RecordingCalls calls = new RecordingCalls();
+        FakeProvider provider = new FakeProvider();
+        provider.capabilities = new GenerationProvider.ProviderCapabilities(
+                Set.of("general-model"), Set.of("general-model"));
+        provider.completionTolerance = 10L;
+        provider.generationReply = new GenerationProvider.GenerationResult("gen-1", "stop",
+                new GenerationProvider.Usage(20L, 15L, 35L, null, null, 10L), "ok", "");
+        var gateway = newGateway(provider, calls, settings());
+
+        gateway.generate(context(level), List.of(RagMessage.user("question", List.of())), 100L,
+                DEADLINE, () -> { }, ignored -> { }, ignored -> 1L, UUID.randomUUID(), UUID.randomUUID());
+
+        assertThat(provider.generationRequest.maxOutputTokens()).isEqualTo(200);
+        assertThat(provider.generationRequest.enableThinking()).isEqualTo(enableThinking);
+        assertThat(provider.generationRequest.reasoningEffort()).isEqualTo(effort);
+        assertThat(calls.calls.getFirst().estimatedTokens()).isEqualTo(reservedTokens);
+        assertThat(calls.calls.getFirst().deadline()).isEqualTo(DEADLINE);
+        assertThat(calls.lastReply.usage().tokensOut()).isEqualTo(15L);
+        assertThat(calls.lastReply.usage().totalTokens()).isEqualTo(35L);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"OFF,991808,8192", "LOW,983616,16374", "MEDIUM,983616,16374", "HIGH,983616,16374"})
+    void capsOutputAtRemainingContextAndRejectsOneMoreInputToken(ThinkingLevel level,
+            int input, int output) {
+        var calls = new RecordingCalls();
+        var provider = new FakeProvider();
+        provider.capabilities = new GenerationProvider.ProviderCapabilities(
+                Set.of("qwen3.8-flash"), Set.of("qwen3.8-flash"));
+        provider.completionTolerance = 10L;
+        provider.generationReply = new GenerationProvider.GenerationResult("gen-1", "stop",
+                new GenerationProvider.Usage(20L, 15L, 35L, null), "ok");
+        var limits = new RagPipeline.ModelLimits(1000000, 991808, 131072);
+        var settings = new QaGenerationBridgeSettings("qwen3.8-flash", "rerank-model",
+                limits, RagPipeline.Budget.defaults(), "price-v1", 2562L,
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), 983616);
+        var gateway = newGateway(provider, calls, settings);
+        String text = "x".repeat(input - 20);
+        gateway.generate(context(level), List.of(RagMessage.user(text, List.of())), 1L,
+                DEADLINE, () -> { }, ignored -> { }, ignored -> 1L, UUID.randomUUID(), UUID.randomUUID());
+        assertThat(provider.generationRequest.maxOutputTokens()).isEqualTo(output);
+        assertThat(calls.calls.getFirst().estimatedTokens()).isEqualTo(1000000L);
+
+        var overflow = List.of(RagMessage.user(text + "x", List.of()));
+        assertThatThrownBy(() -> gateway.generate(context(level), overflow, 1L, DEADLINE,
+                () -> { }, ignored -> { }, ignored -> 1L, UUID.randomUUID(), UUID.randomUUID()))
+                .isInstanceOf(RagException.class);
+        assertThat(calls.calls).hasSize(1);
+    }
+
+    @Test
+    void rejectsContextThatCannotAccommodateTheProviderOutputBoundBeforeAuthorization() {
+        RecordingCalls calls = new RecordingCalls();
+        FakeProvider provider = new FakeProvider();
+        provider.capabilities = new GenerationProvider.ProviderCapabilities(
+                Set.of("general-model"), Set.of("general-model"));
+        provider.completionTolerance = 10L;
+        var limits = new RagPipeline.ModelLimits(260, 250, 200);
+        var settings = new QaGenerationBridgeSettings("general-model", "rerank-model",
+                limits, RagPipeline.Budget.defaults(), "price-v1", 100L,
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+        var gateway = newGateway(provider, calls, settings);
+        // A ten-token provider tolerance would leave no room for any output.
+        var messages = List.of(RagMessage.user("x".repeat(230), List.of()));
+
+        assertThatThrownBy(() -> gateway.generate(context(ThinkingLevel.HIGH), messages, 1L, DEADLINE,
+                () -> { }, ignored -> { }, ignored -> 1L, UUID.randomUUID(), UUID.randomUUID()))
+                .isInstanceOfSatisfying(GenerationWorkFailure.class, failure ->
+                        assertThat(failure.failureCode()).isEqualTo(RagException.CONTEXT_LIMIT_EXCEEDED));
+        assertThat(calls.calls).isEmpty();
+        assertThat(provider.generationRequest).isNull();
     }
 
     private static QaModelCallGateway newGateway(GenerationProvider provider, QaModelCalls calls,
@@ -360,10 +444,19 @@ class QaModelCallGatewayTest {
     }
 
     private static GenerationWorkContext context() {
+        return context(DEFAULT_OPTIONS);
+    }
+
+    private static GenerationWorkContext context(ThinkingLevel level) {
+        return context(QaGenerationOptions.resolve(new QaGenerationOptions.Request(false, level),
+                QaGenerationOptions.Policy.dashScopeVerified()));
+    }
+
+    private static GenerationWorkContext context(QaGenerationOptions.Resolved options) {
         return new GenerationWorkContext(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 AccessLevel.STUDENT, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 List.of(QaPorts.MessageRef.user(UUID.randomUUID())), GenerationStage.ACCEPTED, 0, 1, 1,
-                UUID.randomUUID(), 1L, 0L, NOW, NOW.plusSeconds(120), NOW.plusSeconds(60), DEFAULT_OPTIONS);
+                UUID.randomUUID(), 1L, 0L, NOW, NOW.plusSeconds(120), NOW.plusSeconds(60), options);
     }
 
     private static final class RecordingCalls implements QaModelCalls {
@@ -422,6 +515,7 @@ class QaModelCallGatewayTest {
         private List<GenerationDelta> deltas = List.of();
         private Runnable beforeStreamCheck = () -> { };
         private ProviderCapabilities capabilities = ProviderCapabilities.none();
+        private long completionTolerance;
 
         @Override
         public String provider() {
@@ -431,6 +525,12 @@ class QaModelCallGatewayTest {
         @Override
         public ProviderCapabilities capabilities() {
             return capabilities;
+        }
+
+        @Override
+        public long outputTokenUpperBound(GenerationOptions options) {
+            return GenerationProvider.super.outputTokenUpperBound(options)
+                    + (options.reasoningEffort() == null ? 0L : completionTolerance);
         }
 
         @Override

@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import io.github.iy88.project2.account.kernel.AccountPasswordHash;
 import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
 import io.github.iy88.project2.postgresql.PostgresNotificationListener;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import com.aliyun.sdk.service.oss2.OSSClient;
 import io.github.iy88.project2.oss.OssConnection;
 import org.mockito.Mockito;
@@ -257,8 +258,11 @@ class PostgresqlIT {
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_session session
                 JOIN public.qa_answer_version answer ON answer.id = session.active_answer_id
+                JOIN public.qa_llm_message message ON message.answer_version_id = answer.id
                 WHERE session.origin_type = 'SECTION' AND answer.state = 'FAILED'
                   AND answer.failure_code = 'QA_GENERATION_FAILED'
+                  AND message.message_status = 'FAILED'
+                  AND message.content LIKE '如果林下读数缺失，%还需要结合'
                 """, Integer.class));
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_session
@@ -334,10 +338,11 @@ class PostgresqlIT {
                 WHERE stage = 'TERMINAL' AND ended_at IS NOT NULL
                   AND requested_query_rewrite_enabled = false AND requested_thinking_level IS NULL
                   AND effective_query_rewrite_enabled = false
-                  AND effective_thinking_level = 'PROVIDER_DEFAULT'
-                  AND options_version = 'qa-generation-options-v1'
-                  AND options_fingerprint = '46097a14a67b4a7685175ff25634824bbe5c550dbc16fcd56080009db29ffe96'
-                """, Integer.class));
+                  AND effective_thinking_level = 'MEDIUM'
+                  AND options_version = 'qa-generation-options-v2'
+                  AND options_fingerprint = ?
+                """, Integer.class, QaGenerationOptions.fingerprint(QaGenerationOptions.Request.defaults(),
+                        new QaGenerationOptions.Effective(false, "MEDIUM"), "qa-generation-options-v2")));
         assertEquals(10, jdbc.queryForObject("SELECT count(*) FROM public.qa_generation_context", Integer.class));
         assertEquals(0, jdbc.queryForObject(
                 "SELECT count(*) FROM public.qa_generation_context WHERE question_version_id IS NULL AND answer_version_id IS NULL",

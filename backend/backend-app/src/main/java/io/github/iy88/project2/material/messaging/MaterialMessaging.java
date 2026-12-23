@@ -85,8 +85,11 @@ public final class MaterialMessaging implements QueueSubscriptionSource, AutoClo
         if (attempt < 0) {
             return DeliveryDisposition.STALE;
         }
-        return consumer.consumeOnce(envelope, "material.extraction", Integer.toString(attempt), clock.instant(),
-                () -> extractions.run(envelope.sourceId(), attempt, clock.instant()));
+        return consumer.consumeDurable(envelope, "material.extraction", Integer.toString(attempt), clock.instant(),
+                () -> {
+                    extractions.run(envelope.sourceId(), attempt, clock.instant());
+                    return true;
+                });
     }
 
     DeliveryDisposition processCleanup(ReceivedMessage message) {

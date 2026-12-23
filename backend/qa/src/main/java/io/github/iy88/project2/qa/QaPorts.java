@@ -542,6 +542,8 @@ public interface QaPorts {
     interface FeedbackEvidencePort {
         EvidenceBinding bindInTx(UUID feedbackId, UUID actorId, String targetType, UUID targetId);
 
+        Optional<QaViews.OwnerFeedbackContext> ownerContext(UUID feedbackId, UUID ownerId);
+
         QaViews.ReadOnlyEvidence readFeedbackEvidence(UUID feedbackId, UUID viewerId);
     }
 

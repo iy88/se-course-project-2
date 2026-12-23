@@ -34,8 +34,14 @@ public interface QaAttachmentObjectRepository extends JpaRepository<QaAttachment
               and not exists (select a.id from QaAttachmentEntity a where a.objectId = o.id)
               and not exists (select u.id from QaAttachmentUploadEntity u where u.objectId = o.id)
               and not exists (select i.id from QaAttachmentImageEntity i where i.objectId = o.id)
+              and not exists (select e.id from QaAttachmentExtractionEntity e
+                  where o.objectState = io.github.iy88.project2.qa.attachment.QaAttachmentObjectState.STAGED
+                    and e.executionEpoch = o.derivedExecutionEpoch
+                    and e.extractionStatus =
+                        io.github.iy88.project2.qa.attachment.QaAttachmentExtractionState.EXTRACTING
+                    and coalesce(e.leaseHeartbeatAt, e.startedAt) > :staleBefore)
             order by coalesce(o.deleteRetryAt, o.createdAt), o.id
             """)
     List<UUID> findStaleUnreferencedCleanupIds(@Param("cutoff") Instant cutoff, @Param("now") Instant now,
-            Pageable pageable);
+            @Param("staleBefore") Instant staleBefore, Pageable pageable);
 }

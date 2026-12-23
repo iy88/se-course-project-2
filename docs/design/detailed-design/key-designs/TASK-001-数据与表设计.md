@@ -11,7 +11,7 @@ D0 草案 0.4.6。表名、字段、键、约束、读写事务和迁移验证�
 | `qa_answer_version` | `id, session_id, question_version_id, version_no, state, failure_code?, created_at, ended_at?, deleted_at?` | PK `id`，候选键 `(session_id,id)`，唯一 `(question_version_id,version_no)`；复合外键保证问题同会话。终态必须有结束时间。按 `question_version_id` 列出未软删的同级版本 |
 | `qa_citation` | `citation_id, answer_version_id, material_id, material_version_id, material_file_id, title/file/course 快照, locator_snapshot, ordinal` | 外键关联回答，`(answer_version_id, ordinal)` 唯一。持久化使用非空的 0-based 序号，公开接口转换为 1-based 编号，允许稀疏。按冻结的资料版本打开并重新鉴权 |
 | `qa_answer_basis` | `answer_version_id, material_version_id, material_id` | `(answer_version_id, material_version_id)` 为主键，回答外键保证归属，`material_id` 必填。保存本轮实际送入模型的全部来源版本，供轮次比较和 D1 历史依赖校验 |
-| `qa_generation` | `id, session_id, question_version_id, answer_version_id, request_id, payload_hash, state, stage, stage_revision, active_model_task_id?, stream_attempt_id?, stream_producer_execution_epoch?, committed_batch_no, generation_deadline, accepted_at, ended_at?` | 延迟复合外键绑定同会话同问题的真实回答。回答和 `(session_id,request_id)` 各自唯一。同会话 `QUEUED/RUNNING` 部分唯一索引。首阶段和总截止期检查意图随受理事务写 Outbox。按当前阶段和模型任务幂等消费；流式实际尝试登记原生成代次，水位只接受下一批并与文本、流事件同提交。已提交输出不能由另一实际尝试续接。 |
+| `qa_generation` | `id, session_id, question_version_id, answer_version_id, request_id, payload_hash, state, stage, stage_revision, active_model_task_id?, stream_attempt_id?, stream_producer_execution_epoch?, committed_batch_no, generation_deadline, intake_deadline?, accepted_at, ended_at?` | 延迟复合外键绑定同会话同问题的真实回答。回答和 `(session_id,request_id)` 各自唯一。同会话 `QUEUED/RUNNING` 部分唯一索引。首阶段和首次截止检查随受理事务写 Outbox。阶段和流进展可延长期限，首次延长保留原受理期限供幂等校验。按当前阶段和模型任务幂等消费；流式实际尝试登记原生成代次，水位只接受下一批并与文本、流事件同提交。已提交输出不能由另一实际尝试续接。 |
 | `qa_generation_context` | `session_id, generation_id, ordinal, question_version_id?, answer_version_id?` | 主键 `(generation_id, ordinal)`；每条恰指向同会话的一个问题或回答版本，保存受理时固定的上下文引用。任务目标及输出由生成对应回答和其父问题确定。在同一会话锁内与软删除范围比对；不同模型尝试的实际输入另外由调用记录追溯 |
 | `qa_stream_event` | `session_id, seq, event_type, answer_version_id?, payload, created_at` | 主键 `(session_id,seq)`；增量事件采用双通道（`delta` 仅 `answerVersionId/channel/textAppend`，`sources` 先于首 delta），原文追加、事件、序号、水位同事务。按会话有界裁剪连续过期前缀，游标不回退/不重用，缺口用一致性快照恢复；删除后禁止回放已删内容 |
 | `qa_question_activity` | `event_id, actor_id, actor_role_snapshot, counts_as_student, session_id, question_id, question_version_id, course_id?, section_id?, material_version_id?, occurred_at` | 唯一 `(session_id,question_id)`。普通新提问事务内创建，供 TASK-004 消费；教师／管理员活动保留本人记录但不进入学生汇总；去重、汇总和个人可见性规则沿其契约 |
@@ -29,7 +29,7 @@ D0 草案 0.4.6。表名、字段、键、约束、读写事务和迁移验证�
 
 模型模块的 `model_task` 记录业务关联、去重请求 ID、操作、发起主体、`STUDENT_OR_TEACHER / ADMIN_EXEMPT / SYSTEM_EXEMPT` 预算模式、供应商、实际模型配置、输入引用、状态及截止时间，并保存当前 `dispatch_no, execution_epoch, execution_attempt_id, execution_deadline`；按调用方与请求 ID 唯一。`model_task_item` 按任务和子项 ID 唯一；独立子项、尝试及逻辑问题的 ID 均为应用生成的 UUID v4，记录输入顺序、状态、结果引用与本次有效执行关联；待投递时间由公共 Outbox 唯一管理。
 
-`model_attempt` 对每个拟出站尝试记录 `attempt_id`、可空 `account_id`、预算模式、状态、错误、`pricing_version`、估算／实际／未知用量、账号预算 reservation ID、policy revision／reset epoch 指纹、双窗 ID 与供应商请求 ID；原生批量的同一次出站调用可关联多个子项。COM-COST-06 在 PostgreSQL 持久化 `OUTBOUND_AUTHORIZED`、授权时间、`send_before`、授权时的任务执行代次、执行尝试和恢复代次及供应商许可引用。已授权尝试的策略、计价版本和窗口绑定不可变，供应商回执可按原 attempt 单独核销。
+`model_attempt` 对每个拟出站尝试记录 `attempt_id`、可空 `account_id`、预算模式、状态、错误、`pricing_version`、估算／实际／未知用量、账号预算 reservation ID、policy revision／reset epoch 指纹、双窗 ID 与供应商请求 ID；原生批量的同一次出站调用可关联多个子项。COM-COST-06 在 PostgreSQL 持久化 `OUTBOUND_AUTHORIZED`、授权时间、`send_before`、可续期的 `lease_expires_at`、授权时的任务执行代次、执行尝试和恢复代次及供应商许可引用。已授权尝试的策略、计价版本和窗口绑定不可变，供应商回执可按原 attempt 单独核销。
 
 7 日和 5 小时窗口、reset 与预算预留由 `account` 模块的 `account_llm_quota_state`、`account_llm_quota_window`、`account_llm_budget_reservation` 等表拥有，详见[账户后台与 LLM 额度管理](账户后台与LLM额度管理.md#数据和事务)。管理员和系统调用不建账号预留，但仍写 attempt 与系统聚合。教师发起的调用使用 `STUDENT_OR_TEACHER`，与学生一样消耗额度。业务受理时预检已结算余额，出站授权事务才登记在途占用。
 
@@ -71,4 +71,4 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ## 迁移与验证
 
-空库执行 V1—V10 基线，问答相关关联和约束集中在 V10，见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。
+空库执行 V1—V10 基线。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。

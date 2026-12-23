@@ -22,6 +22,25 @@ class QaModelCallServiceTest {
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
     @Test
+    void liveDispatchRenewsWithoutReauthorizingOrDoubleCharging() {
+        var store = new FakeStore(clock);
+        var budget = new FakeBudget(ModelCosting.GENERATION, false);
+        var service = new QaModelCallService(store, budget, limiter(), "group", clock, Duration.ofSeconds(90),
+                Duration.ofMillis(300), Duration.ofSeconds(3));
+        var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
+        var result = service.call(call, invocation -> {
+            invocation.verifySendWindow();
+            assertThat(store.heartbeats.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            invocation.progress();
+            return QaModelCalls.ProviderReply.success("lease-test", new ModelBudgetPort.Usage(
+                    10L, 5L, 15L, null, null, null, null));
+        });
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.SUCCEEDED);
+        assertThat(store.confirmed).isEqualTo(1);
+        assertThat(budget.settlements).hasSize(1);
+    }
+
+    @Test
     void generationUsesAuthorizationRateSnapshotAndCachePricingOnce() {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(new ModelCosting.Rates(new BigDecimal("2"), new BigDecimal("3"),
@@ -478,6 +497,14 @@ class QaModelCallServiceTest {
 
     private static final class FakeStore implements ModelAttemptStore {
         private final Clock clock;
+        private final java.util.concurrent.CountDownLatch heartbeats = new java.util.concurrent.CountDownLatch(2);
+
+        @Override
+        public boolean renew(UUID callId, Instant now, Instant until) {
+            heartbeats.countDown();
+            return until.isAfter(now);
+        }
+
         private boolean stale;
         private ModelTask streamingTask;
         private boolean confirmResult = true;

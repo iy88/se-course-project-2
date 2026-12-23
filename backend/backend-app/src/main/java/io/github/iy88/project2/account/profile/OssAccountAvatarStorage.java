@@ -32,10 +32,11 @@ public final class OssAccountAvatarStorage implements AccountAvatarStorage, Auto
         String secret = required(environment, "OSS_ACCESS_KEY_SECRET");
         bucket = required(environment, "OSS_MATERIAL_BUCKET");
         prefix = required(environment, "OSS_PREFIX");
+        var timeouts = OssConnection.Timeouts.fromProperties(environment::getProperty);
         String browserEndpoint = "https://oss-" + region + ".aliyuncs.com";
-        signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"));
+        signer = OssConnection.open(region, browserEndpoint, id, secret, List.of("content-length"), timeouts);
         try {
-            client = OssConnection.open(region, endpoint, id, secret);
+            client = OssConnection.open(region, endpoint, id, secret, List.of(), timeouts);
         } catch (RuntimeException failure) {
             try {
                 signer.close();

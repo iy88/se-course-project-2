@@ -1,6 +1,7 @@
 package io.github.iy88.project2.generation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.qa.QaGenerationOptions;
@@ -14,11 +15,11 @@ class QaGenerationOptionsConfigurationTest {
             new QaGenerationOptionsConfiguration();
 
     @Test
-    void verifiedDashScopeModelExposesMeasuredThinkingLevelsAndAllowsRewrite() {
+    void verifiedDashScopeModelExposesThinkingLevelsAndAllowsRewrite() {
         QaGenerationOptions.Policy policy = configuration.qaGenerationOptionsPolicy(
                 new MockEnvironment().withProperty("DASHSCOPE_GENERAL_MODEL", "qwen3.8-flash"));
 
-        assertThat(policy.version()).isEqualTo("qa-generation-options-v1");
+        assertThat(policy.version()).isEqualTo("qa-generation-options-v2");
         assertThat(policy.queryRewriteSupported()).isTrue();
         assertThat(policy.supportedThinkingLevels())
                 .containsExactlyInAnyOrder(QaGenerationOptions.ThinkingLevel.values());
@@ -35,6 +36,9 @@ class QaGenerationOptionsConfigurationTest {
             assertThat(policy.queryRewriteSupported()).isTrue();
             assertThat(policy.supportedThinkingLevels()).isEmpty();
             assertThat(policy.supportedThinkingLevelNames()).isEmpty();
+            assertThatThrownBy(() -> QaGenerationOptions.resolve(null, policy))
+                    .isInstanceOf(QaGenerationOptions.UnsupportedOptionException.class)
+                    .hasMessageContaining("MEDIUM");
         }
     }
 
@@ -46,7 +50,7 @@ class QaGenerationOptionsConfigurationTest {
 
         assertThat(reader.capabilities().queryRewriteEnabledSupported()).isTrue();
         assertThat(reader.capabilities().supportedThinkingLevels()).containsExactly("OFF", "LOW", "MEDIUM", "HIGH");
-        assertThat(reader.capabilities().defaultThinkingLevel()).isEqualTo("PROVIDER_DEFAULT");
-        assertThat(reader.capabilities().optionsVersion()).isEqualTo("qa-generation-options-v1");
+        assertThat(reader.capabilities().defaultThinkingLevel()).isEqualTo("MEDIUM");
+        assertThat(reader.capabilities().optionsVersion()).isEqualTo("qa-generation-options-v2");
     }
 }

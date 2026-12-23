@@ -12,8 +12,7 @@ import org.springframework.core.env.Environment;
 
 /**
  * Wires the model capability policy and the read-only frozen option reader. Only the verified
- * DashScope model exposes an explicit thinking level; every other configuration preserves the
- * provider default and rejects unverified explicit levels.
+ * DashScope model accepts thinking levels, including the default for new requests.
  */
 @Configuration(proxyBeanMethods = false)
 public class QaGenerationOptionsConfiguration {
@@ -22,7 +21,7 @@ public class QaGenerationOptionsConfiguration {
         String model = environment.getProperty("DASHSCOPE_GENERAL_MODEL", "").trim();
         var capabilities = DashScopeGenerationProvider.VERIFIED_VISION_MODEL.equals(model)
                 ? QaGenerationOptions.Policy.dashScopeVerified()
-                : QaGenerationOptions.Policy.providerDefaultOnly();
+                : QaGenerationOptions.Policy.unverifiedModel();
         if (!environment.containsProperty("DASHSCOPE_RERANKER_MODEL")
                 || !environment.containsProperty("LLM_CONTEXT_LIMIT_TOKENS")
                 || !environment.containsProperty("LLM_INPUT_LIMIT_TOKENS")

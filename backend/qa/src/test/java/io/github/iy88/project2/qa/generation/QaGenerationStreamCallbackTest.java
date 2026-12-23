@@ -10,7 +10,9 @@ import static org.mockito.Mockito.when;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.qa.stream.StreamException;
 import io.github.iy88.project2.qa.stream.StreamTerminalCredential;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -52,6 +54,31 @@ class QaGenerationStreamCallbackTest {
         callback.markTerminalInTx(entity.id(), answer, "COMPLETED", null, NOW.plusSeconds(2));
         assertThat(entity.state()).isEqualTo(GenerationState.COMPLETED);
         assertThat(entity.endedAt()).isEqualTo(NOW.plusSeconds(2));
+    }
+
+    @Test
+    void activeStreamOutlivesIntakeDeadlineButDuplicateBatchesAndLateProgressCannotReviveIt() {
+        var repository = mock(QaGenerationRepository.class);
+        var original = NOW.plusSeconds(180);
+        var entity = QaGenerationEntity.queued(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(),
+                "hash", original, NOW, QaGenerationOptions.resolve(null, QaGenerationOptions.Policy.dashScopeVerified()));
+        assertThat(entity.startExecution(0, 1, NOW, original)).isTrue();
+        when(repository.findLockedById(entity.id())).thenReturn(Optional.of(entity));
+        for (int i = 1; i <= 8; i++) {
+            var clock = Clock.fixed(NOW.plusSeconds(75L * i), ZoneOffset.UTC);
+            var callback = new QaGenerationStreamCallback(repository, receipts, clock);
+            callback.updateCommittedBatchInTx(entity.id(), entity.streamAttemptId(), 1, i);
+            assertThat(entity.generationDeadline()).isEqualTo(clock.instant().plusSeconds(180));
+            assertThat(entity.executionDeadline()).isEqualTo(entity.generationDeadline());
+            assertThat(entity.intakeDeadline()).isEqualTo(original);
+        }
+        var last = entity.generationDeadline();
+        var replay = new QaGenerationStreamCallback(repository, receipts,
+                Clock.fixed(last.minusSeconds(1), ZoneOffset.UTC));
+        replay.updateCommittedBatchInTx(entity.id(), entity.streamAttemptId(), 1, 8);
+        entity.progress(last.plusSeconds(1));
+        assertThat(entity.generationDeadline()).isEqualTo(last);
     }
 
     @Test

@@ -61,6 +61,16 @@ function requestBody(target: FeedbackTarget, description: string): FeedbackSubmi
   }
 }
 
+function duplicateFeedbackId(failure: unknown) {
+  if (
+    !(failure instanceof ApiError) ||
+    !["FEEDBACK_ALREADY_SUBMITTED", "FB-4409"].includes(failure.code)
+  )
+    return;
+  const id = failure.details?.existingFeedbackId;
+  return typeof id === "string" ? id : undefined;
+}
+
 /**
  * Shared FB-01 correction form for course/chapter/section/material targets. The idempotency key is
  * created when the form opens and reused by a retry, so a retried submit returns the same receipt.
@@ -94,12 +104,9 @@ export function FeedbackForm({ target, title, onDismiss, onSubmitted }: Props) {
       if (event.target instanceof HTMLFormElement && event.target.isConnected)
         onSubmitted?.(response.feedbackId);
     } catch (failure) {
-      if (
-        failure instanceof ApiError &&
-        ["FEEDBACK_ALREADY_SUBMITTED", "FB-4409"].includes(failure.code) &&
-        typeof failure.details?.existingFeedbackId === "string"
-      ) {
-        setExisting(failure.details.existingFeedbackId);
+      const existingId = duplicateFeedbackId(failure);
+      if (existingId !== undefined) {
+        setExisting(existingId);
         return;
       }
       setError(feedbackErrorMessage(failure));

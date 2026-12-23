@@ -58,6 +58,11 @@ public final class RagPipeline {
                 throw new IllegalArgumentException("Maximum output cannot exceed the context limit");
             }
         }
+
+        public long effectiveInputLimitTokens() {
+            // The output ceiling shrinks with available context, leaving room for at least one token.
+            return Math.min(inputLimitTokens, (long) contextLimitTokens - 1);
+        }
     }
 
     public record Budget(int maxEvidence, int maxEvidenceTextTokens, int maxMediaItems,

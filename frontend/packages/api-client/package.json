@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./material": "./src/material.ts",
+    "./object-upload": "./src/object-upload.ts",
     "./notifications": "./src/notifications.ts",
     "./maintenance": "./src/maintenance.ts",
     "./qa": "./src/qa.ts"

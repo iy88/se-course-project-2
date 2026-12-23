@@ -19,7 +19,35 @@ public record QaGenerationBridgeSettings(
         String pricingVersion,
         long imageTokenUpperBound,
         RetrievalOptions retrievalOptions,
-        PlanSettings planSettings) {
+        PlanSettings planSettings,
+        int thinkingInputLimitTokens) {
+    private static final RagPipeline.ModelLimits PREVIOUS_LIMITS =
+            new RagPipeline.ModelLimits(32768, 28672, 4096);
+
+    public QaGenerationBridgeSettings(String generationModel, String rerankerModel,
+            RagPipeline.ModelLimits limits, RagPipeline.Budget budget, String pricingVersion,
+            long imageTokenUpperBound, RetrievalOptions retrievalOptions, PlanSettings planSettings) {
+        this(generationModel, rerankerModel, limits, budget, pricingVersion, imageTokenUpperBound,
+                retrievalOptions, planSettings, limits.inputLimitTokens());
+    }
+
+    public static RagPipeline.ModelLimits thinkingLimits(Environment environment, RagPipeline.ModelLimits base) {
+        int input = boundedInt(environment, "LLM_THINKING_INPUT_LIMIT_TOKENS",
+                base.inputLimitTokens(), base.inputLimitTokens());
+        return new RagPipeline.ModelLimits(base.contextLimitTokens(), input, base.maxOutputTokens());
+    }
+
+    public RagPipeline.ModelLimits limitsFor(QaGenerationOptions.Resolved options) {
+        if (options.version().startsWith(QaGenerationOptions.LEGACY_OPTIONS_VERSION + ":")) {
+            return usesPreviousLimits(options.version()) ? PREVIOUS_LIMITS : limits;
+        }
+        if (Boolean.FALSE.equals(options.effective().providerEnableThinking())) {
+            return limits;
+        }
+        return new RagPipeline.ModelLimits(limits.contextLimitTokens(), thinkingInputLimitTokens,
+                limits.maxOutputTokens());
+    }
+
     static long imageBound(Environment env) {
         String configured = env.getProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND");
         String model = env.getProperty("DASHSCOPE_GENERAL_MODEL", "").trim();
@@ -42,6 +70,9 @@ public record QaGenerationBridgeSettings(
             throw new IllegalArgumentException("DASHSCOPE_RERANKER_MODEL must be configured");
         }
         limits = Objects.requireNonNull(limits, "limits");
+        if (thinkingInputLimitTokens < 1 || thinkingInputLimitTokens > limits.inputLimitTokens()) {
+            throw new IllegalArgumentException("LLM_THINKING_INPUT_LIMIT_TOKENS is outside the input limit");
+        }
         budget = Objects.requireNonNull(budget, "budget");
         pricingVersion = pricingVersion == null || pricingVersion.isBlank() ? "unpriced" : pricingVersion.trim();
         if (imageTokenUpperBound < 1) {
@@ -62,7 +93,38 @@ public record QaGenerationBridgeSettings(
     }
 
     public String optionsVersion() {
-        return QaGenerationOptions.versionFor(generationModel, PromptAssembler.PROMPT_VERSION, toString());
+        return QaGenerationOptions.versionFor(QaGenerationOptions.OPTIONS_VERSION, generationModel,
+                PromptAssembler.PROMPT_VERSION, toString());
+    }
+
+    public boolean supportsOptions(QaGenerationOptions.Resolved options) {
+        String version = options.version();
+        if (QaGenerationOptions.OPTIONS_VERSION.equals(version) || optionsVersion().equals(version)) {
+            return true;
+        }
+        // The v1 enabled levels used token budgets and have no equivalent v2 snapshot.
+        String legacy = QaGenerationOptions.LEGACY_OPTIONS_VERSION;
+        return !Boolean.TRUE.equals(options.effective().providerEnableThinking())
+                && (legacy.equals(version) || legacyOptionsVersion(limits).equals(version)
+                        || usesPreviousLimits(version));
+    }
+
+    private boolean usesPreviousLimits(String version) {
+        return DashScopeGenerationProvider.VERIFIED_VISION_MODEL.equals(generationModel)
+                && limits.contextLimitTokens() >= PREVIOUS_LIMITS.contextLimitTokens()
+                && thinkingInputLimitTokens >= PREVIOUS_LIMITS.inputLimitTokens()
+                && limits.maxOutputTokens() >= PREVIOUS_LIMITS.maxOutputTokens()
+                && legacyOptionsVersion(PREVIOUS_LIMITS).equals(version);
+    }
+
+    // Preserve the original record representation used in persisted v1 hashes.
+    private String legacyOptionsVersion(RagPipeline.ModelLimits previous) {
+        String profile = "QaGenerationBridgeSettings[generationModel=" + generationModel
+                + ", rerankerModel=" + rerankerModel + ", limits=" + previous + ", budget=" + budget
+                + ", pricingVersion=" + pricingVersion + ", imageTokenUpperBound=" + imageTokenUpperBound
+                + ", retrievalOptions=" + retrievalOptions + ", planSettings=" + planSettings + "]";
+        return QaGenerationOptions.versionFor(QaGenerationOptions.LEGACY_OPTIONS_VERSION, generationModel,
+                PromptAssembler.PROMPT_VERSION, profile);
     }
 
     public String planProfile() {
@@ -78,8 +140,8 @@ public record QaGenerationBridgeSettings(
         int contextLimit = positiveInt(environment, "LLM_CONTEXT_LIMIT_TOKENS");
         int inputLimit = positiveInt(environment, "LLM_INPUT_LIMIT_TOKENS");
         int maxOutput = positiveInt(environment, "LLM_MAX_OUTPUT_TOKENS");
-        PlanSettings defaults = PlanSettings.defaultsFor(
-                new RagPipeline.ModelLimits(contextLimit, inputLimit, maxOutput));
+        var limits = new RagPipeline.ModelLimits(contextLimit, inputLimit, maxOutput);
+        PlanSettings defaults = PlanSettings.defaultsFor(limits);
         PlanSettings plan = new PlanSettings(
                 boundedInt(environment, "QA_PLAN_MAX_SUBQUERIES", defaults.maxSubqueries(),
                         PlanSettings.MAX_SUBQUERIES_LIMIT),
@@ -94,9 +156,9 @@ public record QaGenerationBridgeSettings(
                 booleanValue(environment, "QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED", false),
                 ratio(environment, "QA_HISTORY_VECTOR_WEIGHT", 0.0));
         String pricingVersion = environment.getProperty("APP_LLM_QUOTA_PRICING_VERSION");
-        return new QaGenerationBridgeSettings(generationModel, rerankerModel,
-                new RagPipeline.ModelLimits(contextLimit, inputLimit, maxOutput),
-                RagPipeline.Budget.defaults(), pricingVersion, imageBound(environment), retrieval, plan);
+        return new QaGenerationBridgeSettings(generationModel, rerankerModel, limits,
+                RagPipeline.Budget.defaults(), pricingVersion, imageBound(environment), retrieval, plan,
+                thinkingLimits(environment, limits).inputLimitTokens());
     }
 
     public Utf8UpperBoundTokenCounter tokenCounter() {

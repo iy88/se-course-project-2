@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+export const coverStorageOrigin = "https://course-cover-uploads.example.test";
+
 function courseNotFound(helpers) {
   return helpers.courseNotFound();
 }
@@ -26,7 +28,7 @@ function coverUpload(state, request, helpers) {
     json: {
       uploadId,
       mediaType,
-      putUrl: `/api/v1/course-cover-upload/${uploadId}`,
+      putUrl: `${coverStorageOrigin}/course-cover-upload/${uploadId}`,
       requiredHeaders: { "Content-Type": mediaType },
       expiresAt: helpers.now,
     },
