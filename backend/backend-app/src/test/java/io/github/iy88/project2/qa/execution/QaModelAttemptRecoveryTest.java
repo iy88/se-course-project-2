@@ -16,6 +16,7 @@ import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 import io.lettuce.core.api.StatefulRedisConnection;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
@@ -26,7 +27,7 @@ class QaModelAttemptRecoveryTest {
         when(calls.recoverExpired()).thenReturn(2);
         var recovery = new QaModelAttemptRecovery(calls);
 
-        recovery.recoveryRequested(new RecoveryRequested());
+        recovery.recoveryRequested(new RecoveryRequested(UUID.randomUUID()));
 
         verify(calls).recoverExpired();
         assertThat(recovery.recover()).isEqualTo(2);

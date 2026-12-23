@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.search.embedding.ModelCallRepository;
+import java.util.UUID;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -26,7 +27,7 @@ class EmbeddingReservationRecoveryTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(EmbeddingReservationRecovery.class, () -> recovery);
             context.refresh();
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
         }
         verify(calls).recoverExpiredReservations(budget);
     }
@@ -36,7 +37,7 @@ class EmbeddingReservationRecoveryTest {
         var calls = mock(ModelCallRepository.class);
         ObjectProvider<ModelBudgetPort> budgets = providerAccepting(null);
         var recovery = new EmbeddingReservationRecovery(calls, budgets);
-        recovery.recoveryRequested(new RecoveryRequested());
+        recovery.recoveryRequested(new RecoveryRequested(UUID.randomUUID()));
         verifyNoInteractions(calls);
     }
 
@@ -47,7 +48,8 @@ class EmbeddingReservationRecoveryTest {
         doThrow(new IllegalStateException("database unavailable"))
                 .when(calls).recoverExpiredReservations(budget);
         var recovery = new EmbeddingReservationRecovery(calls, providerAccepting(budget));
-        assertThatCode(() -> recovery.recoveryRequested(new RecoveryRequested())).doesNotThrowAnyException();
+        assertThatCode(() -> recovery.recoveryRequested(new RecoveryRequested(UUID.randomUUID())))
+                .doesNotThrowAnyException();
     }
 
     @SuppressWarnings("unchecked")

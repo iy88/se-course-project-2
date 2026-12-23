@@ -299,12 +299,12 @@ class GenerationMessagingTest {
         when(scanner.scan(10)).thenReturn(2);
         QaGenerationRecovery recovery = new QaGenerationRecovery(scanner, titleWorker, 10);
 
-        recovery.recoveryRequested(new RecoveryRequested());
+        recovery.recoveryRequested(new RecoveryRequested(EPOCH));
         verify(scanner).scan(10);
         verify(titleWorker).recover(10);
 
         when(scanner.scan(10)).thenThrow(new IllegalStateException("recovery unavailable"));
-        recovery.recoveryRequested(new RecoveryRequested());
+        recovery.recoveryRequested(new RecoveryRequested(EPOCH));
         verify(titleWorker, times(2)).recover(10);
     }
 

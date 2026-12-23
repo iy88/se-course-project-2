@@ -110,7 +110,7 @@ class IndexWorkerSchedulingTest {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.registerBean(IndexWorker.class, () -> worker);
             context.refresh();
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
         }
         verify(scheduler).wake();
         verifyNoInteractions(store, executor);

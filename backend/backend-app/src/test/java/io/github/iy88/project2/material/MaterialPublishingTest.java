@@ -339,7 +339,7 @@ class MaterialPublishingTest {
             context.register(MaterialPublicationRecovery.class);
             context.refresh();
 
-            context.publishEvent(new RecoveryRequested());
+            context.publishEvent(new RecoveryRequested(UUID.randomUUID()));
             assertEquals(MaterialVersionStatus.APPROVED_PENDING_PUBLICATION, fixture.candidate().status());
             assertEquals(MaterialVersionStatus.AVAILABLE, fixture.current().status());
             assertEquals(0, fixture.material().sourceRevision());
