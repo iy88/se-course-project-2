@@ -93,7 +93,25 @@ final class DemoActivitySeed {
                            ELSE true END
                 """, Long.toString(feedSeq), DemoContext.ts(ctx.next()), (long) feedSeq);
 
+        readSections(ctx, semanticEvents, "student", "http-cache", 2);
+        readSections(ctx, semanticEvents, "student", "db-seats", 3);
+        readSections(ctx, semanticEvents, "student", "db-retry", 2);
+        readSections(ctx, semanticEvents, "field6", "db-index", 3);
+        readSections(ctx, semanticEvents, "field6", "db-seats", 2);
+        readSections(ctx, semanticEvents, "field7", "net-dns", 3);
+        readSections(ctx, semanticEvents, "field7", "net-tcp", 2);
+
         seedFeedback(ctx, main, mainContent, mainChapter1, mainSection0, wind, windContent, windSection0);
+    }
+
+    private static void readSections(DemoContext ctx, SemanticEventOutbox semanticEvents, String student,
+            String key, int count) {
+        DemoContext.CourseRef course = ctx.courses.get(key);
+        UUID contentId = course.contentIds().get("c0");
+        insertVisit(ctx, semanticEvents, student, course.courseId(), contentId, null);
+        for (UUID section : course.chapters().getFirst().sectionIds().subList(0, count)) {
+            insertVisit(ctx, semanticEvents, student, course.courseId(), contentId, section);
+        }
     }
 
     private static void seedFeedback(DemoContext ctx, DemoContext.CourseRef main, UUID mainContent,
