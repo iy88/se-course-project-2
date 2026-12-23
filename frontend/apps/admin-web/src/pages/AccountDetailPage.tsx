@@ -1,7 +1,7 @@
 import { toast } from "@project2/ui/notifications";
 import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AccountAvatar } from "../components/Avatar";
 import { LoadingScreen } from "../components/StatusPanel";
 import {
@@ -58,7 +58,93 @@ function AccountFacts({ account }: { account: AccountRecord }) {
   );
 }
 
+function AccountHeader() {
+  return (
+    <div className="panel-heading">
+      <h2>账号详情</h2>
+      <Link
+        to="/accounts"
+        search={{ page: 1, size: 20 }}
+        className="navigation-icon-link back-link"
+        aria-label="返回账号列表"
+        title="返回账号列表"
+      >
+        <NavigationIcon name="back" />
+      </Link>
+    </div>
+  );
+}
+
+function ReasonInput({
+  administratorTarget,
+  reason,
+  setReason,
+}: {
+  administratorTarget: boolean;
+  reason: string;
+  setReason: (value: string) => void;
+}) {
+  return (
+    <div className="filters">
+      <label className="field field-wide">
+        <span>变更原因（可选，1—500 字）</span>
+        <input
+          value={reason}
+          maxLength={500}
+          disabled={administratorTarget}
+          onChange={(event) => setReason(event.target.value)}
+        />
+      </label>
+    </div>
+  );
+}
+
+function DisableConfirmation({
+  value,
+  confirmation,
+  disabled,
+  onConfirm,
+}: {
+  value: AccountRecord;
+  confirmation: React.RefObject<HTMLDialogElement | null>;
+  disabled: boolean;
+  onConfirm: () => void;
+}) {
+  return (
+    <dialog
+      ref={confirmation}
+      className="confirm-dialog"
+      aria-labelledby="disable-title"
+      aria-describedby="disable-description"
+    >
+      <div className="confirm-dialog-card">
+        <h3 id="disable-title">确认停用账号？</h3>
+        <p id="disable-description">
+          停用后，{value.displayName}（{value.email}）将无法登录课笺。
+        </p>
+        <div className="confirm-dialog-actions">
+          <button type="button" className="button" onClick={() => confirmation.current?.close()}>
+            取消
+          </button>
+          <button
+            type="button"
+            className="button button-danger"
+            disabled={disabled}
+            onClick={() => {
+              confirmation.current?.close();
+              onConfirm();
+            }}
+          >
+            确认停用
+          </button>
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 export function AccountDetailPage({ accountId }: { accountId: string }) {
+  const confirmation = useRef<HTMLDialogElement>(null);
   const account = useAccount(accountId);
   const change = useAccountStatusChange();
   const [reason, setReason] = useState("");
@@ -109,18 +195,7 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
   const administratorTarget = value.role === "ADMIN";
   return (
     <section className="panel">
-      <div className="panel-heading">
-        <h2>账号详情</h2>
-        <Link
-          to="/accounts"
-          search={{ page: 1, size: 20 }}
-          className="navigation-icon-link back-link"
-          aria-label="返回账号列表"
-          title="返回账号列表"
-        >
-          <NavigationIcon name="back" />
-        </Link>
-      </div>
+      <AccountHeader />
       <AccountFacts account={value} />
       <QuotaDetail accountId={accountId} key={accountId} />
       {needsRefresh ? (
@@ -130,23 +205,24 @@ export function AccountDetailPage({ accountId }: { accountId: string }) {
           </button>
         </div>
       ) : null}
-      <div className="filters">
-        <label className="field field-wide">
-          <span>变更原因（可选，1—500 字）</span>
-          <input
-            value={reason}
-            maxLength={500}
-            disabled={administratorTarget}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </label>
-      </div>
+      <ReasonInput
+        administratorTarget={administratorTarget}
+        reason={reason}
+        setReason={setReason}
+      />
+      <DisableConfirmation
+        key={accountId}
+        value={value}
+        confirmation={confirmation}
+        disabled={administratorTarget || change.isPending || value.accountStatus === "DISABLED"}
+        onConfirm={() => void apply("disable")}
+      />
       <div className="actions">
         <button
           type="button"
           className="button button-primary"
           disabled={administratorTarget || change.isPending || value.accountStatus === "DISABLED"}
-          onClick={() => void apply("disable")}
+          onClick={() => confirmation.current?.showModal()}
         >
           停用账号
         </button>
