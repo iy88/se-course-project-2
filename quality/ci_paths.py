@@ -13,6 +13,8 @@ BACKEND_API_CONTRACTS = (
     "backend/backend-app/src/test/resources/contracts/",
 )
 MIGRATIONS = "backend/database-migrations/src/main/resources/db/migration/"
+CITATION_CASES = "backend/qa/src/test/resources/citation-cases.tsv"
+OBSERVATION_CHART = "backend/maintenance/src/main/resources/demo/qa/observation-chart.png"
 DEMO_COVERS = "backend/maintenance/src/main/resources/demo/covers/"
 
 # The contract consistency tests read these test case documents directly.
@@ -50,8 +52,11 @@ def path_areas(path: str) -> frozenset[str]:
         return ALL_AREAS
     if path.startswith(BACKEND_API_CONTRACTS):
         return ALL_AREAS
-    if path.startswith(MIGRATIONS):
+    if path.startswith(MIGRATIONS) or path == CITATION_CASES:
         return BACKEND | {"frontend"}
+    if path == OBSERVATION_CHART:
+        # qa-production.spec.mjs supplies this image to the attachment and retry tests.
+        return BACKEND | {"frontend", "user"}
     if path.startswith(DEMO_COVERS):
         # Both apps' screenshot projects consume the same demo cover files.
         return ALL_AREAS

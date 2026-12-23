@@ -1,6 +1,7 @@
 """Exercise selection against real merge trees and recorded Actions response shapes."""
 
 from contextlib import chdir
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -11,7 +12,7 @@ from unittest.mock import patch
 import yaml
 
 from backend_shards import QUALITY
-from ci_scope import AREAS, select
+from ci_scope import AREAS, job_areas, reconcile, select
 
 
 def git(*args):
@@ -36,6 +37,8 @@ class BaselineTest(unittest.TestCase):
         self.event_base = commit("README.md")
         self.base = commit("docs/new.md")
         git("checkout", "-qb", "integration", self.event_base)
+        self.citations = Path("backend/qa/src/test/resources/citation-cases.tsv")
+        commit(str(self.citations))
         self.previous = commit("backend/Service.java")
         self.tree = git("merge-tree", "--write-tree", self.base, self.previous)
         self.current = commit("frontend/apps/user-web/src/page.tsx")
@@ -77,6 +80,46 @@ class BaselineTest(unittest.TestCase):
         self.assertEqual(areas, {"frontend", "user", "metrics"})
         self.assertIn("incremental from run 101", reason)
         self.assertIn("1 changed paths", reason)
+
+    def test_frontend_only_gate_skips_every_backend_job_and_reports_no_coverage(self):
+        areas, _ = self.plan()
+        jobs = {job: {"result": "success" if area in areas else "skipped"}
+                for job, area in job_areas().items()}
+        jobs["changes"] = {"result": "success", "outputs": {
+            "scope": json.dumps({area: area in areas for area in AREAS})}}
+        lines, errors = reconcile(jobs)
+        self.assertEqual(errors, [])
+        self.assertTrue(all(job["result"] == "skipped" for name, job in jobs.items()
+                            if name.startswith("backend-")))
+        self.assertIn("no previous report reused", lines[0])
+
+    def test_shared_inputs_in_incremental_merges(self):
+        for operation, expected_count in (("modify", 1), ("delete", 1), ("rename", 2), ("chart", 1)):
+            with self.subTest(operation=operation):
+                git("checkout", "-q", self.previous)
+                if operation == "modify":
+                    self.citations.write_text("new shared case")
+                elif operation == "delete":
+                    self.citations.unlink()
+                elif operation == "rename":
+                    self.citations.rename(self.citations.with_name("other.tsv"))
+                else:
+                    chart = Path("backend/maintenance/src/main/resources/demo/qa/observation-chart.png")
+                    chart.parent.mkdir(parents=True, exist_ok=True)
+                    chart.write_bytes(b"fixture")
+                git("add", "--all")
+                git("commit", "-qm", operation)
+                self.current = git("rev-parse", "HEAD")
+                git("checkout", "-q", self.base)
+                git("merge", "--no-ff", "-qm", "new candidate", self.current)
+                self.head = git("rev-parse", "HEAD")
+                areas, reason = self.plan()
+                expected = {"backend", "frontend", "metrics"}
+                if operation == "chart":
+                    expected.add("user")
+                self.assertEqual(areas, expected)
+                self.assertIn("incremental from run 101", reason)
+                self.assertIn(f"{expected_count} changed paths", reason)
 
     def test_failed_cancelled_and_unrelated_runs_cannot_hide_backend_changes(self):
         for change in ({"conclusion": "failure"}, {"conclusion": "cancelled"}, {"status": "in_progress"},
