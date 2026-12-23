@@ -687,3 +687,27 @@ for (const [failure, rejectPreview] of [
     await popup.close();
   });
 }
+
+test("回答句尾连续编号按当前版本显示两条可点击引用", async ({ page }) => {
+  const snapshot = completedSnapshot({
+    messages: [
+      userMessage(),
+      assistantMessage({
+        content: "14时广场与林下温差为 4.8℃（广场36.4℃ − 林下31.6℃）。[cite:1,2]",
+      }),
+    ],
+    sourceSummaries: [
+      citation(QA_IDS.citation, QA_IDS.answer, { ordinal: 1 }),
+      citation(QA_IDS.citation2, QA_IDS.answer, { ordinal: 2 }),
+    ],
+  });
+  await setupProductionQa(page, snapshot);
+  await page.goto(`/qa/${QA_IDS.session}`);
+  const body = page.locator(".qa-answer-body");
+  await expect(body).toContainText("4.8℃");
+  await expect(body).toHaveAttribute("data-answer-scope", "material");
+  await expect(body).not.toContainText("[cite:");
+  await expect(body.getByRole("button", { name: "查看引用 1" })).toBeVisible();
+  await body.getByRole("button", { name: "查看引用 2" }).click();
+  await expect(page.locator("aside.qa-citation-panel")).toBeVisible();
+});

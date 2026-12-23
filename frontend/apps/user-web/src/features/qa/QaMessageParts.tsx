@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { answerMarkdown } from "./answer-citations";
 import { resolveQaCitationOrdinals } from "@project2/api-client";
 import type { QaMarkdownCitation } from "@project2/ui/qa-markdown";
 import { citationDisplayTitle } from "./citation-labels";
@@ -232,8 +233,9 @@ export function QaAnswerBody({ message }: { message: QaAssistantMessage }) {
   if (!view) return null;
   const citations = answerCitations(view, message.messageId);
   const change = computeBasisChange(view.snapshot, message.messageId);
-  const hasBody = contentHasBody(message.content);
-  const scope = hasBody ? answerScope(message.content, citations) : "material";
+  const markdown = answerMarkdown(message.content, citations);
+  const hasBody = contentHasBody(markdown);
+  const scope = hasBody ? answerScope(markdown, citations) : "material";
   const CitationMark = view.CitationMark;
   const renderCitation = (citation: QaMarkdownCitation, label: string): ReactNode => (
     <CitationMark
@@ -257,7 +259,7 @@ export function QaAnswerBody({ message }: { message: QaAssistantMessage }) {
       ) : null}
       {message.content !== "" ? (
         <QaMarkdown
-          markdown={message.content}
+          markdown={markdown}
           citations={citations}
           renderCitation={renderCitation}
           variant="answer"
