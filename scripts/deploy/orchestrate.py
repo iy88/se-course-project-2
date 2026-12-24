@@ -7,6 +7,7 @@ import time
 
 HEALTH_PATH = "/readyz"
 SMOKE_IP = "203.0.113.10"
+MAINTENANCE_MARKERS = ("<title>503 Service Temporarily Unavailable</title>", 'id="project2-maintenance"')
 
 
 def run(*args, **kwargs):
@@ -48,12 +49,12 @@ def http_get(path, host):
         if remaining <= 0:
             break
         code, body = http_get_once(path, host, max(0.001, remaining))
-        if code != 503 or "<title>503 Service Temporarily Unavailable</title>" not in body:
+        if code != 503 or not any(marker in body for marker in MAINTENANCE_MARKERS):
             if attempt:
                 print(f"{host}{path}: HTTP {code} after {attempt} retries", file=sys.stderr)
             return code, body
         if attempt == 0:
-            print(f"{host}{path}: retrying default 503 after reload", file=sys.stderr)
+            print(f"{host}{path}: retrying origin 503 after reload", file=sys.stderr)
         if attempt < 20:
             time.sleep(min(0.25, max(0, deadline - time.monotonic())))
     raise RuntimeError(f"Nginx smoke failed for {host}{path}: HTTP 503 persisted after reload")

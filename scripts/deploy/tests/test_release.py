@@ -143,7 +143,7 @@ def build_probe(queues, applied, topology="topology-1", non_empty=(), missing=()
 class Origin:
     def __init__(self, root, *, initial=False, old_migrations=None, candidate_migrations=None,
                  old_contract=DEFAULT_CONTRACT, contract=DEFAULT_CONTRACT,
-                 api_count=2, worker_count=2, with_state=True, topology="topology-1"):
+                 api_count=2, worker_count=2, with_state=True, topology="topology-1", old_api_ports=None):
         self.root = root
         (root / "releases").mkdir()
         (root / "slots").mkdir()
@@ -178,9 +178,9 @@ class Origin:
                 (item["version"], item["script"])
                 for item in release.migration_metadata(self.old_release)
             ]
-            self.old_ports = self.desired_ports
+            self.old_ports = dict(self.desired_ports, api=old_api_ports or self.desired_ports["api"])
             with patch.object(release, "ROOT", root):
-                self.old_route_text = release.nginx_route(OLD_NAME, self.desired_ports)
+                self.old_route_text = release.nginx_route(OLD_NAME, self.old_ports)
             for role, ports in self.old_ports.items():
                 for port in ports:
                     (root / "slots" / port).symlink_to(self.old_release, target_is_directory=True)
@@ -543,6 +543,26 @@ class ReleaseTest(unittest.TestCase):
             active = release.parse_route(origin.route.read_text())
             self.assertEqual(active["release"], CANDIDATE_NAME)
             self.assertIn(("smoke", CANDIDATE_NAME), origin.events)
+
+    def test_shipped_contract_uses_maintenance_even_with_identical_migrations(self):
+        contract = json.loads((DEPLOY / "release-contract.json").read_text())
+        cases = [(dict(contract, coexistenceVersion=1), bank) for bank in release.API_BANKS]
+        for previous, bank in [*cases, (contract, release.API_BANKS[0])]:
+            with self.subTest(previous=previous.get("coexistenceVersion"), bank=bank), \
+                    tempfile.TemporaryDirectory() as tmp:
+                origin = Origin(Path(tmp), old_contract=previous, contract=contract, old_api_ports=bank)
+                with patched(origin), patch.object(release, "warm_switch") as warm, \
+                        patch.object(release, "drain_api") as drain:
+                    release.activate(SHA, DIGEST, UPLOAD)
+                    warm.assert_not_called()
+                    drain.assert_not_called()
+                order = [("maintenance",), *(("stop", "api", port) for port in bank), ("db", "migrate"),
+                         ("start", "api", "18180"), ("health", "18181"),
+                         ("route", CANDIDATE_NAME, release.API_BANKS[0]), ("smoke", CANDIDATE_NAME)]
+                positions = [origin.events.index(event) for event in order]
+                self.assertEqual(positions, sorted(positions))
+                self.assertFalse((origin.root / "warm-pending").exists())
+                self.assertFalse(origin.recovery.exists())
 
     def test_missing_release_messaging_contract_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

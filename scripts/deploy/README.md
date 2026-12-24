@@ -26,7 +26,7 @@
 - `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT` 写在 `/etc/project2/application.env`，默认均为 2，可分别调整为 1 至 8；Scheduler 固定一个，不提供数量开关。端口按实例序号分配：常规维护发布的 API 使用 `18180` 起、Worker 使用 `18280` 起、Scheduler 使用 `18380`，最大到 `18187`／`18287`，不能与其它服务重叠。
 - 每个进程由 systemd 设置 `APP_ROLE` 和该实例唯一的 `APP_BACKEND_PORT`；`application.env` 只保存应用配置，不写 `APP_ROLE`。systemd 进程环境优先于环境文件中的 `APP_BACKEND_PORT`。
 - 稳定运行时全部实例共用同一个发布目录和同一个 `backend/backend-app.jar`。健康检查统一为回环 `http://127.0.0.1:<port>/readyz`，要求 `status=UP`；只有 API 端口进入 Nginx `project2_api` 上游。
-- 实例数变化走维护窗口，发布器停用旧端口和新端口并集上的所有角色 unit，再按新数量启用目标 unit。双 API 平滑发布需预留 `18180` 至 `18183` 全部回环端口。
+- 当前发布包统一走维护窗口，发布器停用新旧端口并集上的所有角色 unit，再按配置启用目标 unit。旧版若使用 `18182/18183`，默认双实例配置下更新后使用 `18180/18181`。
 
 ### 单机 20 vCPU、16 GiB 预设
 
@@ -87,7 +87,7 @@
 1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd、Nginx、curl、setpriv、pgrep 和 ss。首次建机额外建立同名独立组的非登录系统账号 `project2-probe`，不加入附加组，不授予 sudo 和两份配置的读取权。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755），并把同目录的 `ReleasePreflight.java` 安装到 `/usr/local/sbin/ReleasePreflight.java`（root 所有、0644，发布预检时以 `project2-maintenance` 身份读取执行）；sudoers 只允许部署账号非交互运行固定入口，人工回退也使用同一固定入口。
 2. 创建 root 管理的 `/srv/project2/{releases,slots}`、`/etc/nginx/project2`。沿用 Project1 的 `incoming/` 命名：`/srv/project2/incoming` 归 SSH 发布账号（如 `deploy`）所有，权限 0700；`releases/`、`slots/` 和发布锁由 root 管理。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；应用配置只授权 `project2` 读取，维护配置只授权 `project2-maintenance` 读取。应用配置中补充 `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT`（默认 `2`、`2`），不要写入 `APP_ROLE`。`APP_ROLE` 与每进程 `APP_BACKEND_PORT` 由 systemd unit 注入。检查默认回环端口 `18180`、`18181`、`18182`、`18183`、`18280`、`18281`、`18380`（以及调大实例数时的其余端口）未被其他服务占用；Project1 v2 保留 `18081` 和 `18082`。
 3. 将 `systemd/project2-api@.service`、`project2-worker@.service`、`project2-scheduler@.service` 安装到 `/etc/systemd/system/` 并执行 `systemctl daemon-reload`。不需要手工 enable：发布器在每个发布目录就绪后按当前实例数启用目标 unit，并禁用旧 unit。unit 的 `WorkingDirectory` 为 `/srv/project2/slots/<port>`，由发布器原子指向当前发布目录；每个 unit 只设置本角色的 `APP_ROLE` 和 `APP_BACKEND_PORT`，统一使用 `--env-file=/etc/project2/application.env` 和优雅停机。
-4. 配置两台 Nginx 并运行 `nginx -t`。在 Ubuntu 将 `nginx/bootstrap.conf` 分别装到 `/etc/project2/maintenance-nginx.conf` 和 `/etc/nginx/project2/active.conf`（仅首次），再安装 FRP 源站、SPA 与 API 片段；之后的 `active.conf` 由发布器原子生成并写入。
+4. 配置两台 Nginx 并运行 `nginx -t`。在 Ubuntu 将 `nginx/bootstrap.conf` 分别装到 `/etc/project2/maintenance-nginx.conf` 和 `/etc/nginx/project2/active.conf`（仅首次），再安装 FRP 源站、[维护页面](#源站维护页)、SPA 与 API 片段；之后的 `active.conf` 由发布器原子生成并写入。
 5. 启用 webhook 前，运维配置 MQ、ES、Redis、OSS 和 SMTP 等依赖（见[项目运行说明](../../docs/design/运行与部署说明.md)），在源站用已审阅的维护 JAR 手动建库：
 
    ```sh
@@ -124,13 +124,22 @@ sudo /bin/bash -eu -c '
 
 安装工具在同一把发布锁内核验已安装入口的摘要、已有 Java 助手、维护路由、服务、状态文件及备用端口。创建或核对独立账号，实际运行降权管道自检，备份旧入口后原子替换。安装本身不启动业务、不迁移数据、不更改 Nginx 或 sudoers。当前已完成初始化的环境跳过建库和 reset。确认安装成功后，才由负责人按授权推送包含编排器的提交。
 
-## 兼容版本的双 API 平滑切换
+## 源站维护页
 
-1. 首次发布、手动回退、实例数量变动、增加迁移或缺少共存声明时走下节维护流程。旧迁移被修改、MQ 协议冲突、依赖不可用等硬性预检错误仍直接拒绝。两版均为双 API，Worker 数量相同，迁移文件及其摘要、已应用脚本集合、拓扑版本和消息契约都一致时才允许平滑发布。两版 `release-contract.json` 要有相同的 `coexistenceVersion`。若旧页面、新旧 API、共享缓存或消息语义不能交叉使用，必须变更该值，或移除该字段以主动选择维护窗口。
-2. 正常状态在 `18180/18181` 与 `18182/18183` 间交替。确认旧实例和槽位一致、备用端口空闲后记录恢复点。运行一次无新增脚本的迁移校验，连续发出两次 systemd 启动请求，两台 JVM 同时预热，全部就绪前保持旧 API 和页面。默认配置下峰值为 7 个 JVM，堆上限合计约 8.25 GiB，应用池最多 116 个数据库连接。另留非堆、维护、Project1 和中间件余量。
-3. 各站分别将旧版 `static/` 下符合 Rsbuild 十位哈希命名的脚本、样式、字体和图片硬链接到同站新目录。仅补缺失文件，同名内容冲突时中止。反向切换同样保留刚服务过的资源。HTML、Service Worker、源码映射和无版本文件按当前版本提供。两个发布目录须在同一文件系统，连续平滑发布会保留此前哈希资源，在维护窗口按旧页面支持周期评估磁盘与清理需求。一次切换两个 SPA 和全部 API 上游。重载后分别从回环按 Host 取回新发布目录中的临时随机标记，确认读到了新版本，再做业务冒烟。兼容窗口中旧后台继续消费。通过后先停旧 Scheduler 与 Worker，再启动新 Worker 和唯一 Scheduler。接管期间队列处理可能短暂停顿。
-4. 新实例和两站复核通过后记录发布状态。旧 API 禁用自启。每次正反向切流前通过 systemd 确认 Nginx 主进程，以 pgrep 记录其工作进程。所有重载都先等新工作进程接管且旧批次均已退出或进入关闭状态，最多等 10 秒，再开始冒烟。单次命中新页面仍可能处于新旧进程同时接收请求的窗口。平滑发布在停止旧 API 前还要等旧批次全部退出，再逐秒检查旧端口的已建立连接，连续三次空闲才停止。这样仍在接收请求体的旧工作进程可以完成转发。两阶段共用 300 秒期限，共用 Nginx 的其他站点长连接也可能延迟排空。主进程更换、观测异常或超时保留两组 API 和恢复标记，阻止自动重试。所有权交接前的预热失败保留旧路由。切流后、记录成功前失败尝试恢复旧路由和已改变的后台槽位，排空候选后再停。反向重载失败时保留现场。
-5. 发现 `/srv/project2/warm-pending` 时停止自动发布与回退。核对 `active.conf`、`recovery.conf`、两组服务的就绪与连接、slots、后台进程和 `release-state.json`。先确定实际在服务的版本及数据库和消息兼容性，确认恢复方向、旧连接排空和仅一组后台运行后再由管理员收尾。不要直接清理标记。
+[当前发布合同](release-contract.json)省略 `coexistenceVersion`。即使迁移和队列都没变，固定入口也选择 `Maintenance deployment`。这项选择随包生效，已有支持该合同的主机无需替换固定入口。保留双 API 实例与共享 Nginx。已激活的同一版本、同一配置仍可直接返回。
+
+**首次启用页面时由运维更新源站。** 备份现有站点文件和同名片段，将 [project2-maintenance.conf](nginx/project2-maintenance.conf) 以 root:root、0644 安装到 `/etc/nginx/project2/project2-maintenance.conf`。对照[双站模板](nginx/project2-sites.conf.example)，在两个课笺 server 中将原行 `if ($project2_maintenance) { return 503; }` 替换为下行，保留前面的 FRP 来源校验、现场白名单和其余配置。
+
+```nginx
+include /etc/nginx/project2/project2-maintenance.conf;
+```
+
+执行 `sudo nginx -t && sudo systemctl reload nginx`，检查双站仍服务当前版本。失败时恢复备份再检查和重载。不要改写运行中的 `active.conf` 或覆盖维护路由。应用包不安装 Nginx 文件。
+
+- 维护时，源站直接返回含完整中文 HTML 的 HTTP 503，设置 `Cache-Control: no-store` 和 `Retry-After: 30`。页面不请求静态资源，无需前端或后端进程。30 秒是建议重试间隔，实际窗口取决于停机、迁移和启动耗时。进行中的上传、SSE 和 API 请求可能中断，更新后旧页面可能需要重新加载。
+- 发布窗口用 **GET** 分别检查两个域名的首页和 API。在源站以目标 Host 和可信回环探针头访问，再通过公网 ESA 复核状态码、正文中的 `id="project2-maintenance"` 和缓存头。HEAD 按协议无正文。恢复后再次请求，确认新版页面可用、匿名 API 恢复正常鉴权，边缘没有保留维护页。
+- 每次重载最多等待 10 秒，直到新进程接管、旧进程退出或进入关闭状态。无需等待其他站点的长连接关闭。仅历史包显式声明且满足共存条件时才可能执行双组预热及 300 秒连接排空。
+- 若旧版发布曾留下 `/srv/project2/warm-pending`，发布和回退仍会被阻止。先核对 `active.conf`、`recovery.conf`、两组服务的就绪与连接、slots、后台进程和 `release-state.json`。确认恢复方向、旧连接排空和仅一组后台运行后再由管理员收尾，禁止直接删除标记。
 
 ## 发布预检、切换与冒烟
 
@@ -140,7 +149,7 @@ sudo /bin/bash -eu -c '
 2. **进入维护态**：有旧发布时先把切流前路由以 fsync 原子写入 `/srv/project2/recovery.conf`，再把 `active.conf` 切成 `maintenance-nginx.conf` 并 `nginx -t && reload`。随后停止并禁用旧端口与新端口并集上的 API、Worker、Scheduler unit，逐一确认 systemd `is-active` 为否，避免旧 Worker 或新旧 Scheduler 重叠。
 3. **迁移与启动**：确认所有目标端口在回环可用后，使用维护账号和候选 `maintenance.jar` 执行 **一次** `db migrate`。随后原子更新目标端口的 `/srv/project2/slots/<port>` 链接到候选发布目录，依次启动全部 Worker、Scheduler、API 实例。
 4. **健康检查**：逐个请求每个实例回环 `/readyz`，JSON `status` 必须为 `UP`；API、Worker、Scheduler 都检查，API 端口同时构成 Nginx 上游。
-5. **切流与冒烟**：原子写入包含全部 API 上游的新 `active.conf` 并 reload，随后通过本机 Nginx（带目标 Host 与受控 FRP 客户端头）冒烟：业务端和管理端根路径及深链（`/courses`、`/accounts`）返回各自 `index.html`；未登录业务端 API 返回 401，管理端 API 返回 401／403；若业务端构建含 `sw.js`，核对业务端 200 且管理端不提供该文件。仅对含 Nginx 默认 503 标题的响应按每次间隔 250 ms、每个路径最多 5 秒重试。自定义公网维护响应、错误页面和持续 503 仍失败。冒烟通过后启用目标 unit，写入 `previous.conf`、更新 `release-state.json`，最后删除 `recovery.conf`。
+5. **切流与冒烟**：原子写入包含全部 API 上游的新 `active.conf` 并 reload，随后通过本机 Nginx（带目标 Host 与受控 FRP 客户端头）冒烟：业务端和管理端根路径及深链（`/courses`、`/accounts`）返回各自 `index.html`；未登录业务端 API 返回 401，管理端 API 返回 401／403；若业务端构建含 `sw.js`，核对业务端 200 且管理端不提供该文件。仅对含本项目维护页标记或旧 Nginx 默认 503 标题的 503 响应按每次间隔 250 ms、每个路径最多 5 秒重试。自定义公网维护响应、错误页面和持续 503 仍失败。冒烟通过后启用目标 unit，写入 `previous.conf`、更新 `release-state.json`，最后删除 `recovery.conf`。
 6. **失败处理**：健康检查、Nginx 加载或冒烟失败时保持或切回维护态，停止并禁用候选 unit，不自动启动旧实例或恢复公网路由；`recovery.conf` 与旧发布包保留，按下方回退或前向修复处理。硬中断后先人工核对 `slots/`、`active.conf` 与 `recovery.conf`，不要直接重跑普通发布。
 
 ## I02 发布前重建与恢复
@@ -226,4 +235,4 @@ seed 已完成主课与随附资料的联合送审和批准。若命令失败，
 python3 -B -m unittest discover -s scripts/deploy/tests -v
 ```
 
-装有 Nginx 和 pgrep 的本地环境可单独运行 `python3 -B scripts/deploy/tests/nginx_handover.py -v`。测试仅启动临时回环监听器，混合慢请求体、SSE 和短请求，故意模拟 TCP 持续空闲以验证旧工作进程退出条件。发布前仍需在非生产目标单独核实 systemd、真实端口观测、两站资源和权限。
+装有 Nginx 和 pgrep 的本地环境可单独运行 `python3 -B scripts/deploy/tests/nginx_handover.py -v`。测试只启动临时回环监听器，验证同一 Nginx 上其他站点保持长连接时两站能进入 503 并恢复新版，检查 GET、POST 正文、HEAD 和缓存头。另保留旧版平滑切流的慢上传与 SSE 回归。发布前仍需在非生产目标单独核实 systemd、真实端口观测、两站资源和权限。

@@ -14,12 +14,13 @@ from test_release import DEPLOY, SHA, DIGEST, UPLOAD, Origin, load, patched, pol
 
 
 DEFAULT = (503, "<html><title>503 Service Temporarily Unavailable</title></html>")
+MAINTENANCE = (503, '<main id="project2-maintenance">系统维护中</main>')
 GUARD = (503, "Project2 I03 maintenance in progress\n")
 OK = (200, '<div id="root"></div>')
 
 
 class ProbeTest(unittest.TestCase):
-    def test_retry_only_default_maintenance_and_keep_status_checks(self):
+    def test_retry_only_origin_maintenance_and_keep_status_checks(self):
         for response in (GUARD, (503, "unavailable"), (403, ""), (502, ""), (200, "wrong page")):
             with self.subTest(response=response), patch.object(
                     policy, "http_get_once", return_value=response) as get:
@@ -28,7 +29,7 @@ class ProbeTest(unittest.TestCase):
                 get.assert_called_once()
 
     def test_retries_home_and_api_after_reload(self):
-        replies = [DEFAULT, DEFAULT, OK, OK, OK, OK, DEFAULT, (401, ""), (403, "")]
+        replies = [DEFAULT, MAINTENANCE, OK, OK, OK, OK, MAINTENANCE, (401, ""), (403, "")]
         with patch.object(policy, "http_get_once", side_effect=replies) as get, \
                 patch.object(policy.time, "sleep") as sleep:
             policy.smoke(DEPLOY, {})
@@ -44,7 +45,7 @@ class ProbeTest(unittest.TestCase):
             get.assert_called_once_with("/", "example", 1)
 
     def test_persistent_maintenance_is_bounded(self):
-        with patch.object(policy, "http_get_once", return_value=DEFAULT) as get, \
+        with patch.object(policy, "http_get_once", return_value=MAINTENANCE) as get, \
                 patch.object(policy.time, "sleep"), patch.object(policy.time, "monotonic", return_value=0):
             with self.assertRaisesRegex(RuntimeError, "503 persisted"):
                 policy.http_get("/", "example")
@@ -216,6 +217,7 @@ class PackageTest(unittest.TestCase):
             out = root / "out"
             out.mkdir()
             release.extract_payload(archive, out, SHA)
+            self.assertIsNone(release.load_contract(out)["coexistenceVersion"])
             self.assertEqual((out / "orchestrate.py").read_bytes(), (deploy / "orchestrate.py").read_bytes())
             self.assertEqual({p.name for p in out.iterdir()},
                              {"revision", "orchestrate.py", "backend", "user-web", "admin-web"})
