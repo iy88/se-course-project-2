@@ -327,7 +327,12 @@ assert.equal(
   "#/components/schemas/AdminQuotaState",
 );
 assert.equal(operationParam(adminAccounts, "hasActiveQuotaWindow").schema.type, "boolean");
-assert.equal(operationParam(adminAccounts, "accountId").schema.format, "uuid");
+assert.equal(operationParam(adminAccounts, "accountId"), undefined);
+assert.match("accountId,asc", new RegExp(operationParam(adminAccounts, "sort").schema.pattern));
+assert.equal(
+  operationParam(spec.paths["/admin/accounts/{accountId}"].get, "accountId").schema.format,
+  "uuid",
+);
 assert.ok(operationParam(adminAccounts, "sort").description.includes("sevenDayUsed"));
 assert.ok(operationParam(adminAccounts, "sort").description.includes("fiveHourUsed"));
 assert.deepEqual(schemas.AdminQuotaState.enum, [
