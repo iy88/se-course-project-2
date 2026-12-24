@@ -1,6 +1,6 @@
 @startuml
-' Version: 0.1.0
-' Version-Datetime: 2026-12-24T10:45:38+08:00
+' Version: 0.1.1
+' Version-Datetime: 2026-12-25T00:06:14+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -17,7 +17,7 @@ skinparam titleFontSize 19
 skinparam ranksep 32
 skinparam nodesep 24
 
-title 课笺  /  联合发布运行拓扑    ·    9805b852
+title 课笺  /  联合发布运行拓扑
 rectangle "业务端浏览器      /      管理端浏览器" as web
 rectangle "ESA   ·   HTTPS 接入" as edge
 rectangle "ECS Nginx   ·   回源鉴权" as proxy
