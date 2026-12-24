@@ -34,7 +34,7 @@ test.describe("账号列表与启停", () => {
       "操作",
     ]);
     await expect(page.locator("tbody .avatar")).toHaveCount(20);
-    await expect(page.locator(".app-identity .avatar")).toBeVisible();
+    await expect(page.locator(".account-trigger .avatar")).toBeVisible();
   });
 });
 

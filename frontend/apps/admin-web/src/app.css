@@ -16,18 +16,6 @@ p {
   margin: 0;
 }
 
-.app-identity {
-  display: flex;
-  align-items: center;
-  flex: 0 1 auto;
-  gap: 0.55rem;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  white-space: nowrap;
-  font-size: 0.9rem;
-  color: var(--muted);
-}
-
 .avatar-sm {
   width: 24px;
   height: 24px;

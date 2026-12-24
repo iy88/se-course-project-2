@@ -2,9 +2,10 @@ import { materialSettings } from "../../../../material-settings";
 import { Link } from "@tanstack/react-router";
 import { AccountMenu } from "@project2/account-ui";
 import { NavigationDrawer, ProductHeader, SiteNavigation } from "@project2/ui/shell";
+import { NotificationBadge } from "@project2/ui/notification-badge";
+import { useNotificationUnread } from "../hooks/use-notifications";
 import { api } from "../api";
 import type { Identity } from "../identity";
-import { NotificationEntry } from "./NotificationEntry";
 
 function currentPage(pathname: string, target: string) {
   return pathname.startsWith(target) ? "page" : undefined;
@@ -156,6 +157,9 @@ export function AppHeader({
   pathname: string;
   signOut: { isPending: boolean; start: () => void };
 }) {
+  const unread = useNotificationUnread(administrator ? identity : null);
+  const unreadCount = unread.data?.unreadCount;
+  const unreadStatus = unread.isPending ? "loading" : unread.isError ? "error" : "ready";
   const brand = (
     <h1 className="site-brand-heading">
       <Link to="/accounts" search={{ page: 1, size: 20 }} className="site-wordmark">
@@ -171,13 +175,16 @@ export function AppHeader({
       navigation={administrator && identity ? <AdminNavigation pathname={pathname} /> : null}
       actions={
         administrator && identity ? (
-          <div className="app-identity">
-            <NotificationEntry identity={identity} />
-            <AccountMenu
-              identity={identity}
-              accountApi={api.account}
-              accountTag="管理员"
-              accountLinks={(close) => (
+          <AccountMenu
+            hasUnreadNotifications={(unreadCount ?? 0) > 0}
+            identity={identity}
+            accountApi={api.account}
+            accountTag="管理员"
+            accountLinks={(close) => (
+              <>
+                <Link to="/notifications" className="account-link" onClick={close}>
+                  站内通知 <NotificationBadge status={unreadStatus} count={unreadCount} />
+                </Link>
                 <Link
                   to="/account"
                   className="account-link"
@@ -186,11 +193,11 @@ export function AppHeader({
                 >
                   账号设置
                 </Link>
-              )}
-              signingOut={signOut.isPending}
-              onSignOut={signOut.start}
-            />
-          </div>
+              </>
+            )}
+            signingOut={signOut.isPending}
+            onSignOut={signOut.start}
+          />
         ) : (
           <Link to="/sign-in" search={{}} className="header-link">
             登录
