@@ -3,7 +3,7 @@ import type { StatisticsPeriod } from "./api";
 /**
  * Bucket labels and window arithmetic for the administrator statistics pages.
  *
- * The backend aggregates in Asia/Shanghai natural days and returns only days with facts. The
+ * The backend returns hourly or Asia/Shanghai daily buckets with facts. The
  * frontend completes a successful response with zero-filled missing days, preserves partial first
  * and last buckets, and renders every label and tooltip in Beijing time.
  */
@@ -20,7 +20,7 @@ export type DailyBucketWindow = { bucketFrom: string; bucketTo: string };
 type DayWindow = DailyBucketWindow & { dayKey: string };
 
 export function periodDays(period: StatisticsPeriod): number {
-  return period === "7d" ? 7 : 30;
+  return period === "24h" ? 1 : period === "7d" ? 7 : 30;
 }
 
 /**
@@ -128,6 +128,22 @@ export function completeDailyBuckets<T extends DailyBucketWindow>(
   to: string,
   forMissingDay: (window: DailyBucketWindow) => T,
 ): T[] {
+  // The API returns sparse facts. Preserve its exact rolling anchor across midnight.
+  const anchor = Date.parse(from);
+  const hourMs = 3600000;
+  if (Date.parse(to) - anchor === dayMs) {
+    const byHour = new Map(daily.map((bucket) => [Date.parse(bucket.bucketFrom), bucket]));
+    return Array.from({ length: 24 }, (_, i) => {
+      const start = anchor + i * hourMs;
+      return (
+        byHour.get(start) ??
+        forMissingDay({
+          bucketFrom: i === 0 ? from : iso(start),
+          bucketTo: i === 23 ? to : iso(start + hourMs),
+        })
+      );
+    });
+  }
   const windows = businessDayWindows(from, to);
   if (windows.length === 0) {
     return [...daily];

@@ -1491,7 +1491,7 @@ p {
 
   .statistics-period {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     inline-size: 100%;
   }
 
@@ -2076,6 +2076,22 @@ p {
   text-decoration: underline;
 }
 
+.daily-chart[data-hourly="true"] .daily-chart-tick {
+  overflow: visible;
+  max-inline-size: none;
+}
+.daily-chart[data-hourly="true"] .daily-chart-bucket:not(:nth-child(3n + 2)) .daily-chart-tick {
+  visibility: hidden;
+}
+@media (max-width: 650px) {
+  .daily-chart[data-hourly="true"] .daily-chart-bucket:not(:nth-child(6n + 2)) .daily-chart-tick {
+    visibility: hidden;
+  }
+  .statistics-period-option {
+    padding-inline: 0.25rem;
+    white-space: nowrap;
+  }
+}
 .material-dialog > .panel {
   gap: 0.8rem;
 }

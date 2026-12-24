@@ -53,9 +53,9 @@ function ActiveStudentsCard({ period, requestRevision }: CardProps) {
           <StatisticsCardValue>
             {groupedCountText(learning.data.activeStudents)}
           </StatisticsCardValue>
-          {learning.data.newQuestionCount !== undefined ? (
+          {learning.data.questionCount !== undefined ? (
             <StatisticsCardDetail>
-              新增提问 {groupedCountText(learning.data.newQuestionCount)} 次
+              新增提问 {groupedCountText(learning.data.questionCount)} 次
             </StatisticsCardDetail>
           ) : null}
         </>
@@ -168,10 +168,10 @@ function LearningTrendPanel({ period, requestRevision }: CardProps) {
       ) : null}
       {learning.data === undefined || learning.isError ? null : (
         <DailyTrendChart
-          caption="课程、节、资料每日访问次数（北京时间）"
+          caption={`课程、节、资料每${period === "24h" ? "小时" : "日"}访问次数（北京时间）`}
           buckets={daily}
           series={learningVisitSeries(daily)}
-          emptyMessage="该周期没有每日访问数据。"
+          emptyMessage="该周期没有访问数据。"
         />
       )}
     </section>

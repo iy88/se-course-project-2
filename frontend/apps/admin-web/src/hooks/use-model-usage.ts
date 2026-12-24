@@ -1,3 +1,5 @@
+import type { StatisticsPeriod } from "../api";
+import { periodWindow } from "../statistics-time";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -9,6 +11,7 @@ import {
 import { protectedQueryKey } from "../identity";
 import {
   defaultWindow,
+  windowInputValue,
   modelOptionLabel,
   modelOptionValue,
   type FilterInput,
@@ -66,7 +69,6 @@ export function useModelCalls(query: ModelCallQuery, requestRevision: number) {
         page: query.page,
         size: query.size,
       }),
-    placeholderData: (previousData) => previousData,
     retry: false,
   });
 }
@@ -124,6 +126,7 @@ function useModelSelectOptions(applied: ModelUsageFilters, requestRevision: numb
  * the caller can reset table paging and expanded rows only for a query it actually issued.
  */
 export function useModelUsageFilters() {
+  const [period, setPeriod] = useState<StatisticsPeriod | undefined>("24h");
   const [applied, setApplied] = useState<ModelUsageFilters>(defaultWindow);
   const [requestRevision, setRequestRevision] = useState(0);
   const [formVersion, setFormVersion] = useState(0);
@@ -140,9 +143,17 @@ export function useModelUsageFilters() {
       return false;
     }
     setWindowError(undefined);
+    const preset =
+      period &&
+      windowInputValue(values.from) === windowInputValue(applied.from) &&
+      windowInputValue(values.to) === windowInputValue(applied.to)
+        ? period
+        : undefined;
+    setPeriod(preset);
     setApplied({
       from: values.from,
       to: values.to,
+      ...(preset ? periodWindow(preset, Date.now()) : {}),
       ...(values.provider ? { provider: values.provider } : {}),
       ...(values.model ? { model: values.model } : {}),
       ...(values.purpose ? { purpose: values.purpose } : {}),
@@ -156,14 +167,38 @@ export function useModelUsageFilters() {
 
   function clear() {
     setWindowError(undefined);
+    setPeriod("24h");
     setApplied(defaultWindow());
     setRequestRevision((revision) => revision + 1);
     setFormVersion((version) => version + 1);
   }
 
+  function selectPeriod(value: StatisticsPeriod) {
+    setPeriod(value);
+    setWindowError(undefined);
+    setApplied({ ...applied, ...periodWindow(value, Date.now()) });
+    setRequestRevision((revision) => revision + 1);
+    setFormVersion((version) => version + 1);
+  }
+
   function refresh() {
+    if (period) {
+      selectPeriod(period);
+      return;
+    }
     setRequestRevision((revision) => revision + 1);
   }
 
-  return { applied, options, formVersion, windowError, requestRevision, apply, clear, refresh };
+  return {
+    period,
+    selectPeriod,
+    applied,
+    options,
+    formVersion,
+    windowError,
+    requestRevision,
+    apply,
+    clear,
+    refresh,
+  };
 }

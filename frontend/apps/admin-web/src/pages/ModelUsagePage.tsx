@@ -1,3 +1,4 @@
+import { StatisticsPeriodPicker } from "../components/StatisticsPeriodPicker";
 import { useState } from "react";
 import type { ModelUsageFilters } from "../model-usage-api";
 import { DailyTrendChart, type TrendSeries } from "../components/DailyTrendChart";
@@ -77,19 +78,19 @@ function ModelUsageDailySection({
   return (
     <section className="panel">
       <div className="panel-heading">
-        <h3>按日趋势</h3>
+        <h3>{widthDays === 1 ? "按小时趋势" : "按日趋势"}</h3>
       </div>
-      {daily.isPending ? <LoadingScreen label="正在加载按日趋势…" /> : null}
+      {daily.isPending ? <LoadingScreen label="正在加载调用趋势…" /> : null}
       {daily.isError ? (
         <StatisticsFailureState
-          failure={statisticsFailure(daily.error, "按日趋势加载失败，请重试。")}
+          failure={statisticsFailure(daily.error, "调用趋势加载失败，请重试。")}
           onRetry={() => void daily.refetch()}
         />
       ) : null}
       {daily.data === undefined || daily.isError ? null : (
         <DailyTrendChart
-          caption="按模型调用起点归入北京时间（Asia/Shanghai）自然日；未出站请求不计入已发送。"
-          description="接口只返回有调用事实的日段；成功响应中的缺日按 0 补齐，结果不明单列。"
+          caption="按模型调用起始时间统计（北京时间）。未出站请求不计入已发送。"
+          description="没有调用的时段显示为 0，结果不明的调用单独统计。"
           buckets={buckets}
           series={series}
           emptyMessage="该时间窗没有调用记录。"
@@ -137,6 +138,13 @@ export function ModelUsagePage() {
         <p className="panel-hint">
           按时间窗、模型、用途和结果筛选。汇总覆盖整个时间窗，不随明细翻页改变。
         </p>
+        <StatisticsPeriodPicker
+          period={filters.period}
+          onChange={(period) => {
+            filters.selectPeriod(period);
+            resetTable();
+          }}
+        />
         <ModelUsageFilterForm
           applied={filters.applied}
           options={filters.options}

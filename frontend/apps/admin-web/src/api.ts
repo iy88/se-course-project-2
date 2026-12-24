@@ -47,7 +47,7 @@ export type FeedbackInboxQuery = {
 };
 
 /** ST-05 reads one rolling window that ends at the server read time. */
-export type StatisticsPeriod = "7d" | "30d";
+export type StatisticsPeriod = "24h" | "7d" | "30d";
 export type StatisticsObjectType = "course" | "section" | "material";
 
 export type LearningStatistics = Schemas["AdminLearningStatistics"];
