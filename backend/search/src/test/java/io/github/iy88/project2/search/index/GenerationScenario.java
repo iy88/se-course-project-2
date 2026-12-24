@@ -4,16 +4,24 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
+import io.github.iy88.project2.contracts.semantic.SemanticSourcePort;
+import io.github.iy88.project2.contracts.semantic.SemanticTopology;
+import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.search.ElasticsearchRest;
@@ -50,6 +58,9 @@ final class GenerationScenario {
     private final IndexGenerationStore generations;
     private final IndexExecutionStore attempts;
     private final RuntimeStateStore runtime;
+    private final OutboxStore outbox;
+    private final SemanticCourseCatalogPort catalog;
+    private final SemanticSourcePort semanticSource;
     private final GenerationRolloverStore store;
     private final IndexExecutor executor;
     private final EmbeddingSettings old;
@@ -72,6 +83,9 @@ final class GenerationScenario {
         generations = context.getBean(IndexGenerationStore.class);
         attempts = context.getBean(IndexExecutionStore.class);
         runtime = context.getBean(RuntimeStateStore.class);
+        outbox = context.getBean(OutboxStore.class);
+        catalog = context.getBean(SemanticCourseCatalogPort.class);
+        semanticSource = context.getBean(SemanticSourcePort.class);
         store = context.getBean(GenerationRolloverStore.class);
         var initial = embedding(old);
         executor = new IndexExecutor(courses, mock(MaterialPorts.class), initial, generations,
@@ -200,7 +214,7 @@ final class GenerationScenario {
         } finally {
             jdbc.execute("ALTER TABLE search_active_scope DROP CONSTRAINT reject_switch");
         }
-        worker.runDue();
+        activateSemanticGeneration(worker);
         search(next, next);
         assertThat(jdbc.queryForObject("SELECT vector_dimensions FROM search_active_scope", Integer.class)).isEqualTo(4);
         var rest = mock(ElasticsearchRest.class);
@@ -214,6 +228,33 @@ final class GenerationScenario {
         });
         assertThat(cleanup.clearRetired()).isOne();
         search(next, next);
+    }
+
+    private void activateSemanticGeneration(GenerationRollover worker) {
+        when(catalog.readCurrent(List.of(course))).thenReturn(List.of(new SemanticCourseCatalogPort.CourseEntry(
+                course, content, 1, "title", "", null, null, null, List.of(), Instant.now(), List.of())));
+        var oldRef = semanticSource.freezePublishedVectorManifest(course, old.generation()).orElseThrow();
+        verifyNoInteractions(outbox);
+        when(outbox.persist(any())).thenThrow(new IllegalStateException("Semantic outbox unavailable"))
+                .thenReturn(UUID.randomUUID());
+
+        assertThatThrownBy(worker::runDue).hasMessage("Semantic outbox unavailable");
+        assertThat(semanticSource.currentGeneration()).isEqualTo(old.generation());
+        assertThat(semanticSource.freezePublishedVectorManifest(course, old.generation())).contains(oldRef);
+
+        worker.runDue();
+        String generation = semanticSource.currentGeneration();
+        assertThat(generation).isNotEqualTo(old.generation());
+        var newRef = semanticSource.freezePublishedVectorManifest(course, generation).orElseThrow();
+        assertThat(newRef.dimensions()).isEqualTo(4);
+        assertThat(semanticSource.readFrozenVectorPage(newRef, null, 100).complete()).isTrue();
+        assertThatThrownBy(() -> semanticSource.readFrozenVectorPage(oldRef, null, 100))
+                .isInstanceOf(SemanticSourcePort.SourceManifestUnavailable.class);
+        UUID epoch = runtime.current().orElseThrow().recoveryEpoch();
+        verify(outbox, times(2)).persist(argThat(intent ->
+                SemanticTopology.GENERATION_CHANGED.equals(intent.envelope().routingKey())
+                        && epoch.equals(intent.envelope().recoveryEpoch())
+                        && (generation + "\n" + epoch).equals(intent.envelope().payloadRef())));
     }
 
     private void searchDuringPublication(EmbeddingSettings next) {

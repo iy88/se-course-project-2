@@ -8,6 +8,7 @@ import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.index.GenerationRollover;
@@ -82,6 +83,7 @@ class SearchInfrastructureConfigurationTest {
                 .withBean(EntityManager.class, () -> mock(EntityManager.class))
                 .withBean(RuntimeStateStore.class, () -> mock(RuntimeStateStore.class))
                 .withBean(CoursePorts.class, () -> mock(CoursePorts.class))
+                .withBean(SemanticCourseCatalogPort.class, () -> mock(SemanticCourseCatalogPort.class))
                 .withBean(MaterialPorts.class, () -> mock(MaterialPorts.class))
                 .withBean(LearningPorts.CourseCounts.class, () -> mock(LearningPorts.CourseCounts.class))
                 .withBean(RedisAdmissionContinuity.Bootstrap.class, () -> mock(RedisAdmissionContinuity.Bootstrap.class))

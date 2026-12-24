@@ -2305,6 +2305,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read my published recommendations */
+        get: operations["getSemanticRecommendations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/semantic-network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browse the published course network */
+        get: operations["getSemanticNetwork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/semantic-network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browse visible sections and their related sections */
+        get: operations["getCourseSemanticNetwork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/semantic-network/nodes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find visible network nodes by current title */
+        get: operations["findSemanticNodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4955,6 +5023,70 @@ export interface components {
          * @enum {string}
          */
         QaSseDeltaChannel: "THINKING" | "CONTENT";
+        SemanticRecommendationItem: {
+            /** Format: uuid */
+            courseId: string;
+            name: string;
+            intro: string;
+            category: components["schemas"]["CourseCategory"] | null;
+            tagIds: string[];
+            cover: string | null;
+            accessSummary: {
+                studentCount: number;
+            };
+            rank: number;
+            reason: {
+                /** @enum {string} */
+                reasonType: "RELATED_RECENT_SECTION";
+                /** Format: uuid */
+                courseId: string;
+                /** Format: uuid */
+                sectionId: string;
+                title: string;
+            } | null;
+        };
+        SemanticRecommendations: {
+            /** @enum {string} */
+            recommendationAvailability: "EMPTY" | "UPDATING" | "READY";
+            computedAt: string | null;
+            items: components["schemas"]["SemanticRecommendationItem"][];
+        };
+        SemanticNode: {
+            nodeKey: string;
+            /** @enum {string} */
+            nodeType: "COURSE" | "SECTION";
+            /** Format: uuid */
+            courseId: string;
+            sectionId: string | null;
+            chapterId: string | null;
+            /** Format: uuid */
+            contentId: string;
+            title: string;
+            courseTitle: string;
+            chapterTitle: string | null;
+            category: components["schemas"]["CourseCategory"] | null;
+        };
+        SemanticEdge: {
+            source: string;
+            target: string;
+            /** @enum {string} */
+            edgeType: "COURSE_SIMILARITY" | "SECTION_LOCAL_SIMILARITY" | "SECTION_CROSS_SIMILARITY" | "COURSE_MEMBERSHIP";
+            similarity: number | null;
+        };
+        SemanticGraph: {
+            /** @enum {string} */
+            networkAvailability: "EMPTY" | "UPDATING" | "READY";
+            projectionId: string | null;
+            computedAt: string | null;
+            nodes: components["schemas"]["SemanticNode"][];
+            edges: components["schemas"]["SemanticEdge"][];
+            nextCursor: string | null;
+            minimumSimilarity: number;
+        };
+        SemanticNodePage: {
+            items: components["schemas"]["SemanticNode"][];
+            nextCursor: string | null;
+        };
     };
     responses: {
         /** @description Malformed request */
@@ -10143,6 +10275,134 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getSemanticRecommendations: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticRecommendations"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getSemanticNetwork: {
+        parameters: {
+            query?: {
+                mode?: "COURSE";
+                focusCourseId?: string;
+                projectionId?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticGraph"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getCourseSemanticNetwork: {
+        parameters: {
+            query?: {
+                focusSectionId?: string;
+                includeCrossCourse?: boolean;
+                projectionId?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticGraph"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    findSemanticNodes: {
+        parameters: {
+            query: {
+                q: string;
+                courseId?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticNodePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["Unavailable"];
         };
     };

@@ -1,5 +1,6 @@
 package io.github.iy88.project2.maintenance.database;
 
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.course.CourseIndexOutbox;
 import io.github.iy88.project2.course.CourseReviewService;
 import io.github.iy88.project2.material.access.MaterialPortsImpl;
@@ -69,6 +70,10 @@ final class DemoSeedRuntime implements AutoCloseable {
 
     CourseReviewService reviews() {
         return context.getBean(CourseReviewService.class);
+    }
+
+    SemanticEventOutbox semanticEvents() {
+        return context.getBean(SemanticEventOutbox.class);
     }
 
     @Override

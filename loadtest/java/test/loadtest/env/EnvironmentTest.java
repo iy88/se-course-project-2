@@ -35,6 +35,9 @@ public final class EnvironmentTest {
         dev.setProperty("POSTGRES_ADMIN_PASSWORD", "synthetic-admin-secret");
         var first = RunConfiguration.derive(dev, schema, ID);
         var second = RunConfiguration.derive(dev, schema, OTHER);
+        for (String task : java.util.List.of("VECTOR", "NETWORK", "PERSONAL", "CORPUS")) {
+            expect("1".equals(first.getProperty("SEMANTIC_" + task + "_WINDOW_SECONDS")), "short " + task + " window");
+        }
         expect(!first.equals(second), "run settings differ");
         expect("jdbc:postgresql://127.0.0.1:5432/p2lt_1234567890abcdef".equals(first.getProperty("DATABASE_URL")),
                 "dedicated database URL");

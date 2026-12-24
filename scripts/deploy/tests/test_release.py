@@ -22,6 +22,8 @@ DEFAULT_MIGRATIONS = {
     "V1__init.sql": b"select 1;\n",
     "V2__next.sql": b"select 2;\n",
 }
+SEMANTIC_WORK = ("project2.event.semantic", *(f"project2.task.semantic.{i}" for i in range(4)))
+SEMANTIC_DEAD = "project2.dead.semantic"
 DEFAULT_CONTRACT = {
     "mqProtocolVersion": 1,
     "requiredQueues": [
@@ -573,6 +575,37 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(action_events(origin), [])
             self.assertEqual(origin.route.read_text(), origin.old_route_text)
             self.assertFalse(origin.recovery.exists())
+
+    def test_semantic_queues_are_required_before_maintenance(self):
+        contract = json.loads((DEPLOY / "release-contract.json").read_text())
+        for queue in (*SEMANTIC_WORK, SEMANTIC_DEAD):
+            with self.subTest(queue=queue), tempfile.TemporaryDirectory() as tmp:
+                origin = Origin(Path(tmp), contract=contract)
+                origin.missing = (queue,)
+                with patched(origin), self.assertRaisesRegex(RuntimeError, "missing or inaccessible"):
+                    release.activate(SHA, DIGEST, UPLOAD)
+                self.assertEqual(action_events(origin), [])
+                self.assertEqual(origin.route.read_text(), origin.old_route_text)
+                self.assertFalse(origin.recovery.exists())
+
+    def test_rollback_requires_empty_semantic_work_but_preserves_dead_letters(self):
+        contract = json.loads((DEPLOY / "release-contract.json").read_text())
+        for queue in SEMANTIC_WORK:
+            with self.subTest(queue=queue), tempfile.TemporaryDirectory() as tmp:
+                origin = Origin(Path(tmp), contract=contract)
+                current = origin.set_candidate_active()
+                origin.non_empty = (queue,)
+                with patched(origin), self.assertRaisesRegex(RuntimeError, "in-flight work"):
+                    release.rollback()
+                self.assertEqual(action_events(origin), [])
+                self.assertEqual(origin.route.read_text(), current)
+        with tempfile.TemporaryDirectory() as tmp:
+            origin = Origin(Path(tmp), contract=contract)
+            origin.set_candidate_active()
+            origin.non_empty = (SEMANTIC_DEAD,)
+            with patched(origin):
+                release.rollback()
+            self.assertEqual(origin.route.read_text(), origin.old_route_text)
 
     def test_preflight_mq_protocol_mismatch_refuses_before_maintenance(self):
         with tempfile.TemporaryDirectory() as tmp:

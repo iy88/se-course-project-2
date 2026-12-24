@@ -265,6 +265,7 @@ public class CoursePortsAdapter extends CourseSupport
             course.publicationEpoch++;
             course.publicationStatus = "OFFLINE";
             course.updatedAt = now;
+            indexOutbox.recordVisibilityChange(course.id, snapshot.id, now);
         }
         repo.flush();
         if (changed) {

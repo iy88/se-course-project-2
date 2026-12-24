@@ -187,6 +187,11 @@ export function createAccountDouble({ displayName } = {}) {
 async function attachAccountRoutes(page, state, withSession) {
   await attachEntryContext(page, state);
   await attachProfileRoutes(page, state);
+  await page.route(/\/api\/v1\/me\/recommendations(?:\?.*)?$/u, (route) =>
+    route.fulfill({
+      json: { recommendationAvailability: "EMPTY", computedAt: null, items: [] },
+    }),
+  );
   await page.route(/\/api\/v1\/me\/recent-courses(?:\?.*)?$/u, (route) =>
     route.fulfill({
       json: { items: [] },

@@ -38,6 +38,74 @@ abstract class CourseCatalogRepository {
                 """, CoursePublicRow.class).setParameter("courseIds", courseIds).getResultList();
     }
 
+    List<UUID> scanPendingFirstPublications(UUID afterCourseId, int limit) {
+        String after = afterCourseId == null ? "" : " AND c.id > :afterCourseId";
+        var query = em.createQuery("""
+                SELECT c.id FROM CourseEntity c
+                WHERE c.firstPublishedAt IS NULL AND c.currentPublishedContentId IS NULL
+                  AND c.publicationStatus = 'PENDING_PUBLICATION'
+                """ + after + " ORDER BY c.id ASC", UUID.class).setMaxResults(limit);
+        if (afterCourseId != null) {
+            query.setParameter("afterCourseId", afterCourseId);
+        }
+        return query.getResultList();
+    }
+
+    List<CoursePublicRow> scanPublishedCourses(UUID afterCourseId, int limit) {
+        String after = afterCourseId == null ? "" : " AND c.id > :afterCourseId";
+        var query = em.createQuery("""
+                SELECT new io.github.iy88.project2.course.CoursePublicRow(
+                    c.id, c.currentPublishedContentId, pub.publicationEpoch, c.firstPublishedAt,
+                    p.name, p.intro, p.categoryId, p.coverObjectKey)
+                FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
+                JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
+                WHERE c.currentPublishedContentId IS NOT NULL
+                """ + after + " ORDER BY c.id ASC", CoursePublicRow.class).setMaxResults(limit);
+        if (afterCourseId != null) {
+            query.setParameter("afterCourseId", afterCourseId);
+        }
+        return query.getResultList();
+    }
+
+    List<SemanticCourseCatalog.SectionRow> sectionTitlesForContents(Collection<UUID> contentIds) {
+        return em.createQuery("""
+                SELECT new io.github.iy88.project2.course.SemanticCourseCatalog$SectionRow(
+                    s.contentId, c.chapterId, c.title, s.sectionId, s.title)
+                FROM CourseSectionEntity s JOIN CourseChapterEntity c
+                  ON c.contentId = s.contentId AND c.chapterId = s.chapterId
+                WHERE s.contentId IN :contentIds ORDER BY s.contentId, c.seq, s.seq
+                """, SemanticCourseCatalog.SectionRow.class).setParameter("contentIds", contentIds).getResultList();
+    }
+
+    List<String> searchCourseTitles(String query, UUID courseId, String afterNodeKey, int limit) {
+        return searchTitles("concat('COURSE:', cast(c.id as String))", "", "p.name", query, courseId,
+                afterNodeKey, limit);
+    }
+
+    List<String> searchSectionTitles(String query, UUID courseId, String afterNodeKey, int limit) {
+        return searchTitles("concat('SECTION:', cast(c.id as String), ':', cast(s.sectionId as String))",
+                " JOIN CourseSectionEntity s ON s.contentId = p.id", "s.title", query, courseId, afterNodeKey, limit);
+    }
+
+    private List<String> searchTitles(String nodeKeyExpression, String additionalJoin, String titleExpression,
+            String query, UUID courseId, String afterNodeKey, int limit) {
+        // LOCATE compares a literal substring, including any wildcard characters in the query.
+        String base = "SELECT " + nodeKeyExpression + " AS nodeKey "
+                + "FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId"
+                + additionalJoin + " WHERE locate(lower(:query), lower(" + titleExpression + ")) > 0";
+        String courseFilter = courseId == null ? "" : " AND c.id = :courseId";
+        String after = afterNodeKey == null ? "" : " AND " + nodeKeyExpression + " > :afterNodeKey";
+        var search = em.createQuery(base + courseFilter + after + " ORDER BY nodeKey ASC", String.class)
+                .setParameter("query", query).setMaxResults(limit);
+        if (courseId != null) {
+            search.setParameter("courseId", courseId);
+        }
+        if (afterNodeKey != null) {
+            search.setParameter("afterNodeKey", afterNodeKey);
+        }
+        return search.getResultList();
+    }
+
     List<CoursePublicRow> publishedCoursesByMaterials(Collection<UUID> materialIds) {
         if (materialIds.isEmpty()) {
             return List.of();

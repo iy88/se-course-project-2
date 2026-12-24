@@ -85,27 +85,27 @@ export function SectionPage({ courseId, sectionId, MarkdownDisplay = ReadingMark
   if (!valid) return <InvalidSection />;
 
   return (
-    <div className="reading-page">
-      <TocColumn
-        courseId={courseId}
-        outline={outline.data}
-        currentSectionId={sectionId}
-        courseName={detail.data?.name}
-        loading={outline.isPending}
-        onRetry={() => void outline.refetch()}
-      />
-      <SectionReadingPane
-        courseId={courseId}
-        sectionId={sectionId}
-        chapter={chapter}
-        state={state}
-        MarkdownDisplay={MarkdownDisplay}
-        visitState={visit.state}
-        onRetry={retry}
-        onRetryVisit={(visitContentId) => {
-          void visit.retry({ courseId, contentId: visitContentId, sectionId });
-        }}
-      />
-    </div>
+    <SectionReadingPane
+      toc={
+        <TocColumn
+          courseId={courseId}
+          outline={outline.data}
+          currentSectionId={sectionId}
+          courseName={detail.data?.name}
+          loading={outline.isPending}
+          onRetry={() => void outline.refetch()}
+        />
+      }
+      courseId={courseId}
+      sectionId={sectionId}
+      chapter={chapter}
+      state={state}
+      MarkdownDisplay={MarkdownDisplay}
+      visitState={visit.state}
+      onRetry={retry}
+      onRetryVisit={(visitContentId) => {
+        void visit.retry({ courseId, contentId: visitContentId, sectionId });
+      }}
+    />
   );
 }

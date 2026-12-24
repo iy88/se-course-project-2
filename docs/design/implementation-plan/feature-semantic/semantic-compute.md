@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-12-20T23:00:00+08:00
+Version: 0.1.3
+Version-Datetime: 2026-12-23T21:49:10+08:00
 -->
 
 # 统一语义计算与异步投影
@@ -34,15 +34,15 @@ flowchart TD
 | Redis | 有 TTL/容量预算的临时查询缓存，故障只损失复用效率 |
 | RabbitMQ + Spring AMQP + PG Outbox | 事件登记、合并后到期派发、可靠重试/恢复 |
 | Spring Data JPA | 常规持久化；AVG、l2_normalize、<=>、LATERAL 与批量排名使用参数绑定原生 SQL，按 ADR-08 说明和实测 |
-| React/TS + TanStack Query/Router + Cytoscape.js | 现有页面接入；Cytoscape 内置 CoSE、compound nodes、图交互，按路由懒加载 |
+| React/TS + TanStack Query/Router + Cytoscape.js | 按需加载 Cytoscape，按连通分量设置稳定坐标，复用画布的选中、拖动、平移与缩放交互 |
 
-参考：[pgvector](https://github.com/pgvector/pgvector) 支持精确 kNN、AVG、l2_normalize 和 cosine distance；[Cytoscape.js](https://js.cytoscape.org/) 支持复合节点和 CoSE；[Redis 内存策略](https://redis.io/docs/latest/develop/reference/eviction/)；不引入新服务、图数据库、Quartz、Spark 或自研图布局。依赖版本在封板时按现有 lockfile、目标 PG 扩展和许可证验证并固定。
+参考：[pgvector](https://github.com/pgvector/pgvector) 支持精确 kNN、AVG、l2_normalize 和 cosine distance；[Cytoscape.js](https://js.cytoscape.org/) 支持预设位置与图交互；[Redis 内存策略](https://redis.io/docs/latest/develop/reference/eviction/)；不引入新服务、图数据库、Quartz、Spark 或自研力导向引擎。依赖版本在封板时按现有 lockfile、目标 PG 扩展和许可证验证并固定。
 
 ## 2. 向量定义与复用
 
 输入只取当前成功上线、活动 search scope、当前模型代次的 COURSE 向量快照。对每节取 SECTION_BODY 切片，按 locator.sectionId 分组，OUTLINE 仅作为无正文切片时的已有向量回退。没有可用非零有限向量则节点仍可作为结构节点但不参与相似度计算。资料及问答、个人输入不纳入课程向量，防止重复绑定、泄露、污染。零向量/非有限数/维度错误排除并登记，禁止使用随机或虚假向量。
 
-每次 VECTOR_PROJECT 首次读取通过 [冻结来源契约](contracts.md#11-冻结向量来源) 固定 contentId、publicationEpoch、modelGeneration、精确 manifestId/digest/count，先持久化再分页。跨页、重试、Worker 重启只能继续同一 manifest；旧版不可读/失效即丢弃整轮候选与部分聚合 checkpoint，从新活动版本重新登记任务（尚无可用活动来源则等待现有发布/恢复事件唤醒），不可混入新版页。最终发布前核对完整性与当前资格。
+每次 VECTOR_PROJECT 首次读取通过 [冻结来源契约](contracts.md#11-冻结向量来源) 固定 contentId、publicationEpoch、modelGeneration、精确 manifestId/digest/count，先持久化再分页。跨页、重试、Worker 重启只能继续同一 manifest；同一来源暂不可读时按本批次剩余次数与总期限重试，耗尽后停止派发并等待有效事件或恢复重扫。确认来源换代后丢弃整轮候选与部分聚合 checkpoint，从新活动版本重新登记任务，不可混入新版页。最终发布前核对完整性与当前资格。
 
 - 节 s = normalize(avg(normalize(v_i)))。
 - 章仅为分组和聚合中间量，不另建语义节点；章向量由有效节向量等权聚合，课程 c = normalize(avg(有效章向量))。空课程可使用既有课程公开摘要向量（若实际存在且同代）；否则暂不推荐、不构造语义边。
@@ -89,7 +89,9 @@ Query 指后台向量近邻检索，不是用户搜索词或 LLM rewrite。Key =
 
 ## 6. 后台合并、节流与运行恢复
 
-消费业务提交事件只在短事务更新 dirty 水位并登记一个到期 Outbox；不调用向量运算。按 scopeKey 合并，使用数据库时钟。固定首次变脏时间 f、最近变化 l、静默窗口 w、硬期限 h，due=min(l+w,f+h)。后续事件更新 l、revision，允许重设更晚 due，但不得超过硬期限。已有延迟投递可在到达时核对新 due 并仅重新登记唯一下一唤醒；旧 dispatch/token 到达无效果，禁止每个事件派发一个执行任务。连续更新无法无限延迟。执行期间新事件登记独立 pendingBatchId 与 pendingFrom/ToRevision、first/last/hardDue，活动批次的捕获范围、截止及 checkpoint 不改变。完成、失败或废弃时只收口活动批次，并按保留的 pending 时间登记下一 Outbox；已到期立即派发，不重新起算最大等待。
+Worker 首次启动、重新启动或进入新恢复代次时，闸门开放后立即登记全量核对。核对产生的课程向量、图谱、全局账号扫描和个人推荐任务在依赖就绪后立即派发。启动时已批准但仍在等待索引的首发课程，在正式发布后立即加入计算。每页仍经过持久队列、并发限制、源版本核对和故障退避。立即派发不保证所有结果在服务就绪时已经可读。
+
+下表的等待时间适用于日常变更。消费业务提交事件只在短事务更新 dirty 水位并登记一个到期 Outbox；不调用向量运算。按 scopeKey 合并，使用数据库时钟。固定首次变脏时间 f、最近变化 l、静默窗口 w、硬期限 h，due=min(l+w,f+h)。后续事件更新 l、revision，允许重设更晚 due，但不得超过硬期限。已有延迟投递可在到达时核对新 due 并仅重新登记唯一下一唤醒；旧 dispatch/token 到达无效果，禁止每个事件派发一个执行任务。连续更新无法无限延迟。执行期间新事件登记独立 pendingBatchId 与 pendingFrom/ToRevision、first/last/hardDue，活动批次的捕获范围、截止及 checkpoint 不改变。完成、失败或废弃时只收口活动批次，并按保留的 pending 时间登记下一 Outbox；已到期立即派发，不重新起算最大等待。
 
 | 任务 | 合并范围 | 静默窗口 / 最大等候（初值） |
 | --- | --- | --- |
@@ -100,7 +102,9 @@ Query 指后台向量近邻检索，不是用户搜索词或 LLM rewrite。Key =
 
 窗口是正常情况下最迟开始派发的目标，非故障下完成 SLA；依赖未就绪/队列拥塞/退避另计并观测。先完成课程聚合向量的可用代次再派生 graph/recommend dirty，不在业务发布链路等待。初次部署和模型切换按后台全量任务有界分页；无定期轮询常规任务，不引入定时服务。现有 Outbox available_at 到期唤醒，采用 RabbitMQ 手动 ACK、稳定任务 ID、重复投递回执、模块专用执行适配；现有低频对账仅恢复遗漏/异常，不作为正常计算触发。当前 API/Worker/Scheduler 角色按既有部署装配，不以 #111 为依赖。
 
-任务按 [持久执行协议](contracts.md#31-持久执行协议) 分 scope 合并行和独立 batch 执行行；冻结 captured revision、稳定 batchId、executionAttemptId、dispatchNo、executionEpoch、attemptDeadlineAt/taskDeadlineAt，pending 窗口单独持久。行锁领用、计算事务外，原 SAC channel 持未 ACK 投递；watchdog 到期关闭 channel，经 broker 重投才可接手。锁后 fencing 校验覆盖每页 checkpoint、结果与终态。成功提交结果、推进捕获水位、回执与下一窗口 Outbox 同事务后 ACK；重试不重置 pending 首次/末次时间或硬期限，耗尽失败不伪推进水位。网络失败按 5/30/120s 有界重试（初始值）；失败耗尽登记脱敏错误与现有死信，保留仍合法的上一结果；恢复按既有维护入口补投。禁止无界重试。设置计算并发、批次、查询超时、内存/DB 负载上限和队列背压，不能占满 API 连接池或阻断 I03 问答。
+语义任务各分片共享 SEMANTIC_WORKER_CONCURRENCY 个活动名额。计算在独立线程运行，执行线程数最多为活动名额的两倍。到期后监听线程释放活动名额，未退出的计算仍占一个执行名额，迟到结果不能写回。全部执行名额占满时，未领取的投递延迟一秒再退回队列。恢复事件在事务内锁定运行状态，只有闸门开放且事件代次等于当前恢复代次才登记补扫。Worker 启动仍独立核对停用期间的变化。
+
+任务按 [持久执行协议](contracts.md#31-持久执行协议) 分 scope 合并行和独立 batch 执行行；冻结 captured revision、稳定 batchId、executionAttemptId、dispatchNo、executionEpoch、attemptDeadlineAt/taskDeadlineAt，pending 窗口单独持久。行锁领用、计算事务外，原 SAC channel 持未 ACK 投递；GuardedWork 到期后由监听线程关闭 channel，经 broker 重投才可接手。锁后 fencing 校验覆盖每页 checkpoint、结果与终态。成功提交结果、推进捕获水位、回执与下一窗口 Outbox 同事务后 ACK；重试不重置 pending 首次/末次时间或硬期限，耗尽失败不伪推进水位。网络失败按 5/30/120s 有界重试（初始值）；失败耗尽登记脱敏错误与现有死信，保留仍合法的上一结果；恢复按既有维护入口补投。禁止无界重试。设置计算并发、批次、查询超时、内存/DB 负载上限和队列背压，不能占满 API 连接池或阻断 I03 问答。
 
 ## 7. 一致性与版本
 

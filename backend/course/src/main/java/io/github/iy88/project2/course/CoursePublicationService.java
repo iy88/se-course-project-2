@@ -610,6 +610,7 @@ public class CoursePublicationService extends CourseSupport {
         course.publicationStatus = "PUBLISHED";
         course.lastPublicationError = null;
         course.updatedAt = now;
+        indexOutbox.recordVisibilityChange(course.id, snapshot.id, now);
         publication.status = "VERIFIED";
         publication.indexScope = indexScope;
         publication.updatedAt = now;

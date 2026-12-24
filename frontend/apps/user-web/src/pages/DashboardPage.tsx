@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { canUse } from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
+import { Recommendations } from "../features/semantic/Recommendations";
 import { PersonalLearning } from "../components/PersonalLearning";
 
 export function DashboardPage({ discovery }: { discovery?: ReactNode }) {
@@ -18,6 +19,7 @@ export function DashboardPage({ discovery }: { discovery?: ReactNode }) {
       <PersonalLearning
         key={`${current.accountId}:${current.session.issuedAt}`}
         identity={current}
+        recommendation={<Recommendations identity={current} />}
       />
       {discovery}
       {canUse(current, "teacher") ? (

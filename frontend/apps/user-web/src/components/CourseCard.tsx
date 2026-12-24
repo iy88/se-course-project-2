@@ -12,7 +12,7 @@ export type CourseCardModel = {
   accessSummary?: { studentCount: number };
 };
 
-export function CourseCard({ course }: { course: CourseCardModel }) {
+export function CourseCard({ course, reason }: { course: CourseCardModel; reason?: string }) {
   return (
     <li className="course-card">
       <Link
@@ -37,6 +37,7 @@ export function CourseCard({ course }: { course: CourseCardModel }) {
           {course.accessSummary ? (
             <span className="course-card-count">{course.accessSummary.studentCount} 人访问</span>
           ) : null}
+          {reason ? <span className="course-card-reason">{reason}</span> : null}
         </span>
       </Link>
     </li>

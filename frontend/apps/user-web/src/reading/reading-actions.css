@@ -1,20 +1,7 @@
-.reading-title-row,
 .reading-section-chapter,
-.reading-start,
 .reading-actions {
   display: flex;
   align-items: center;
-}
-
-.reading-title-row {
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.reading-title-row h1 {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
 }
 
 .reading-section-chapter {
@@ -22,16 +9,6 @@
   color: var(--muted);
   font-size: 0.85rem;
   overflow-wrap: anywhere;
-}
-
-.reading-start {
-  flex-wrap: wrap;
-  gap: 0.65rem 1rem;
-  overflow-wrap: anywhere;
-}
-
-.reading-start .button {
-  gap: 0.5rem;
 }
 
 .reading-actions {
@@ -82,15 +59,53 @@
   color: var(--brand-strong);
 }
 
-.reading-title-row .reading-question {
+.reading-section-head .reading-actions {
+  justify-content: flex-start;
+  gap: 0.5rem;
+  margin-top: 1rem;
+  flex-wrap: wrap;
+}
+.reading-section-head .reading-actions .button {
+  gap: 0.55rem;
+  min-height: 2.6rem;
+  padding: 0.5rem 1rem;
+  margin-right: 0.4rem;
+}
+.reading-section-head .reading-actions .reading-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-decoration: none;
+  inline-size: auto;
+  padding: 0 0.55rem;
+  border-radius: 0.5rem;
+  color: var(--ink-soft);
+}
+.reading-section-head .reading-actions .reading-action:is(:hover, :focus-visible) {
+  color: var(--brand-strong);
   background: var(--brand-50);
 }
-
-.reading-title-row .reading-question svg {
-  width: 1.375rem;
-  height: 1.375rem;
+.reading-section-head .reading-actions .reading-action::after {
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+  width: max-content;
 }
-
+@media (max-width: 420px) {
+  .reading-section-head .reading-actions {
+    gap: 0.25rem;
+  }
+  .reading-section-head .reading-actions .reading-action {
+    padding: 0 0.35rem;
+    font-size: 0.86rem;
+  }
+  .reading-section-head .reading-actions .button {
+    margin-right: 0.15rem;
+    padding-inline: 0.75rem;
+  }
+}
 .reading-section-chapter .reading-action {
   inline-size: 1.75rem;
   block-size: 1.75rem;

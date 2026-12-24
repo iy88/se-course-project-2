@@ -2,6 +2,7 @@ package io.github.iy88.project2.course;
 
 import io.github.iy88.project2.contracts.course.IndexMessageCodec;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.message.MessageKind;
@@ -14,6 +15,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 /** Writes frozen course index intents and exact-scope cleanups into the transactional outbox. */
@@ -29,9 +32,24 @@ public class CourseIndexOutbox {
     private final OutboxStore store;
     private final IndexMessageCodec codec = new IndexMessageCodec();
 
+    private final SemanticEventOutbox semanticEvents;
+
     public CourseIndexOutbox(RuntimeStateStore runtime, OutboxStore store) {
+        this(runtime, store, null);
+    }
+
+    @Autowired
+    public CourseIndexOutbox(RuntimeStateStore runtime, OutboxStore store,
+            @Nullable SemanticEventOutbox semanticEvents) {
         this.runtime = runtime;
         this.store = store;
+        this.semanticEvents = semanticEvents;
+    }
+
+    void recordVisibilityChange(UUID courseId, UUID snapshotId, Instant occurredAt) {
+        if (semanticEvents != null) {
+            semanticEvents.courseChanged(courseId, snapshotId.toString(), occurredAt);
+        }
     }
 
     public UUID recordIntent(PublicationPort.Intent intent, Instant when) {

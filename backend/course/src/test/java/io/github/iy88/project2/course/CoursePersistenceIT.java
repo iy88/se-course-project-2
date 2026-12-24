@@ -14,6 +14,12 @@ import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicCourseTagPort;
 import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.contracts.semantic.SemanticAccountPort;
+import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
+import io.github.iy88.project2.contracts.semantic.SemanticTopology;
+import io.github.iy88.project2.core.async.outbox.OutboxStore;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.notification.ActiveAdministratorReader;
 import io.github.iy88.project2.notification.NotificationRegistration;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
@@ -97,6 +103,11 @@ class CoursePersistenceIT {
                 "spring.jpa.hibernate.ddl-auto", "none",
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
+        context.registerBean(SemanticAccountPort.class, () -> accountIds ->
+                accountIds.stream().filter(id -> id.version() == 4).collect(java.util.stream.Collectors.toSet()));
+        context.register(SemanticCourseCatalog.class);
+        context.registerBean(SemanticEventOutbox.class, () -> new SemanticEventOutbox(
+                context.getBean(OutboxStore.class), context.getBean(RuntimeStateStore.class)));
         context.register(JpaIntegrationConfiguration.class, CourseRepository.class, CourseAuthoringService.class,
                 CourseReviewService.class, CourseReadService.class, CoursePublicationService.class,
                 CourseMaintenanceService.class, CourseMaintenanceWorkflow.class, CoursePortsAdapter.class,
@@ -206,10 +217,19 @@ class CoursePersistenceIT {
                 WHERE id = ?
                 """, "test/course-cover/persisted.jpg", draftContentId);
         SubmittedReview published = submitAndApprove(reviews, reads, jdbc, users, draft);
+        var catalog = context.getBean(SemanticCourseCatalogPort.class);
+        assertThat(catalog.scanPendingFirstPublications(null, 1)).containsExactly(draft.courseId());
+        assertThat(catalog.scanPendingFirstPublications(draft.courseId(), 1)).isEmpty();
+        assertThat(catalog.scanCurrent(null, 1)).isEmpty();
         assertThat(ports.isPublished(draft.sectionId())).isFalse();
         verifyPublishedReads(publication, reads, ports, reviews, jdbc, users, draft, published.candidateId());
+        assertThat(catalog.scanPendingFirstPublications(null, 1)).isEmpty();
+        verifySemanticCatalog(catalog, draft, published.candidateId());
+        assertThat(semanticCourseChangeCount(jdbc, draft.courseId())).isEqualTo(1);
         verifyReviewHistoryBaseline(authoring, reviews, publication, jdbc, users, published);
+        int beforeOffline = semanticCourseChangeCount(jdbc, draft.courseId());
         verifyConcurrencyAndOffline(authoring, reviews, reads, ports, jdbc, appSource, users, draft);
+        assertThat(semanticCourseChangeCount(jdbc, draft.courseId())).isEqualTo(beforeOffline + 1);
         verifyFrozenCandidate(authoring, reviews, jdbc, users);
     }
 
@@ -375,6 +395,40 @@ class CoursePersistenceIT {
         assertThat(detail.candidate().content().cover())
                 .isEqualTo(CourseCoverUrls.authorizedUrl(courseId, candidateId, "test/course-cover/persisted.jpg"));
         return new SubmittedReview(submitted.requestId(), candidateId);
+    }
+
+    private static int semanticCourseChangeCount(JdbcTemplate jdbc, UUID courseId) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM public.async_outbox WHERE routing_key = ? AND source_id = ?
+                """, Integer.class, SemanticTopology.COURSE_CHANGED, courseId);
+    }
+
+    private static void verifySemanticCatalog(SemanticCourseCatalogPort catalog, DraftFlow draft, UUID contentId) {
+        var allowed = UUID.randomUUID();
+        var denied = new UUID(0L, 1L);
+        var key = new SemanticCourseCatalogPort.NodeKey(draft.courseId(), draft.sectionId(), contentId);
+        assertThat(catalog.readCurrent(allowed, List.of(draft.courseId()))).singleElement().satisfies(entry -> {
+            assertThat(entry.contentId()).isEqualTo(contentId);
+            assertThat(entry.categoryName()).isNotBlank();
+            assertThat(entry.tagIds()).hasSize(1);
+            assertThat(entry.coverUrl()).isEqualTo("/api/v1/public/course-covers/" + draft.courseId());
+        });
+        assertThat(catalog.readCurrent(denied, List.of(draft.courseId()))).isEmpty();
+        assertThat(catalog.validateNodes(allowed, List.of(key))).singleElement()
+                .satisfies(node -> assertThat(node.key()).isEqualTo(key));
+        assertThat(catalog.validateNodes(denied, List.of(key))).isEmpty();
+        assertThat(catalog.validateNodes(allowed, List.of(
+                new SemanticCourseCatalogPort.NodeKey(draft.courseId(), draft.sectionId(), UUID.randomUUID()))))
+                .isEmpty();
+        assertThat(catalog.scanCurrent(null, 1)).hasSize(1);
+        assertThat(catalog.scanCurrent(draft.courseId(), 1)).isEmpty();
+        String courseKey = "COURSE:" + draft.courseId();
+        assertThat(catalog.searchTitles(allowed, "示例课程", null, null, 1)).containsExactly(courseKey);
+        assertThat(catalog.searchTitles(allowed, "%", null, null, 10)).isEmpty();
+        assertThat(catalog.searchTitles(allowed, "_", null, null, 10)).isEmpty();
+        assertThat(catalog.searchTitles(allowed, "", draft.courseId(), courseKey, 10))
+                .contains("SECTION:" + draft.courseId() + ":" + draft.sectionId()).doesNotContain(courseKey);
+        assertThat(catalog.searchTitles(denied, "示例课程", null, null, 10)).isEmpty();
     }
 
     private static void verifyPublishedReads(CoursePublicationService publication, CourseReadService reads,

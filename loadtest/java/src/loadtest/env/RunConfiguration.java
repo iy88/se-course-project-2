@@ -76,6 +76,9 @@ final class RunConfiguration {
         runtime.setProperty("ELASTICSEARCH_USERNAME", name(id) + "_search");
         runtime.setProperty("ELASTICSEARCH_INDEX_PREFIX", "rag-chunks-glt-" + id + "-");
         runtime.setProperty("OSS_PREFIX", "project2-loadtest/" + id);
+        for (String task : List.of("VECTOR", "NETWORK", "PERSONAL", "CORPUS")) {
+            runtime.setProperty("SEMANTIC_" + task + "_WINDOW_SECONDS", "1");
+        }
         runtime.setProperty("MODEL_QUOTA_GROUP", name(id));
         runtime.setProperty("EMBEDDING_QUOTA_GROUP", name(id));
         runtime.setProperty("DASHSCOPE_BASE_URL", "http://127.0.0.1:19090/api/v1");

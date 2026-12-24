@@ -1,9 +1,11 @@
 package io.github.iy88.project2.search.index;
 
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -14,10 +16,18 @@ public class GenerationRolloverStore {
     private final IndexGenerationStore generations;
     private final RuntimeStateStore runtime;
 
+    private final SemanticEventOutbox semanticEvents;
+
     public GenerationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations, RuntimeStateStore runtime) {
+        this(jdbc, generations, runtime, null);
+    }
+
+    public GenerationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations, RuntimeStateStore runtime,
+            SemanticEventOutbox semanticEvents) {
         this.jdbc = jdbc;
         this.generations = generations;
         this.runtime = runtime;
+        this.semanticEvents = semanticEvents;
     }
 
     // Register once per deployment process. Running instances must not reassert an older target.
@@ -166,6 +176,9 @@ public class GenerationRolloverStore {
                 WHERE generation = ? AND generation_status = 'PREPARED' AND deployment_target
                 """, target.generation()) != 1) {
             throw new IllegalStateException("Search generation changed during activation");
+        }
+        if (semanticEvents != null) {
+            semanticEvents.generationChanged(target.generation(), recoveryEpoch.toString(), Instant.now());
         }
         return true;
     }

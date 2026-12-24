@@ -1,7 +1,8 @@
 import { NavigationIcon } from "@project2/ui/shell";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { CourseCoverBanner } from "../components/reading/CourseCoverBanner";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { NetworkBoundary } from "../features/semantic/NetworkBoundary";
+import { useCoursePosition } from "../hooks/use-recent-learning";
 import { FeedbackForm } from "../components/reading/FeedbackForm";
 import { TocColumn } from "../components/reading/CourseToc";
 import { ReadingFeedbackButton, ReadingHeader } from "../components/reading/ReadingHeader";
@@ -13,7 +14,25 @@ import { useCourseDetail, useCourseOutline } from "../hooks/use-course-reading";
 import { useLearningVisit } from "../hooks/use-learning-visit";
 import { readingErrorMessage } from "../messages";
 import { isResourceId } from "../reading/api";
-import { firstSectionOf } from "../reading/prefetch-budget";
+
+function CourseNetwork(props: { courseId: string; entrySectionId?: string }) {
+  const [ChapterNetwork] = useState(() =>
+    lazy(async () => ({
+      default: (await import("../features/semantic/SemanticNetworkPage")).ChapterNetwork,
+    })),
+  );
+  return (
+    <Suspense
+      fallback={
+        <p className="muted" role="status">
+          正在加载章节网络…
+        </p>
+      }
+    >
+      <ChapterNetwork {...props} />
+    </Suspense>
+  );
+}
 
 function InvalidCourse() {
   return (
@@ -46,7 +65,8 @@ export function CoursePage({ courseId }: { courseId: string }) {
   const visit = useLearningVisit();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const contentId = outline.data?.contentId;
-  const first = outline.data ? firstSectionOf(outline.data) : undefined;
+  const position = useCoursePosition(courseId, outline.data, visit.state);
+  const { resume, entry } = position;
 
   useEffect(() => {
     if (contentId) void visit.report({ courseId, contentId });
@@ -56,32 +76,36 @@ export function CoursePage({ courseId }: { courseId: string }) {
 
   return (
     <div className="reading-page">
+      <ReadingHeader
+        courseId={courseId}
+        position={resume?.title}
+        title={detail.data?.name ?? "课程学习"}
+        lead={detail.data?.intro}
+        actions={
+          outline.data ? (
+            <>
+              <LearningEntry courseId={courseId} position={position} />
+              <QaEntryLink courseId={courseId} />
+              {contentId ? (
+                <ReadingFeedbackButton
+                  label="反馈课程信息"
+                  caption="纠错"
+                  onClick={() => setFeedbackOpen(true)}
+                />
+              ) : null}
+            </>
+          ) : undefined
+        }
+      />
       <TocColumn
         courseId={courseId}
         outline={outline.data}
+        resumeSectionId={resume?.sectionId}
         courseName={detail.data?.name}
         loading={outline.isPending}
         onRetry={() => void outline.refetch()}
       />
       <div className="reading-main">
-        <CourseCoverBanner key={courseId} courseId={courseId} />
-        <ReadingHeader
-          title={detail.data?.name ?? "课程学习"}
-          lead={detail.data?.intro}
-          actions={
-            outline.data ? (
-              <>
-                <QaEntryLink courseId={courseId} />
-                {contentId ? (
-                  <ReadingFeedbackButton
-                    label="反馈课程信息"
-                    onClick={() => setFeedbackOpen(true)}
-                  />
-                ) : null}
-              </>
-            ) : undefined
-          }
-        />
         {detail.isError ? <p className="muted">课程简介暂不可用。</p> : null}
         {outline.isError ? (
           <RetryPanel
@@ -90,15 +114,6 @@ export function CoursePage({ courseId }: { courseId: string }) {
             onRetry={() => void outline.refetch()}
             busy={outline.isFetching}
           />
-        ) : null}
-        {first ? (
-          <div className="reading-start">
-            <ReadingLink courseId={courseId} sectionId={first.sectionId} className="button">
-              开始学习
-              <NavigationIcon name="forward" />
-            </ReadingLink>
-            <span className="muted">从「{first.title}」开始。</span>
-          </div>
         ) : null}
         {contentId && feedbackOpen ? (
           <FeedbackForm
@@ -118,7 +133,43 @@ export function CoursePage({ courseId }: { courseId: string }) {
             if (contentId) void visit.retry({ courseId, contentId });
           }}
         />
+        {contentId ? (
+          <NetworkBoundary key={contentId} label="章节网络" className="reading-network-error">
+            <CourseNetwork courseId={courseId} entrySectionId={entry?.sectionId} />
+          </NetworkBoundary>
+        ) : null}
       </div>
     </div>
+  );
+}
+
+function LearningEntry({
+  courseId,
+  position,
+}: {
+  courseId: string;
+  position: ReturnType<typeof useCoursePosition>;
+}) {
+  if (position.pending)
+    return (
+      <span className="reading-entry-state" role="status">
+        正在确认学习位置…
+      </span>
+    );
+  if (position.failed)
+    return (
+      <span className="reading-entry-state" role="alert">
+        学习位置暂不可用
+        <button type="button" className="link-button" onClick={position.retry}>
+          重试读取
+        </button>
+      </span>
+    );
+  if (!position.entry) return null;
+  return (
+    <ReadingLink courseId={courseId} sectionId={position.entry.sectionId} className="button">
+      {position.resume ? "继续学习" : "开始学习"}
+      <NavigationIcon name="forward" />
+    </ReadingLink>
   );
 }
