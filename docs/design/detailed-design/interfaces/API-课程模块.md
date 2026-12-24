@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.20
-Version-Datetime: 2026-12-24T23:34:22+08:00
+Version: 0.1.21
+Version-Datetime: 2026-12-25T00:08:14+08:00
 -->
 
 # 课程模块接口契约
@@ -24,7 +24,7 @@ Version-Datetime: 2026-12-24T23:34:22+08:00
 
 | 名称 | 主要字段 |
 |---|---|
-| `CourseDraftView` | `courseId`、`contentId`、`name`、`intro`、`cover`、`draftRevision`、`maintainers[{accountId,displayName}]`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title,bindingCount}]}]`、`bindings[{bindingId,targetType,targetId,materialId,materialName,materialOpenable}]`、`materials[{materialId,materialName,logicalFileId,fileName,mediaType,availableVersionId,availableVersionNo,targetVersionId,targetVersionNo,targetVersionStatus,targetFileId,targetFileUploadState,targetFileExtractionState,bindable,maintainedByActor,shared,waitingForTargetVersion,inCurrentReview}]`、`previouslyPublished`（是否曾成功上线，曾上线且 `published` 为空时按 `REPUBLISH` 送审）、`published{publishedContentId,publishedAt}`、`openReviewRequest{requestId,type,targetRevision,submittedAt}`、`pendingOfflineRequest{requestId,submittedAt}`、`publication{candidateContentId,status,failureCode,attempt}` |
+| `CourseDraftView` | `courseId`、`contentId`、`name`、`intro`、`cover`、`draftRevision`、`maintainers[{accountId,displayName,email?}]`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title,bindingCount}]}]`、`bindings[{bindingId,targetType,targetId,materialId,materialName,materialOpenable}]`、`materials[{materialId,materialName,logicalFileId,fileName,mediaType,availableVersionId,availableVersionNo,targetVersionId,targetVersionNo,targetVersionStatus,targetFileId,targetFileUploadState,targetFileExtractionState,bindable,maintainedByActor,shared,waitingForTargetVersion,inCurrentReview}]`、`previouslyPublished`（是否曾成功上线，曾上线且 `published` 为空时按 `REPUBLISH` 送审）、`published{publishedContentId,publishedAt}`、`openReviewRequest{requestId,type,targetRevision,submittedAt}`、`pendingOfflineRequest{requestId,submittedAt}`、`publication{candidateContentId,status,failureCode,attempt}` |
 | `CourseDetail` | `courseId`、`contentId`（当前上线版）、`name`、`intro`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title}]}]`、`materials[{materialId,materialName,targetType,targetId}]`、`accessSummary{studentCount}` |
 | `SectionBody` | `contentId`（当前上线版）、`sectionId`、`courseId`、`title`、`chapterTitle`、`bodyMarkdown`、`references[{referenceId,logicalFileId,displayMode,materialName,materialVersionId?}]`、`prefetchBytes`、可空 `prev`／`next`（`sectionId,title`） |
 | `ReviewRequestView` | `requestId`、`courseId`、`courseName`、`type`、`status`、`targetRevision`、`applicant{accountId,displayName}`、`reviewer`、`reason`、`requireModification`、`modificationRequirement`、`maintenanceItemId?`、`submittedAt`、`decidedAt`、`publishedContentId`、`snapshotId`、`precheck[]`、`jointReview`、`publicationProgress`；审核结果与发布进度分开 |
@@ -85,7 +85,7 @@ C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料�
 
 | 方法与路径 | 权限与输入 | 响应与失败 |
 |---|---|---|
-| `GET /admin/courses` | 仅管理员。按草稿名称搜索，支持 `keyword,page,size`，按更新时间倒序、课程 ID 升序分页 | 200 分页，含课程名称、维护人、发布状态（未上线、已上线、已下线）、最近审核状态与更新时间。沿用教师端草稿及小节编辑接口与修订校验，无需变更维护关系，保存后仍须按原流程审核发布 |
+| `GET /admin/courses` | 仅管理员。按草稿名称搜索，支持 `keyword,page,size`，按更新时间倒序、课程 ID 升序分页 | 200 分页，含课程名称、维护人（与 C-05 共用 `CourseMaintainerContact`，按授权顺序返回昵称与邮箱，账号缺失或离线目录无邮箱时允许省略邮箱）、发布状态（未上线、已上线、已下线）、最近审核状态与更新时间。沿用教师端草稿及小节编辑接口与修订校验，无需变更维护关系，保存后仍须按原流程审核发布 |
 | `GET /me/courses` | 教师、管理员。可传 `keyword,page,size`，按当前维护权限取课程 | 200 分页，条目含 `courseId,name,draftRevision,publishedContentId,openReviewRequestId,updatedAt` |
 | `GET /courses/{courseId}/toc` | 登录且具学生能力。只读当前上线版 | 200 `{courseId,contentId,chapters}`，章下只有节标识、顺序和标题；未开放或不可见返回 404 |
 | `GET /courses/{courseId}/draft/sections/{sectionId}/body` | 当前维护教师或管理员 | 200 `{draftRevision,bodyMarkdown,references}`，按草稿和节校验归属 |

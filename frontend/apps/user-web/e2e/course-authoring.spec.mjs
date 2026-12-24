@@ -60,7 +60,15 @@ test("列表、创建课程与草稿各编辑区可用", async ({ page }) => {
   await expectBackHeading(page, "返回课程列表", "全新课程", "button");
   await page.getByRole("button", { name: "返回课程列表" }).click();
 
+  courses.state.drafts.get(courses.courseIds.draft).maintainers.push({
+    accountId: "00000000-0000-4000-8000-000000000003",
+    displayName: "同名教师",
+    email: "second@example.test",
+  });
   await openCourse(page, "示例课程");
+  await expect(
+    page.getByText("维护人：示例教师（teacher@example.test）、同名教师（second@example.test）"),
+  ).toBeVisible();
 
   // Metadata with draftRevision.
   await page.getByLabel("课程名称", { exact: true }).fill("示例课程（修订）");

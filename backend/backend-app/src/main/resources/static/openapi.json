@@ -11256,7 +11256,7 @@
           "maintainers": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ContentAccountSummary"
+              "$ref": "#/components/schemas/CourseMaintainerContact"
             }
           },
           "publicationState": {
@@ -12770,7 +12770,7 @@
           "maintainers": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/ContentAccountSummary"
+              "$ref": "#/components/schemas/CourseMaintainerContact"
             }
           },
           "chapters": {
@@ -14372,6 +14372,31 @@
           "authorizedUnsentCount"
         ],
         "additionalProperties": false
+      },
+      "CourseMaintainerContact": {
+        "type": "object",
+        "required": [
+          "accountId",
+          "displayName"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "email"
+          }
+        },
+        "additionalProperties": false,
+        "description": "仅用于课程草稿和管理员全部课程列表。离线目录或账号缺失时可省略邮箱。"
       },
       "ContentAccountSummary": {
         "type": "object",

@@ -139,13 +139,7 @@ public class CourseAuthoringService extends CourseSupport {
         var courses = repo.adminCourses(term, (int) offset, size);
         var ids = courses.stream().map(course -> course.id).toList();
         var statuses = repo.latestReviewStatuses(ids);
-        var maintainers = repo.courseMaintainers(ids);
-        var names = displayNames(maintainers.stream().map(row -> row.accountId).distinct().toList());
-        Map<UUID, List<CourseViews.AccountSummary>> byCourse = new HashMap<>();
-        for (var row : maintainers) {
-            byCourse.computeIfAbsent(row.courseId, ignored -> new ArrayList<>()).add(
-                    new CourseViews.AccountSummary(row.accountId, names.getOrDefault(row.accountId, row.accountId.toString())));
-        }
+        var byCourse = contactsByCourse(repo.courseMaintainers(ids));
         var rows = courses.stream().map(course -> new CourseViews.AdminCourseRow(course.id, course.name,
                 byCourse.getOrDefault(course.id, List.of()),
                 course.currentPublishedContentId != null ? PUBLISHED : course.firstPublishedAt == null ? DRAFT : "OFFLINE",
@@ -557,7 +551,8 @@ public class CourseAuthoringService extends CourseSupport {
                 .orElse(null);
         return new CourseViews.CourseDraftView(course.id, draft.id, draft.name, draft.intro,
                 CourseCoverUrls.authorizedUrl(course.id, draft.id, draft.coverObjectKey), course.draftRevision,
-                accounts(repo.maintainers(course.id)), chapters, bindings, materials, published,
+                contactsByCourse(repo.maintainers(course.id)).getOrDefault(course.id, List.of()),
+                chapters, bindings, materials, published,
                 course.firstPublishedAt != null, openInfo, offline, publication);
     }
 

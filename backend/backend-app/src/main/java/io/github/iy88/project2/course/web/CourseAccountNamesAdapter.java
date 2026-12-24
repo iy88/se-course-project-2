@@ -39,6 +39,20 @@ class CourseAccountNamesAdapter implements CourseAccountNames, CourseAccountElig
         return names;
     }
 
+    @Override
+    public Map<UUID, CourseViews.MaintainerContact> maintainerContacts(Collection<UUID> accountIds) {
+        Map<UUID, CourseViews.MaintainerContact> contacts = new HashMap<>();
+        try {
+            for (UUID id : accountIds) {
+                identities.findIdentity(id).ifPresent(account -> contacts.put(id,
+                        new CourseViews.MaintainerContact(id, account.displayName(), account.email())));
+            }
+        } catch (AccountSessionIdentity.Unavailable failure) {
+            throw CourseFailure.unavailable();
+        }
+        return contacts;
+    }
+
     private static boolean eligible(AccountSessionIdentity.AccountIdentity account) {
         return account.accountStatus() == AccountSessionIdentity.AccountStatus.ENABLED
                 && account.accessLevel().grants(AccessLevel.TEACHER);

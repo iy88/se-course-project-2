@@ -345,7 +345,9 @@ test("全部课程沿用教师编辑器，保存与章节跳转后恢复原查�
   await list;
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.locator(".pagination-status")).toContainText("第 2 / 2 页");
+  await expect(page.getByRole("cell", { name: "示例教师（teacher@example.test）" })).toBeVisible();
   await page.getByRole("link", { name: "编辑课程" }).click();
+  await expect(page.getByText("维护人：示例教师（teacher@example.test）")).toBeVisible();
   const name = page.getByRole("textbox", { name: "课程名称" });
   await expect(name).toHaveValue("示例课程");
   await name.fill("示例课程修订");

@@ -67,7 +67,7 @@ function createDraft(
     intro,
     cover: null,
     draftRevision: revision,
-    maintainers: [TEACHER],
+    maintainers: [{ ...TEACHER, email: "teacher@example.test" }],
     chapters,
     bindings: [],
     published,

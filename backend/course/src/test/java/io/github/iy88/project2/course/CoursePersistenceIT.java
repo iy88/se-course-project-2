@@ -250,8 +250,11 @@ class CoursePersistenceIT {
         assertThat(result.total()).isEqualTo(1);
         assertThat(result.items().getFirst().publicationState()).isEqualTo("DRAFT");
         assertThat(result.items().getFirst().reviewStatus()).isEqualTo("NOT_SUBMITTED");
-        assertThat(result.items().getFirst().maintainers()).extracting(CourseViews.AccountSummary::accountId)
+        assertThat(result.items().getFirst().maintainers()).extracting(CourseViews.MaintainerContact::accountId)
                 .containsExactly(users.teacher().accountId());
+        var contacts = result.items().getFirst().maintainers();
+        assertThat(authoring.getDraft(users.teacher(), id).maintainers()).isEqualTo(contacts);
+        assertThat(authoring.getDraft(users.admin(), id).maintainers()).isEqualTo(contacts);
         assertThat(authoring.listAll(users.admin(), "Test%", 2, 1).items()).isEmpty();
         assertThat(authoring.getDraft(users.admin(), id).draftRevision()).isZero();
         assertThat(authoring.saveMetadata(users.admin(), id, update).draftRevision()).isEqualTo(1);

@@ -1,3 +1,4 @@
+import { formatMaintainers } from "./maintainers";
 import { NavigationIcon } from "@project2/ui/shell";
 import { EditorLink as Link } from "./EditorLink";
 import { useCallback, useState } from "react";
@@ -52,11 +53,12 @@ function DraftHeader({
           <h2>{draft.name}</h2>
         </div>
         <p className="muted">
-          维护人：{draft.maintainers.map((item) => item.displayName).join("、") || "暂无"}
-          {" · "}
-          {draft.published ? "已上线" : draft.previouslyPublished ? "已下线" : "尚未上线"}
-          {" · 草稿版本 "}
-          {currentRevision}
+          维护人：{formatMaintainers(draft.maintainers)}{" "}
+          <span className="draft-status">
+            · {draft.published ? "已上线" : draft.previouslyPublished ? "已下线" : "尚未上线"}
+            {" · 草稿版本 "}
+            {currentRevision}
+          </span>
         </p>
       </div>
       <div className="actions">

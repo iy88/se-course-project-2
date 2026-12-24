@@ -2465,7 +2465,7 @@ export interface components {
             /** Format: uuid */
             courseId: string;
             name: string;
-            maintainers: components["schemas"]["ContentAccountSummary"][];
+            maintainers: components["schemas"]["CourseMaintainerContact"][];
             /** @enum {string} */
             publicationState: "DRAFT" | "PUBLISHED" | "OFFLINE";
             /** @enum {string} */
@@ -2814,7 +2814,7 @@ export interface components {
             intro: string;
             cover: string | null;
             draftRevision: number;
-            maintainers: components["schemas"]["ContentAccountSummary"][];
+            maintainers: components["schemas"]["CourseMaintainerContact"][];
             chapters: components["schemas"]["CourseDraftChapterView"][];
             bindings: components["schemas"]["CourseDraftBindingView"][];
             materials?: components["schemas"]["CourseDraftMaterialView"][];
@@ -3169,6 +3169,14 @@ export interface components {
             unknownUsage: number;
             cacheHitInputTokens: number;
             authorizedUnsentCount: number;
+        };
+        /** @description 仅用于课程草稿和管理员全部课程列表。离线目录或账号缺失时可省略邮箱。 */
+        CourseMaintainerContact: {
+            /** Format: uuid */
+            accountId: string;
+            displayName: string;
+            /** Format: email */
+            email?: string | null;
         };
         ContentAccountSummary: {
             /** Format: uuid */

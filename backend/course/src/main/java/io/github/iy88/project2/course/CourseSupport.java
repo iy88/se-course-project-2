@@ -56,6 +56,16 @@ public abstract class CourseSupport {
                 displayNames(List.of(accountId)).getOrDefault(accountId, accountId.toString()));
     }
 
+    Map<UUID, List<CourseViews.MaintainerContact>> contactsByCourse(List<CourseMaintainerEntity> rows) {
+        var contacts = accountNames.maintainerContacts(rows.stream().map(row -> row.accountId).distinct().toList());
+        Map<UUID, List<CourseViews.MaintainerContact>> result = new HashMap<>();
+        for (var row : rows) {
+            result.computeIfAbsent(row.courseId, ignored -> new ArrayList<>()).add(contacts.getOrDefault(
+                    row.accountId, new CourseViews.MaintainerContact(row.accountId, row.accountId.toString(), null)));
+        }
+        return result;
+    }
+
     List<AccountSummary> accounts(List<CourseMaintainerEntity> rows) {
         List<UUID> ids = rows.stream().map(row -> row.accountId).toList();
         Map<UUID, String> names = displayNames(ids);

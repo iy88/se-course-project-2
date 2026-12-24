@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./maintainers": "./src/maintainers.ts",
     "./tabs": "./src/tabs.ts",
     "./api": "./src/api.ts",
     "./messages": "./src/messages.ts",

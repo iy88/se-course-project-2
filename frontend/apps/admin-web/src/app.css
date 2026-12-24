@@ -1983,6 +1983,10 @@ p {
   flex-wrap: wrap;
   align-items: center;
 }
+.all-courses td:nth-child(2) {
+  min-width: 12rem;
+  overflow-wrap: anywhere;
+}
 .all-courses td:nth-child(n + 3) {
   white-space: nowrap;
 }

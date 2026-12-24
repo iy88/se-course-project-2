@@ -1,3 +1,4 @@
+import { formatMaintainers } from "@project2/course-editor/maintainers";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -65,9 +66,7 @@ export function AllCourses({ search, onChange }: CoursePageProps) {
                   {data.items.map((row) => (
                     <tr key={row.courseId}>
                       <td>{row.name}</td>
-                      <td>
-                        {row.maintainers.map((item) => item.displayName).join("、") || "暂无"}
-                      </td>
+                      <td>{formatMaintainers(row.maintainers)}</td>
                       <td>{publications[row.publicationState]}</td>
                       <td>{reviews[row.reviewStatus]}</td>
                       <td>
