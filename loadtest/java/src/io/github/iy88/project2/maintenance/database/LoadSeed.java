@@ -93,7 +93,11 @@ public final class LoadSeed {
                              AND o.available_at > now() AND g.state IN ('COMPLETED','FAILED')),
                           (SELECT count(*) FROM public.qa_title_task WHERE ended_at IS NULL),
                           (SELECT count(*) FROM public.model_attempt a JOIN public.account u ON u.id=a.account_id
-                           WHERE a.outcome='PREPARED' AND a.ended_at IS NULL AND u.email_normalized LIKE 'load-%@example.test')
+                           WHERE a.outcome='PREPARED' AND a.ended_at IS NULL AND u.email_normalized LIKE 'load-%@example.test'),
+                          (SELECT count(DISTINCT p.course_id) FROM public.semantic_vector_projection p
+                           JOIN public.semantic_corpus c USING (model_generation)
+                           WHERE c.inactive_since IS NULL AND c.network_revision=c.corpus_revision
+                             AND p.valid_until IS NULL AND p.section_id IS NULL AND p.vector_digest IS NOT NULL)
                         """)) {
                     rows.next();
                     var sample = new java.util.LinkedHashMap<String, Object>(Map.of("elapsed_ms", elapsed, "published_courses", rows.getLong(1),
@@ -102,6 +106,7 @@ public final class LoadSeed {
                             "failed_indexes", rows.getLong(4), "pending_outbox", rows.getLong(5),
                             "inflight_qa", rows.getLong(6), "verified_documents", rows.getLong(8)));
                     sample.put("prepared_model_attempts", rows.getLong(11));
+                    sample.put("network_courses", rows.getLong(12));
                     samples.add(sample);
                     if (samples.size() % 10 == 1) {
                         Files.writeString(target, JSON.writeValueAsString(samples));
@@ -109,8 +114,8 @@ public final class LoadSeed {
                     // The scheduled deadline survives completion and is a no-op for terminal answers.
                     if (drain ? rows.getLong(5) == rows.getLong(9) && rows.getLong(6) == 0 && rows.getLong(10) == 0
                                     && (rows.getLong(11) == 0 || elapsed >= 5_000)
-                            : rows.getLong(7) > 0 && rows.getLong(1) >= 35 && rows.getLong(2) >= 9
-                                    && rows.getLong(3) >= 44 && rows.getLong(4) == 0) return;
+                            : rows.getLong(7) > 0 && rows.getLong(1) >= 43 && rows.getLong(2) >= 9
+                                    && rows.getLong(3) >= 52 && rows.getLong(12) >= 43 && rows.getLong(4) == 0) return;
                 }
                 if (elapsed >= seconds * 1000L) throw new IllegalStateException("Readiness timeout");
                 Thread.sleep(500);

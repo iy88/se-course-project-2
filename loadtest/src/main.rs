@@ -72,7 +72,7 @@ struct Options {
   min_samples: Option<u32>,
   #[arg(long)]
   target_rps: Option<f64>,
-  #[arg(long,value_parser=["ordinary","search","browse","history","notifications","stats","qa","qa-race","qa-reconnect"])]
+  #[arg(long,value_parser=["ordinary","search","browse","history","notifications","stats","recommendations","course-network","section-network","node-search","qa","qa-race","qa-reconnect"])]
   operation: Option<String>,
   #[arg(long)]
   qa_timeout_secs: Option<u32>,
@@ -118,7 +118,13 @@ impl Options {
     let needs_course = match self.suite.as_str() {
       "steady" | "capacity" => matches!(
         self.operation.as_deref().unwrap_or("ordinary"),
-        "ordinary" | "search" | "browse" | "stats"
+        "ordinary"
+          | "search"
+          | "browse"
+          | "stats"
+          | "course-network"
+          | "section-network"
+          | "node-search"
       ),
       "race" | "resilience" | "sse" => false,
       _ => true,
@@ -483,7 +489,10 @@ mod tests {
   #[test]
   fn early_measurement_never_requires_course_discovery() {
     let early = |op| run_options(&["--suite", "steady", "--overlap", "--operation", op]);
-    assert!(early("browse").validate_overlap().is_err());
+    for op in ["browse", "course-network", "section-network", "node-search"] {
+      assert!(early(op).validate_overlap().is_err());
+    }
+    assert!(early("recommendations").validate_overlap().is_ok());
     assert!(early("qa").validate_overlap().is_ok());
     assert!(run_options(&["--overlap"]).validate_overlap().is_err());
   }

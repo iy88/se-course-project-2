@@ -18,6 +18,10 @@ pub enum Operation {
   History,
   Notifications,
   Stats,
+  Recommendations,
+  CourseNetwork,
+  SectionNetwork,
+  NodeSearch,
   Qa,
   QaRace,
   QaReconnect,
@@ -35,7 +39,21 @@ pub const ORDINARY: [Operation; 5] = [
   Operation::Stats,
 ];
 
+pub const SEMANTIC: [Operation; 4] = [
+  Operation::Recommendations,
+  Operation::CourseNetwork,
+  Operation::SectionNetwork,
+  Operation::NodeSearch,
+];
+
 impl Operation {
+  pub fn is_read_or_browse(self) -> bool {
+    ORDINARY
+      .into_iter()
+      .chain(SEMANTIC)
+      .any(|op| op.name() == self.name())
+  }
+
   pub fn name(self) -> &'static str {
     match self {
       Self::Ordinary => "ordinary",
@@ -43,6 +61,10 @@ impl Operation {
       Self::Browse => "browse",
       Self::History => "history",
       Self::Notifications => "notifications",
+      Self::Recommendations => "recommendations",
+      Self::CourseNetwork => "course_network",
+      Self::SectionNetwork => "section_network",
+      Self::NodeSearch => "node_search",
       Self::Stats => "stats",
       Self::Qa => "qa",
       Self::QaRace => "qa_race",
@@ -55,7 +77,7 @@ impl Operation {
   pub fn needs_course(self) -> bool {
     matches!(
       self,
-      Self::Ordinary | Self::Search | Self::Browse | Self::Stats
+      Self::Ordinary | Self::Search | Self::Browse | Self::Stats | Self::SectionNetwork
     )
   }
 }
@@ -108,6 +130,38 @@ impl User {
       Operation::Browse => self.browse(metrics).await,
       Operation::History => self.history(metrics).await,
       Operation::Notifications => self.notifications(metrics).await,
+      Operation::Recommendations => {
+        self
+          .get_checked(
+            "recommendation_list",
+            "/api/v1/me/recommendations?limit=4",
+            metrics,
+            |body| crate::semantic::recommendations(&body, self.course.as_deref()),
+          )
+          .await
+      }
+      Operation::CourseNetwork => {
+        self
+          .get_checked(
+            "global_graph",
+            "/api/v1/semantic-network?mode=COURSE",
+            metrics,
+            |body| crate::semantic::graph(&body, None),
+          )
+          .await
+      }
+      Operation::SectionNetwork => self.section_network(metrics).await,
+      Operation::NodeSearch => {
+        let request = self
+          .session
+          .request(Method::GET, "/api/v1/semantic-network/nodes")
+          .query(&[("q", "选课")]);
+        self
+          .checked("network_nodes", request, 200, metrics, |body| {
+            crate::semantic::search(items(&body)?)
+          })
+          .await
+      }
       Operation::Stats => self.stats(metrics).await,
       Operation::SseIdle => self.sse_idle(config, metrics).await,
       Operation::Qa | Operation::QaRace | Operation::QaReconnect | Operation::QaFailure => {
@@ -128,6 +182,18 @@ impl User {
         let course = items(&data)?.first().ok_or("NO_SEARCH_RESULT")?;
         Ok(id_field(course, "courseId")?.to_owned())
       })
+      .await
+  }
+
+  async fn section_network(&self, metrics: &Metrics) -> Outcome<()> {
+    let course = self.course.as_deref().ok_or("MISSING_SEED_COURSE")?;
+    self
+      .get_checked(
+        "local_graph",
+        &format!("/api/v1/courses/{course}/semantic-network?includeCrossCourse=false"),
+        metrics,
+        |body| crate::semantic::graph(&body, Some(course)),
+      )
       .await
   }
 

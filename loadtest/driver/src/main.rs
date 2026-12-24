@@ -1,6 +1,7 @@
 mod http;
 mod metrics;
 mod scenarios;
+mod semantic;
 mod sse;
 
 use std::collections::{BTreeMap, HashSet};
@@ -21,7 +22,7 @@ use tokio::time::Instant;
 
 use crate::http::{Account, Http, code, request_id};
 use crate::metrics::{Metrics, Summary};
-use crate::scenarios::{ORDINARY, Operation, User, Workload};
+use crate::scenarios::{ORDINARY, Operation, SEMANTIC, User, Workload};
 
 #[derive(Debug, Clone, Copy, Serialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
@@ -179,7 +180,11 @@ impl Plan {
 
   fn measured_operations(self) -> Vec<Operation> {
     if matches!(self.suite, Suite::Smoke | Suite::Mixed) {
-      return std::iter::once(Operation::Qa).chain(ORDINARY).collect();
+      let mut ops: Vec<_> = std::iter::once(Operation::Qa).chain(ORDINARY).collect();
+      if matches!(self.suite, Suite::Smoke) {
+        ops.extend(SEMANTIC);
+      }
+      return ops;
     }
     match self.operation(0) {
       Operation::Ordinary => ORDINARY.to_vec(),
@@ -198,7 +203,7 @@ impl Plan {
     user.run(operation, sequence, config, metrics).await?;
     if matches!(self.suite, Suite::Smoke) {
       let mut result = Ok(());
-      for operation in ORDINARY {
+      for operation in ORDINARY.into_iter().chain(SEMANTIC) {
         result = result.and(user.run(operation, sequence, config, metrics).await);
       }
       return result;
@@ -269,9 +274,10 @@ fn validate(args: &Args, plan: Plan) -> Result<()> {
     ensure!(
       p95.is_finite()
         && p95 > 0.0
-        && plan.measured_operations().iter().any(|operation| ORDINARY
+        && plan
+          .measured_operations()
           .iter()
-          .any(|ordinary| ordinary.name() == operation.name())),
+          .any(|operation| operation.is_read_or_browse()),
       "ordinary p95 requires a positive threshold and an ordinary operation"
     );
   }
@@ -692,9 +698,7 @@ async fn main() -> Result<()> {
       failures.push(format!("MIN_SAMPLES:{}", operation.name()));
     }
     if let Some(threshold) = args.ordinary_p95_ms
-      && ORDINARY
-        .iter()
-        .any(|ordinary| ordinary.name() == operation.name())
+      && operation.is_read_or_browse()
       && metric
         .and_then(|summary| summary.p95_ms)
         .is_none_or(|p95| p95 > threshold)
@@ -776,6 +780,36 @@ mod tests {
     assert_eq!(arrival_offset(0, 2.5), Duration::ZERO);
     assert_eq!(arrival_offset(1, 2.5), Duration::from_millis(400));
     assert_eq!(arrival_offset(31, 2.5), Duration::from_millis(12400));
+  }
+
+  #[test]
+  fn smoke_measures_each_semantic_read_without_changing_the_mixed_workload() {
+    let plan = Plan {
+      suite: Suite::Smoke,
+      operation: Operation::Ordinary,
+      expected_failure: false,
+    };
+    let mixed = Plan {
+      suite: Suite::Mixed,
+      ..plan
+    };
+    for op in SEMANTIC {
+      assert!(op.is_read_or_browse());
+      assert_eq!(
+        plan
+          .measured_operations()
+          .iter()
+          .filter(|s| s.name() == op.name())
+          .count(),
+        1
+      );
+      assert!(
+        !mixed
+          .measured_operations()
+          .iter()
+          .any(|s| s.name() == op.name())
+      );
+    }
   }
 
   #[test]
