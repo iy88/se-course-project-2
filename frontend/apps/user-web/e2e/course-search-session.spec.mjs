@@ -76,7 +76,7 @@ test("a search result belongs to one session and is requested again for the next
   await searchFromExplore(page, "资料");
   await expect(page.locator(".course-card")).toHaveCount(5);
   await expect(page.getByText("讲义中的关键段落")).toHaveCount(0);
-  await expect(page.locator(".search-summary")).toContainText("（公开结果）");
+  await expect(page.locator(".search-summary")).toHaveText("有 5 门相关课程");
   expect(sent("/api/v1/public/courses")).toBe(2);
   expect(sent("/api/v1/courses")).toBe(2);
 

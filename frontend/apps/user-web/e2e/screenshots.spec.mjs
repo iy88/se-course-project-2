@@ -612,7 +612,7 @@ test("captures a signed-in search before and after paging and a filter change", 
 
   await page.goto(`/courses?keyword=${encodeURIComponent(pagedKeyword)}`);
   await expect(page.locator(".course-card")).toHaveCount(12);
-  await expect(page.locator(".search-summary")).toContainText("可翻 14 门课程");
+  await expect(page.locator(".search-summary")).toHaveText("有 14 门相关课程");
   await capture(page, "39-search-signed-in-page-1");
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.locator('.search-pagination [aria-current="page"]')).toHaveText("2");
@@ -662,7 +662,7 @@ for (const signedIn of [true, false]) {
     discovery.reindex(renamedCatalogue(30, "新版"), { warm: true });
     await page.getByRole("button", { name: "下一页" }).click();
     await expect(currentPage).toHaveText("1");
-    await expect(page.locator(".search-summary")).toContainText("可翻 30 门课程");
+    await expect(page.locator(".search-summary")).toHaveText("有 30 门相关课程");
     await expect(firstTitle).toHaveText("应用统计新版 1");
     await expect(page.getByText("搜索结果已更新，已返回第 1 页")).toBeVisible();
     await capture(page, `45-search-reindexed-page-1-${visitor}`);

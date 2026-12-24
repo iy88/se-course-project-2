@@ -54,7 +54,7 @@ test("signed-in keyword pages resend the original filters with page and size", a
 
   await page.goto(filteredKeywordUrl);
   await expect(page.locator(".course-card")).toHaveCount(12);
-  await expect(page.locator(".search-summary")).toContainText("可翻 65 门课程");
+  await expect(page.locator(".search-summary")).toHaveText("有 65 门相关课程");
   await expect.poll(() => searches.length).toBe(1);
   expectKeywordRequest(searches[0], endpoint, 1, undefined);
   // The first response is not followed by a probe for the next page.
@@ -114,7 +114,7 @@ test("signed-in moves a stale page request to page 1 and then pages with the new
   // The page follows that response without a second request.
   await page.getByRole("button", { name: "第 2 页" }).click();
   await expect(current).toHaveText("1");
-  await expect(page.locator(".search-summary")).toContainText("可翻 30 门课程");
+  await expect(page.locator(".search-summary")).toHaveText("有 30 门相关课程");
   await expect(firstTitle).toHaveText(`${pagedKeyword}新版 1`);
   await expect(numbers).toHaveText(["1", "2", "3"]);
   await expect(page.getByText(resetNotice)).toBeInViewport();

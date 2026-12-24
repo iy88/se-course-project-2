@@ -69,7 +69,7 @@ test("tag and category filters combine, and switching category clears selected t
     /filter-chip-selected/,
   );
   await expect(page.locator(".course-card")).toHaveCount(2);
-  await expect(page.locator(".search-summary")).toHaveText("本页 2 门课程（公开结果）");
+  await expect(page.locator(".search-summary")).toHaveText("本页 2 门课程");
 
   await page.getByRole("button", { name: "数学", exact: true }).click();
   await expect(page.getByRole("heading", { name: "数学", level: 1 })).toBeVisible();
