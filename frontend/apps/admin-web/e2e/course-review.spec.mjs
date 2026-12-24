@@ -268,3 +268,95 @@ test.describe("管理端课程发布", () => {
     );
   });
 });
+
+test("分类查找、单行排序、冲突刷新和启停分别提交", async ({ page }) => {
+  const { reviews } = await openCourseAdmin(page);
+  const patches = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().includes("/admin/course-taxonomy/"))
+      patches.push(request.postDataJSON());
+  });
+  await page.getByRole("tab", { name: "分类与标签" }).click();
+  const row = page.getByRole("row").filter({ hasText: "数据结构" });
+  const action = (name) => row.getByRole("button", { name });
+  await expect(row).toContainText("30");
+  await expect(page.getByRole("columnheader", { name: "目录修订" })).toHaveCount(0);
+  await action("调整").click();
+  await expect(page.getByRole("spinbutton")).toHaveCount(1);
+  await page.getByRole("spinbutton").fill("5");
+  await action("取消").click();
+  expect(patches).toEqual([]);
+  await action("调整").click();
+  await expect(page.getByRole("spinbutton")).toHaveValue("30");
+  await page.getByRole("spinbutton").fill("5");
+  await action("确认").click();
+  await expect(page.locator("tbody tr").first()).toContainText("数据结构");
+  expect(patches[0]).toEqual({ expectedDirectoryRevision: 2, sortOrder: 5 });
+  await action("停用").click();
+  await expect(row).toContainText("已停用");
+  await action("启用").click();
+  await expect(row).toContainText("已启用");
+  await page
+    .getByRole("row")
+    .filter({ hasText: "计算机基础" })
+    .getByRole("button", { name: "停用" })
+    .click();
+  await expect(page.locator(".taxonomy-panel [role=alert]")).toContainText("无法停用");
+  const input = page.getByRole("searchbox", { name: "名称关键词" });
+  await input.fill("数据");
+  await input.press("Enter");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await page.getByRole("button", { name: "主题标签" }).click();
+  await expect(input).toHaveValue("");
+  await expect(page.locator("tbody tr")).toContainText("算法");
+  await page.getByRole("button", { name: "调整" }).click();
+  reviews.state.tags[0].directoryRevision++;
+  await page.getByRole("spinbutton").fill("40");
+  await page.getByRole("button", { name: "确认", exact: true }).click();
+  await expect(page.locator(".taxonomy-panel [role=alert]")).toContainText("请核对最新内容");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.locator(".taxonomy-panel").evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+});
+
+test("全部课程沿用教师编辑器，保存与章节跳转后恢复原查询", async ({ page }) => {
+  const { createCourseAuthoringDouble } =
+    await import("../../user-web/e2e/support/course-authoring-api.mjs");
+  const courses = createCourseAuthoringDouble();
+  await openCourseAdmin(page);
+  await courses.attach(page);
+  const draft = courses.state.drafts.get(courses.courseIds.draft);
+  await page.route("**/api/v1/admin/courses?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const current = Number(params.get("page"));
+    const row = {
+      ...draft,
+      publicationState: "DRAFT",
+      reviewStatus: "NOT_SUBMITTED",
+      updatedAt: "2026-12-11T04:00:00Z",
+    };
+    return route.fulfill({ json: { items: [row], total: 21, size: 20, page: current } });
+  });
+  await page.getByRole("tab", { name: "全部课程" }).click();
+  await page.getByRole("searchbox", { name: "课程名称" }).fill("示例");
+  const list = page.waitForRequest((r) => new URL(r.url()).searchParams.get("keyword") === "示例");
+  await page.getByRole("button", { name: "查询", exact: true }).click();
+  await list;
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.locator(".pagination-status")).toContainText("第 2 / 2 页");
+  await page.getByRole("link", { name: "编辑课程" }).click();
+  const name = page.getByRole("textbox", { name: "课程名称" });
+  await expect(name).toHaveValue("示例课程");
+  await name.fill("示例课程修订");
+  await page.getByRole("button", { name: "保存课程信息" }).click();
+  await expect(page.getByText("课程信息已保存。")).toBeVisible();
+  expect(draft.name).toBe("示例课程修订");
+  await page.getByRole("link", { name: "小节正文" }).click();
+  await expect(page.locator(".section-editor-pane")).toContainText("小节正文");
+  await page.getByRole("link", { name: "课程设置" }).click();
+  await page.getByRole("button", { name: "返回课程列表" }).click();
+  await expect(page.getByRole("searchbox", { name: "课程名称" })).toHaveValue("示例");
+  await expect(page.locator(".pagination-status")).toContainText("第 2 / 2 页");
+  await expect(page.locator("tbody tr")).toContainText("示例课程修订");
+});

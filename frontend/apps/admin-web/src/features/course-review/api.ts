@@ -27,6 +27,9 @@ function segment(value: string): string {
 }
 
 export const courseReviewApi = {
+  allCourses(query: { page: number; size: number; keyword?: string }) {
+    return api.request<components["schemas"]["AdminCoursePage"]>("/admin/courses", { query });
+  },
   list(query: {
     page?: number;
     size?: number;

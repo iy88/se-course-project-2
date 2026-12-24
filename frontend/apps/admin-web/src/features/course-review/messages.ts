@@ -1,6 +1,9 @@
 import { ApiError } from "@project2/api-client";
 
 const messagesByCode: Record<string, string> = {
+  DIRECTORY_IN_USE: "已被上线课程引用的目录项无法停用。",
+  DIRECTORY_REVISION_CONFLICT: "目录项已更新，请核对最新内容后重试。",
+  DIRECTORY_NAME_EXISTS: "已存在同名目录项，无法启用。",
   REVIEW_REQUEST_CLOSED: "该申请已结束，不能再次决定。",
   DRAFT_REVISION_STALE: "草稿在送审后已更新，请驳回并要求重新送审。",
   BINDING_MATERIAL_NOT_AVAILABLE: "绑定资料当前不可用，不能通过。",

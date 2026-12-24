@@ -279,15 +279,12 @@ const maintenanceDetailRoute = createRoute({
 });
 
 function CourseAdminRoute() {
-  const { reviewRequestId } = courseAdminRoute.useSearch();
+  const search = courseAdminRoute.useSearch();
   const navigate = useNavigate();
   return (
     <CourseAdminPage
-      reviewRequestId={reviewRequestId}
-      onOpenRequest={(requestId) =>
-        void navigate({ to: "/courses", search: { reviewRequestId: requestId } })
-      }
-      onBack={() => void navigate({ to: "/courses", search: {} })}
+      search={search}
+      onChange={(next, replace) => void navigate({ to: "/courses", search: next, replace })}
     />
   );
 }
