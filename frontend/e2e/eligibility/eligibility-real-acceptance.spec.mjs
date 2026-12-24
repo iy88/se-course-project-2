@@ -1,6 +1,6 @@
-import { expectMenuUnreadCount } from "../support/notification-menu.mjs";
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { expectMenuUnreadCount, openNotificationsFromMenu } from "../support/notification-menu.mjs";
 import {
   api,
   assertSignedInCookies,
@@ -424,7 +424,10 @@ async function verifyAdminNotificationMarkingAndFallback() {
   expect(index).toBeGreaterThanOrEqual(0);
   expect(listed.items[index].readAt).toBeNull();
   const row = admin.locator(".notification-item").nth(index);
-  await row.getByRole("button", { name: "标为已读" }).click();
+  await expect(row.locator(".notification-summary")).toHaveText(listed.items[index].summary);
+  await row.getByRole("button", { name: "查看反馈详情" }).click();
+  await expect(admin).toHaveURL(new RegExp(`/feedback/${state.ids.feedbackId}$`, "u"));
+  await openNotificationsFromMenu(admin, unread - 1);
   await expect(row).toHaveAttribute("data-read", "true");
   await expectMenuUnreadCount(admin, unread - 1);
   expect(await unreadCount(admin)).toBe(unread - 1);

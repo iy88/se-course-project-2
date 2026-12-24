@@ -1,4 +1,7 @@
-import { expectMenuUnreadCount } from "../../../e2e/support/notification-menu.mjs";
+import {
+  expectMenuUnreadCount,
+  openNotificationsFromMenu,
+} from "../../../e2e/support/notification-menu.mjs";
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 
@@ -86,7 +89,8 @@ test.describe("管理端通知来源", () => {
     await expect(page).toHaveURL(new RegExp(`/feedback/${server.feedbackIds.assigned}$`));
     await expect(page.getByRole("heading", { name: "反馈详情", level: 2 })).toBeVisible();
 
-    await page.goto("/notifications");
+    await openNotificationsFromMenu(page, 4);
+    await expect(feedbackRow).toHaveAttribute("data-read", "true");
     await page.route(
       /\/api\/v1\/notifications\/[^/]+\/read$/u,
       (route) =>
