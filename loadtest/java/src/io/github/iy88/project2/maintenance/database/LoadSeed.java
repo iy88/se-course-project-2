@@ -94,10 +94,24 @@ public final class LoadSeed {
                           (SELECT count(*) FROM public.qa_title_task WHERE ended_at IS NULL),
                           (SELECT count(*) FROM public.model_attempt a JOIN public.account u ON u.id=a.account_id
                            WHERE a.outcome='PREPARED' AND a.ended_at IS NULL AND u.email_normalized LIKE 'load-%@example.test'),
-                          (SELECT count(DISTINCT p.course_id) FROM public.semantic_vector_projection p
-                           JOIN public.semantic_corpus c USING (model_generation)
-                           WHERE c.inactive_since IS NULL AND c.network_revision=c.corpus_revision
-                             AND p.valid_until IS NULL AND p.section_id IS NULL AND p.vector_digest IS NOT NULL)
+                          network.courses, network.sections, network.network_algorithm, network.edges,
+                          network.course_k, network.local_k, network.cross_k, network.executions
+                        FROM (VALUES (1)) singleton(id)
+                        LEFT JOIN (
+                          SELECT c.network_algorithm, c.course_k, c.local_k, c.cross_k,
+                            (SELECT b.execution_epoch FROM public.semantic_compute_batch b
+                             WHERE b.batch_id=c.network_projection_id) executions,
+                            count(*) FILTER (WHERE p.section_id IS NULL) courses,
+                            count(p.section_id) sections,
+                            (SELECT count(*) FROM public.semantic_network_neighbor e
+                             WHERE e.network_projection_id=c.network_projection_id) edges
+                          FROM public.semantic_corpus c JOIN public.semantic_vector_projection p USING (model_generation)
+                          JOIN public.course course ON course.id=p.course_id AND course.current_published_content_id=p.content_id
+                          WHERE c.inactive_since IS NULL AND c.network_revision=c.corpus_revision
+                            AND c.network_projection_id IS NOT NULL AND p.valid_until IS NULL AND p.vector_digest IS NOT NULL
+                          GROUP BY c.model_generation
+                          ORDER BY c.computed_at DESC LIMIT 1
+                        ) network ON true
                         """)) {
                     rows.next();
                     var sample = new java.util.LinkedHashMap<String, Object>(Map.of("elapsed_ms", elapsed, "published_courses", rows.getLong(1),
@@ -107,6 +121,13 @@ public final class LoadSeed {
                             "inflight_qa", rows.getLong(6), "verified_documents", rows.getLong(8)));
                     sample.put("prepared_model_attempts", rows.getLong(11));
                     sample.put("network_courses", rows.getLong(12));
+                    sample.put("network_sections", rows.getLong(13));
+                    sample.put("network_algorithm", rows.getString(14));
+                    sample.put("network_edges", rows.getLong(15));
+                    sample.put("network_course_k", rows.getInt(16));
+                    sample.put("network_local_k", rows.getInt(17));
+                    sample.put("network_cross_k", rows.getInt(18));
+                    sample.put("network_execution_epoch", rows.getLong(19));
                     samples.add(sample);
                     if (samples.size() % 10 == 1) {
                         Files.writeString(target, JSON.writeValueAsString(samples));
@@ -114,8 +135,11 @@ public final class LoadSeed {
                     // The scheduled deadline survives completion and is a no-op for terminal answers.
                     if (drain ? rows.getLong(5) == rows.getLong(9) && rows.getLong(6) == 0 && rows.getLong(10) == 0
                                     && (rows.getLong(11) == 0 || elapsed >= 5_000)
-                            : rows.getLong(7) > 0 && rows.getLong(1) >= 43 && rows.getLong(2) >= 9
-                                    && rows.getLong(3) >= 52 && rows.getLong(12) >= 43 && rows.getLong(4) == 0) return;
+                            : rows.getLong(7) > 0 && rows.getLong(1) >= DemoSeed.NETWORK_COURSES && rows.getLong(2) >= 9
+                                    && rows.getLong(3) >= DemoSeed.NETWORK_COURSES + 9 && rows.getLong(4) == 0
+                                    && rows.getLong(12) >= DemoSeed.NETWORK_COURSES && rows.getLong(13) > 0
+                                    && "ejml-f32-v1".equals(rows.getString(14)) && rows.getInt(16) > 0
+                                    && rows.getInt(17) > 0 && rows.getInt(18) > 0) return;
                 }
                 if (elapsed >= seconds * 1000L) throw new IllegalStateException("Readiness timeout");
                 Thread.sleep(500);

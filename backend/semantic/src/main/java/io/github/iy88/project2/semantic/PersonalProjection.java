@@ -26,7 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 record PersonalProjection(SemanticLearningPort learning, SemanticAccountPort accounts,
         SemanticCourseCatalogPort catalog, SemanticSourcePort source, Corpora corpora,
-        VectorIndex index, ExactNeighbors query, ProfileStore store, SemanticSettings settings,
+        VectorIndex index, PersonalRecommendationQuery query, ProfileStore store, SemanticSettings settings,
         SemanticDirty dirty, JsonMapper json) {
     record Signal(SectionVisit visit, NodeKey key, String digest) { }
     record Window(String gen, long revision, VisitCursor cursor, List<Signal> signals) { }
@@ -153,7 +153,7 @@ record PersonalProjection(SemanticLearningPort learning, SemanticAccountPort acc
         String after = "";
         var best = new ArrayList<Ranked>();
         while (true) {
-            var page = index.page(state.gen(), state.revision(), after, settings.batch, true);
+            var page = index.courses(state.gen(), state.revision(), after, settings.batch);
             if (page.isEmpty()) {
                 return best;
             }

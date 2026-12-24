@@ -20,9 +20,9 @@ class ProfileStore {
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
 
-    private final NeighborCache cache;
+    private final PersonalRecommendationCache cache;
 
-    ProfileStore(JdbcTemplate jdbc, JsonMapper json, NeighborCache cache) {
+    ProfileStore(JdbcTemplate jdbc, JsonMapper json, PersonalRecommendationCache cache) {
         this.cache = cache;
         this.jdbc = jdbc;
         this.json = json;
@@ -45,7 +45,7 @@ class ProfileStore {
 
     void clear(UUID account) {
         jdbc.update("delete from semantic_profile where account_id=?", account);
-        String owner = NeighborCache.owner(account);
+        String owner = PersonalRecommendationCache.owner(account);
         if (!cache.evict(owner)) {
             jdbc.update("""
                     insert into semantic_cache_eviction(namespace_digest) values (?)

@@ -5,6 +5,7 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
@@ -13,7 +14,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
-final class NeighborCache {
+final class PersonalRecommendationCache {
     // Server time and a bounded expiry sweep keep admission atomic across workers.
     private static final String ADMIT = """
             local now = tonumber(redis.call('TIME')[1])
@@ -28,12 +29,10 @@ final class NeighborCache {
             if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) or used + #ARGV[1] > tonumber(ARGV[4])
                 or redis.call('HEXISTS', KEYS[2], KEYS[3]) == 1 then return 0 end
             local ttl = tonumber(ARGV[2])
-            if KEYS[4] then
-              redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', now)
-              if redis.call('ZCARD', KEYS[4]) >= 64 then return 0 end
-              redis.call('ZADD', KEYS[4], now + ttl + 1, KEYS[3])
-              redis.call('EXPIRE', KEYS[4], ttl + 2)
-            end
+            redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', now)
+            if redis.call('ZCARD', KEYS[4]) >= 64 then return 0 end
+            redis.call('ZADD', KEYS[4], now + ttl + 1, KEYS[3])
+            redis.call('EXPIRE', KEYS[4], ttl + 2)
             redis.call('HSET', KEYS[2], KEYS[3], #ARGV[1])
             redis.call('HINCRBY', KEYS[2], 'bytes', #ARGV[1])
             redis.call('ZADD', KEYS[1], now + ttl + 1, KEYS[3])
@@ -62,7 +61,7 @@ final class NeighborCache {
     final LongAdder errors = new LongAdder();
     final LongAdder skipped = new LongAdder();
 
-    NeighborCache(StatefulRedisConnection<String, String> redis, SemanticSettings settings,
+    PersonalRecommendationCache(StatefulRedisConnection<String, String> redis, SemanticSettings settings,
             @Value("${REDIS_NAMESPACE}") String namespace, JsonMapper json) {
         this.redis = redis;
         this.settings = settings;
@@ -70,17 +69,18 @@ final class NeighborCache {
         this.json = json;
     }
 
-    List<Neighbor> read(String key, int k) {
+    List<Neighbor> read(UUID account, String query) {
+        String key = entry(owner(account), query);
         if (paused()) {
             misses.increment();
             return null;
         }
         try {
-            String value = redis.async().get(prefix + key).toCompletableFuture()
+            String value = redis.async().get(key).toCompletableFuture()
                     .orTimeout(200, TimeUnit.MILLISECONDS).join();
             if (value != null && value.length() <= 32768) {
                 var rows = Arrays.asList(json.readValue(value, Neighbor[].class));
-                if (rows.size() <= k && rows.stream().allMatch(Neighbor::valid)) {
+                if (rows.size() <= settings.recommendK && rows.stream().allMatch(Neighbor::valid)) {
                     hits.increment();
                     return rows;
                 }
@@ -94,7 +94,11 @@ final class NeighborCache {
     }
 
     static String owner(UUID account) {
-        return VectorMath.digest("personal-owner-v1:" + account);
+        return VectorMath.digest("personal-owner-v1:" + Objects.requireNonNull(account));
+    }
+
+    private String entry(String owner, String query) {
+        return prefix + owner + ":" + query;
     }
 
     boolean evict(String owner) {
@@ -109,22 +113,17 @@ final class NeighborCache {
         }
     }
 
-    void put(String key, List<Neighbor> rows) {
-        put(key, rows, null);
-    }
-
-    void put(String key, List<Neighbor> rows, UUID account) {
+    void put(UUID account, String query, List<Neighbor> rows) {
+        String owner = owner(account);
         if (paused()) {
             skipped.increment();
             return;
         }
         try {
             String data = json.writeValueAsString(rows);
-            if (rows.size() <= 64 && data.getBytes(StandardCharsets.UTF_8).length <= 32768) {
-                String[] keys = account == null
-                        ? new String[] {prefix + "expiry", prefix + "sizes", prefix + key}
-                        : new String[] {prefix + "expiry", prefix + "sizes", prefix + key,
-                            prefix + "owner:" + owner(account)};
+            if (rows.size() <= settings.recommendK && data.getBytes(StandardCharsets.UTF_8).length <= 32768) {
+                String[] keys = {prefix + "expiry", prefix + "sizes", entry(owner, query),
+                        prefix + "owner:" + owner};
                 Long written = redis.async().<Long>eval(ADMIT, ScriptOutputType.INTEGER, keys, data,
                         String.valueOf(settings.cacheTtl), String.valueOf(settings.cacheKeys),
                         String.valueOf(settings.cacheBytes))

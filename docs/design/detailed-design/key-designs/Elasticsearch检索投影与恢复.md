@@ -6,7 +6,7 @@
 
 - PostgreSQL 是资料版本、提取快照、检索资格、发布指针、任务执行代次和问答历史的唯一事实源。Elasticsearch 是可重建的检索投影，不承担业务资格或活动版本判定。
 - Elasticsearch 同索引承载中文 BM25 与 dense vector kNN，问答、检索和模型模块协作完成召回、资格复核、重排、图文预算和生成。
-- PostgreSQL 的 `search_vector_snapshot.embedding` 使用 pgvector 的 `vector` 类型保存文档向量。快照用于恢复和重建 Elasticsearch，语义网络及推荐另通过冻结来源端口复用课程同代向量，在 PostgreSQL 执行离线精确距离计算。
+- PostgreSQL 的 `search_vector_snapshot.embedding` 使用 pgvector 的 `vector` 类型保存文档向量。快照用于恢复和重建 Elasticsearch。[语义网络及推荐](学习推荐与知识网络.md)通过冻结来源端口复用课程同代向量。网络在 Worker 内以 EJML 分块计算，超预算时分批加载向量，个人推荐使用 pgvector 精确距离。
 - PostgreSQL 的 embedding generation 记录实际模型 ID 和维度。列使用无固定维度的 `vector`，应用在写入和查询时校验维度；模型或维度变化创建新全库代和新 Elasticsearch 索引，不混用向量。
 - Redis 继续承担 Session、跨实例协调和短时通知；OSS 继续保存原件和图文派生对象。二者不保存 Elasticsearch 的权威活动指针。
 - 首版部署单个 Elasticsearch 节点，不要求搜索集群。应用实例保持同构多实例，共享 PostgreSQL、RabbitMQ、Redis、Elasticsearch 和 OSS。

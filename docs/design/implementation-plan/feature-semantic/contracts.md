@@ -7,7 +7,7 @@ Version-Datetime: 2026-12-24T12:36:21+08:00
 
 ## 1. 模块及唯一写入责任
 
-新增 Maven semantic（projection、recommendation、network、persistence、async），对外接口由共享 contracts 提供；backend-app 负责 HTTP 与运行装配。不直接读写其他模块私表。普通持久化使用 JPA；向量专用 SQL 放所属领域仓储，绑定参数。数据关系及投影实现见 V11 迁移与[详细设计](../../detailed-design/key-designs/学习推荐与知识网络.md)。
+新增 Maven semantic（projection、recommendation、network、persistence、async），对外接口由共享 contracts 提供；backend-app 负责 HTTP 与运行装配。不直接读写其他模块私表。普通持久化使用 JPA；向量专用 SQL 放所属领域仓储，绑定参数。数据关系见 V11 迁移，投影实现见[详细设计](../../detailed-design/key-designs/学习推荐与知识网络.md)。
 
 | Provider → Consumer | Port/事件 | 语义 |
 | --- | --- | --- |
@@ -39,11 +39,11 @@ LearnerScanRef = {upperAccountId?, scanOpenedAt}，由 statistics 在短事务�
 
 ## 2. PG 关系与不变量
 
-原表 `search_vector_snapshot`、`learning_visit` 与课程发布指针继续由各原模块负责。语义模块的 PostgreSQL 关系由 V11 迁移定义。有向邻接以完整候选投影的 ID 分组，图读取仅使用语料头所指向的活动投影。旧节点映射以半开修订区间复用，无需逐代复制向量。
+原表 `search_vector_snapshot`、`learning_visit` 与课程发布指针继续由各原模块负责。V11 建立语义投影关系和活动网络的计算策略元数据。有向邻接以完整候选投影的 ID 分组，图读取仅使用语料头所指向的活动投影。旧节点映射以半开修订区间复用，无需逐代复制向量。
 
 | 表 | 关键关系 |
 |---|---|
-| `semantic_corpus` | `model_generation` 主键，维护 `corpus_revision,network_revision,network_projection_id,minimum_similarity,local_k,computed_at`；图谱修订不超过语料修订 |
+| `semantic_corpus` | `model_generation` 主键，维护 `corpus_revision,network_revision,network_projection_id,network_algorithm,minimum_similarity,course_k,local_k,cross_k,computed_at`；图谱修订不超过语料修订 |
 | `semantic_vector_value` | `vector_digest` 主键，记录代次、维度、向量值和来源计数；数据库检查维度和非零模 |
 | `semantic_vector_projection` | `(model_generation,node_key,valid_from)` 主键，`valid_until` 为半开结束，有效向量可空。同代同节点只有一个当前区间。节点携所属课、节、章、内容和发布代 |
 | `semantic_network_neighbor` | `(network_projection_id,source_node_key,neighbor_family,rank)` 主键，同投影与源的目标唯一。有向邻接分三族，禁止自环并记录相似度 |
@@ -52,7 +52,7 @@ LearnerScanRef = {upperAccountId?, scanOpenedAt}，由 statistics 在短事务�
 | `semantic_compute_state` / `semantic_compute_batch` | 合并状态以任务类型和范围为键，保存当前活动批次与独立待处理窗口。批次单独记录恢复代、派发号、执行代、尝试 ID、截止期、冻结来源和检查点 |
 | `semantic_recommend_dispatch_receipt` / `semantic_cache_eviction` | 前者按模型代次、语料修订、账号去重；后者登记账号缓存清理，允许调度角色补做 |
 
-普通读取走领域服务和共享端口。近邻与账号筛选使用绑定参数的原生 SQL；Redis 只复用后台计算的中间结果。
+活动指针发布时写入 `ejml-f32-v1`、阈值及三族 K。普通读取走领域服务和共享端口。向量批读、增量快照、个人推荐距离及账号筛选使用绑定参数的原生 SQL。只有个人推荐查询使用 Redis 复用结果。
 
 ## 3. 事件与路由
 
@@ -67,7 +67,8 @@ LearnerScanRef = {upperAccountId?, scanOpenedAt}，由 statistics 在短事务�
 - 遵循 [公共长任务与 ACK](../../detailed-design/key-designs/异步任务与可靠事件.md#交付执行代次与-ack)：固定 SAC 分片、prefetch=1、原 channel 持未 ACK 投递。领取前用单次执行时限约束等待，领取后按持久化的 attemptDeadlineAt 收紧截止时间。GuardedWork 到期后由监听线程关闭原 channel（必要时物理连接）；broker 回收重投且仍 RUNNING、无终态/回执才可锁内接手，生成新 attemptId/epoch，核对尝试上限和原 taskDeadlineAt。不得仅因时间戳过期就在活动 channel 上并发接手。相同 channel 重复回调不再入场。所有页 checkpoint、结果及终态写入必须锁后校验 recoveryEpoch、batchId、dispatchNo、executionEpoch、executionAttemptId、截止期、捕获范围与当前业务资格；迟到执行者只能留允许的诊断。
 - 本轮成功：提交结果、processedRevision 推进至 capturedTo（不能直接赋 dirty）、回执、清 active 以及 pending 的唯一到期 Outbox 同事务，再原 channel ACK。pending 原 first/last/hardDue 保留，若已到期 available_at=now，不能重新等完整窗口。重试：本轮保持 active/captured、checkpoint，原窗口及 pending 不变，提交 RETRY_WAIT、dispatchNo+1、retryAt 和 Outbox 后 ACK；接手不清 pending。提交不明关闭 channel，由重投读 PG。
 - 同一输入暂不可读沿用上述重试路径，不为重试创建新批次。仅在源已替换时终止本候选、回执、清 active，将仍未覆盖的范围并入 pending（无 pending 才创建窗口；有 pending 绝不延长其 hardDue），登记下一意图；不发布不完整结果。失败耗尽终态 FAILED+死信，processed 不伪推进；若已有 pending，将未完成范围并入下一次基于完整当前事实的重算并按原 pending 截止派发，否则保留 failed 水位待维护补偿，新的事件可合并未覆盖范围。仅完整成功重算才能覆盖失败范围。正常/异常/恢复均不能丢后续事件；终态或被替换投递幂等 ACK。
-- 全局/全量任务以有界页/批次 checkpoint 提交后在同事务登记下一 dispatch（READY continuation）并 ACK，保留本 batch 捕获水位和 taskDeadlineAt；不跨整个全量任务持有一个 delivery，分页续接不重置任务期限。executionEpoch 每次有效领取递增；attempt_count 是当前未收口页/工作单元的执行尝试数（包含首次领取和异常接手），只有完整提交该页 checkpoint 并安排下一工作单元时重置，正常续页不耗尽下一页的重试额度；任务总期限限制全部页。派发与执行截止不同于 pending 最大等候时间；队列阻塞/活动批次仍未收口时记录逾期，收口后立即派发。
+- 分页任务以有界页提交 checkpoint 后在同事务登记下一 dispatch（READY continuation）并 ACK，保留本 batch 捕获水位和 taskDeadlineAt。executionEpoch 每次有效领取递增；attempt_count 是当前未收口页或工作单元的执行尝试数，只有完整提交该页 checkpoint 并安排下一工作单元时重置。任务总期限限制全部页。派发与执行截止不同于 pending 最大等候时间；队列阻塞或活动批次仍未收口时记录逾期，收口后立即派发。
+- 首次领取且预算充足时一次计算、分组写入。超预算或重试时固定修订号，按源批扫描所有候选批并用 EJML 合并排名。执行令牌校验通过后，源批结果、末尾源键和源批上限同事务提交，最后一页才更新活动指针。续算可改变资源预算，不能更换修订号、阈值或 K。
 
 ## 4. HTTP 和共享类型
 
@@ -105,9 +106,12 @@ Node = nodeKey（COURSE:uuid 或 SECTION:courseUuid:sectionUuid）、nodeType、
 | --- | --- |
 | SEMANTIC_EMA_ALPHA / SEMANTIC_HISTORY_LIMIT / SEMANTIC_VISIT_BUCKET_SECONDS | 0.2 / 100 / 1800 |
 | SEMANTIC_COURSE_K / SEMANTIC_LOCAL_K / SEMANTIC_CROSS_K / SEMANTIC_MIN_COSINE | 10 / 5 / 5 / 0.65 |
-| SEMANTIC_RECOMMEND_K / SEMANTIC_QUERY_CACHE_TTL_SECONDS | 20 / 3600 |
+| SEMANTIC_RECOMMEND_K / SEMANTIC_QUERY_CACHE_TTL_SECONDS | 20（1–20） / 3600 |
 | SEMANTIC_VECTOR_WINDOW_SECONDS / SEMANTIC_VECTOR_MAX_WAIT_SECONDS | 120 / 600 |
 | SEMANTIC_NETWORK_WINDOW_SECONDS / SEMANTIC_NETWORK_MAX_WAIT_SECONDS | 600 / 1800 |
+| SEMANTIC_NETWORK_COMPUTE_THREADS | 2（1–8） |
+| SEMANTIC_NETWORK_BLOCK_SIZE | 128（1–512） |
+| SEMANTIC_NETWORK_MEMORY_MB | 512 MiB（1–1024 MiB） |
 | SEMANTIC_PERSONAL_WINDOW_SECONDS / SEMANTIC_PERSONAL_MAX_WAIT_SECONDS | 300 / 900 |
 | SEMANTIC_CORPUS_WINDOW_SECONDS / SEMANTIC_CORPUS_MAX_WAIT_SECONDS | 900 / 3600 |
 | SEMANTIC_RETENTION_DAYS | 7 |
@@ -117,4 +121,4 @@ Node = nodeKey（COURSE:uuid 或 SECTION:courseUuid:sectionUuid）、nodeType、
 | SEMANTIC_LEARNER_SCAN_PAGE_SIZE | 100 |
 | SEMANTIC_QUERY_CACHE_MAX_KEYS / SEMANTIC_QUERY_CACHE_MAX_BYTES | 10000 / 67108864 |
 
-已有共享分页上限适用；最大图节点/边、查询缓存单值容量、配置值与安全边界需联动校验。记录 dirty age、到期派发/计算耗时、批次合并率、vector reuse、query cache hit/miss、计算失败/重试、邻接边数及积压；沿现有日志/观测，不新增业务管理端运维页，不记录用户向量/历史/私有文本。 
+网络内存预算按一次构建估算快照和工作区，用于决定向量驻留方式及源批、候选批大小。JVM 堆还需容纳其他并发任务和运行时开销。`SEMANTIC_QUERY_BATCH_SIZE` 用于个人推荐的课程分页。推荐查询缓存每账号最多 64 个键，单值最多 32 KiB 且不得超过推荐 K。记录 dirty age、到期派发/计算耗时、批次合并率、vector reuse、query cache hit/miss、计算失败/重试、邻接边数及积压；沿现有日志/观测，不新增业务管理端运维页，不记录用户向量/历史/私有文本。

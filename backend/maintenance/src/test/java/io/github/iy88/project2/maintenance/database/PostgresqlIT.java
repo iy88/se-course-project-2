@@ -289,6 +289,10 @@ class PostgresqlIT {
                 "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'semantic.learning.confirmed'",
                 Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.semantic_profile", Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.semantic_network_neighbor", Integer.class));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.semantic_corpus WHERE network_projection_id IS NOT NULL
+                """, Integer.class));
         assertEquals(List.of("课表能复用多久", "用 ETag 核对版本", "两次查询都看见余量一", "让扣座带上条件",
                 "选课记录写失败怎么办", "超时能确定失败吗", "用唯一约束挡住重复选课"), computingHistory(jdbc, "student"));
         assertEquals(List.of("手排一棵小索引树", "联合索引的列顺序", "用执行计划核对猜想", "两次查询都看见余量一",

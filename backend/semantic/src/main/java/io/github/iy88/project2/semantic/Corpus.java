@@ -17,17 +17,34 @@ class Corpus {
     Double minimumSimilarity;
     @jakarta.persistence.Column(name = "local_k")
     Integer localK;
+    @jakarta.persistence.Column(name = "course_k")
+    Integer courseK;
+    @jakarta.persistence.Column(name = "cross_k")
+    Integer crossK;
+    @jakarta.persistence.Column(name = "network_algorithm")
+    String networkAlgorithm;
     Instant computedAt;
 
     protected Corpus() { }
 
-    void publish(UUID projection, long revision, double threshold) {
+    boolean canReuseNetwork(long revision, SemanticSettings settings, String algorithm) {
+        return networkProjectionId != null && networkRevision != null && networkRevision <= revision
+                && algorithm.equals(networkAlgorithm) && Double.valueOf(settings.threshold).equals(minimumSimilarity)
+                && Integer.valueOf(settings.localK).equals(localK) && Integer.valueOf(settings.courseK).equals(courseK)
+                && Integer.valueOf(settings.crossK).equals(crossK);
+    }
+
+    void publish(UUID projection, long revision, SemanticSettings settings, String algorithm) {
         if (revision > corpusRevision || networkRevision != null && revision < networkRevision) {
             throw new IllegalStateException("Cannot publish this network revision");
         }
         networkRevision = revision;
         networkProjectionId = projection;
-        minimumSimilarity = threshold;
+        minimumSimilarity = settings.threshold;
+        localK = settings.localK;
+        courseK = settings.courseK;
+        crossK = settings.crossK;
+        networkAlgorithm = algorithm;
         computedAt = Instant.now();
     }
 }

@@ -109,6 +109,7 @@ impl Cluster {
         cmd
           .env("APP_BACKEND_PORT", port.to_string())
           .env("APP_ROLE", role)
+          .env("SEMANTIC_NETWORK_MEMORY_MB", opts.network_memory_mb.to_string())
           .arg(format!(
             "--env-file={}",
             dir.join(".env.loadtest").display()

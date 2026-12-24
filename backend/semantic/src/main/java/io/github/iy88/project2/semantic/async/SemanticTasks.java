@@ -23,7 +23,8 @@ public final class SemanticTasks implements SemanticDirty {
 
     public record Attempt(UUID batchId, UUID recoveryEpoch, int dispatchNo, long executionEpoch,
             UUID executionAttemptId, Instant deadline, SemanticTaskType type, String scopeKey,
-            long capturedFrom, long capturedTo, String generation, Long corpusRevision, String checkpoint) { }
+            long capturedFrom, long capturedTo, String generation, Long corpusRevision, String checkpoint,
+            int pageAttempt) { }
 
     public record Claim(Settlement settlement, Attempt attempt) { }
 
@@ -174,7 +175,7 @@ public final class SemanticTasks implements SemanticDirty {
         return new Claim(null, new Attempt(batch.batchId, batch.recoveryEpoch, batch.dispatchNo, batch.executionEpoch,
                 batch.executionAttemptId, batch.attemptDeadlineAt, batch.taskType, batch.scopeKey,
                 batch.capturedFromRevision, batch.capturedToRevision, batch.corpusGeneration, batch.corpusRevision,
-                batch.checkpoint));
+                batch.checkpoint, batch.attemptCount));
     }
 
     private Settlement checkGate(UUID epoch) {

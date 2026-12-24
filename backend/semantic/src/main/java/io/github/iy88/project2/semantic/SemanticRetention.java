@@ -13,9 +13,10 @@ public class SemanticRetention {
     private final NamedParameterJdbcTemplate sql;
     private final SemanticSettings settings;
     private final SemanticSourcePort source;
-    private final NeighborCache cache;
+    private final PersonalRecommendationCache cache;
 
-    SemanticRetention(JdbcTemplate jdbc, SemanticSettings settings, SemanticSourcePort source, NeighborCache cache) {
+    SemanticRetention(JdbcTemplate jdbc, SemanticSettings settings, SemanticSourcePort source,
+            PersonalRecommendationCache cache) {
         this.sql = new NamedParameterJdbcTemplate(jdbc);
         this.settings = settings;
         this.source = source;
