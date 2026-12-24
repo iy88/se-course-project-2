@@ -259,21 +259,16 @@ public final class QaModelCallService implements QaModelCalls {
 
     private CallResult abortPreDispatch(UUID callId, Instant startedAt, ModelBudgetPort.Authorization authorization,
             String errorCode, boolean indeterminate) {
-        Instant endedAt = clock.instant();
-        long latency = Math.max(0, Duration.between(startedAt, endedAt).toMillis());
-        ModelBudgetPort.ReleaseBasis basis = authorization.exempt() ? null
-                : new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
-                        "PRE_SEND_CANCELLED", errorCode);
         if (indeterminate) {
             try {
-                attempts.notSent(callId, endedAt, latency, errorCode, budget, basis);
+                cancelBeforeDispatch(callId, startedAt, authorization, errorCode);
             } catch (RuntimeException ignored) {
                 // Recovery finalizes the authoritative attempt state after a lost confirmation.
             }
             return notAuthorized(callId, CallState.UNKNOWN, ModelUsagePort.Outcome.PREPARED, errorCode,
                     false, null, null);
         }
-        attempts.notSent(callId, endedAt, latency, errorCode, budget, basis);
+        cancelBeforeDispatch(callId, startedAt, authorization, errorCode);
         return notSent(callId, errorCode);
     }
 
@@ -370,10 +365,15 @@ public final class QaModelCallService implements QaModelCalls {
         BigDecimal cost = rates.cost(usage);
         Instant endedAt = clock.instant();
         long latency = Math.max(0, Duration.between(startedAt, endedAt).toMillis());
-        if (cost != null) {
-            return finishSettled(callId, authorization, reply, outcome, errorCode, usage, cost, endedAt, latency);
-        }
-        return finishReleased(callId, authorization, reply, outcome, errorCode, usage, endedAt, latency);
+        // A sent call without a priceable receipt may still have credible in-flight progress.
+        // Quota settlement resolves it under the reservation lock in this terminal transaction.
+        var terminal = new ModelBudgetPort.Settlement(callId, cost, usage, settlementState(usage, cost),
+                reply.providerRequestId(), outcome);
+        var committed = attempts.finishSettled(terminal, endedAt, latency, errorCode, budget,
+                authorization.exempt(), reply.receipt())
+                .orElseThrow(() -> new IllegalStateException("Model attempt already finalized"));
+        return result(callId, outcome, true, true, committed.costPoints(), committed.usage(),
+                reply.providerRequestId(), errorCode, reply.retryable(), null);
     }
 
     private static ModelUsagePort.Outcome outcomeOf(ProviderReply reply) {
@@ -411,51 +411,8 @@ public final class QaModelCallService implements QaModelCalls {
                 || purpose == ModelUsagePort.Purpose.QA_RERANK;
     }
 
-    private CallResult finishSettled(UUID callId, ModelBudgetPort.Authorization authorization, ProviderReply reply,
-            ModelUsagePort.Outcome outcome, String errorCode, ModelBudgetPort.Usage usage, BigDecimal cost,
-            Instant endedAt, long latency) {
-        ModelBudgetPort.Settlement settlement = authorization.exempt() ? null
-                : new ModelBudgetPort.Settlement(callId, cost, usage, settlementState(usage),
-                        reply.providerRequestId(), outcome);
-        boolean updated = attempts.finishSettled(callId, outcome, endedAt, latency, usage.tokensIn(),
-                usage.tokensOut(), usage.totalTokens(), usage.cacheHitTokens(), reply.providerRequestId(),
-                errorCode, cost, budget, settlement, reply.receipt());
-        requireCurrent(updated);
-        return result(callId, outcome, true, true, cost, usage, reply.providerRequestId(), errorCode,
-                reply.retryable(), null);
-    }
-
-    private CallResult finishReleased(UUID callId, ModelBudgetPort.Authorization authorization, ProviderReply reply,
-            ModelUsagePort.Outcome outcome, String errorCode, ModelBudgetPort.Usage usage, Instant endedAt,
-            long latency) {
-        ModelBudgetPort.ReleaseBasis basis = releaseBasis(authorization, reply);
-        boolean updated = attempts.finishReleased(callId, outcome, endedAt, latency, usage.tokensIn(),
-                usage.tokensOut(), usage.totalTokens(), usage.cacheHitTokens(), reply.providerRequestId(),
-                errorCode, null, budget, basis, reply.receipt());
-        requireCurrent(updated);
-        return result(callId, outcome, true, true, null, usage, reply.providerRequestId(), errorCode,
-                reply.retryable(), null);
-    }
-
-    private static ModelBudgetPort.ReleaseBasis releaseBasis(ModelBudgetPort.Authorization authorization,
-            ProviderReply reply) {
-        if (authorization.exempt()) {
-            return null;
-        }
-        String reason = reply.success() && !reply.unknownOutcome() ? "MISSING_USAGE_UNKNOWN"
-                : "PROVIDER_FAILURE_UNKNOWN_USAGE";
-        return new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
-                "NO_CREDIBLE_USAGE", reason);
-    }
-
-    private static void requireCurrent(boolean updated) {
-        if (!updated) {
-            throw new IllegalStateException("Model attempt already finalized");
-        }
-    }
-
-    private static ModelBudgetPort.SettlementState settlementState(ModelBudgetPort.Usage usage) {
-        if (!usage.hasReportedUsage()) {
+    private static ModelBudgetPort.SettlementState settlementState(ModelBudgetPort.Usage usage, BigDecimal cost) {
+        if (cost == null) {
             return ModelBudgetPort.SettlementState.UNKNOWN;
         }
         if (usage.totalTokens() != null || usage.tokensIn() != null && usage.tokensOut() != null) {
@@ -470,7 +427,8 @@ public final class QaModelCallService implements QaModelCalls {
         long latency = Math.max(0, Duration.between(startedAt, endedAt).toMillis());
         ModelBudgetPort.ReleaseBasis basis = authorization.exempt() ? null
                 : new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
-                        "PRE_SEND_CANCELLED", errorCode);
+                        SEND_WINDOW_EXPIRED.equals(errorCode) ? "SEND_WINDOW_EXPIRED" : "PRE_SEND",
+                        "PRE_SEND_CANCELLED");
         attempts.notSent(callId, endedAt, latency, errorCode, budget, basis);
     }
 

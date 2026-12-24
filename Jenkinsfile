@@ -58,7 +58,7 @@ pipeline {
                 stage('Backend') {
                     steps {
                         dir('source/backend') {
-                            sh 'java -version && mvn -version && mvn -B -ntp -Dmaven.test.skip=true clean package'
+                            sh 'java -version && mvn -version && mvn -B -ntp --ignore-transitive-repositories -Dmaven.test.skip=true clean package'
                         }
                     }
                 }
