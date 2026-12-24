@@ -17,7 +17,7 @@ import java.util.UUID;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 
-/** Real packaged cover photos uploaded before the demo seed transaction starts. */
+/** Packaged cover images uploaded before the demo seed transaction starts. */
 final class DemoCoverSeed {
     private static final List<Definition> DEFINITIONS = List.of(
             new Definition("course0", "course-cover-0.jpg"),
@@ -35,7 +35,11 @@ final class DemoCoverSeed {
     static Prepared prepare(DemoContext ctx) throws IOException {
         String prefix = ctx.external.required("OSS_PREFIX");
         List<Asset> assets = new ArrayList<>();
-        for (Definition definition : DEFINITIONS) {
+        List<Definition> definitions = new ArrayList<>(DEFINITIONS);
+        for (String key : DemoComputingCatalog.courseKeys()) {
+            definitions.add(new Definition(key, key + ".jpg"));
+        }
+        for (Definition definition : definitions) {
             byte[] bytes = readAsset(definition.fileName());
             validateJpeg(bytes, definition.fileName());
             assets.add(prepareCover(ctx, prefix, definition.courseKey(), bytes));

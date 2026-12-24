@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 final class DemoCourseCatalog {
     private static final long DRAFT_REVISION = 1L;
@@ -65,27 +66,31 @@ final class DemoCourseCatalog {
         for (Category category : CATEGORIES) {
             UUID categoryId = ctx.id("category:" + category.sampleCourseKey());
             for (Lesson lesson : category.lessons()) {
-                seedLesson(ctx, reviews, categoryId, lesson);
+                String markdown = DemoCourseRows.readMarkdown(lesson.key() + ".md");
+                var section = new DemoCourseRows.SectionData(lesson.sectionTitle(), markdown);
+                var chapter = new DemoCourseRows.ChapterData("观测与分析", List.of(section));
+                publish(ctx, reviews, categoryId, lesson.key(), lesson.name(), lesson.intro(), chapter);
             }
         }
     }
 
-    private static void seedLesson(DemoContext ctx, CourseReviewService reviews, UUID categoryId, Lesson lesson)
-            throws IOException {
-        String key = lesson.key();
+    static void publish(DemoContext ctx, CourseReviewService reviews, UUID categoryId, String key,
+            String name, String intro, DemoCourseRows.ChapterData chapter) {
         UUID courseId = ctx.id("course:" + key);
         UUID draftId = ctx.id("course-content:" + key + ":draft");
         Instant created = ctx.next();
-        String markdown = DemoCourseRows.readMarkdown(key + ".md");
-        var section = new DemoCourseRows.SectionData(lesson.sectionTitle(), markdown);
-        var chapter = new DemoCourseRows.ChapterData("观测与分析", List.of(section));
-        DemoCourseRows.insertCourse(ctx, courseId, lesson.name(), created, DRAFT_REVISION, DRAFT_REVISION,
+        DemoCourseRows.insertCourse(ctx, courseId, name, created, DRAFT_REVISION, DRAFT_REVISION,
                 null, null, 0L, "NOT_PUBLISHED", null);
         DemoCourseRows.insertCourseMaintainer(ctx, courseId, "field0", "field0", created);
         DemoCourseRows.insertMaintainerEvent(ctx, courseId, "field0", "ADDED", "field0", "TEACHER", created);
-        DemoCourseRows.insertContent(ctx, key, "draft", draftId, courseId, "DRAFT", 0L, lesson.name(), lesson.intro(),
+        DemoCourseRows.insertContent(ctx, key, "draft", draftId, courseId, "DRAFT", 0L, name, intro,
                 categoryId, List.of(), List.of(chapter), List.of(), Map.of(), created);
-        DemoCourseSeed.approveFirstPublication(ctx, reviews, courseId, DRAFT_REVISION);
+        UUID candidateId = DemoCourseSeed.approveFirstPublication(ctx, reviews, courseId, DRAFT_REVISION);
+        var sections = IntStream.range(0, chapter.sections().size())
+                .mapToObj(index -> ctx.id(key + ":section:0:" + index)).toList();
+        var chapterRef = new DemoContext.ChapterRef(ctx.id(key + ":chapter:0"), sections);
+        ctx.courses.put(key, new DemoContext.CourseRef(courseId, draftId,
+                Map.of("draft", draftId, "c0", candidateId), List.of(chapterRef), Map.of()));
     }
 
     private record Category(String sampleCourseKey, List<Lesson> lessons) { }

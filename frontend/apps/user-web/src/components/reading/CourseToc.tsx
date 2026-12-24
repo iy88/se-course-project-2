@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import type { CourseOutline } from "../../reading/api";
 import { ReadingLink } from "./ReadingLink";
 
@@ -5,6 +6,7 @@ type ListProps = {
   courseId: string;
   outline: CourseOutline;
   currentSectionId?: string;
+  resumeSectionId?: string;
   onNavigate?: () => void;
 };
 
@@ -14,9 +16,35 @@ function numberedTitle(title: string, number: string) {
 }
 
 /** Chapter and section links shared by the sidebar column and the mobile drawer. */
-export function CourseTocList({ courseId, outline, currentSectionId, onNavigate }: ListProps) {
+export function CourseTocList({
+  courseId,
+  outline,
+  currentSectionId,
+  resumeSectionId,
+  onNavigate,
+}: ListProps) {
+  const list = useRef<HTMLOListElement>(null);
+  useLayoutEffect(() => {
+    const panel = list.current?.closest<HTMLElement>(".reading-toc-sticky, dialog");
+    const active = list.current?.querySelector<HTMLElement>(".is-current");
+    if (!panel || !active) return;
+    function reveal(panel: HTMLElement, active: HTMLElement) {
+      const link = active.getBoundingClientRect();
+      const viewport = panel.getBoundingClientRect();
+      if (link.top < viewport.top || link.bottom > viewport.bottom)
+        panel.scrollTop += link.top - viewport.top - panel.clientHeight / 2;
+    }
+    reveal(panel, active);
+    if (panel instanceof HTMLDialogElement) {
+      const observer = new MutationObserver(() => {
+        if (panel.open) reveal(panel, active);
+      });
+      observer.observe(panel, { attributes: true, attributeFilter: ["open"] });
+      return () => observer.disconnect();
+    }
+  }, [currentSectionId, resumeSectionId, outline]);
   return (
-    <ol className="reading-toc-chapters">
+    <ol ref={list} className="reading-toc-chapters">
       {outline.chapters.map((chapter, chapterIndex) => (
         <li key={chapter.chapterId}>
           <p className="reading-toc-chapter">
@@ -25,13 +53,16 @@ export function CourseTocList({ courseId, outline, currentSectionId, onNavigate 
           <ul>
             {chapter.sections.map((section, sectionIndex) => {
               const current = section.sectionId === currentSectionId;
+              const resume = section.sectionId === resumeSectionId;
               return (
                 <li key={section.sectionId}>
                   <ReadingLink
                     courseId={courseId}
                     sectionId={section.sectionId}
-                    className={current ? "reading-toc-link is-current" : "reading-toc-link"}
-                    ariaCurrent={current ? "page" : undefined}
+                    className={
+                      current || resume ? "reading-toc-link is-current" : "reading-toc-link"
+                    }
+                    ariaCurrent={current ? "page" : resume ? "location" : undefined}
                     onNavigate={onNavigate}
                   >
                     {numberedTitle(section.title, `${chapterIndex + 1}.${sectionIndex + 1}`)}
@@ -50,6 +81,7 @@ type Props = {
   courseId: string;
   outline: CourseOutline;
   currentSectionId?: string;
+  resumeSectionId?: string;
   courseName?: string;
 };
 
@@ -57,21 +89,29 @@ type Props = {
  * Chapter and section tree. It is a permanent left column on wide screens; narrow screens move the
  * same list into the header navigation drawer.
  */
-export function CourseToc({ courseId, outline, currentSectionId, courseName }: Props) {
+export function CourseToc({
+  courseId,
+  outline,
+  currentSectionId,
+  resumeSectionId,
+  courseName,
+}: Props) {
   return (
     <nav className="reading-toc" aria-label="课程目录">
       <div className="reading-toc-sticky">
-        {courseName ? (
+        {!currentSectionId ? (
+          <h2 className="reading-toc-heading">课程目录</h2>
+        ) : courseName ? (
           <p className="reading-toc-course">
-            <ReadingLink
-              courseId={courseId}
-              ariaCurrent={currentSectionId === undefined ? "page" : undefined}
-            >
-              {courseName}
-            </ReadingLink>
+            <ReadingLink courseId={courseId}>{courseName}</ReadingLink>
           </p>
         ) : null}
-        <CourseTocList courseId={courseId} outline={outline} currentSectionId={currentSectionId} />
+        <CourseTocList
+          courseId={courseId}
+          outline={outline}
+          currentSectionId={currentSectionId}
+          resumeSectionId={resumeSectionId}
+        />
       </div>
     </nav>
   );
@@ -81,6 +121,7 @@ type ColumnProps = {
   courseId: string;
   outline: CourseOutline | undefined;
   currentSectionId?: string;
+  resumeSectionId?: string;
   courseName?: string;
   loading: boolean;
   onRetry: () => void;
@@ -91,6 +132,7 @@ export function TocColumn({
   courseId,
   outline,
   currentSectionId,
+  resumeSectionId,
   courseName,
   loading,
   onRetry,
@@ -101,6 +143,7 @@ export function TocColumn({
         courseId={courseId}
         outline={outline}
         currentSectionId={currentSectionId}
+        resumeSectionId={resumeSectionId}
         courseName={courseName}
       />
     );

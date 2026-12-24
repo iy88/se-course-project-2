@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ApiError } from "@project2/api-client";
 import { Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -167,28 +168,34 @@ function RecentCourses({ courses }: { courses: ReturnType<typeof useRecentCourse
   );
 }
 
-function LearningBody({ identity }: { identity: Identity }) {
+function LearningBody({
+  identity,
+  recommendation,
+}: {
+  identity: Identity;
+  recommendation?: ReactNode;
+}) {
   const courses = useRecentCourses(identity);
   const browsing = useRecentBrowsing(identity, PREVIEW_LIMIT);
-  if (courses.isPending && browsing.isPending) {
-    return (
-      <p className="muted" role="status">
-        正在读取学习记录…
-      </p>
-    );
-  }
   return (
     <>
       <RecentCourses courses={courses} />
+      {recommendation}
       <RecentPreview browsing={browsing} />
     </>
   );
 }
 
-export function PersonalLearning({ identity }: { identity: Identity }) {
+export function PersonalLearning({
+  identity,
+  recommendation,
+}: {
+  identity: Identity;
+  recommendation?: ReactNode;
+}) {
   return (
     <section className="panel personal-learning" aria-label="我的学习">
-      <LearningBody identity={identity} />
+      <LearningBody identity={identity} recommendation={recommendation} />
     </section>
   );
 }

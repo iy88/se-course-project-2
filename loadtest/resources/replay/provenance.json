@@ -1,0 +1,45 @@
+{
+  "source": "dashscope/fixed-public-campus-microclimate",
+  "recordedUtc": "2026-12-23T16:05:46.238920Z",
+  "calls": 6,
+  "embeddingDimensions": 1024,
+  "usage": [
+    {
+      "operation": "answer",
+      "model": "qwen3.8-flash",
+      "inputTokens": 99,
+      "outputTokens": 201,
+      "totalTokens": 300
+    },
+    {
+      "operation": "plan",
+      "model": "qwen3.8-flash",
+      "inputTokens": 63,
+      "outputTokens": 24,
+      "totalTokens": 87
+    },
+    {
+      "operation": "title",
+      "model": "qwen3.8-flash",
+      "inputTokens": 43,
+      "outputTokens": 4,
+      "totalTokens": 47
+    },
+    {
+      "operation": "rerank",
+      "model": "qwen3.7-text-rerank",
+      "inputTokens": 102,
+      "totalTokens": 102
+    },
+    {
+      "operation": "document_embedding",
+      "model": "qwen3.7-text-embedding-flash",
+      "totalTokens": 30
+    },
+    {
+      "operation": "query_embedding",
+      "model": "qwen3.7-text-embedding-flash",
+      "totalTokens": 24
+    }
+  ]
+}

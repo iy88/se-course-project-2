@@ -66,6 +66,17 @@ export function CourseNavigation({ teacher, signedIn }: { teacher: boolean; sign
         </Link>
       </div>
       <NavigationSearch close={close} />
+      {signedIn ? (
+        <Link
+          to="/semantic-network"
+          search={{}}
+          onClick={close}
+          className="site-navigation-link"
+          activeProps={{ "aria-current": "page" }}
+        >
+          课程网络
+        </Link>
+      ) : null}
       <Link
         to={signedIn ? "/qa" : "/questions"}
         className="site-navigation-link"

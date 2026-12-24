@@ -2,10 +2,8 @@ package io.github.iy88.project2.core.async.runtime;
 
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
 /** The caller can abandon a stalled operation even if the operation ignores interruption. */
@@ -26,6 +24,14 @@ public final class GuardedWork {
         Watch watch = current();
         if (watch != null && !watch.active()) {
             throw new Unavailable(true);
+        }
+    }
+
+    /** Records a claim as progress and caps further work at its durable deadline. */
+    public static void claimCurrent(Duration remaining) {
+        Watch watch = current();
+        if (watch != null) {
+            watch.claim(remaining.toNanos());
         }
     }
 
@@ -55,7 +61,7 @@ public final class GuardedWork {
             } finally {
                 // An abandoned task keeps its slot until it actually exits.
                 slots.release();
-                watch.finished.complete(null);
+                watch.finish();
             }
         });
         try {
@@ -75,9 +81,12 @@ public final class GuardedWork {
     }
 
     static final class Watch {
-        private final CompletableFuture<Void> finished = new CompletableFuture<>();
+        private final Semaphore changed = new Semaphore(0);
         private final long idle;
-        private volatile long last = System.nanoTime();
+        private final long started = System.nanoTime();
+        private volatile long last = started;
+        private volatile long hardLimit = Long.MAX_VALUE;
+        private volatile boolean finished;
         private volatile boolean lost;
 
         Watch(long idle) {
@@ -85,7 +94,7 @@ public final class GuardedWork {
         }
 
         boolean active() {
-            return !lost && System.nanoTime() - last < idle;
+            return !lost && remaining() > 0;
         }
 
         void advance() {
@@ -96,25 +105,38 @@ public final class GuardedWork {
             last = System.nanoTime();
         }
 
+        void claim(long remaining) {
+            advance();
+            hardLimit = Math.min(hardLimit, Math.addExact(last - started, remaining));
+            changed.release();
+            checkCurrent();
+        }
+
         void lose() {
             lost = true;
-            finished.complete(null);
+            changed.release();
+        }
+
+        void finish() {
+            finished = true;
+            changed.release();
+        }
+
+        private long remaining() {
+            long now = System.nanoTime();
+            return Math.min(idle - (now - last), hardLimit - (now - started));
         }
 
         void await() {
             while (active()) {
+                if (finished) {
+                    return;
+                }
                 try {
-                    finished.get(Math.max(1, idle - (System.nanoTime() - last)), TimeUnit.NANOSECONDS);
-                    if (active()) {
-                        return;
-                    }
-                } catch (TimeoutException elapsed) {
-                    continue; // Progress during the wait moves the next check.
+                    changed.tryAcquire(Math.max(1, remaining()), TimeUnit.NANOSECONDS);
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     break;
-                } catch (ExecutionException failure) {
-                    throw new IllegalStateException(failure);
                 }
             }
             lose();

@@ -5,15 +5,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.LearningPorts;
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
+import io.github.iy88.project2.contracts.semantic.SemanticLearningPort;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -120,6 +125,7 @@ class LearningPersistenceIT {
                                 failure -> assertThat(failure.code()).isEqualTo("SECTION_NOT_FOUND"));
 
                 assertPublishedCourseCounts(counts, course, section);
+                assertSemanticReads(context, jdbc, student, course, content, section, teacher);
 
                 assertThat(projector.projectNextBatch()).isEqualTo(new MaterialOpenProjector.BatchResult(true, 1));
                 assertThat(projector.projectNextBatch()).isEqualTo(new MaterialOpenProjector.BatchResult(false, 0));
@@ -152,6 +158,32 @@ class LearningPersistenceIT {
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    private static void assertSemanticReads(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
+            UUID student, UUID course, UUID content, UUID section, UUID teacher) {
+        var reads = context.getBean(SemanticLearningPort.class);
+        verify(context.getBean(SemanticEventOutbox.class), times(3)).learningConfirmed(any(), any(), any());
+        assertThat(reads.readVisitedCourseIds(teacher, List.of(course, UUID.randomUUID()))).containsExactly(course);
+        assertThat(reads.readRecentSectionVisits(teacher, null, 5)).isEmpty();
+        var latest = reads.readRecentSectionVisits(student, null, 1).getFirst();
+        assertThat(latest.sectionId()).isEqualTo(section);
+        var cursor = new SemanticLearningPort.VisitCursor(latest.occurredAt(), latest.visitId());
+        assertThat(reads.readRecentSectionVisits(student, cursor, 1)).isEmpty();
+
+        var scan = reads.openSectionLearnerScan();
+        var first = reads.readSectionLearnerAccounts(scan, null, 1);
+        assertThat(first.complete()).isFalse();
+        assertThat(first.accountIds()).hasSize(1);
+        var rest = reads.readSectionLearnerAccounts(scan, first.nextAfterAccountId(), 10);
+        assertThat(rest.complete()).isTrue();
+        assertThat(rest.accountIds()).hasSize(2).doesNotContain(first.accountIds().getFirst(), teacher);
+
+        var newAccount = UUID.fromString("ffffffff-ffff-ffff-ffff-ffffffffffff");
+        insertVisit(jdbc, newAccount, course, content, section, Instant.now());
+        assertThat(reads.readSectionLearnerAccounts(scan, null, 10).accountIds()).doesNotContain(newAccount);
+        assertThat(reads.openSectionLearnerScan().upperAccountId()).isEqualTo(newAccount);
+        jdbc.update("DELETE FROM public.learning_visit WHERE account_id = ?", newAccount);
     }
 
     private static void assertRecentCourses(RecentCourses recentCourses, UUID student, UUID pendingTeacher,
@@ -352,6 +384,9 @@ class LearningPersistenceIT {
                 "spring.jpa.hibernate.ddl-auto", "none",
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
+        context.registerBean(SemanticEventOutbox.class, () -> mock(SemanticEventOutbox.class));
+        context.registerBean(Clock.class, Clock::systemUTC);
+        context.register(SemanticLearningReads.class);
         context.registerBean(CoursePorts.class, () -> courses);
         context.registerBean(LearningPorts.MaterialOpenFacts.class, () -> facts);
         context.registerBean(LearningPorts.CourseRecordTitles.class, () -> titles);

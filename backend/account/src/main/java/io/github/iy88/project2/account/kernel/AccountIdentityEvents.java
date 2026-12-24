@@ -3,6 +3,7 @@ package io.github.iy88.project2.account.kernel;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity.AccountStatus;
 import io.github.iy88.project2.account.kernel.AccountIdentityChangeService.IdentityChangeView;
 import io.github.iy88.project2.account.kernel.IdentityChangeDeliveryEntity.DeliveryExecutionContext;
+import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.message.MessageKind;
@@ -15,6 +16,8 @@ import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -24,11 +27,20 @@ public class AccountIdentityEvents {
     private final RuntimeStateStore runtime;
     private final AccountIdentityChangeService handoff;
 
+    private final SemanticEventOutbox semanticEvents;
+
     public AccountIdentityEvents(EntityManager entities, OutboxStore outbox, RuntimeStateStore runtime) {
+        this(entities, outbox, runtime, null);
+    }
+
+    @Autowired
+    public AccountIdentityEvents(EntityManager entities, OutboxStore outbox, RuntimeStateStore runtime,
+            @Nullable SemanticEventOutbox semanticEvents) {
         this.entities = entities;
         this.outbox = outbox;
         this.runtime = runtime;
         this.handoff = new AccountIdentityChangeService(entities);
+        this.semanticEvents = semanticEvents;
     }
 
     public void statusChange(AccountEntity account, AccountEntity actor, AccountStatus from, String reason, Instant now) {
@@ -53,6 +65,9 @@ public class AccountIdentityEvents {
             entities.persist(new IdentityChangeDeliveryEntity(changeId, consumer.code()));
         }
         recordOutbox(changeId, account, changeType, normalizedReason, occurredAt);
+        if (semanticEvents != null && (changeType.startsWith("ACCOUNT_") || changeType.startsWith("QUALIFICATION_"))) {
+            semanticEvents.accountInvalidated(account.id(), changeId.toString(), occurredAt);
+        }
     }
 
     private void recordOutbox(UUID changeId, AccountEntity account, String changeType, String reason,

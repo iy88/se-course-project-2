@@ -1,3 +1,4 @@
+import { attachCourseWithoutSectionHistory } from "./support/fake-recent-learning.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
@@ -51,6 +52,7 @@ for (const [target, title] of [
     await attachDoubles(page);
     const reading = createReadingDouble();
     await reading.attach(page);
+    await attachCourseWithoutSectionHistory(page);
     const details = collectDetailRequests(page);
 
     await page.goto(target);

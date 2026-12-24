@@ -41,7 +41,7 @@ class QaKContractMigrationTest {
         List<String> versions = migrations.stream().map(this::version)
                 .sorted(Comparator.comparingInt(Integer::parseInt)).toList();
         assertThat(versions).doesNotHaveDuplicates();
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
         assertThat(versions).doesNotContain("90", "91", "92", "93", "100", "101");
         assertThat(version(QA)).isEqualTo("10");
 

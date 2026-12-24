@@ -18,6 +18,7 @@ export function QaEntryLink({ courseId, sectionId }: { courseId: string; section
       data-qa-entry="true"
     >
       <QuestionIcon />
+      提问
     </a>
   );
 }

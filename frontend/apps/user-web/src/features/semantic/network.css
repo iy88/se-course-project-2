@@ -1,0 +1,712 @@
+.semantic-page {
+  --network-blue: #245d94;
+  --network-ink: #153651;
+  --network-muted: #526d85;
+  --network-border: #d7e5f2;
+  --network-surface: #f6faff;
+  color: var(--network-ink);
+}
+
+.app-main > .semantic-standalone-page {
+  width: min(calc(100% - clamp(2rem, 6vw, 7rem)), 1600px);
+  margin: 1.4rem auto 0;
+}
+.semantic-page {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem 1.25rem;
+  min-width: 0;
+  --stage-height: clamp(29rem, calc(100dvh - 14rem), 58rem);
+}
+.semantic-inline {
+  row-gap: 0.8rem;
+  --stage-height: clamp(26.25rem, 50dvh, 30rem);
+}
+.semantic-heading :is(h1, h2) {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+.semantic-inline .semantic-heading h2 {
+  font-size: 1.2rem;
+}
+.semantic-workspace {
+  display: contents;
+}
+.semantic-page :is(.semantic-split, .semantic-notice, .semantic-legend, .semantic-standalone) {
+  grid-column: 1/-1;
+}
+.semantic-controls {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-width: 0;
+}
+.semantic-count {
+  font-size: 0.88rem;
+  color: var(--network-muted);
+  margin-right: auto;
+}
+.semantic-search {
+  position: relative;
+  flex: 1;
+  min-width: 8rem;
+  max-width: 21rem;
+}
+
+.semantic-search-field {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.36rem 0.75rem;
+  color: #52759a;
+  border: 1px solid #d3e1ee;
+  border-radius: 0.6rem;
+  background: var(--network-surface);
+}
+
+.semantic-search-field:focus-within {
+  border-color: #4486c0;
+  outline: 2px solid #bdddf8;
+}
+
+.semantic-search-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 1.6rem;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--network-ink);
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.semantic-search-results {
+  position: absolute;
+  inset: calc(100% + 0.35rem) 0 auto;
+  z-index: 4;
+  max-height: min(23rem, 50dvh);
+  overflow: auto;
+  border: 1px solid var(--network-border);
+  border-radius: 0.62rem;
+  box-shadow: 0 10px 24px rgb(23 55 90 / 15%);
+  background: white;
+}
+
+.semantic-search-results ul,
+.semantic-related,
+.semantic-node-groups ul {
+  margin: 0;
+  padding: 0.28rem;
+  list-style: none;
+}
+
+.semantic-search-results ul button,
+.semantic-related button,
+.semantic-node-groups button {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.semantic-search-results ul button {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.62rem;
+  border-radius: 0.4rem;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.semantic-search-results small,
+.semantic-related small {
+  color: var(--network-muted);
+}
+
+.semantic-search-results ul button:hover,
+.semantic-related button:hover,
+.semantic-node-groups button:hover {
+  background: #eaf4fd;
+}
+
+.semantic-search-state {
+  margin: 0;
+  padding: 0.8rem;
+  color: var(--network-muted);
+}
+
+.semantic-search-more {
+  margin: 0.3rem 0.7rem 0.7rem;
+}
+
+.semantic-list-toggle,
+.semantic-filters > summary {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  color: var(--network-blue);
+  min-height: 2.45rem;
+  padding: 0 0.85rem;
+  border: 1px solid var(--network-border);
+  border-radius: 0.6rem;
+  white-space: nowrap;
+}
+.semantic-list-toggle {
+  font: inherit;
+  background: white;
+}
+.semantic-list-toggle:hover,
+.semantic-list-toggle[aria-expanded="true"] {
+  background: #edf5fc;
+}
+.semantic-filters > summary::-webkit-details-marker {
+  display: none;
+}
+.semantic-filters[open] summary,
+.semantic-filters summary:hover {
+  background: #edf5fc;
+}
+.semantic-filter-fields {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.35rem);
+  display: grid;
+  gap: 1rem;
+  padding: 1rem;
+  width: min(17rem, 100%);
+  border-radius: 0.65rem;
+  border: 1px solid var(--network-border);
+  box-shadow: 0 6px 20px rgb(27 58 91 / 12%);
+  font-size: 0.86rem;
+  color: var(--network-muted);
+  background: white;
+}
+.semantic-filter-fields label,
+.semantic-edge-toggles,
+.semantic-strength > span {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+}
+
+.semantic-edge-toggles {
+  gap: 0.85rem;
+}
+
+.semantic-filter-fields :is(input[type="checkbox"], input[type="range"]) {
+  margin: 0;
+  accent-color: #2a6aa5;
+}
+
+.semantic-filter-fields .semantic-strength {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.75rem;
+}
+
+.semantic-strength input {
+  width: 100%;
+}
+
+.semantic-strength output {
+  display: inline-block;
+  border-radius: 0.35rem;
+  padding: 0.12rem 0.36rem;
+  background: #e8f1fa;
+  color: #285d8c;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.semantic-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(16rem, 23vw, 21rem);
+  border-block: 1px solid var(--network-border);
+}
+
+.semantic-split:has(.semantic-stage:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.semantic-stage {
+  position: relative;
+  height: var(--stage-height);
+  min-width: 0;
+  overflow: hidden;
+  background: #f5f9fd;
+}
+.semantic-inline .semantic-stage[data-size="small"] {
+  height: min(20rem, var(--stage-height));
+}
+.semantic-inline .semantic-stage:has(.semantic-stage-message),
+.semantic-inline .semantic-standalone {
+  min-height: 0;
+  height: auto;
+}
+.semantic-canvas {
+  position: absolute;
+  inset: 0 0 3.5rem;
+  touch-action: none;
+}
+
+.semantic-stage-state,
+.semantic-standalone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  padding: 1.4rem;
+  text-align: center;
+}
+
+.semantic-stage-state {
+  height: 100%;
+}
+
+.semantic-stage-message {
+  display: grid;
+  gap: 0.45rem;
+  max-width: 28rem;
+}
+
+.semantic-standalone {
+  min-height: 20rem;
+  border: 1px solid var(--network-border);
+  border-radius: 1rem;
+  background: var(--network-surface);
+}
+
+.semantic-stage-state :is(h2, p),
+.semantic-standalone :is(h2, p),
+.semantic-inspector :is(h2, h3, p),
+.semantic-legend p {
+  margin: 0;
+}
+
+.semantic-stage-state p,
+.semantic-standalone p {
+  color: var(--network-muted);
+}
+
+.semantic-zoom {
+  position: absolute;
+  right: 0.9rem;
+  bottom: 0.9rem;
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid #cbdfee;
+  border-radius: 0.55rem;
+  background: white;
+  box-shadow: 0 3px 10px rgb(32 83 130 / 9%);
+}
+
+.semantic-zoom button {
+  min-width: 2.4rem;
+  min-height: 2.45rem;
+  padding: 0.25rem 0.55rem;
+  border: 0;
+  background: white;
+  color: #225680;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.semantic-zoom button + button {
+  border-inline-start: 1px solid #dbe8f3;
+}
+
+.semantic-zoom button:nth-child(-n + 2) {
+  font-size: 1.14rem;
+}
+
+.semantic-zoom button:hover {
+  background: #edf5fc;
+}
+
+.semantic-inspector {
+  display: flex;
+  min-width: 0;
+  max-height: var(--stage-height);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.9rem;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  padding: 0 0.8rem 1.15rem 1.2rem;
+  overscroll-behavior: contain;
+  border-inline-start: 1px solid var(--network-border);
+  background: white;
+}
+
+.semantic-inspector h2 {
+  font-size: 1.07rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.semantic-node-details header p,
+.semantic-node-details > p {
+  color: var(--network-muted);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.semantic-node-details {
+  display: grid;
+  gap: 0.65rem;
+}
+
+.semantic-node-details header p {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0 0 0.35rem;
+  overflow-wrap: anywhere;
+}
+.semantic-inspector-bar {
+  position: sticky;
+  top: 0;
+  background: white;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.55rem 0;
+  color: var(--network-muted);
+  font-size: 0.85rem;
+  border-bottom: 1px solid var(--network-border);
+}
+.semantic-inspector-bar h2 {
+  font-size: 1rem;
+  color: var(--network-ink);
+}
+.semantic-back,
+.semantic-close {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  justify-self: start;
+  font: inherit;
+  font-size: 0.84rem;
+  padding: 0.2rem 0;
+  border: 0;
+  color: var(--network-blue);
+  background: transparent;
+  cursor: pointer;
+}
+.semantic-close {
+  width: 2.1rem;
+  height: 2.1rem;
+  justify-content: center;
+  border-radius: 0.4rem;
+}
+.semantic-close:hover {
+  background: #edf5fc;
+}
+.semantic-back:hover {
+  text-decoration: underline;
+}
+.semantic-related-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--network-border);
+  margin-top: 0.6rem;
+  padding: 1rem 0.35rem 0;
+}
+.semantic-related-head span {
+  font-size: 0.8rem;
+  color: var(--network-muted);
+}
+.semantic-node-details .semantic-detail-actions .button {
+  flex: 1;
+}
+.semantic-detail-actions:empty {
+  display: none;
+}
+.semantic-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.semantic-detail-actions .button {
+  min-height: 2.25rem;
+  font-size: 0.84rem;
+  padding: 0.38rem 0.6rem;
+}
+
+.semantic-node-details h3,
+.semantic-node-groups h3 {
+  font-size: 0.86rem;
+}
+
+.semantic-related {
+  padding: 0;
+}
+.semantic-related li + li {
+  border-top: 1px solid #edf1f6;
+}
+.semantic-related button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.85rem 0.35rem;
+  background: transparent;
+  border-radius: 0.35rem;
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+.semantic-related strong {
+  font-weight: 500;
+}
+.semantic-score {
+  flex: none;
+  margin-left: auto;
+  color: var(--network-blue);
+  font-size: 0.83rem;
+  font-variant-numeric: tabular-nums;
+}
+.semantic-related :is(strong, small) {
+  display: block;
+}
+
+.semantic-related small {
+  margin-top: 0.12rem;
+}
+
+.semantic-node-list {
+  min-width: 0;
+}
+
+.semantic-list-toggle,
+.semantic-filters > summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+.semantic-node-groups {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.5rem;
+}
+
+.semantic-node-groups h3 {
+  color: #456789;
+  overflow-wrap: anywhere;
+}
+
+.semantic-node-groups button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.6rem 0.35rem;
+  line-height: 1.45;
+  border-radius: 0.38rem;
+  background: transparent;
+  font-size: 0.82rem;
+}
+
+.semantic-node-groups button > span {
+  overflow-wrap: anywhere;
+}
+.semantic-list-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--network-muted);
+  padding: 0.3rem 0.6rem;
+}
+.semantic-node-groups small {
+  flex: none;
+  font-size: 0.78rem;
+  margin-left: auto;
+  color: var(--network-muted);
+  font-variant-numeric: tabular-nums;
+}
+.semantic-node-groups li + li {
+  border-top: 1px solid #eef3f8;
+}
+.semantic-mark {
+  display: inline-block;
+  flex: none;
+}
+
+.semantic-swatch {
+  display: inline-block;
+  flex: none;
+  width: 0.8rem;
+  height: 0.8rem;
+  border: 1px solid;
+  border-radius: 0.2rem;
+}
+.semantic-mark.course-edge,
+.semantic-mark.local,
+.semantic-mark.cross,
+.semantic-mark.membership {
+  width: 1rem;
+  border-top: 2px solid #63819e;
+}
+
+.semantic-mark.local {
+  border-color: #338f88;
+}
+.semantic-mark.course-edge {
+  border-color: #508ac1;
+}
+.semantic-mark.cross {
+  border-top-style: dashed;
+}
+
+.semantic-mark.membership {
+  border-top-style: dotted;
+  position: relative;
+}
+.semantic-mark.membership::after {
+  position: absolute;
+  content: "";
+  top: -4px;
+  right: -1px;
+  border-block: 3px solid transparent;
+  border-left: 5px solid #728da8;
+}
+
+.semantic-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1.5rem;
+  color: var(--network-muted);
+  font-size: 0.81rem;
+}
+
+.semantic-legend ul,
+.semantic-legend-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.semantic-legend-foot {
+  margin-left: auto;
+  align-items: center;
+}
+
+.semantic-legend li {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.semantic-notice {
+  margin: 0;
+  padding: 0.6rem 1rem;
+  border-radius: 0.45rem;
+  color: #1d5688;
+  background: #edf6ff;
+  font-size: 0.88rem;
+}
+
+.semantic-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+  .semantic-page {
+    gap: 0.8rem;
+  }
+  .semantic-list-toggle span {
+    display: none;
+  }
+  .semantic-count {
+    font-size: 0.8rem;
+  }
+}
+@media (max-width: 760px) {
+  .semantic-page {
+    grid-template-columns: minmax(0, 1fr);
+    position: relative;
+    --stage-height: clamp(25rem, calc(100dvh - 14rem), 45rem);
+  }
+  .semantic-inline {
+    grid-template-columns: auto minmax(0, 1fr);
+    --stage-height: clamp(22rem, 48dvh, 28rem);
+  }
+  .semantic-heading h1 {
+    font-size: 1.3rem;
+  }
+  .semantic-controls {
+    position: static;
+    gap: 0.5rem;
+  }
+  .semantic-standalone-page .semantic-count {
+    display: block;
+    position: absolute;
+    right: 0;
+    top: 0.35rem;
+  }
+  .semantic-inline .semantic-controls {
+    justify-content: flex-end;
+  }
+  .semantic-search {
+    max-width: none;
+    min-width: 0;
+  }
+  .semantic-filters {
+    position: relative;
+  }
+  .semantic-filter-fields {
+    width: min(16rem, 85vw);
+  }
+  .semantic-list-toggle,
+  .semantic-filters > summary {
+    padding-inline: 0.5rem;
+  }
+  .semantic-split {
+    display: block;
+  }
+  .semantic-inspector {
+    border-inline-start: 0;
+    border-top: 1px solid var(--network-border);
+    position: fixed;
+    z-index: 3;
+    inset: auto 0 0;
+    max-height: min(31rem, 55dvh);
+    padding: 0 1rem max(0.94rem, env(safe-area-inset-bottom));
+    border-radius: 1rem 1rem 0 0;
+    box-shadow: 0 -5px 30px rgb(30 70 110 / 20%);
+  }
+
+  .semantic-legend {
+    padding: 0.62rem;
+  }
+}
+
+@media (max-width: 490px) {
+  .semantic-inline .semantic-count {
+    display: none;
+  }
+}

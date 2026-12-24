@@ -4,6 +4,7 @@ import io.github.iy88.project2.account.admin.AccountAdministration;
 import io.github.iy88.project2.account.admin.AdminAccountRepository;
 import io.github.iy88.project2.account.admin.AdminTeacherInvitationRepository;
 import io.github.iy88.project2.account.enrollment.AccountEnrollment;
+import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
 import io.github.iy88.project2.account.kernel.AccountEntity;
 import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
@@ -11,7 +12,7 @@ import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
 import io.github.iy88.project2.account.kernel.AccountLifecycleViews;
 import io.github.iy88.project2.account.kernel.AccountPasswordHash;
 import io.github.iy88.project2.account.kernel.AccountSessionIdentity;
-import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
+import io.github.iy88.project2.account.kernel.SemanticAccountEligibility;
 import io.github.iy88.project2.account.profile.AccountAvatarCleanup;
 import io.github.iy88.project2.account.profile.AccountAvatarCleanupRepository;
 import io.github.iy88.project2.account.profile.AccountAvatarCleanupTasks;
@@ -21,17 +22,18 @@ import io.github.iy88.project2.account.profile.AvatarUploads;
 import io.github.iy88.project2.account.profile.OwnAccountProfile;
 import io.github.iy88.project2.account.session.AccountConfiguration;
 import io.github.iy88.project2.account.session.AccountSessionRevoker;
+import io.github.iy88.project2.account.teacher.TeacherApplicationRepository;
+import io.github.iy88.project2.account.teacher.TeacherApplications;
+import io.github.iy88.project2.account.verification.AccountEmailCodes;
 import io.github.iy88.project2.account.verification.AccountVerificationRepository;
+import io.github.iy88.project2.account.verification.AccountVerificationSettings;
+import io.github.iy88.project2.contracts.semantic.SemanticAccountPort;
+import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.postgresql.JpaConsumerReceiptStore;
 import io.github.iy88.project2.postgresql.JpaOutboxStore;
 import io.github.iy88.project2.postgresql.JpaRuntimeStateStore;
 import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
-import io.github.iy88.project2.account.teacher.TeacherApplicationRepository;
-import io.github.iy88.project2.account.teacher.TeacherApplications;
-import io.github.iy88.project2.account.verification.AccountEmailCodes;
-import io.github.iy88.project2.account.verification.AccountVerificationSettings;
-import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
-import io.github.iy88.project2.core.security.access.AccessLevel;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -148,6 +150,9 @@ class AccountPersistenceIT {
                         .isInstanceOf(IllegalTransactionStateException.class);
                 assertCredentialChecks(identity, transactions, enabledId, disabledId);
                 assertIdentityReads(identity, enabledId, disabledId, teacherId, adminId);
+                var semantic = context.getBean(SemanticAccountPort.class);
+                assertThat(semantic.eligibleAccounts(List.of(enabledId, disabledId, teacherId, adminId,
+                        UUID.randomUUID()))).containsExactlyInAnyOrder(enabledId, teacherId, adminId);
                 assertUniqueNormalizedEmail(app, identity);
                 assertStorageFailure(identity, transactions, owner, appRole, enabledId);
                 assertSharedRollback(identity, transactions, app, enabledId);
@@ -167,6 +172,7 @@ class AccountPersistenceIT {
                 "spring.jpa.hibernate.ddl-auto", "none",
                 "spring.jpa.open-in-view", "false")));
         context.registerBean(PGSimpleDataSource.class, () -> source);
+        context.register(SemanticAccountEligibility.class);
         context.register(JpaIntegrationConfiguration.class, AccountConfiguration.class, AccountLifecycleRepository.class,
                 AdminAccountRepository.class, AdminTeacherInvitationRepository.class, TeacherApplicationRepository.class,
                 AccountIdentityEvents.class, TeacherApplications.class,

@@ -151,12 +151,12 @@ class PostgresqlIT {
     }
 
     private void assertSeededRows(JdbcTemplate jdbc) throws IOException {
-        assertEquals(84, jdbc.queryForObject("SELECT count(*) FROM public.course_content", Integer.class));
-        assertEquals(41, jdbc.queryForObject("""
+        assertEquals(100, jdbc.queryForObject("SELECT count(*) FROM public.course_content", Integer.class));
+        assertEquals(49, jdbc.queryForObject("""
                 SELECT count(DISTINCT cover_object_key) FROM public.course_content
                 WHERE cover_object_key IS NOT NULL AND cover_media_type = 'image/jpeg'
                 """, Integer.class));
-        assertEquals(84, jdbc.queryForObject("""
+        assertEquals(100, jdbc.queryForObject("""
                 SELECT count(*) FROM public.course_content
                 WHERE cover_object_key LIKE 'test/demo/course-cover/%' AND cover_media_type = 'image/jpeg'
                 """, Integer.class));
@@ -179,8 +179,6 @@ class PostgresqlIT {
                 """, Integer.class));
         assertEquals(9, jdbc.queryForObject(
                 "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'qa.index.write'", Integer.class));
-        assertEquals(35, jdbc.queryForObject(
-                "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'course.search'", Integer.class));
         assertEquals(0, jdbc.queryForObject(
                 "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'material.extract'", Integer.class));
         assertEquals(2, jdbc.queryForObject("""
@@ -242,14 +240,29 @@ class PostgresqlIT {
         assertJointMainCourseSeed(jdbc);
         assertReviewPreviousSnapshots(jdbc);
         assertDemoCourseCatalog(jdbc);
+        assertLearningHistory(jdbc);
         assertQaSeed(jdbc);
         assertSeededTitles(jdbc);
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
     }
 
     private static void assertDemoCourseCatalog(JdbcTemplate jdbc) {
+        assertEquals(43, jdbc.queryForObject(
+                "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'course.search'", Integer.class));
+        assertEquals(8, jdbc.queryForObject("""
+                SELECT count(*) FROM (
+                    SELECT candidate.id FROM public.course_content candidate
+                    JOIN public.course_category category ON category.id = candidate.category_id
+                    JOIN public.course_publication publication ON publication.content_id = candidate.id
+                    JOIN public.course_section section ON section.content_id = candidate.id
+                    WHERE category.name IN ('计算机网络', '数据库系统') AND publication.status = 'PENDING'
+                    GROUP BY candidate.id
+                    HAVING count(*) = 3 AND count(DISTINCT section.body_markdown) = 3
+                       AND min(length(btrim(section.body_markdown))) >= 80
+                ) courses
+                """, Integer.class));
         List<String> categories = List.of("自然地理", "城乡规划", "大气科学", "生态学", "水文学", "环境史",
-                "地理信息科学", "环境监测");
+                "地理信息科学", "环境监测", "计算机网络", "数据库系统");
         List<String> coveredCategories = jdbc.queryForList("""
                 SELECT category.name
                 FROM public.course_category category
@@ -269,6 +282,40 @@ class PostgresqlIT {
                 HAVING count(DISTINCT course.id) >= 4
                 """, String.class);
         assertEquals(categories.stream().sorted().toList(), coveredCategories.stream().sorted().toList());
+    }
+
+    private static void assertLearningHistory(JdbcTemplate jdbc) {
+        assertEquals(28, jdbc.queryForObject(
+                "SELECT count(*) FROM public.async_outbox WHERE routing_key = 'semantic.learning.confirmed'",
+                Integer.class));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.semantic_profile", Integer.class));
+        assertEquals(List.of("课表能复用多久", "用 ETag 核对版本", "两次查询都看见余量一", "让扣座带上条件",
+                "选课记录写失败怎么办", "超时能确定失败吗", "用唯一约束挡住重复选课"), computingHistory(jdbc, "student"));
+        assertEquals(List.of("手排一棵小索引树", "联合索引的列顺序", "用执行计划核对猜想", "两次查询都看见余量一",
+                "让扣座带上条件"), computingHistory(jdbc, "field6"));
+        assertEquals(List.of("浏览器先问谁", "沿着委派找到答案", "旧地址还会用多久", "给字节编号",
+                "中间一段丢了"), computingHistory(jdbc, "field7"));
+        assertEquals(0, jdbc.queryForObject("""
+                SELECT count(*) FROM public.learning_visit visit
+                JOIN public.account account ON account.id = visit.account_id
+                WHERE account.email_normalized = 'field4@example.test'
+                """, Integer.class));
+    }
+
+    private static List<String> computingHistory(JdbcTemplate jdbc, String student) {
+        return jdbc.queryForList("""
+                SELECT section.title FROM public.learning_visit visit
+                JOIN public.account account ON account.id = visit.account_id
+                JOIN public.course_content content ON content.id = visit.content_id
+                  AND content.course_id = visit.course_id
+                JOIN public.course_publication publication ON publication.content_id = content.id
+                JOIN public.course_category category ON category.id = content.category_id
+                JOIN public.course_section section
+                  ON section.content_id = visit.content_id AND section.section_id = visit.section_id
+                WHERE account.email_normalized = ? AND visit.counts_as_student
+                  AND category.name IN ('计算机网络', '数据库系统')
+                ORDER BY visit.occurred_at
+                """, String.class, student + "@example.test");
     }
 
     private static void assertSeededTitles(JdbcTemplate jdbc) throws IOException {

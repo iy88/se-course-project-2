@@ -36,6 +36,22 @@ class WorkLeaseTest {
     }
 
     @Test
+    void claimedDeadlineWakesCallerBeforeIdleTimeout() {
+        var guard = new GuardedWork(1, Duration.ofSeconds(30));
+        var release = new CompletableFuture<Void>();
+        try {
+            var result = CompletableFuture.supplyAsync(() -> guard.run(() -> {
+                GuardedWork.claimCurrent(Duration.ofMillis(100));
+                return release.join();
+            }));
+            assertThatThrownBy(() -> result.get(5, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(GuardedWork.Unavailable.class);
+        } finally {
+            release.complete(null);
+        }
+    }
+
+    @Test
     void lostRenewalWakesCallerBeforeIdleTimeout() {
         var release = new CompletableFuture<Void>();
         try {

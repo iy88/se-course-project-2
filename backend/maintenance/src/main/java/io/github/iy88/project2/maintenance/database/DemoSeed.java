@@ -64,7 +64,7 @@ public final class DemoSeed {
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
-        DemoActivitySeed.seed(ctx);
+        DemoActivitySeed.seed(ctx, runtime.semanticEvents());
         DemoQaSeed.insert(ctx, qa);
         ctx.insertNotifications();
         return count;

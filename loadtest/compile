@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+cp="target/backend-app/BOOT-INF/classes:target/backend-app/BOOT-INF/lib/*:target/maintenance/BOOT-INF/classes:target/maintenance/BOOT-INF/lib/*"
+if [ "${1:-}" = test ]; then
+    find java/test -name '*.java' >target/tests.list
+    javac -proc:none -encoding UTF-8 -cp "target/classes:$cp" -d target/tests @target/tests.list
+    for test in $(find java/test -name '*Test.java' | sed 's|java/test/||;s|/|.|g;s|.java$||'); do
+        java -ea -cp "target/tests:target/classes:resources:$cp" "$test"
+    done
+else
+    find java/src -name '*.java' >target/sources.list
+    rm -rf target/classes
+    javac -proc:none -encoding UTF-8 -cp "$cp" -d target/classes @target/sources.list
+fi

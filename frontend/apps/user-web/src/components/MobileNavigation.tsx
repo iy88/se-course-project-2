@@ -4,6 +4,7 @@ import { NavigationDrawer } from "@project2/ui/shell";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 import { useCourseDetail, useCourseOutline } from "../hooks/use-course-reading";
+import { useCoursePosition } from "../hooks/use-recent-learning";
 import { CourseTocList } from "./reading/CourseToc";
 import { ReadingLink } from "./reading/ReadingLink";
 
@@ -37,6 +38,11 @@ export function MobileNavigation({ teacher, signedIn }: { teacher: boolean; sign
           <Link to="/courses" search={{}} onClick={close}>
             搜索课程
           </Link>
+          {signedIn ? (
+            <Link to="/semantic-network" search={{}} onClick={close}>
+              课程网络
+            </Link>
+          ) : null}
           <Link to={signedIn ? "/qa" : "/questions"} onClick={close}>
             问答
           </Link>
@@ -61,8 +67,9 @@ function MobileCourseToc({ signedIn, close }: { signedIn: boolean; close: () => 
   const outline = useCourseOutline(courseId ?? "", enabled);
   const detail = useCourseDetail(courseId ?? "", enabled);
 
-  if (!courseId) return null;
   const currentSectionId = reading && "sectionId" in reading ? reading.sectionId : undefined;
+  const { resume } = useCoursePosition(courseId ?? "", currentSectionId ? undefined : outline.data);
+  if (!courseId) return null;
 
   return (
     <nav className="mobile-course-toc" aria-label="课程目录">
@@ -74,7 +81,7 @@ function MobileCourseToc({ signedIn, close }: { signedIn: boolean; close: () => 
               <ReadingLink
                 courseId={courseId}
                 onNavigate={close}
-                ariaCurrent={currentSectionId === undefined ? "page" : undefined}
+                ariaCurrent={!currentSectionId && !resume ? "page" : undefined}
               >
                 {detail.data.name}
               </ReadingLink>
@@ -84,6 +91,7 @@ function MobileCourseToc({ signedIn, close }: { signedIn: boolean; close: () => 
             courseId={courseId}
             outline={outline.data}
             currentSectionId={currentSectionId}
+            resumeSectionId={resume?.sectionId}
             onNavigate={close}
           />
         </>

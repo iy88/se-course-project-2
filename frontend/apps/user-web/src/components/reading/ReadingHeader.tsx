@@ -1,6 +1,10 @@
 import type { ReactNode } from "react";
 
+import { CourseCoverBanner } from "./CourseCoverBanner";
+
 type Props = {
+  courseId: string;
+  position?: string;
   eyebrow?: string;
   title: string;
   lead?: string;
@@ -8,7 +12,15 @@ type Props = {
   onFeedbackChapter?: () => void;
 };
 
-export function ReadingFeedbackButton({ label, onClick }: { label: string; onClick: () => void }) {
+export function ReadingFeedbackButton({
+  label,
+  onClick,
+  caption,
+}: {
+  label: string;
+  onClick: () => void;
+  caption?: string;
+}) {
   return (
     <button
       type="button"
@@ -20,12 +32,21 @@ export function ReadingFeedbackButton({ label, onClick }: { label: string; onCli
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M5 21V4c5-4 9 4 15 0v11c-6 4-10-4-15 0" />
       </svg>
+      {caption}
     </button>
   );
 }
 
 /** Title block shared by the course home and the section reading page. */
-export function ReadingHeader({ eyebrow, title, lead, actions, onFeedbackChapter }: Props) {
+export function ReadingHeader({
+  courseId,
+  position,
+  eyebrow,
+  title,
+  lead,
+  actions,
+  onFeedbackChapter,
+}: Props) {
   return (
     <header className="reading-section-head">
       {eyebrow || onFeedbackChapter ? (
@@ -36,11 +57,11 @@ export function ReadingHeader({ eyebrow, title, lead, actions, onFeedbackChapter
           ) : null}
         </div>
       ) : null}
-      <div className="reading-title-row">
-        <h1>{title}</h1>
-        {actions ? <div className="reading-actions">{actions}</div> : null}
-      </div>
+      <h1>{title}</h1>
       {lead ? <p className="lead">{lead}</p> : null}
+      {actions ? <div className="reading-actions">{actions}</div> : null}
+      {position && <p className="reading-position">上次读到「{position}」</p>}
+      <CourseCoverBanner key={courseId} courseId={courseId} />
     </header>
   );
 }

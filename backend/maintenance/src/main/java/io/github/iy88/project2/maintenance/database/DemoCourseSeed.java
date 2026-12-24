@@ -71,6 +71,7 @@ final class DemoCourseSeed {
         seedNoise(ctx);
         seedHandoff(ctx);
         DemoCourseCatalog.seed(ctx, reviews);
+        DemoComputingCatalog.seed(ctx, reviews);
     }
 
     private static DemoCourseRows.MainContent prepareMainContent(DemoContext ctx) throws IOException {

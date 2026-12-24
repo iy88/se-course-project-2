@@ -41,6 +41,7 @@
         <module>feedback</module>
         <module>notification</module>
         <module>statistics</module>
+        <module>semantic</module>
         <module>model</module>
         <module>search</module>
         <module>backend-app</module>
