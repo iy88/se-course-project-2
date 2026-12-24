@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.attachment.oss;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.qa.attachment.QaAttachmentContentValidator;
@@ -25,11 +26,14 @@ class PdfBoxQaAttachmentPdfInspectorTest {
     }
 
     @Test
-    void validatorRejectsPdfOverConfiguredPageLimitUsingRealInspector() throws Exception {
+    void acceptsLongPdfsAndRejectsMalformedContent() throws Exception {
         QaAttachmentContentValidator validator = new QaAttachmentContentValidator(inspector);
-        QaAttachmentLimits limits = new QaAttachmentLimits(1, 4096, 16_000_000L, 1024, 2048, 8);
+        QaAttachmentLimits limits = QaAttachmentLimits.defaults();
+        byte[] courseSlides = pdf(120);
 
-        assertThatThrownBy(() -> validator.validate("application/pdf", pdf(2), limits))
+        assertThat(inspector.pageCount(courseSlides)).isEqualTo(120);
+        assertThatCode(() -> validator.validate("application/pdf", courseSlides, limits)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> validator.validate("application/pdf", new byte[] {1}, limits))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("UPLOAD_MISMATCH"));
     }

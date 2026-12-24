@@ -7,7 +7,6 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -31,7 +30,7 @@ public final class QaAttachmentContentValidator {
             throw QaAttachmentFailure.uploadMismatch("The uploaded file type does not match.");
         }
         switch (mediaType) {
-            case "application/pdf" -> validatePdf(content, limits);
+            case "application/pdf" -> validatePdf(content);
             case "image/png" -> validateImage(content, "png", limits);
             case "image/jpeg" -> validateImage(content, "jpeg", limits);
             case "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ->
@@ -45,26 +44,21 @@ public final class QaAttachmentContentValidator {
         }
     }
 
-    private void validatePdf(byte[] content, QaAttachmentLimits limits) {
-        int pages;
-        if (pdfInspector != null) {
-            try {
-                pages = pdfInspector.pageCount(content);
-            } catch (QaAttachmentPdfInspector.InvalidPdfException invalid) {
+    private void validatePdf(byte[] content) {
+        if (pdfInspector == null) {
+            validatePdfStructure(content);
+            return;
+        }
+        try {
+            if (pdfInspector.pageCount(content) < 1) {
                 throw QaAttachmentFailure.uploadMismatch("The uploaded PDF is invalid.");
             }
-        } else {
-            pages = fallbackPdfPages(content);
-        }
-        if (pages < 1) {
+        } catch (QaAttachmentPdfInspector.InvalidPdfException invalid) {
             throw QaAttachmentFailure.uploadMismatch("The uploaded PDF is invalid.");
-        }
-        if (pages > limits.maxPdfPages()) {
-            throw QaAttachmentFailure.uploadMismatch("The uploaded PDF exceeds the page limit.");
         }
     }
 
-    private static int fallbackPdfPages(byte[] content) {
+    private static void validatePdfStructure(byte[] content) {
         if (!containsAscii(content, "%PDF-", PDF_HEADER_WINDOW)) {
             throw QaAttachmentFailure.uploadMismatch("The uploaded file type does not match.");
         }
@@ -72,12 +66,9 @@ public final class QaAttachmentContentValidator {
         if (raw.contains("/Encrypt")) {
             throw QaAttachmentFailure.uploadMismatch("Encrypted PDF files are not supported.");
         }
-        Matcher matcher = PDF_PAGE.matcher(raw);
-        int pages = 0;
-        while (matcher.find()) {
-            pages++;
+        if (!PDF_PAGE.matcher(raw).find()) {
+            throw QaAttachmentFailure.uploadMismatch("The uploaded PDF is invalid.");
         }
-        return pages;
     }
 
     private static void validateImage(byte[] content, String expectedFormat, QaAttachmentLimits limits) {
