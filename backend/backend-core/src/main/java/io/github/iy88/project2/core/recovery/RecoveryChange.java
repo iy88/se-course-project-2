@@ -10,7 +10,14 @@ public record RecoveryChange(UUID operationId, Action action, UUID actor, UUID t
         this(operationId, action, actor, target, child, revision, occurredAt, null);
     }
 
-    public record Decision(UUID requestId, String reviewerRole, String reason, String fingerprint, UUID candidate) {}
+    public record RequestFacts(UUID requester, String reason, Instant created, String snapshot, Instant confirmed) {}
+
+    public record Decision(UUID requestId, String reviewerRole, String reason, String fingerprint, UUID candidate,
+            RequestFacts request) {
+        public Decision(UUID requestId, String reviewerRole, String reason, String fingerprint, UUID candidate) {
+            this(requestId, reviewerRole, reason, fingerprint, candidate, null);
+        }
+    }
 
 
     public enum Action {

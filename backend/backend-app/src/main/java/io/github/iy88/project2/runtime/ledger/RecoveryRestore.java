@@ -52,7 +52,9 @@ public class RecoveryRestore {
     void applyProof(String proofDigest) {
         TransactionSynchronizationManager.bindResource(RecoveryRestore.class, proofDigest);
         try {
-            ledger.replay(proofDigest, journal.position(), journal::included, this::apply);
+            var target = ledger.target(proofDigest);
+            RecoveryLedger.require(journal.includesTarget(target));
+            ledger.replay(proofDigest, target, journal::included, this::apply);
         } finally {
             TransactionSynchronizationManager.unbindResource(RecoveryRestore.class);
         }

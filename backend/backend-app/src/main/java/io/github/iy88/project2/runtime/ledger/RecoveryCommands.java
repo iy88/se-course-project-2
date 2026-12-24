@@ -48,7 +48,7 @@ public class RecoveryCommands {
             case "fence", "replay-open" -> {
                 require(args.length == 6);
                 var target = new RecoveryLedger.Position(args[2], Integer.parseInt(args[3]), args[4]);
-                require(ledger.target(args[5]).equals(target) && journal.position().contains(target));
+                require(ledger.target(args[5]).equals(target) && journal.includesTarget(target));
                 if ("fence".equals(args[0])) {
                     ledger.requireSource(args[5], epoch);
                     yield fence(epoch, target, args[5]).toString();

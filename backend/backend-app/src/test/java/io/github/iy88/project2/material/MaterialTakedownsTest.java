@@ -71,7 +71,14 @@ class MaterialTakedownsTest {
         var material = material();
         var target = version();
         var change = new RecoveryChange(UUID.randomUUID(), RecoveryChange.Action.TAKE_DOWN, ADMIN,
-                MATERIAL, VERSION, material.sourceRevision(), NOW);
+                MATERIAL, VERSION, material.sourceRevision(), NOW,
+                new RecoveryChange.Decision(REQUEST, "ADMIN", "approved", "fp", null));
+        var request = request(MaterialTakedownStatus.OPEN);
+        request.confirm("fp", "{}", NOW);
+        when(takedowns.find(REQUEST, true)).thenReturn(Optional.of(request));
+        var impact = new CoursePorts.TakedownImpact(List.of(), "fp");
+        when(ports.takedownImpact(MATERIAL, VERSION)).thenReturn(impact);
+        when(ports.recheckAndApplyTakedown(MATERIAL, VERSION, "fp")).thenReturn(impact);
         when(materials.require(MATERIAL, true)).thenReturn(material);
         when(versions.available(MATERIAL, true)).thenReturn(Optional.of(target));
         service.restoreTakedown(change);
@@ -79,7 +86,7 @@ class MaterialTakedownsTest {
         verify(publicationPort).visibilityChanged();
         var newer = version(OTHER_VERSION, MaterialVersionStatus.AVAILABLE);
         when(versions.available(MATERIAL, true)).thenReturn(Optional.of(newer));
-        service.restoreTakedown(change);
+        assertThrows(IllegalStateException.class, () -> service.restoreTakedown(change));
         assertEquals(MaterialVersionStatus.AVAILABLE, newer.status());
     }
 

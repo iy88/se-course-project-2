@@ -22,6 +22,22 @@ class RecoveryLedgerTest {
     private final RecoveryLedger ledger = new RecoveryLedger(objects);
 
     @Test
+    void promotedTimelineRequiresAProvenAncestorAndItsWalInterval() {
+        var promoted = new Position("cluster", 5, "0/500");
+        String history = "1\t0/FF\tfirst fork\n3\t0/300\tsecond fork\n";
+        assertThat(promoted.contains(TARGET)).isFalse();
+        assertThat(promoted.inherited(TARGET, history)).isTrue();
+        assertThat(promoted.inherited(LATE, history)).isFalse();
+        assertThat(promoted.inherited(new Position("other", 1, "0/FF"), history)).isFalse();
+        assertThat(promoted.inherited(new Position("cluster", 2, "0/100"), history)).isFalse();
+        assertThat(promoted.inherited(new Position("cluster", 3, "0/10"), history)).isFalse();
+        assertThat(promoted.inherited(new Position("cluster", 3, "0/100"), history)).isTrue();
+        assertThat(promoted.inherited(TARGET, "1 0/600")).isFalse();
+        assertThatThrownBy(() -> promoted.inherited(TARGET, "1 0/FF\n3 0/10"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void lateConfirmationNeverMovesTheBackupPastOneHundred() {
         for (int i = 1; i <= 100; i++) {
             ledger.resolve(prepare(Action.DELETE_SESSION, String.valueOf(i)), true, TARGET);

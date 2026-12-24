@@ -180,6 +180,48 @@ class CourseJointActivationTakedownIT {
         });
     }
 
+    @Test
+    void replayBeforeApplicationOrConfirmationUsesOriginalFactsAndRestoredBindings() throws Exception {
+        for (boolean exists : new boolean[]{false, true}) {
+            runScenario((context, jdbc, monitor) -> {
+                var race = prepareScenario(context, jdbc);
+                var service = context.getBean(MaterialTakedowns.class);
+                var facts = jdbc.queryForObject("""
+                        SELECT requested_by,reason,created_at,impact_snapshot,impact_confirmed_at
+                        FROM material_takedown_request WHERE id=?
+                        """, (row, n) -> new io.github.iy88.project2.core.recovery.RecoveryChange.RequestFacts(
+                                row.getObject(1, UUID.class), row.getString(2), row.getTimestamp(3).toInstant(),
+                                row.getString(4), row.getTimestamp(5).toInstant()), race.takedownRequestId());
+                if (exists) {
+                    jdbc.update("""
+                            UPDATE material_takedown_request SET impact_fingerprint=NULL, impact_snapshot=NULL,
+                                impact_confirmed_at=NULL, impact_confirmed_version_id=NULL WHERE id=?
+                            """, race.takedownRequestId());
+                } else {
+                    jdbc.update("DELETE FROM material_takedown_request WHERE id=?", race.takedownRequestId());
+                }
+                var decision = new io.github.iy88.project2.core.recovery.RecoveryChange.Decision(
+                        race.takedownRequestId(), "ADMIN", "原审批", race.fingerprint(), UUID.randomUUID(), facts);
+                var change = new io.github.iy88.project2.core.recovery.RecoveryChange(UUID.randomUUID(),
+                        io.github.iy88.project2.core.recovery.RecoveryChange.Action.TAKE_DOWN, ADMIN_ID,
+                        MATERIAL_A, VERSION_A, jdbc.queryForObject("SELECT source_revision FROM material WHERE id=?",
+                                Long.class, MATERIAL_A), Instant.now(), decision);
+                var tx = new org.springframework.transaction.support.TransactionTemplate(
+                        context.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+                tx.executeWithoutResult(status -> service.restoreTakedown(change));
+                assertThat(column(jdbc, "publication_status", race.courseId())).isEqualTo("OFFLINE");
+                assertThat(versionStatus(jdbc, VERSION_A)).isEqualTo("OFF_SHELF");
+                assertThat(jdbc.queryForObject("""
+                        SELECT count(*) FROM material_takedown_request WHERE id=? AND requested_by=?
+                          AND reviewer_id=? AND impact_confirmed_version_id=? AND impact_fingerprint=?
+                          AND takedown_status='APPROVED' AND auto_withdrawn_version_id IS NULL
+                          AND decision_reason='原审批' AND impact_snapshot=?::jsonb
+                        """, Integer.class, race.takedownRequestId(), facts.requester(), ADMIN_ID, VERSION_A,
+                        race.fingerprint(), facts.snapshot())).isEqualTo(1);
+            });
+        }
+    }
+
     private static JointRace prepareScenario(AnnotationConfigApplicationContext context, JdbcTemplate jdbc) {
         assertThat(jdbc.queryForObject("SELECT to_regclass('public.material_version_joint_review') IS NOT NULL",
                 Boolean.class)).isTrue();

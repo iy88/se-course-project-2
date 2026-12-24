@@ -134,6 +134,9 @@ public final class PostgresMaintenance {
                     execute(admin, "CREATE EXTENSION IF NOT EXISTS vector");
                 }
                 int applied = applyMigrations(owner);
+                try (Connection admin = connect(adminSource)) {
+                    installTimelineReader(admin);
+                }
                 configureAccess(owner);
                 if (!reset) {
                     AsyncRuntimeInitializer.initialize(settings, topologyVersion);
@@ -311,6 +314,16 @@ public final class PostgresMaintenance {
                 .load().migrate().migrationsExecuted;
         grantApplicationAccess(owner);
         return applied;
+    }
+
+    private static void installTimelineReader(Connection admin) throws SQLException {
+        try (var script = PostgresMaintenance.class.getResourceAsStream("/timeline-history.sql")) {
+            admin.setAutoCommit(false);
+            execute(admin, new String(java.util.Objects.requireNonNull(script).readAllBytes(), StandardCharsets.UTF_8));
+            admin.commit();
+        } catch (java.io.IOException failure) {
+            throw new SQLException("Cannot load timeline reader", failure);
+        }
     }
 
     private void configureAccess(Connection owner) throws SQLException {

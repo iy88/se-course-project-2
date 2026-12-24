@@ -80,6 +80,8 @@ final class LiveDomain implements AutoCloseable {
         versions = new MaterialVersionRepository(em);
         users = new AccountLifecycleRepository(em, jdbc);
         var courses = mock(CoursePorts.class);
+        when(courses.takedownImpact(MATERIAL, VERSION))
+                .thenReturn(new CoursePorts.TakedownImpact(List.of(), "impact"));
         when(courses.recheckAndApplyTakedown(MATERIAL, VERSION, "impact"))
                 .thenReturn(new CoursePorts.TakedownImpact(List.of(), "impact"));
         materials = new MaterialTakedowns(new MaterialRepository(em), versions, new MaterialTakedownRepository(em),

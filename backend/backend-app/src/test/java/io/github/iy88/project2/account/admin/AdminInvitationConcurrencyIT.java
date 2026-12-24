@@ -39,9 +39,11 @@ class AdminInvitationConcurrencyIT {
             var transactions = new TransactionTemplate(fixture.transactions());
             var actor = insertAdmin(fixture);
             var disable = new RecoveryChange(UUID.randomUUID(), RecoveryChange.Action.DISABLE, actor,
-                    fixture.id, null, 1, fixture.clock.instant());
+                    fixture.id, null, 1, fixture.clock.instant(),
+                    new RecoveryChange.Decision(null, "ADMIN", "status change", null, null));
             var enable = new RecoveryChange(UUID.randomUUID(), RecoveryChange.Action.ENABLE, actor,
-                    fixture.id, null, 2, fixture.clock.instant());
+                    fixture.id, null, 2, fixture.clock.instant(),
+                    new RecoveryChange.Decision(null, "ADMIN", "status change", null, null));
             var query = "SELECT account_status FROM account WHERE id = ?";
             transactions.executeWithoutResult(status -> service.restoreStatus(disable));
             assertThat(fixture.jdbc().queryForObject(query, String.class, fixture.id)).isEqualTo("DISABLED");

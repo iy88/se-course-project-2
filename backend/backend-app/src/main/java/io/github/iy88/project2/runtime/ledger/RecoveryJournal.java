@@ -39,6 +39,15 @@ public class RecoveryJournal {
                 """, (row, index) -> new Position(row.getString(1), row.getInt(2), row.getString(3)));
     }
 
+    boolean includesTarget(Position target) {
+        var current = position();
+        if (current.timeline() == target.timeline()) {
+            return current.contains(target);
+        }
+        return current.inherited(target, jdbc.queryForObject(
+                "SELECT project2_maintenance.timeline_history()", String.class));
+    }
+
     @EventListener
     public void register(RecoveryChange change) {
         RecoveryLedger.require(TransactionSynchronizationManager.isActualTransactionActive());

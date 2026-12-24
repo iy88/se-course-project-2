@@ -73,6 +73,7 @@ class PostgresqlInitIT {
                     WHERE table_schema = 'public' AND table_name = 'account' AND column_name LIKE '%status'
                     ORDER BY column_name
                     """, String.class));
+            checkTimelinePermissions(new JdbcTemplate(freshSettings.ownerDataSource()), app);
             UUID epoch = jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state", UUID.class);
             assertEquals(4, epoch.version());
             assertEquals("OPEN", jdbc.queryForObject("SELECT gate_state FROM public.async_runtime_state", String.class));
@@ -180,5 +181,13 @@ class PostgresqlInitIT {
     private static boolean canConnect(JdbcTemplate admin, String user, String database) {
         return Boolean.TRUE.equals(admin.queryForObject(
                 "SELECT has_database_privilege(?, ?, 'CONNECT')", Boolean.class, user, database));
+    }
+
+    private static void checkTimelinePermissions(JdbcTemplate ownerJdbc, String app) {
+        assertTrue(ownerJdbc.queryForObject("""
+                SELECT has_function_privilege(current_user, 'project2_maintenance.timeline_history()', 'EXECUTE')
+                AND NOT has_function_privilege(?, 'project2_maintenance.timeline_history()', 'EXECUTE')
+                AND NOT pg_has_role(current_user, 'pg_read_server_files', 'MEMBER')
+                """, Boolean.class, app));
     }
 }

@@ -30,6 +30,33 @@ final class RecoveryLedger {
             offset(lsn);
         }
 
+        // Each PostgreSQL history row ends an ancestor's WAL interval at the fork LSN.
+        boolean inherited(Position target, String history) {
+            if (!system.equals(target.system) || target.timeline >= timeline || history == null) {
+                return false;
+            }
+            int previous = 0;
+            long start = 0;
+            boolean found = false;
+            for (var line : history.lines().map(String::strip).toList()) {
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                var fields = line.split("\\s+", 3);
+                require(fields.length >= 2);
+                int ancestor = Integer.parseInt(fields[0]);
+                long end = offset(fields[1]);
+                require(ancestor > previous && ancestor < timeline && Long.compareUnsigned(start, end) <= 0);
+                if (ancestor == target.timeline) {
+                    found = Long.compareUnsigned(start, offset(target.lsn)) <= 0
+                            && Long.compareUnsigned(offset(target.lsn), end) <= 0;
+                }
+                start = end;
+                previous = ancestor;
+            }
+            return found && Long.compareUnsigned(start, offset(lsn)) <= 0;
+        }
+
         boolean contains(Position earlier) {
             return earlier != null && system.equals(earlier.system) && timeline == earlier.timeline
                     && Long.compareUnsigned(offset(lsn), offset(earlier.lsn)) >= 0;

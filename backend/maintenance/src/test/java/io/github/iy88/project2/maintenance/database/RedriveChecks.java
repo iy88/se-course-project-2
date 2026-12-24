@@ -70,11 +70,12 @@ final class RedriveChecks {
                   AND operator_name = 'maintainer' AND reason = 'repair' AND database_login = current_user
                   AND failure_code = 'INDEX_CLEANUP_FAILED'
                 """, Integer.class, epoch));
-        var wake = app.queryForObject("""
-                SELECT recovery_epoch FROM public.async_outbox WHERE producer = 'runtime'
+        var delivery = app.queryForMap("""
+                SELECT message_id, recovery_epoch FROM public.async_outbox WHERE producer = 'runtime'
                  AND routing_key = 'runtime.recover' AND source_type = 'runtime_recovery'
                  AND event_or_task_id = source_id AND payload_ref = source_id::text AND publish_state = 'PENDING'
-                """, UUID.class);
+                """);
+        var wake = (UUID) delivery.get("recovery_epoch");
         assertEquals(epoch, wake);
         var projections = mock(SearchProjection.class);
         var generations = mock(IndexGenerationStore.class);
@@ -92,6 +93,8 @@ final class RedriveChecks {
             assertEquals("DONE", status(app));
             org.mockito.Mockito.verify(projections).deleteScope("redrive-index", old.scope());
         }
+        assertEquals(1, app.update("DELETE FROM public.async_outbox WHERE message_id = ? AND recovery_epoch = ?",
+                delivery.get("message_id"), epoch));
         assertEquals(1, app.update("""
                 DELETE FROM public.search_index_cleanup WHERE index_scope = 'redrive-test' AND status = 'DONE'
                 AND cleanup_attempt = 3 AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
