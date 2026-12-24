@@ -111,7 +111,7 @@ class RecoveryJournalIT {
                 UUID.randomUUID(), 1, Instant.now());
     }
 
-    private record AdminSettings(String url, String username, String password) {
+    record AdminSettings(String url, String username, String password) {
         static AdminSettings load(Path file) throws IOException {
             var properties = new Properties();
             try (var reader = Files.newBufferedReader(file)) {
