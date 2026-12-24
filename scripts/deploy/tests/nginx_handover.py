@@ -174,6 +174,7 @@ class NginxTest(unittest.TestCase):
                         self.assertEqual(code, 503)
                         self.assertIn("课笺 · 系统维护中", body.decode())
                         self.assertIn("重新加载", body.decode())
+                        self.assertNotIn(b"HTTP 503", body)
                         self.assertIn(policy.MAINTENANCE_MARKERS[1], body.decode())
                         self.assertEqual(headers.get_content_type(), "text/html")
                         self.assertEqual(headers.get_content_charset(), "utf-8")
