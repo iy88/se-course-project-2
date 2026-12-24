@@ -180,6 +180,20 @@ for (const path of [
   assert.deepEqual(spec.paths[path].get.security, [{ session: [] }]);
 }
 
+const extraction = spec.paths["/materials/{materialId}/extraction"].get;
+assert.equal(operationParameter(extraction, "versionId").required, true);
+assert.equal(operationParameter(extraction, "page"), undefined);
+assert.equal(operationParameter(extraction, "size"), undefined);
+assert.equal(spec.paths["/admin/statistics/objects"].get.responses["404"], undefined);
+for (const path of [
+  "/learning/visits",
+  "/feedbacks",
+  "/feedbacks/{feedbackId}/conclusions",
+  "/feedbacks/{feedbackId}/disputes",
+]) {
+  assert.equal(spec.paths[path].post.responses["403"].$ref, "#/components/responses/Forbidden");
+}
+
 const publicCourseTags = spec.paths["/public/course-tags"].get;
 assert.deepEqual(publicCourseTags.security, []);
 assert.deepEqual(

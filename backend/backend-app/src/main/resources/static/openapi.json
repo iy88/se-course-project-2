@@ -1740,12 +1740,6 @@
               "format": "uuid"
             },
             "required": true
-          },
-          {
-            "$ref": "#/components/parameters/Page"
-          },
-          {
-            "$ref": "#/components/parameters/PageSize"
           }
         ],
         "responses": {
@@ -1932,6 +1926,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -2003,6 +2000,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -2495,7 +2495,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "Returns zero students, zero visits and an empty daily series when no facts exist, including for an unknown object UUID.",
             "headers": {
               "X-Request-Id": {
                 "$ref": "#/components/headers/RequestId"
@@ -2517,9 +2517,6 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
@@ -4761,7 +4758,7 @@
             }
           }
         },
-        "description": "Account module contract. Implementation is scheduled in TASK-002."
+        "description": "Reuse a valid entry cookie or issue a short-lived entry context. Return its CSRF token without creating a session."
       }
     },
     "/account/session": {
@@ -4829,7 +4826,7 @@
             }
           }
         },
-        "description": "Account module contract. Implementation is scheduled in TASK-002."
+        "description": "Read the current session identity."
       },
       "post": {
         "operationId": "signIn",
@@ -4994,7 +4991,7 @@
             }
           }
         },
-        "description": "Account module contract. Implementation is scheduled in TASK-002."
+        "description": "Create a session using credentials and the entry context. Both web clients refresh the entry context and retry once only on 403 CSRF_INVALID."
       },
       "delete": {
         "operationId": "signOut",
@@ -5049,7 +5046,7 @@
             }
           }
         },
-        "description": "Account module contract. Implementation is scheduled in TASK-002."
+        "description": "Sign out and clear cookies for this origin."
       }
     },
     "/accounts": {
@@ -5816,7 +5813,7 @@
       "get": {
         "operationId": "listAdminAccounts",
         "summary": "A-13 账号列表（含额度摘要）",
-        "description": "Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker. Each quotaSummary exposes policyRevision, globalResetEpoch and effective accountResetEpoch from the same consistent read view used for SELECTED reset selection; reads never create quota state rows or windows.",
+        "description": "Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, accountId, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker. Each quotaSummary exposes policyRevision, globalResetEpoch and effective accountResetEpoch from the same consistent read view used for SELECTED reset selection; reads never create quota state rows or windows.",
         "security": [
           {
             "session": []
@@ -5866,14 +5863,6 @@
               "pattern": "^(displayName|createdAt|accountId|lastActivityAt|sevenDayUsed|fiveHourUsed),(asc|desc)$"
             },
             "description": "Comma-separated field,direction. Fields: displayName, createdAt, accountId, lastActivityAt, sevenDayUsed, fiveHourUsed; accountId is always appended as a stable tie-breaker."
-          },
-          {
-            "in": "query",
-            "name": "accountId",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
           },
           {
             "in": "query",
@@ -8534,6 +8523,9 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "description": "Not found or not visible",
             "headers": {
@@ -8755,6 +8747,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "description": "Not found or not visible",
@@ -9666,7 +9661,7 @@
       "get": {
         "operationId": "streamQaSessionEvents",
         "summary": "QA-03 subscribe QA session SSE",
-        "description": "Read committed session stream events after Last-Event-ID, rechecking ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. 429 QA_SSE_CONNECTION_LIMITED uses Retry-After. Closing the connection does not cancel generation.",
+        "description": "On initial connection and reconnect, send the current cumulative snapshot first. Validate Last-Event-ID when supplied. Resume after the snapshot sequence regardless of the client cursor. Recheck ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. 429 QA_SSE_CONNECTION_LIMITED uses Retry-After. Closing the connection does not cancel generation.",
         "security": [
           {
             "session": []

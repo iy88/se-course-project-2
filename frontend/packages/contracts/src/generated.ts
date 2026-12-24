@@ -1143,7 +1143,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Account module contract. Implementation is scheduled in TASK-002. */
+        /** @description Reuse a valid entry cookie or issue a short-lived entry context. Return its CSRF token without creating a session. */
         get: operations["getEntryContext"];
         put?: never;
         post?: never;
@@ -1160,12 +1160,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Account module contract. Implementation is scheduled in TASK-002. */
+        /** @description Read the current session identity. */
         get: operations["getSession"];
         put?: never;
-        /** @description Account module contract. Implementation is scheduled in TASK-002. */
+        /** @description Create a session using credentials and the entry context. Both web clients refresh the entry context and retry once only on 403 CSRF_INVALID. */
         post: operations["signIn"];
-        /** @description Account module contract. Implementation is scheduled in TASK-002. */
+        /** @description Sign out and clear cookies for this origin. */
         delete: operations["signOut"];
         options?: never;
         head?: never;
@@ -1369,7 +1369,7 @@ export interface paths {
         };
         /**
          * A-13 账号列表（含额度摘要）
-         * @description Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker. Each quotaSummary exposes policyRevision, globalResetEpoch and effective accountResetEpoch from the same consistent read view used for SELECTED reset selection; reads never create quota state rows or windows.
+         * @description Administrator only. Lists account identity fields with quotaSummary, filters by nickname/email, role, qualification, status, quotaState and active quota window, and orders by displayName, createdAt, accountId, lastActivityAt, sevenDayUsed or fiveHourUsed with accountId as stable tie-breaker. Each quotaSummary exposes policyRevision, globalResetEpoch and effective accountResetEpoch from the same consistent read view used for SELECTED reset selection; reads never create quota state rows or windows.
          */
         get: operations["listAdminAccounts"];
         put?: never;
@@ -2110,7 +2110,7 @@ export interface paths {
         };
         /**
          * QA-03 subscribe QA session SSE
-         * @description Read committed session stream events after Last-Event-ID, rechecking ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. 429 QA_SSE_CONNECTION_LIMITED uses Retry-After. Closing the connection does not cancel generation.
+         * @description On initial connection and reconnect, send the current cumulative snapshot first. Validate Last-Event-ID when supplied. Resume after the snapshot sequence regardless of the client cursor. Recheck ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. 429 QA_SSE_CONNECTION_LIMITED uses Retry-After. Closing the connection does not cancel generation.
          */
         get: operations["streamQaSessionEvents"];
         put?: never;
@@ -6020,9 +6020,6 @@ export interface operations {
         parameters: {
             query: {
                 versionId: string;
-                page?: components["parameters"]["Page"];
-                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
-                size?: components["parameters"]["PageSize"];
             };
             header?: never;
             path: {
@@ -6125,6 +6122,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["InvalidInput"];
@@ -6160,6 +6158,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["InvalidInput"];
@@ -6393,7 +6392,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Success */
+            /** @description Returns zero students, zero visits and an empty daily series when no facts exist, including for an unknown object UUID. */
             200: {
                 headers: {
                     "X-Request-Id": components["headers"]["RequestId"];
@@ -6406,7 +6405,6 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
             503: components["responses"]["Unavailable"];
         };
     };
@@ -8081,7 +8079,6 @@ export interface operations {
                 size?: components["parameters"]["PageSize"];
                 /** @description Comma-separated field,direction. Fields: displayName, createdAt, accountId, lastActivityAt, sevenDayUsed, fiveHourUsed; accountId is always appended as a stable tie-breaker. */
                 sort?: string;
-                accountId?: string;
                 quotaState?: components["schemas"]["AdminQuotaState"];
                 hasActiveQuotaWindow?: boolean;
             };
@@ -9414,6 +9411,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             /** @description Not found or not visible */
             404: {
                 headers: {
@@ -9539,6 +9537,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             /** @description Not found or not visible */
             404: {
                 headers: {

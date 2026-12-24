@@ -38,15 +38,15 @@
 | `PUT /courses/{courseId}/maintainers` | `changeCourseMaintainers` | session | 200, 400, 401, 403, 404, 409, 503 | I02 基线 |
 | `GET /materials/{materialId}/extraction` | `getMaterialExtraction` | session | 200, 400, 401, 403, 404, 409, 503 | I02 基线 |
 | `POST /material-versions/{versionId}/extraction/retry` | `retryMaterialExtraction` | session | 200, 202, 400, 401, 403, 404, 409, 503 | I02 基线 |
-| `POST /feedbacks/{feedbackId}/disputes` | `disputeFeedback` | session | 200, 401, 404, 409, 422, 503 | I02 基线 |
-| `POST /feedbacks/{feedbackId}/conclusions` | `concludeFeedback` | session | 200, 401, 404, 409, 422, 503 | I02 基线 |
+| `POST /feedbacks/{feedbackId}/disputes` | `disputeFeedback` | session | 200, 401, 403, 404, 409, 422, 503 | I02 基线 |
+| `POST /feedbacks/{feedbackId}/conclusions` | `concludeFeedback` | session | 200, 401, 403, 404, 409, 422, 503 | I02 基线 |
 | `POST /feedbacks/{feedbackId}/assignment` | `assignFeedback` | session | 200, 401, 403, 404, 409, 422, 503 | I02 基线 |
 | `GET /feedback-inbox` | `listFeedbackInbox` | session | 200, 400, 401, 403, 503 | I02 基线 |
 | `POST /feedbacks/{feedbackId}/acceptance` | `acceptFeedback` | session | 200, 401, 403, 404, 409, 503 | I02 基线 |
 | `GET /me/recent-courses` | `getRecentCourses` | session | 200, 401, 503 | 定义变更 |
 | `GET /me/recent-browsing` | `getRecentBrowsing` | session | 200, 400, 401, 503 | 定义变更 |
 | `GET /admin/statistics` | `getAdminStatistics` | session | 200, 400, 401, 403, 503 | I02 基线 |
-| `GET /admin/statistics/objects` | `getAdminObjectStatistics` | session | 200, 400, 401, 403, 404, 503 | I02 基线 |
+| `GET /admin/statistics/objects` | `getAdminObjectStatistics` | session | 200, 400, 401, 403, 503 | I02 基线 |
 | `GET /admin/statistics/feedback` | `getAdminFeedbackStatistics` | session | 200, 400, 401, 403, 503 | I02 基线 |
 | `POST /courses/{courseId}/review-requests` | `submitCourseReview` | session | 201, 400, 401, 403, 404, 409, 503 | I02 基线 |
 | `POST /courses/{courseId}/draft/materials` | `createCourseDraftMaterial` | session | 201, 400, 401, 403, 404, 409, 503 | Q-05 新增 |
@@ -81,9 +81,9 @@
 | `GET /public/course-categories` | `listPublicCourseCategories` | 公开 | 200, 503 | 定义变更 |
 | `GET /public/course-tags` | `listPublicCourseTags` | 公开 | 200, 400, 503 | I02 基线 |
 | `GET /public/course-discovery` | `discoverCourses` | 公开 | 200, 400, 503 | 定义变更 |
-| `GET /public/courses` | `searchPublicCourses` | 公开 | 200, 400, 500, 503 | 定义变更 |
+| `GET /public/courses` | `searchPublicCourses` | 公开 | 200, 400, 429, 500, 503 | 定义变更 |
 | `POST /courses` | `createCourse` | session | 201, 400, 401, 403, 404, 409, 503 | I02 基线 |
-| `GET /courses` | `searchCourses` | session | 200, 400, 401, 500, 503 | 定义变更 |
+| `GET /courses` | `searchCourses` | session | 200, 400, 401, 429, 500, 503 | 定义变更 |
 | `GET /courses/{courseId}` | `getCourse` | session | 200, 400, 401, 404, 503 | I02 基线 |
 | `GET /courses/{courseId}/toc` | `getCourseToc` | session | 200, 401, 404, 503 | I02 基线 |
 | `GET /courses/{courseId}/sections/{sectionId}` | `getCourseSection` | session | 200, 204, 400, 401, 404, 409, 503 | I02 基线 |
@@ -91,10 +91,10 @@
 | `PUT /courses/{courseId}/draft/sections/{sectionId}/body` | `saveDraftSectionBody` | session | 200, 400, 401, 403, 404, 409, 422, 503 | I02 基线 |
 | `GET /courses/{courseId}/sections/{sectionId}/references/{referenceId}/open` | `openSectionReference` | session | 302, 400, 401, 404, 409, 503 | I02 基线 |
 | `GET /materials/{materialId}/open` | `openMaterial` | session | 302, 400, 401, 403, 404, 409, 503 | I02 基线 |
-| `POST /learning/visits` | `recordLearningVisit` | session | 204, 400, 401, 404, 409, 503 | I02 基线 |
+| `POST /learning/visits` | `recordLearningVisit` | session | 204, 400, 401, 403, 404, 409, 503 | I02 基线 |
 | `GET /courses/{courseId}/visit-count` | `getCourseVisitCount` | session | 200, 401, 404, 503 | I02 基线 |
 | `GET /feedbacks` | `listOwnFeedback` | session | 200, 401, 422, 503 | I02 基线 |
-| `POST /feedbacks` | `submitFeedback` | session | 201, 400, 401, 404, 409, 422, 503 | I02 基线 |
+| `POST /feedbacks` | `submitFeedback` | session | 201, 400, 401, 403, 404, 409, 422, 503 | I02 基线 |
 | `GET /feedbacks/{feedbackId}` | `getFeedback` | session | 200, 401, 404, 503 | I02 基线 |
 | `GET /admin/llm-calls/summary` | `summarizeModelCalls` | session | 200, 400, 401, 403, 503 | 定义变更 |
 | `GET /admin/llm-calls` | `listModelCalls` | session | 200, 400, 401, 403, 503 | I02 基线 |
