@@ -126,6 +126,34 @@ public class CourseAuthoringService extends CourseSupport {
     }
 
     @Transactional(readOnly = true)
+    public CourseViews.AdminCoursePage listAll(Actor actor, String keyword, int page, int size) {
+        if (!actor.admin()) {
+            throw CourseFailure.forbidden();
+        }
+        String term = keyword == null ? "" : keyword.strip();
+        long total = repo.adminCourseCount(term);
+        long offset = pageOffset(page, size);
+        if (offset >= total || offset > Integer.MAX_VALUE) {
+            return new CourseViews.AdminCoursePage(List.of(), page, size, total);
+        }
+        var courses = repo.adminCourses(term, (int) offset, size);
+        var ids = courses.stream().map(course -> course.id).toList();
+        var statuses = repo.latestReviewStatuses(ids);
+        var maintainers = repo.courseMaintainers(ids);
+        var names = displayNames(maintainers.stream().map(row -> row.accountId).distinct().toList());
+        Map<UUID, List<CourseViews.AccountSummary>> byCourse = new HashMap<>();
+        for (var row : maintainers) {
+            byCourse.computeIfAbsent(row.courseId, ignored -> new ArrayList<>()).add(
+                    new CourseViews.AccountSummary(row.accountId, names.getOrDefault(row.accountId, row.accountId.toString())));
+        }
+        var rows = courses.stream().map(course -> new CourseViews.AdminCourseRow(course.id, course.name,
+                byCourse.getOrDefault(course.id, List.of()),
+                course.currentPublishedContentId != null ? PUBLISHED : course.firstPublishedAt == null ? DRAFT : "OFFLINE",
+                statuses.getOrDefault(course.id, "NOT_SUBMITTED"), course.updatedAt)).toList();
+        return new CourseViews.AdminCoursePage(rows, page, size, total);
+    }
+
+    @Transactional(readOnly = true)
     public CourseViews.CourseDraftView getDraft(Actor actor, UUID courseId) {
         CourseEntity course = requireEditor(courseId, actor);
         CourseContentEntity draft = draft(courseId);
@@ -324,7 +352,7 @@ public class CourseAuthoringService extends CourseSupport {
             int to = Math.min(from + size, rows.size());
             List<CourseViews.TaxonomyEntry> items = rows.subList(from, to).stream()
                     .map(value -> new CourseViews.TaxonomyEntry(value.id, value.name, value.status,
-                            value.directoryRevision))
+                            value.directoryRevision, value.sortOrder))
                     .toList();
             return new CourseViews.TaxonomyPage(items, page, size, rows.size());
         }
@@ -333,7 +361,7 @@ public class CourseAuthoringService extends CourseSupport {
         int to = Math.min(from + size, rows.size());
         List<CourseViews.TaxonomyEntry> items = rows.subList(from, to).stream()
                 .map(value -> new CourseViews.TaxonomyEntry(value.id, value.name, value.status,
-                        value.directoryRevision))
+                        value.directoryRevision, value.sortOrder))
                 .toList();
         return new CourseViews.TaxonomyPage(items, page, size, rows.size());
     }
@@ -344,32 +372,41 @@ public class CourseAuthoringService extends CourseSupport {
         if (!actor.admin()) {
             throw CourseFailure.forbidden();
         }
+        if (request.sortOrder() != null && request.sortOrder() < 0) {
+            throw CourseFailure.badRequest("INVALID_REQUEST", "Sort order must be non-negative.");
+        }
         if ("category".equals(kind)) {
             CourseCategoryEntity entry = repo.category(directoryId, true).orElseThrow(() ->
                     CourseFailure.notFound("DIRECTORY_NOT_FOUND", "Category not found."));
             requireDirectoryRevision(entry.directoryRevision, request.expectedDirectoryRevision());
             applyDirectoryChange(entry.status, entry.id, request, true, entry.name);
-            entry.status = request.disabled() != null && request.disabled() ? "DISABLED" : "ACTIVE";
+            if (request.disabled() != null) {
+                entry.status = request.disabled() ? "DISABLED" : "ACTIVE";
+            }
             if (request.sortOrder() != null) {
                 entry.sortOrder = request.sortOrder();
             }
             entry.directoryRevision++;
             entry.updatedAt = Instant.now();
             repo.flush();
-            return new CourseViews.TaxonomyEntry(entry.id, entry.name, entry.status, entry.directoryRevision);
+            return new CourseViews.TaxonomyEntry(entry.id, entry.name, entry.status, entry.directoryRevision,
+                    entry.sortOrder);
         }
         CourseTagEntity entry = repo.tag(directoryId, true).orElseThrow(() ->
                 CourseFailure.notFound("DIRECTORY_NOT_FOUND", "Tag not found."));
         requireDirectoryRevision(entry.directoryRevision, request.expectedDirectoryRevision());
         applyDirectoryChange(entry.status, entry.id, request, false, entry.name);
-        entry.status = request.disabled() != null && request.disabled() ? "DISABLED" : "ACTIVE";
+        if (request.disabled() != null) {
+            entry.status = request.disabled() ? "DISABLED" : "ACTIVE";
+        }
         if (request.sortOrder() != null) {
             entry.sortOrder = request.sortOrder();
         }
         entry.directoryRevision++;
         entry.updatedAt = Instant.now();
         repo.flush();
-        return new CourseViews.TaxonomyEntry(entry.id, entry.name, entry.status, entry.directoryRevision);
+        return new CourseViews.TaxonomyEntry(entry.id, entry.name, entry.status, entry.directoryRevision,
+                entry.sortOrder);
     }
 
     @Transactional
@@ -603,14 +640,14 @@ public class CourseAuthoringService extends CourseSupport {
     private CourseViews.TaxonomyEntry categoryEntry(UUID id) {
         return repo.category(id, false)
                 .map(value -> new CourseViews.TaxonomyEntry(value.id, value.name, value.status,
-                        value.directoryRevision))
+                        value.directoryRevision, value.sortOrder))
                 .orElse(null);
     }
 
     private CourseViews.TaxonomyEntry tagEntry(UUID id) {
         return repo.tag(id, false)
                 .map(value -> new CourseViews.TaxonomyEntry(value.id, value.name, value.status,
-                        value.directoryRevision))
+                        value.directoryRevision, value.sortOrder))
                 .orElse(null);
     }
 
@@ -740,7 +777,7 @@ public class CourseAuthoringService extends CourseSupport {
                 throw CourseFailure.conflict("DIRECTORY_IN_USE", "The directory entry is still used by a public course.");
             }
         }
-        if ((request.disabled() == null || !request.disabled()) && !"ACTIVE".equals(status)) {
+        if (Boolean.FALSE.equals(request.disabled()) && !"ACTIVE".equals(status)) {
             if (repo.directoryNameExists(category ? "category" : "tag", normalize(name), directoryId)) {
                 throw CourseFailure.conflict("DIRECTORY_NAME_EXISTS", "The directory name already exists.");
             }
