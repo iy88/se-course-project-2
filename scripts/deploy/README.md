@@ -54,7 +54,7 @@
 
 - 由负责人核对要发布的提交，然后在本地执行 `git push gitea main`。在 Jenkins 配置 Pipeline script from SCM：Gitea SSH 仓库 `git@192.168.3.223:iy88/se-course-project-2.git`，分支 `*/main`，脚本 `Jenkinsfile`，凭据 `project2-gitea-readonly`。Jenkinsfile 使用相同的内网地址；Job 不需要另设环境变量。GitHub Actions 独立跑开发检查；Jenkins 不读 GitHub、不查 Actions 状态。
 - 使用 Jenkins 当前可用的 Linux 节点，不要求专用标签。复用 Project1 已注册的 Jenkins Tools：`jdk-27`、`maven-3.10.1`、`node-latest`。Agent 须有 Python 3.12+、Bash、GNU coreutils、Git、SSH 和 `frontend/package.json` 指定版本的 pnpm；Node 与 `.node-version` 一致。启用 Pipeline、SSH Agent、Generic Webhook Trigger 插件，预先登记 Gitea 与 `ubuntu-pve` 的 SSH 主机密钥。
-- Jenkins 检出任务开始时的 Gitea `main`，先运行部署工具的单测和 Shell 语法检查，再并行构建前后端、打包并自动部署。应用单测、IT 与 E2E 留在 GitHub CI。后端执行 Jenkins Tools 提供的 `mvn -Dmaven.test.skip=true clean package`，前端执行冻结锁文件安装及生产构建。两端 SPA、应用和维护 JAR 绑定同一个 Gitea SHA，工作区产物随构建结束清理。
+- Jenkins 检出任务开始时的 Gitea `main`，先运行部署工具的单测和 Shell 语法检查，再并行构建前后端、打包并自动部署。应用单测、IT 与 E2E 留在 GitHub CI。后端执行 `mvn -B -ntp --ignore-transitive-repositories -Dmaven.test.skip=true clean package`，忽略依赖 POM 引入的额外仓库，避免向 Flyway 声明的第三方仓库请求前缀元数据。前端执行冻结锁文件安装及生产构建。两端 SPA、应用和维护 JAR 绑定同一个 Gitea SHA，工作区产物随构建结束清理。
 - 打包脚本同时核对并放入 `scripts/deploy/release-contract.json`（MQ 协议版本、必要队列和新队列清单）；发布器用它与当前活动发布和数据库状态做发布／回退兼容预检。
 - Jenkins 记录实际检出的 SHA，并用 Jenkinsfile 指定的 `deploy@192.168.3.221`（`ubuntu-pve`）和 Jenkins 凭据 `project2-deploy-ssh` 上传同一 SHA 的发布包。任务与目标机分别串行；多次推送时以每次任务实际检出的 `main` 为准。首次初始化完成后，Job 的 **Build Now** 也走同一条发布路径。
 
