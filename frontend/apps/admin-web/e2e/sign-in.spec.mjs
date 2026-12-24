@@ -1,3 +1,4 @@
+import { loginExpiryTests } from "../../../e2e/support/login-expiry.mjs";
 import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
@@ -53,4 +54,11 @@ test.describe("管理端登录", () => {
     await expect(page).toHaveURL(/\/sign-in(?:\?|$)/);
     await expect(page.getByRole("heading", { name: "管理员登录" })).toBeVisible();
   });
+});
+
+loginExpiryTests({
+  path: "/sign-in",
+  landing: "/accounts",
+  setup: async (context) => (await mockAdminApi(context)).signedOutOnServer,
+  submit: (page) => signIn(page, { navigate: false }),
 });

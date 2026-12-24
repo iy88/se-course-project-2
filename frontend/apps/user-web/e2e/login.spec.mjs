@@ -1,3 +1,4 @@
+import { loginExpiryTests } from "../../../e2e/support/login-expiry.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 
@@ -55,4 +56,18 @@ test("a rate-limited sign-in shows the retry window without estimating it", asyn
   );
   await expect(page.getByRole("button", { name: "登录", exact: true })).toBeEnabled();
   await expect(refreshEntryButton(page)).toHaveCount(0);
+});
+
+loginExpiryTests({
+  path: "/login",
+  landing: "/dashboard",
+  setup: async (context) => {
+    const account = createAccountDouble();
+    await account.attach(context);
+    return () => {
+      account.state.signedInEmail = null;
+      account.state.issuedAt = null;
+    };
+  },
+  submit: (page) => fillCredentials(page, "student@example.test", "mock-pass-1234"),
 });

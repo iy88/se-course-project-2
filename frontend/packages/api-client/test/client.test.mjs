@@ -617,3 +617,39 @@ test("I02 navigation uses stable course IDs and a same-origin authorized referen
   });
   assert.equal(parseCourseReadingPath("//other.invalid"), undefined);
 });
+
+test("sign-in only refreshes rejected entry tokens and stops if refresh fails", async (t) => {
+  const calls = [];
+  let failure;
+  const adapter = async (config) => {
+    calls.push(config.url);
+    const [status, code] =
+      config.url === "/account/entry-context" ? [503, "SERVICE_UNAVAILABLE"] : failure;
+    throw new AxiosError("HTTP failure", undefined, config, undefined, {
+      status,
+      config,
+      headers: {},
+      data: { code },
+    });
+  };
+  t.mock.method(
+    axios,
+    "create",
+    (config) => new axios.Axios({ ...axios.defaults, ...config, adapter }),
+  );
+  const { account } = createApiClient();
+  const signIn = () => account.signIn({ email: "sample@example.test", password: "example" }, "old");
+  for (const [status, code] of [
+    [401, "INVALID_CREDENTIALS"],
+    [403, "ACCOUNT_DISABLED"],
+    [429, "ACCOUNT_ENTRY_RATE_LIMITED"],
+    [503, "SERVICE_UNAVAILABLE"],
+  ]) {
+    failure = [status, code];
+    await assert.rejects(signIn(), { status, code });
+    assert.deepEqual(calls.splice(0), ["/account/session"]);
+  }
+  failure = [403, "CSRF_INVALID"];
+  await assert.rejects(signIn(), { status: 503, code: "SERVICE_UNAVAILABLE" });
+  assert.deepEqual(calls, ["/account/session", "/account/entry-context"]);
+});

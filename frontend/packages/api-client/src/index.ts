@@ -182,6 +182,31 @@ export function createApiClient(onUnauthorized?: () => void) {
     }
   }
 
+  const entryContext = () => request<Schemas["EntryContext"]>("/account/entry-context");
+
+  async function signIn(
+    body: Schemas["SignInRequest"],
+    entryToken: string,
+    refreshEntry = entryContext,
+  ) {
+    const submit = (token: string) =>
+      request<Schemas["IdentityView"]>("/account/session", {
+        method: "POST",
+        body,
+        csrf: { entryToken: token },
+        handleUnauthorized: false,
+      });
+    try {
+      return await submit(entryToken);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 403 && error.code === "CSRF_INVALID")) {
+        throw error;
+      }
+      const fresh = await refreshEntry();
+      return submit(fresh.csrfToken);
+    }
+  }
+
   return {
     request,
     adminAccounts: adminAccountMethods(request),
@@ -190,18 +215,12 @@ export function createApiClient(onUnauthorized?: () => void) {
     qa: qaMethods(request),
     account: {
       ...accountLifecycleMethods(request),
-      entryContext: () => request<components["schemas"]["EntryContext"]>("/account/entry-context"),
+      entryContext,
       session: () =>
         request<components["schemas"]["IdentityView"]>("/account/session", {
           handleUnauthorized: false,
         }),
-      signIn: (body: components["schemas"]["SignInRequest"], entryToken: string) =>
-        request<components["schemas"]["IdentityView"]>("/account/session", {
-          method: "POST",
-          body,
-          csrf: { entryToken },
-          handleUnauthorized: false,
-        }),
+      signIn,
       signOut: () => request<void>("/account/session", { method: "DELETE", csrf: "origin-only" }),
     },
   };
