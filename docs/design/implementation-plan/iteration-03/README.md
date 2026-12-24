@@ -1,6 +1,8 @@
 # I03 实施计划：问答、模型执行与学习反馈闭环
 
-状态：设计评审候选，非开工批准。以 #114 合并后的 `main@a9d1ff56` 核对实际 I02 实现与契约。[#112](https://github.com/iy88/se-course-project-2/issues/112) 已结案，[#76](https://github.com/iy88/se-course-project-2/issues/76) 保留生产验收交接；[I03-05](05-release.md#生产发布与发布后验证)统一承担 I02 和 I03 的生产发布及发布后验收。[#111](https://github.com/iy88/se-course-project-2/issues/111) 独立交付角色重构，I03-05 承接三角色部署、发布及回退验证。
+**I03 已结案。** [阶段记录](../03-阶段准入与验收安排.md#i03-验收结论)和[总清单](https://github.com/iy88/se-course-project-2/issues/116)记录交付内容和实测结果。
+
+以 #114 合并后的 `main@a9d1ff56` 核对实际 I02 实现与契约。[#112](https://github.com/iy88/se-course-project-2/issues/112) 已结案，[#76](https://github.com/iy88/se-course-project-2/issues/76) 保留生产验收交接；[I03-05](05-release.md#生产发布与发布后验证)统一承担 I02 和 I03 的生产发布及发布后验收。[#111](https://github.com/iy88/se-course-project-2/issues/111) 独立交付角色重构，I03-05 承接三角色部署、发布及回退验证。
 
 ## 范围
 
