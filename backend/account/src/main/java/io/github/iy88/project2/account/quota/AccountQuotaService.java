@@ -504,32 +504,36 @@ public class AccountQuotaService implements ModelBudgetPort {
 
     @Override
     public void release(UUID attemptId, ReleaseBasis basis) {
+        releaseWithUsage(attemptId, basis);
+    }
+
+    @Override
+    public UsageRecord releaseWithUsage(UUID attemptId, ReleaseBasis basis) {
         if (attemptId == null || basis == null) {
             throw new IllegalArgumentException("A budget release requires an attempt and basis");
         }
         boolean joined = TransactionSynchronizationManager.isActualTransactionActive();
-        transactions.executeWithoutResult(status -> releaseInTransaction(attemptId, basis, joined));
+        return transactions.execute(status -> releaseInTransaction(attemptId, basis, joined));
     }
 
-    private void releaseInTransaction(UUID attemptId, ReleaseBasis basis, boolean joined) {
+    private UsageRecord releaseInTransaction(UUID attemptId, ReleaseBasis basis, boolean joined) {
         ReservationRow snapshot = findReservation(attemptId);
         if (snapshot == null) {
-            return;
+            return null;
         }
         QuotaPolicy policy = lockPolicy("SHARE").orElseThrow();
         StateRow state = lockState(snapshot.accountId(), snapshot.policyRevision(), snapshot.globalResetEpoch());
         ReservationRow reservation = lockReservation(attemptId);
         if (reservation == null || !"RESERVED".equals(reservation.reservationStatus())) {
-            return;
+            return null;
         }
         boolean unknown = QuotaProgress.unknownTerminal(basis, joined, reservation.operation());
         boolean current = currentGeneration(policy, state, reservation);
         if (reservation.progress().reported()) {
-            settleLocked(reservation, new Settlement(attemptId, null, reservation.progress().usage(),
+            return settleLocked(reservation, new Settlement(attemptId, null, reservation.progress().usage(),
                     SettlementState.PARTIAL), current);
-            return;
         }
-        releaseLocked(reservation, windowsForUpdate(reservation), time.get(), unknown, null, current);
+        return releaseLocked(reservation, windowsForUpdate(reservation), time.get(), unknown, null, current);
     }
 
     private UsageRecord releaseLocked(ReservationRow reservation, Map<UUID, WindowRow> windows, Instant now,
@@ -797,7 +801,8 @@ public class AccountQuotaService implements ModelBudgetPort {
     private static UsageRecord usageRecord(ReservationRow row) {
         return new UsageRecord(row.attemptId(), row.reservationId(), row.reservationStatus(),
                 row.estimatedCost(), row.settledCost(), row.releasedCost(),
-                BudgetMode.valueOf(row.budgetMode()), row.accountId(), row.pricingVersion());
+                BudgetMode.valueOf(row.budgetMode()), row.accountId(), row.pricingVersion(),
+                row.progress().reported() ? row.progress().usage() : null);
     }
 
     private static <T> T required(T value) {
