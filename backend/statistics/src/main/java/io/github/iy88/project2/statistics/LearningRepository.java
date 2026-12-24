@@ -1,5 +1,6 @@
 package io.github.iy88.project2.statistics;
 
+import io.github.iy88.project2.core.time.TrendBucket;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -134,6 +135,12 @@ class LearningRepository {
         return result;
     }
 
+    private static String bucket(Instant from, Instant to) {
+        return TrendBucket.hourly(from, to)
+                ? "floor(extract(epoch FROM (occurred_at - CAST(:from AS timestamptz))) / 3600)"
+                : "CAST(occurred_at AT TIME ZONE 'Asia/Shanghai' AS date)";
+    }
+
     // One snapshot for both grains: distinct students cannot be summed across sources or days.
     List<Object[]> learningTotals(Instant from, Instant to) {
         return em.createNativeQuery("""
@@ -146,42 +153,42 @@ class LearningRepository {
                     UNION ALL
                     SELECT account_id, occurred_at, 'question', false FROM public.student_question_projection
                 )
-                SELECT CAST(occurred_at AT TIME ZONE 'Asia/Shanghai' AS date) AS day,
+                SELECT %s AS day,
                        COUNT(DISTINCT account_id), COUNT(*) FILTER (WHERE kind = 'course'),
                        COUNT(*) FILTER (WHERE section_visit), COUNT(*) FILTER (WHERE kind = 'material'),
                        COUNT(*) FILTER (WHERE kind = 'question')
                 FROM activity WHERE occurred_at >= :from AND occurred_at < :to
                 GROUP BY GROUPING SETS ((day), ()) ORDER BY day NULLS FIRST
-                """).setParameter("from", from).setParameter("to", to).getResultList();
+                """.formatted(bucket(from, to))).setParameter("from", from).setParameter("to", to).getResultList();
     }
 
     List<Object[]> dailyCourseVisits(UUID courseId, Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day, COUNT(*) AS visits
+                SELECT %s AS day, COUNT(*) AS visits
                 FROM public.learning_visit
                 WHERE counts_as_student AND course_id = :courseId AND occurred_at >= :from AND occurred_at < :to
                 GROUP BY 1 ORDER BY 1
-                """).setParameter("courseId", courseId).setParameter("from", from).setParameter("to", to)
+                """.formatted(bucket(from, to))).setParameter("courseId", courseId).setParameter("from", from).setParameter("to", to)
                 .getResultList();
     }
 
     List<Object[]> dailySectionVisits(UUID sectionId, Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day, COUNT(*) AS visits
+                SELECT %s AS day, COUNT(*) AS visits
                 FROM public.learning_visit
                 WHERE counts_as_student AND section_id = :sectionId AND occurred_at >= :from AND occurred_at < :to
                 GROUP BY 1 ORDER BY 1
-                """).setParameter("sectionId", sectionId).setParameter("from", from).setParameter("to", to)
+                """.formatted(bucket(from, to))).setParameter("sectionId", sectionId).setParameter("from", from).setParameter("to", to)
                 .getResultList();
     }
 
     List<Object[]> dailyMaterialVisitsOf(UUID materialId, Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day, COUNT(*) AS visits
+                SELECT %s AS day, COUNT(*) AS visits
                 FROM public.material_open_projection
                 WHERE counts_as_student AND material_id = :materialId AND occurred_at >= :from AND occurred_at < :to
                 GROUP BY 1 ORDER BY 1
-                """).setParameter("materialId", materialId).setParameter("from", from).setParameter("to", to)
+                """.formatted(bucket(from, to))).setParameter("materialId", materialId).setParameter("from", from).setParameter("to", to)
                 .getResultList();
     }
 

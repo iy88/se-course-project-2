@@ -1,9 +1,9 @@
 package io.github.iy88.project2.feedback;
 
+import io.github.iy88.project2.core.time.TrendBucket;
 import io.github.iy88.project2.feedback.stats.FeedbackMetrics;
 
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,7 +12,7 @@ import java.util.TreeSet;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Feedback aggregates with Asia/Shanghai fact-day submission and reply buckets. */
+/** Feedback aggregates with hourly or daily submission and reply buckets. */
 @Service
 public class FeedbackStatistics {
     private final JpaFeedbackMetrics metrics;
@@ -26,23 +26,22 @@ public class FeedbackStatistics {
     @Transactional(readOnly = true)
     public View read(Instant from, Instant to) {
         FeedbackMetrics.Snapshot snapshot = metrics.snapshot(from, to);
-        Map<LocalDate, Long> submitted = byDay(feedbacks.dailySubmitted(from, to));
-        Map<LocalDate, Long> replied = byDay(feedbacks.dailyReplied(from, to));
-        var factDays = new TreeSet<LocalDate>();
-        factDays.addAll(submitted.keySet());
-        factDays.addAll(replied.keySet());
-        List<Daily> daily = factDays.stream().map(day -> {
-            FeedbackDays.Window window = FeedbackDays.clip(day, from, to);
-            return new Daily(window.from(), window.to(), submitted.getOrDefault(day, 0L),
+        Map<TrendBucket, Long> submitted = byBucket(feedbacks.dailySubmitted(from, to), from, to);
+        Map<TrendBucket, Long> replied = byBucket(feedbacks.dailyReplied(from, to), from, to);
+        var buckets = new TreeSet<TrendBucket>();
+        buckets.addAll(submitted.keySet());
+        buckets.addAll(replied.keySet());
+        List<Daily> daily = buckets.stream().map(day -> {
+            return new Daily(day.from(), day.to(), submitted.getOrDefault(day, 0L),
                     replied.getOrDefault(day, 0L));
         }).toList();
         return new View(snapshot, from, to, Instant.now(), daily);
     }
 
-    private static Map<LocalDate, Long> byDay(List<Object[]> rows) {
-        Map<LocalDate, Long> counts = new HashMap<>();
+    private static Map<TrendBucket, Long> byBucket(List<Object[]> rows, Instant from, Instant to) {
+        Map<TrendBucket, Long> counts = new HashMap<>();
         for (Object[] row : rows) {
-            counts.put(FeedbackDays.dateOf(row[0]), ((Number) row[1]).longValue());
+            counts.put(TrendBucket.of(row[0], from, to), ((Number) row[1]).longValue());
         }
         return counts;
     }

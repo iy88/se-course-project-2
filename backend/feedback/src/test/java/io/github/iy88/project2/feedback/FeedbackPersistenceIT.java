@@ -224,6 +224,12 @@ class FeedbackPersistenceIT {
         assertThat(boundary.daily().getLast().bucketTo()).isEqualTo(to);
         assertThat(boundary.daily().getLast().submitted()).isOne();
         assertThat(boundary.daily().getLast().replied()).isOne();
+        Instant start = Instant.parse("2026-12-03T15:25:00Z");
+        var hourly = statistics.read(start, start.plusSeconds(86400));
+        assertThat(hourly.daily().getFirst().bucketFrom()).isEqualTo(start);
+        assertThat(hourly.daily().getFirst().bucketTo()).isEqualTo(start.plusSeconds(3600));
+        assertThat(hourly.daily().getFirst().replied()).isOne();
+        assertThat(hourly.daily().getFirst().submitted()).isOne();
     }
 
     private static void insertFeedback(JdbcTemplate jdbc, UUID feedbackId, Instant submittedAt, String fingerprint) {

@@ -136,6 +136,13 @@ class JpaModelCallRepositoryIT {
             var usage = new ModelUsageService(repository);
             var total = new ModelUsagePort.UsageTotals(1, 4, 3, 1, 0, 1, 32, 6, 38, 1, 0L, 0L);
             var summary = usage.summarize(filter);
+            var anchor = FROM.plusSeconds(1800);
+            var hours = usage.summarizeWithDaily(new ModelUsagePort.Filter(anchor, anchor.plusSeconds(86400),
+                    null, null, Purpose.SEARCH_QUERY, null));
+            assertThat(hours.daily()).extracting(ModelUsagePort.DailyBucket::bucketFrom)
+                    .containsExactly(anchor, anchor.plusSeconds(20 * 3600));
+            assertThat(hours.daily().getFirst().bucketTo()).isEqualTo(anchor.plusSeconds(3600));
+            assertThat(hours.summary().totals().sentCount()).isEqualTo(2);
 
             assertThat(summary.totals()).isEqualTo(total);
             assertThat(summary.byModel()).containsExactly(

@@ -2,12 +2,15 @@ package io.github.iy88.project2.statistics;
 
 import java.time.Duration;
 
-/** Shared interpretation of the 7-day and 30-day statistics periods. */
+/** Shared interpretation of the rolling statistics periods. */
 public final class StatisticsPeriods {
     private StatisticsPeriods() {
     }
 
     public static Duration of(String raw) {
+        if ("24h".equals(raw)) {
+            return Duration.ofHours(24);
+        }
         if (raw == null || raw.equals("7d")) {
             return Duration.ofDays(7);
         }

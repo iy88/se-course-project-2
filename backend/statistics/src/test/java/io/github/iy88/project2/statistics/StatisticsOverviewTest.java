@@ -37,6 +37,13 @@ class StatisticsOverviewTest {
     }
 
     @Test
+    void supportsRollingHours() {
+        when(learning.overview(any(), any())).thenReturn(emptyOverview());
+        overview.read("24h");
+        assertThat(capturedWindow()).isEqualTo(Duration.ofHours(24));
+    }
+
+    @Test
     void rejectsUnknownPeriod() {
         assertThatThrownBy(() -> overview.read("1y"))
                 .isInstanceOfSatisfying(LearningFailure.class, failure ->

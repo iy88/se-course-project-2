@@ -320,6 +320,23 @@ class LearningPersistenceIT {
         var object = statistics.object("course", course, from, to);
         assertThat(object.daily()).hasSize(2);
         assertThat(object.visitsInPeriod()).isEqualTo(2);
+
+        Instant anchor = Instant.parse("2025-10-01T15:27:00Z");
+        UUID isolated = UUID.randomUUID();
+        for (long offset : new long[] {-1, 0, 3599, 3600, 86399, 86400}) {
+            insertVisit(jdbc, isolated, content, section, anchor.plusSeconds(offset));
+        }
+        var end = anchor.plusSeconds(86400);
+        var hourly = statistics.object("course", isolated, anchor, end);
+        assertThat(hourly.studentsTotal()).isEqualTo(6);
+        assertThat(hourly.visitsInPeriod()).isEqualTo(4);
+        assertThat(hourly.daily()).extracting(LearningViews.DailyObjectVisits::visits).containsExactly(2L, 1L, 1L);
+        assertThat(hourly.daily().getFirst().bucketFrom()).isEqualTo(anchor);
+        assertThat(hourly.daily().getLast().bucketTo()).isEqualTo(end);
+        assertThat(statistics.overview(anchor, end).daily()).extracting(LearningViews.DailyLearning::activeStudents)
+                .containsExactly(2L, 1L, 1L);
+        assertThat(statistics.object("section", section, anchor, end).daily()).hasSize(3);
+        assertThat(statistics.object("material", isolated, anchor, end).daily()).isEmpty();
     }
 
     private static void insertVisit(JdbcTemplate jdbc, UUID course, UUID content, UUID section, Instant occurredAt) {
