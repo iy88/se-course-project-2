@@ -26,8 +26,8 @@ class WorkflowTest(unittest.TestCase):
     def test_full_ci_label_controls_scope_and_manual_dispatch_runs_everything(self):
         triggers = self.workflow["on"]
         self.assertIn("workflow_dispatch", triggers)
-        self.assertTrue({"opened", "reopened", "synchronize", "labeled", "unlabeled"}
-                        <= set(triggers["pull_request"]["types"]))
+        self.assertEqual(set(triggers["pull_request"]["types"]), {"opened", "reopened", "synchronize"})
+        self.assertEqual(select("workflow_dispatch", "", "")[0], AREAS)
         plan = self.jobs["changes"]["steps"][-1]
         self.assertEqual(plan["env"]["FULL_CI"], "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}")
         base, head = "b" * 40, "a" * 40
@@ -36,19 +36,14 @@ class WorkflowTest(unittest.TestCase):
             for forced, expected in ((False, set()), (True, AREAS), (False, set())):
                 self.assertEqual(select("pull_request", base, head, force=forced)[0], expected)
 
-    def test_unrelated_labels_cannot_replace_a_pending_run_or_publish_a_gate(self):
-        ignored = "github.event.label.name && github.event.label.name != 'full-ci'"
-        active = "!github.event.label.name || github.event.label.name == 'full-ci'"
+    def test_pr_runs_share_a_concurrency_group_and_always_publish_the_required_gate(self):
         concurrency = self.workflow["concurrency"]
-        group = " ".join(concurrency["group"].split())
-        self.assertEqual(group, "${{ github.workflow }}-${{ " + ignored +
-                         " && format('label-{0}', github.run_id) || github.event.pull_request.number || github.run_id }}")
-        self.assertEqual(concurrency["cancel-in-progress"],
-                         "${{ github.event_name == 'pull_request' && (" + active + ") }}")
-        self.assertEqual(self.jobs["changes"]["if"], "${{ " + active + " }}")
-        self.assertEqual(self.gate["if"], "always() && (" + active + ")")
-        self.assertEqual(self.gate["name"], "${{ " + ignored + " && 'Ignored PR label' || 'Quality Gate' }}")
-        self.assertIn(ignored + " && 'Ignored PR label' ||", self.workflow["run-name"])
+        self.assertEqual(concurrency["group"], "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}")
+        self.assertEqual(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}")
+        self.assertNotIn("if", self.jobs["changes"])
+        self.assertEqual(self.gate["if"], "always()")
+        self.assertEqual(self.gate["name"], "Quality Gate")
+        self.assertNotIn("github.event.label.", self.workflow["run-name"])
 
     def test_all_required_jobs_are_direct_dependencies(self):
         tests = {f"backend-{name}" for name in self.shards}
