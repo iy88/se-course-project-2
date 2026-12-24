@@ -227,7 +227,9 @@ class MaterialAccessTest {
     }
 
     @Test
-    void draftPreviewReturnsASignatureWithoutRecordingAFact() {
+    void materialMaintainerCanStillPreviewAnUnpublishedFileWithoutRecordingAFact() {
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.empty());
+        when(versions.byMaterial(MATERIAL)).thenReturn(List.of(version(MaterialVersionStatus.EDITING)));
         when(ports.resolveDraftReference(any(), any(), eq(SECTION), eq(REFERENCE))).thenReturn(reference());
 
         String url = access.previewDraftReference(ACTOR, false, COURSE, CONTENT, 3, SECTION, REFERENCE, NOW);
@@ -253,16 +255,42 @@ class MaterialAccessTest {
     }
 
     @Test
-    void previewRejectsAnOldLogicalFileAndNonMaintainer() {
+    void previewRejectsAnOldLogicalFile() {
         when(ports.resolveDraftReference(any(), any(), eq(SECTION), eq(REFERENCE))).thenReturn(
                 new CoursePorts.SectionReference(reference().binding(), FILE, CoursePorts.DisplayMode.PDF));
         assertEquals("MATERIAL_FILE_NOT_FOUND", failureCode(() -> access.previewDraftReference(ACTOR, false, COURSE,
                 CONTENT, 3, SECTION, REFERENCE, NOW)));
+    }
 
+    @Test
+    void collaboratorPreviewsOnlyThePublicFileEvenWhenANewerDraftExists() {
+        UUID other = UUID.randomUUID();
+        when(ports.resolveDraftReference(new CoursePorts.Subject(other),
+                new CoursePorts.DraftAccessContext(COURSE, CONTENT, 3), SECTION, REFERENCE)).thenReturn(reference());
+        when(versions.byMaterial(MATERIAL)).thenReturn(List.of(
+                version(UUID.randomUUID(), MaterialVersionStatus.EDITING), version()));
+
+        assertEquals(SIGNED, access.previewDraftReference(other, false, COURSE, CONTENT, 3, SECTION, REFERENCE, NOW));
+        verify(versions, never()).byMaterial(any());
+        verify(uploads).signConfirmed(OBJECT, NOW);
+        verify(facts, never()).persist(any());
+    }
+
+    @Test
+    void collaboratorCannotPreviewPrivateWithdrawnOrUnboundMaterial() {
         when(ports.resolveDraftReference(any(), any(), eq(SECTION), eq(REFERENCE))).thenReturn(reference());
         UUID other = UUID.randomUUID();
-        assertEquals("MATERIAL_NOT_MAINTAINED", failureCode(() -> access.previewDraftReference(other, false, COURSE,
-                CONTENT, 3, SECTION, REFERENCE, NOW)));
+        org.junit.jupiter.api.function.Executable preview = () ->
+                access.previewDraftReference(other, false, COURSE, CONTENT, 3, SECTION, REFERENCE, NOW);
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.empty());
+        assertEquals("MATERIAL_NOT_PUBLIC", failureCode(preview));
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.of(version(MaterialVersionStatus.OFF_SHELF)));
+        assertEquals("MATERIAL_OFF_SHELF", failureCode(preview));
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.of(version()));
+        when(ports.activeProjection(any(), any())).thenReturn(
+                new CoursePorts.ActiveProjection(List.of(), List.of(), List.of(), List.of()));
+        assertEquals("MATERIAL_NOT_PUBLIC", failureCode(preview));
+        verify(uploads, never()).signConfirmed(any(), any());
     }
 
     @Test

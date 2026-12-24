@@ -120,7 +120,7 @@ public class MaterialAccess {
         return signed;
     }
 
-    /** Draft preview never records a visit fact and never falls back to the published version. */
+    /** Draft previews never record visits. Only material maintainers and admins may see private revisions. */
     @Transactional(readOnly = true)
     public String previewDraftReference(UUID actorId, boolean admin, UUID courseId, UUID contentId,
             long draftRevision, UUID sectionId, UUID referenceId, Instant now) {
@@ -129,10 +129,8 @@ public class MaterialAccess {
         MaterialEntity material = materials.find(reference.binding().materialId(), false)
                 .orElseThrow(() -> MaterialFailure.notFound("MATERIAL_NOT_FOUND", "Material not found."));
         requireLogicalFile(material, reference.logicalFileId());
-        if (!admin && !material.currentMaintainerId().equals(actorId)) {
-            throw MaterialFailure.forbidden("MATERIAL_NOT_MAINTAINED", "You do not maintain this material.");
-        }
-        MaterialFileEntity file = bindableFile(material);
+        MaterialFileEntity file = admin || material.currentMaintainerId().equals(actorId)
+                ? bindableFile(material) : publicPreviewFile(material);
         if (file.objectId() == null || file.uploadState() != MaterialUploadState.CONFIRMED) {
             throw MaterialFailure.conflict("FILE_NOT_CONFIRMED", "The file is not confirmed.");
         }
@@ -229,6 +227,12 @@ public class MaterialAccess {
             throw MaterialFailure.conflict("MATERIAL_VERSION_SUPERSEDED",
                     "The material changed while the open request was being prepared.");
         }
+    }
+
+    private MaterialFileEntity publicPreviewFile(MaterialEntity material) {
+        MaterialVersionEntity version = resolveVersion(material, null, false);
+        requirePubliclyBound(material.id());
+        return requireOpenableFile(version, null, false);
     }
 
     private MaterialFileEntity bindableFile(MaterialEntity material) {

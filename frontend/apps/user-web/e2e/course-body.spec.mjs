@@ -101,3 +101,35 @@ test("所见即所得插入资料切换源码与预览保存不丢引用", async
     expect.arrayContaining(["r1", newReferenceId]),
   );
 });
+
+test("草稿图片与 PDF 被拒绝时只显示中文提示，恢复后可重新预览", async ({ page }) => {
+  await openEditor(page);
+  const editor = page.locator(".wysiwyg-editor");
+  await editor.getByText("这是第一节正文。").click();
+  await page.keyboard.press("End");
+  await chooseMaterial(page, "课程讲义.pdf");
+  const routePattern = "**/references/*/preview?*";
+  await page.route(routePattern, (route) =>
+    route.fulfill({
+      status: 403,
+      json: { code: "MATERIAL_NOT_MAINTAINED", traceId: "private-id" },
+    }),
+  );
+  await page.getByRole("button", { name: "保存小节正文" }).click();
+  await expect(page.getByText("小节正文已保存。")).toBeVisible();
+  for (const mode of ["所见即所得", "预览"]) {
+    await page.getByRole("button", { name: mode, exact: true }).click();
+    const cards = page.locator(".markdown-material-card");
+    await expect(cards.getByRole("alert")).toHaveText([/无法预览此资料/u, /无法预览此资料/u]);
+    await expect(cards.locator("iframe, a")).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText(/MATERIAL_NOT_MAINTAINED|private-id/u);
+  }
+  await page.unroute(routePattern);
+  await page.getByRole("button", { name: "所见即所得" }).click();
+  await expect(editor.locator(".markdown-material-image")).toBeVisible();
+  await expect(editor.locator("iframe")).toHaveAttribute("src", /^blob:/u);
+  await expect(editor.getByRole("link", { name: "在新窗口打开 PDF" })).toHaveAttribute(
+    "href",
+    /^blob:/u,
+  );
+});

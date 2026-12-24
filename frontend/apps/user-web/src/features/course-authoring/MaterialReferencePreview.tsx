@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { SectionMaterialReference } from "./api";
 
 const displayModeLabels: Record<SectionMaterialReference["displayMode"], string> = {
@@ -53,7 +53,6 @@ export function MaterialReferencePreview({
   persisted: boolean;
   fileName?: string;
 }) {
-  const [failed, setFailed] = useState(false);
   if (!persisted || draftRevision < 1) {
     return (
       <div className="markdown-material-card" data-reference-id={reference.referenceId}>
@@ -66,40 +65,10 @@ export function MaterialReferencePreview({
   return (
     <div className="markdown-material-card" data-reference-id={reference.referenceId}>
       <MaterialCardHeader reference={reference} fileName={fileName} />
-      {reference.displayMode === "IMAGE" ? (
-        failed ? (
-          <p className="markdown-material-error" role="alert">
-            资料嵌入失败：无法加载图片预览，请检查资料是否可用或稍后重试。
-          </p>
-        ) : (
-          <img
-            className="markdown-material-image"
-            src={url}
-            alt={fileName ?? "资料图片预览"}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            onError={() => setFailed(true)}
-          />
-        )
-      ) : null}
-      {reference.displayMode === "PDF" ? (
-        <>
-          <iframe
-            className="markdown-material-pdf"
-            src={url}
-            title={fileName ? `PDF 预览：${fileName}` : "PDF 资料预览"}
-            referrerPolicy="no-referrer"
-          />
-          <a
-            className="markdown-material-download"
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            在新窗口打开 PDF
-          </a>
-        </>
-      ) : null}
+      {reference.displayMode === "IMAGE" && (
+        <ImagePreview key={url} url={url} fileName={fileName} />
+      )}
+      {reference.displayMode === "PDF" && <PdfPreview key={url} url={url} fileName={fileName} />}
       {reference.displayMode === "DOWNLOAD" ? (
         <a
           className="markdown-material-download"
@@ -111,5 +80,83 @@ export function MaterialReferencePreview({
         </a>
       ) : null}
     </div>
+  );
+}
+
+type PreviewProps = { url: string; fileName?: string };
+
+function PreviewError() {
+  return (
+    <p className="markdown-material-error" role="alert">
+      无法预览此资料。请确认你有权查看该版本，或稍后重试。
+    </p>
+  );
+}
+
+function ImagePreview({ url, fileName }: PreviewProps) {
+  const [failed, setFailed] = useState(false);
+  return failed ? (
+    <PreviewError />
+  ) : (
+    <img
+      className="markdown-material-image"
+      src={url}
+      alt={fileName ?? "资料图片预览"}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function PdfPreview({ url, fileName }: PreviewProps) {
+  const [source, setSource] = useState<string | null>();
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let objectUrl: string | undefined;
+    // An iframe renders API errors as documents. Only give it a verified PDF response.
+    async function load() {
+      const response = await fetch(url, { signal, referrerPolicy: "no-referrer" });
+      if (
+        !response.ok ||
+        response.headers.get("content-type")?.split(";")[0]?.trim() !== "application/pdf"
+      ) {
+        throw new Error("PDF unavailable");
+      }
+      const pdf = await response.blob();
+      if ((await pdf.slice(0, 5).text()) !== "%PDF-") throw new Error("Invalid PDF");
+      if (signal.aborted) return;
+      objectUrl = URL.createObjectURL(pdf);
+      setSource(objectUrl);
+    }
+    void load().catch(() => {
+      if (!signal.aborted) setSource(null);
+    });
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [url]);
+
+  if (source === null) return <PreviewError />;
+  if (!source) return <p className="muted">正在加载 PDF…</p>;
+  return (
+    <>
+      <iframe
+        className="markdown-material-pdf"
+        src={source}
+        title={fileName ? `PDF 预览：${fileName}` : "PDF 资料预览"}
+        referrerPolicy="no-referrer"
+      />
+      <a
+        className="markdown-material-download"
+        href={source}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        在新窗口打开 PDF
+      </a>
+    </>
   );
 }
