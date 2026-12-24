@@ -1,8 +1,8 @@
 # I03 PostgreSQL、索引与对象归属
 
-以 [D0 数据表](../../detailed-design/key-designs/TASK-001-数据与表设计.md) 与迁移源码为准。当前集成候选采用 V1—V12 分模块空库基线，执行租约与投递状态由各模块直接建表定义。引用直接归属回答版本，不恢复已废弃的段落表和事件。
+以 [D0 数据表](../../detailed-design/key-designs/TASK-001-数据与表设计.md) 与迁移源码为准。本地合并版本采用 V1—V13 分模块空库基线，执行租约与投递状态由各模块直接建表定义。引用直接归属回答版本，不恢复已废弃的段落表和事件。
 
-## 迁移清单（V1—V12）
+## 迁移清单（V1—V13）
 
 | 文件 | 范围 |
 |---|---|
@@ -16,10 +16,11 @@
 | `V8__feedback_baseline.sql` | 反馈主表（含 QA 引用数组与 `feedback_qa_scope` CHECK）、相关材料、事件、转办请求 |
 | `V9__notification_baseline.sql` | 通知 Outbox 与通知 |
 | `V10__qa_baseline.sql` | QA 会话（`generated_title` 与同会话的 `title_question_id` 成对写入）、首轮标题任务（`qa_title_task` 按生成 ID 去重）/问题/回答/活动、反馈证据、生成与上下文、受理期限 `intake_deadline`、到期预约 `scheduled_deadline`、附件及提取心跳 `lease_heartbeat_at` 和活跃代次索引、现行引用 `qa_citation` 与依据 `qa_answer_basis`、流事件/批次、模型阶段、`qa_llm_message`/`qa_llm_call`/输入与对象引用、跨切片守卫 |
-| `V11__maintenance_redrive.sql` | 维护角色专用的索引清理重投函数和轮次审计表 |
-| `V12__recovery_ledger.sql` | 业务事务回执、待确认索引、检查点清单和数据库实例标识 |
+| `V11__semantic_projections.sql` | 课程语料、学习索引、推荐与网络投影、异步任务及回执 |
+| `V12__maintenance_redrive.sql` | 维护角色专用的索引清理重投函数和轮次审计表 |
+| `V13__recovery_ledger.sql` | 业务事务回执、待确认索引、检查点清单和数据库实例标识 |
 
-## 现行存储契约（以 V1—V12 源码为准）
+## 现行存储契约（以 V1—V13 源码为准）
 
 - **唯一原文**：`qa_llm_message` 实际列为 `message_id, role, message_status, content, thinking, source, source_version_id, answer_version_id, created_at, updated_at, sealed_at`；`role` 为 SYSTEM/USER/ASSISTANT，`message_status` 为 PREPARING/STREAMING/COMPLETED/FAILED/UNKNOWN，`source` 为 SYSTEM_TEMPLATE/APPLICATION_CONTEXT/QUESTION_VERSION/ANSWER_VERSION/PLAN_OUTPUT/ASSISTANT_OUTPUT/EFFECTIVE_INPUT。每回答至多一条原文消息由部分唯一索引 `qa_llm_message_answer_version`（`answer_version_id IS NOT NULL`）约束；`qa_llm_text_is_trace_safe` 约束 content/thinking；CHECK 覆盖来源配对、ASSISTANT thinking、非空 thinking、sealed/status 配对与 COMPLETED 必须有内容或思考；`qa_llm_message_guard` 禁止改写/删除已封存消息，并强制 content/thinking 仅追加、状态合法推进与 updated_at 不回退。回答原文和思考只存在该表，`qa_answer_version` 不存正文副本，缺失思考为 NULL、不得造空串。
 - **回答、会话与活动**：`qa_session` 保存入口来源及 CHECK、归档配对、历史/删除/流序号非负；`(id, active_answer_id)` 延迟复合 FK 指向回答，问题父回答复合 FK `qa_question_parent_answer_fk` 使用 RESTRICT；问题/回答/活动均按会话复合归属，活动保持 `(session_id, question_id)` 唯一。`qa_question_attachment` 以 `(question_version_id, ordinal)` 为 PK、`(question_version_id, attachment_id)` 唯一，并用 `(session_id, attachment_id)` 复合外键关联同会话的已确认附件。
@@ -46,6 +47,6 @@
 
 ## 空库执行与验收边界
 
-1. 空库顺序执行 V1—V12，核验 Flyway 历史恰有 12 条成功的版本记录、Hibernate 结构、两份只读诊断及重复启动幂等。
+1. 空库顺序执行 V1—V13，核验 Flyway 历史恰有 13 条成功的版本记录、Hibernate 结构、两份只读诊断及重复启动幂等。
 2. 本候选按空库验收。已执行旧版 V2、V4、V6 或 V10 的数据库会有校验和差异。可丢弃环境经确认后可用新空库初始化，需保留数据的环境应另行制定升级方案。不得仅修改 Flyway 历史来绕过校验。
 3. `QaKContractMigrationTest` 核对脚本版本、模块归属及约束，`QaKContractMigrationIT` 验证空库建表、租约字段、附件活跃代次索引、邮件状态约束、问答与额度守卫。正式发布前仍须独立登记证据。

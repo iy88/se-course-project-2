@@ -1,11 +1,11 @@
 # Elasticsearch 检索投影、发布一致性与恢复
 
-D0 草案 0.1.1，2026-12-05。依据 [Issue #33](https://github.com/iy88/se-course-project-2/issues/33)、[Issue #32](https://github.com/iy88/se-course-project-2/issues/32)、[ADR-03](../../decisions/adr/ADR-03-Spring-AI自实现RAG.md) 和现有 [问答与历史](问答与历史.md) 契约。本文只定义生产设计；MVP 已验证的 Elasticsearch、`cross_fields`、kNN 和 RRF 行为作为实现参考，不直接成为生产状态协议。
+D0 草案 0.1.1，2026-12-05。依据 [Issue #33](https://github.com/iy88/se-course-project-2/issues/33)、[Issue #32](https://github.com/iy88/se-course-project-2/issues/32)、[ADR-03](../../decisions/adr/ADR-03-应用内RAG编排与模型服务适配.md) 和现有 [问答与历史](问答与历史.md) 契约。本文只定义生产设计；MVP 已验证的 Elasticsearch、`cross_fields`、kNN 和 RRF 行为作为实现参考，不直接成为生产状态协议。
 
 ## 决策边界
 
 - PostgreSQL 是资料版本、提取快照、检索资格、发布指针、任务执行代次和问答历史的唯一事实源。Elasticsearch 是可重建的检索投影，不承担业务资格或活动版本判定。
-- Elasticsearch 同索引承载中文 BM25 与 dense vector kNN，应用仍通过 Spring AI 和既有问答编排执行召回、资格复核、重排、图文预算和生成。
+- Elasticsearch 同索引承载中文 BM25 与 dense vector kNN，问答、检索和模型模块协作完成召回、资格复核、重排、图文预算和生成。
 - PostgreSQL 的 `qa_index_chunk.embedding` 使用 pgvector 的 `vector` 类型保存文档向量，不建立 HNSW、IVFFlat 或其他 pgvector 向量索引。向量快照用于恢复和重建 Elasticsearch，不参与在线 ANN 查询。
 - PostgreSQL 的 embedding generation 记录实际模型 ID 和维度。列使用无固定维度的 `vector`，应用在写入和查询时校验维度；模型或维度变化创建新全库代和新 Elasticsearch 索引，不混用向量。
 - Redis 继续承担 Session、跨实例协调和短时通知；OSS 继续保存原件和图文派生对象。二者不保存 Elasticsearch 的权威活动指针。
@@ -17,7 +17,7 @@ Lucene 本地索引、`IndexWriter`、`SearcherManager`、本地索引卷和 pgv
 
 当前可复现基线为 Java 27、Spring Boot 4.1.2、Elasticsearch 9.5.7 和官方 `co.elastic.clients:elasticsearch-rest5-client:9.5.0`，依赖与启动方式见 [Elasticsearch MVP 实验台](../../../../experiments/rag-mvp-elasticsearch/README.md)。这组版本已在 MVP 中跑通索引创建、Bulk、BM25 与 kNN。升级任一组件前必须重新验证官方兼容矩阵、mapping、客户端 API 和恢复流程，不能只按主版本号替换依赖。
 
-每个全库 `embeddingGeneration` 使用独立索引，名称为 `ELASTICSEARCH_INDEX_PREFIX + embeddingGeneration`，例如部署前缀 `rag-chunks-gdev-` 与代次键 `g<generation-key>` 组成 `rag-chunks-gdev-g<generation-key>`。索引映射设置 `dynamic: strict`，首版可使用 1 primary shard、0 replica；副本和分片数按容量验证决定。
+每个全库 `embeddingGeneration` 使用独立索引，名称为 `ELASTICSEARCH_INDEX_PREFIX + embeddingGeneration`，例如部署前缀 `rag-chunks-gdev-` 与代次键 `g<generation-key>` 组成 `rag-chunks-gdev-g<generation-key>`。索引映射设置 `dynamic: strict`，首版可使用 1 primary shard、0 replica。
 
 | 字段 | 类型或配置 | 用途 |
 |---|---|---|
@@ -72,7 +72,6 @@ Bulk 部分失败、连接中断或超时未知时保留当前 attempt 与诊断
 执行代次只能阻止旧 Worker 推进 PG 指针，不能撤销已经发出的网络请求。attempt 隔离因此是必要条件：接管者激活新 attempt 后，旧 Worker 即使迟到 Bulk 成功，也只写入自己的旧 scope，不能修改新活动的 manifest 或切片。查询、验证和清理始终使用 PG 指向的精确 attempt scope。
 
 索引按 PREPARE → EMBEDDING_WAIT → ES_WRITE_VERIFY → ACTIVATE 分段。PREPARE 冻结提取和切片输入并登记 Model 批量向量任务；任务保存阶段版本、目标及所需模型任务 ID 集合。完成事件锁后核对阶段、任务与输入引用，提交最后一批结果时一次性登记 ES 写入。各阶段提交下一意图后 ACK，等待向量不占用索引分片。正常阶段切换可引用本次已冻结的有效快照；若 ES 写入已开始后发生中断，重新执行分配新 build attempt，可复制经核验的 PG 向量快照，旧 Bulk 只影响旧 scope。全库重建按同样阶段为范围内资料分派子任务，检查所有对象与源修订后原子切换全库代。清理以精确旧 scope 为目标，执行时复核活动指针和保留规则。
-
 
 ## 检索与候选一致性
 
@@ -151,13 +150,13 @@ Elasticsearch 备份只用于加速恢复，不能成为版本权威。每次执
 
 [本地回放和检查点测试](../../test-cases/reports/九项本地定向复验.md)记录 PostgreSQL 克隆库、对象存储替身和领域状态的验证结果。
 
-### 备份与恢复演练
+### 备份与恢复条件
 
 每次可恢复备份形成同一清单下的 PostgreSQL 基础备份与目标 LSN、Elasticsearch 快照、索引 mapping/设置摘要、ledger head 和上述检查点 manifest。清单至少记录 Java、Spring Boot、Elasticsearch、Java Client 的精确版本，向量维度、similarity、HNSW `m`/`ef_construction`、`num_candidates`、分片与副本配置，以及 PG base backup、目标 LSN、system identifier 和 timeline。
 
-恢复演练在隔离环境执行：先按目标 LSN 恢复 PG 并核对 system identifier/timeline/LSN，再恢复同版本 Elasticsearch 快照，验证 mapping 摘要和集群健康；按检查点证明规则回放 ledger，完成活动 scope/manifest/文档数和摘要对账后才开放只读查询。校验代表性查询的召回集合或预登记结果、生成代与活动指针，确认旧 Session、任务执行代次和 `searchRecoveryEpoch` 验证均失效。记录实际备份与恢复耗时、数据量、索引和快照大小、P95、CPU/内存峰值及所有降级步骤，并据实测确定 RPO 和 RTO。
+恢复时核对 PostgreSQL 实例、时间线、目标 LSN 与 Elasticsearch 快照的版本和映射摘要。系统按检查点回放变更，完成活动索引代次、文档数和摘要对账后开放查询。
 
-`experiments/rag-mvp/benchmark/实验记录与结论.md` 中的 256,000 条合成语料结果只证明选型和实现可行性，不替代生产容量验收。正式容量结论必须使用具有代表性的资料、真实切片分布和目标量级，重新记录上述指标。
+[混合召回实验](../../../../experiments/rag-mvp/benchmark/实验记录与结论.md)使用 256,000 条合成语料比较检索方案。
 
 PostgreSQL 恢复到较早时点也必须生成新的 `recoveryEpoch`，使旧 Session、任务执行代次和检索验证失效。应用将 ES、OSS、recovery ledger 和 PG 交叉对账后再开放材料型问答；先按[公共 MQ 恢复与运维互斥](异步任务与可靠事件.md#故障恢复与运维互斥)隔离旧拓扑并重建有效意图；较新 ES 文档或 OSS 对象不得反向恢复较旧 PG 已撤下的资料。
 

@@ -1,6 +1,6 @@
 @startuml ACT-03
-' Version: 0.1.4
-' Version-Datetime: 2026-12-01T23:41:44+08:00
+' Version: 0.1.5
+' Version-Datetime: 2026-12-24T10:08:07+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -44,7 +44,7 @@ if (需要修订资料?) then (是)
   :修订并提交候选新版；\n反馈保持处理中，当前版继续可用;
   |管理员|
   if (修订通过审核?) then (是)
-    :启用新版，关联课程统一生效;
+    :核验新版索引，成功后关联课程统一切换;
   else (否)
     :保留被驳回版及当前可用版；\n修改后再送审使用新版本标识;
   endif

@@ -74,4 +74,4 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ## 迁移与验证
 
-空库执行 V1—V12 迁移。V10 包含首轮标题任务、恢复索引与终态约束。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。
+空库执行 V1—V13 迁移。V10 包含首轮标题任务、恢复索引与终态约束。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。

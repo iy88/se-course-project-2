@@ -1,9 +1,9 @@
 <!--
-Version: 0.1.4
-Version-Datetime: 2026-12-24T11:20:54+08:00
+Version: 0.1.5
+Version-Datetime: 2026-12-24T12:36:21+08:00
 -->
 
-# 公共契约候选
+# 学习推荐与知识网络公共契约
 
 ## 1. 模块及唯一写入责任
 
@@ -80,7 +80,7 @@ LearnerScanRef = {upperAccountId?, scanOpenedAt}，由 statistics 在短事务�
 | Method/path | 输入/限制 | 输出 |
 | --- | --- | --- |
 | GET /api/v1/me/recommendations | limit 默认4，1..20 | recommendationAvailability = EMPTY / READY / UPDATING；computedAt 可空、items（共享课程卡字段、rank、reason 可空） |
-| GET /api/v1/semantic-network | mode=COURSE，focusCourseId 可选，cursor 可选，limit 默认60/最大100 | networkAvailability、projectionId、computedAt、nodes、edges、nextCursor；全局列表稳定排序（有焦点先按已计算近邻，无焦点按当前合法课程 ID），不根据临时查询打分 |
+| GET /api/v1/semantic-network | mode=COURSE，focusCourseId 可选，projectionId 可选，cursor 可选，limit 默认60/最大100 | networkAvailability、projectionId、computedAt、nodes、edges、nextCursor；全局列表稳定排序（有焦点先按已计算近邻，无焦点按当前合法课程 ID），不根据临时查询打分 |
 | GET /api/v1/courses/{courseId}/semantic-network | focusSectionId 可选，includeCrossCourse=true/false，projectionId 可选，cursor 可选，limit 默认60/最大100 | 同 GraphView；课内节点及已算近邻/跨课端点，展开/分页固定投影 |
 | GET /api/v1/semantic-network/nodes | q 标题文本、courseId 可选、cursor、limit 默认20/最大50 | 当前可见标题的普通数据库查找，NodeSummary；不调用向量/ES 语义搜索 |
 
@@ -101,9 +101,9 @@ Node = nodeKey（COURSE:uuid 或 SECTION:courseUuid:sectionUuid）、nodeType、
 
 推荐原因必须当前可访问且版本有效；失效时省略 reason，不能返回已撤下节名。课程卡仅用既有公开字段；榜单相似度不返回用户。GraphView 空态明确 UPDATING / EMPTY，旧图仅过滤合法端点，模型换代不跨代混用。UI 不显示裸状态码。网络与推荐都可返回合法旧数据及 computedAt，后台更新不阻塞读。
 
-## 5. 配置及观测（候选初值）
+## 5. 配置及观测
 
-所有新键写入无秘密环境样例并验证范围/启动失败规则；不硬编码生产参数。以下为 feature 的 limits 默认值，真实配置以封板为准。
+下表列出语义模块的配置项和初值。部署时由应用启动校验参数范围。
 
 | 参数 | 初值 |
 | --- | --- |

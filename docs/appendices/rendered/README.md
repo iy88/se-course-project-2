@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.10
-Version-Datetime: 2026-12-05T17:07:32+08:00
+Version: 0.1.11
+Version-Datetime: 2026-12-24T10:32:38+08:00
 -->
 
 # 图源渲染索引
@@ -9,17 +9,17 @@ PNG 使用单一字体 PingFang SC（苹方），中文与西文均按该字体�
 
 | 图名称 | 可编辑源文件 | PNG | 像素尺寸 | DPI |
 |---|---|---|---|---|
-| ACT-01-检索回答与核对出处 | [PlantUML](../../appendices/models/ACT-01-检索回答与核对出处.puml) | [PNG](ACT-01-检索回答与核对出处.png) | 2729 × 3833 | 200 |
-| ACT-02-资料供给与课程开放 | [PlantUML](../../appendices/models/ACT-02-资料供给与课程开放.puml) | [PNG](ACT-02-资料供给与课程开放.png) | 2100 × 3770 | 200 |
-| ACT-03-反馈处理与共享资料修订 | [PlantUML](../../appendices/models/ACT-03-反馈处理与共享资料修订.puml) | [PNG](ACT-03-反馈处理与共享资料修订.png) | 3736 × 3460 | 200 |
-| CL-01-资料-版本-引用-回答-会话 | [PlantUML](../../appendices/models/CL-01-资料-版本-引用-回答-会话.puml) | [PNG](CL-01-资料-版本-引用-回答-会话.png) | 2118 × 2782 | 200 |
+| ACT-01-检索回答与核对出处 | [PlantUML](../../appendices/models/ACT-01-检索回答与核对出处.puml) | [PNG](ACT-01-检索回答与核对出处.png) | 2719 × 4759 | 200 |
+| ACT-02-资料供给与课程开放 | [PlantUML](../../appendices/models/ACT-02-资料供给与课程开放.puml) | [PNG](ACT-02-资料供给与课程开放.png) | 3744 × 4772 | 200 |
+| ACT-03-反馈处理与共享资料修订 | [PlantUML](../../appendices/models/ACT-03-反馈处理与共享资料修订.puml) | [PNG](ACT-03-反馈处理与共享资料修订.png) | 3838 × 3460 | 200 |
+| CL-01-资料-版本-引用-回答-会话 | [PlantUML](../../appendices/models/CL-01-资料-版本-引用-回答-会话.puml) | [PNG](CL-01-资料-版本-引用-回答-会话.png) | 2200 × 2782 | 200 |
 | CL-02-课程-草稿-上线内容-资料绑定-审核 | [PlantUML](../../appendices/models/CL-02-课程-草稿-上线内容-资料绑定-审核.puml) | [PNG](CL-02-课程-草稿-上线内容-资料绑定-审核.png) | 4127 × 2356 | 200 |
 | CL-03-反馈-处理与资料修订 | [PlantUML](../../appendices/models/CL-03-反馈-处理与资料修订.puml) | [PNG](CL-03-反馈-处理与资料修订.png) | 2854 × 1048 | 200 |
 | CL-04-用户-教师资格-账号状态 | [PlantUML](../../appendices/models/CL-04-用户-教师资格-账号状态.puml) | [PNG](CL-04-用户-教师资格-账号状态.png) | 1136 × 1191 | 200 |
-| ST-01-课程草稿审核与可见性 | [PlantUML](../../appendices/models/ST-01-课程草稿审核与可见性.puml) | [PNG](ST-01-课程草稿审核与可见性.png) | 1398 × 1840 | 200 |
-| ST-02-资料版本与可用性 | [PlantUML](../../appendices/models/ST-02-资料版本与可用性.puml) | [PNG](ST-02-资料版本与可用性.png) | 1180 × 1179 | 200 |
+| ST-01-课程草稿审核与可见性 | [PlantUML](../../appendices/models/ST-01-课程草稿审核与可见性.puml) | [PNG](ST-01-课程草稿审核与可见性.png) | 1363 × 1840 | 200 |
+| ST-02-资料版本与可用性 | [PlantUML](../../appendices/models/ST-02-资料版本与可用性.puml) | [PNG](ST-02-资料版本与可用性.png) | 1451 × 1179 | 200 |
 | ST-03-反馈处理与进度 | [PlantUML](../../appendices/models/ST-03-反馈处理与进度.puml) | [PNG](ST-03-反馈处理与进度.png) | 563 × 1001 | 200 |
-| ST-04-教师资格申请与账号启停 | [PlantUML](../../appendices/models/ST-04-教师资格申请与账号启停.puml) | [PNG](ST-04-教师资格申请与账号启停.png) | 1638 × 721 | 200 |
+| ST-04-教师资格申请与账号启停 | [PlantUML](../../appendices/models/ST-04-教师资格申请与账号启停.puml) | [PNG](ST-04-教师资格申请与账号启停.png) | 1775 × 721 | 200 |
 | UCD-01-系统用例总览 | [PlantUML](../../appendices/models/UCD-01-系统用例总览.puml) | [PNG](UCD-01-系统用例总览.png) | 725 × 1782 | 200 |
 
 ## 目录维护规范

@@ -1,6 +1,6 @@
 @startuml ST-01
-' Version: 0.1.4
-' Version-Datetime: 2026-12-02T13:19:27+08:00
+' Version: 0.1.6
+' Version-Datetime: 2026-12-24T10:32:34+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -25,8 +25,8 @@ state "课程" as Course {
     state "未开放" as NOTOPEN
     state "已开放" as OPEN
     [*] --> NOTOPEN
-    NOTOPEN --> OPEN : 课程审核通过（首次上线）
-    OPEN --> OPEN : 更新审核通过，学生看到新版绑定
+    NOTOPEN --> OPEN : 首次审核通过并完成发布核验
+    OPEN --> OPEN : 更新审核通过并完成发布核验
     OPEN --> NOTOPEN : 下线申请经管理员审核批准
     OPEN --> NOTOPEN : 关联资料撤下导致课程下线
   }
@@ -38,10 +38,10 @@ state "课程" as Course {
     state "已送审待批" as SUBMITTED
     [*] --> EDITING
     EDITING --> SUBMITTED : 提交审核
-    SUBMITTED --> SUBMITTED : 待审期间继续编辑，
+    SUBMITTED --> SUBMITTED : 编辑草稿，送审版本保持冻结
     SUBMITTED --> EDITING : 审核通过后保留更新草稿
     SUBMITTED --> EDITING : 驳回并记录理由
-    SUBMITTED --> EDITING : 撤回后重新送审
+    SUBMITTED --> EDITING : 撤回申请，保留草稿
   }
 
   --
@@ -51,7 +51,7 @@ state "课程" as Course {
     state "待批" as PENDING
     [*] --> NONE
     NONE --> PENDING : 提交上线／更新上线／下线申请
-    PENDING --> NONE : 通过（按 BR-07 核对所见草稿为最新后）
+    PENDING --> NONE : 通过（草稿与送审版本一致）
     PENDING --> NONE : 驳回并给理由
     PENDING --> NONE : 撤回
   }

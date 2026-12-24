@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.10
-Version-Datetime: 2026-12-05T21:35:00+08:00
+Version: 0.1.11
+Version-Datetime: 2026-12-24T10:46:57+08:00
 -->
 
 # TASK-002 账号教师资格与公共工程骨架
@@ -10,12 +10,12 @@ Version-Datetime: 2026-12-05T21:35:00+08:00
 | 负责人／决定权 | 金婉怡负责身份、Session、公共 JSON／Axios 约定、工程入口和 Flyway 工程约定。袁尚峰（`iy88`）复核设计 PR。 |
 | 阶段与追踪 | D0，FR-14、UC-08。交付类型为详细设计。 |
 | 目标 | 交付可供各模块设计授权和前端进入条件的身份契约，以及共同工程骨架设计。 |
-| 输入基线 | [RB-01](../../requirements/08-基线与人机协作.md)、[架构讨论稿](../../软件架构设计方案_讨论稿.md)及[公共契约清单](../detailed-design/03-公共契约交付清单.md)。实际版本与起点提交随任务登记。 |
+| 输入基线 | [RB-01](../../requirements/08-基线与人机协作.md)、[架构讨论稿](../../软件架构设计方案_讨论稿.md)及[公共契约清单](../detailed-design/03-公共契约交付清单.md)。合并版本见本表的分支与 PR 记录。 |
 | 独立设计输入 | 按 Project1 会话模式、RB-01 和公共清单独立完成。用匿名、学生、待批教师、教师、管理员和停用数据做设计样例，以约定的逻辑步骤描述构建与迁移入口。 |
 | 交界归属 | 各业务包自行设计对象级权限和业务错误；CI/CD 的执行顺序、门禁与发布由袁尚峰决定。 |
 | 事务、权限与幂等 | 角色和资格由服务端校验。明确登录后改密、停用、注销与现有会话撤销的事务关系；停用后拒绝登录及改密，覆盖 CSRF 和依赖失效情形。 |
 | 变更评审触发条件 | 角色、资格迁移、会话撤销、共享鉴权或 Flyway 工程入口变化。 |
-| 分支与 PR | 分支 `design/issue-12-account-engineering`，起点 `main@9493e9d`；Draft PR #30 已提交，Reviewers 请求袁尚峰（`iy88`）review。 |
+| 分支与 PR | `design/issue-12-account-engineering` 经 [PR #30](https://github.com/iy88/se-course-project-2/pull/30) 合入主线，合并提交 `dc4eb7c6`。 |
 | 协作入口与状态 | Issue [#12](https://github.com/iy88/se-course-project-2/issues/12) 由金婉怡负责；D0 设计已通过 [PR #30](https://github.com/iy88/se-course-project-2/pull/30) 合入。 |
 
 ## 交付登记

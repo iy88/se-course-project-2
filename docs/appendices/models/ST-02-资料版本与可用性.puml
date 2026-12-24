@@ -1,6 +1,6 @@
 @startuml ST-02
-' Version: 0.1.5
-' Version-Datetime: 2026-12-02T13:19:27+08:00
+' Version: 0.1.6
+' Version-Datetime: 2026-12-24T10:32:34+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -21,6 +21,8 @@ title ST-02 资料版本、可用性与历史引用
 
 state "候选版\n（已提交待审）" as CAND
 state "已通过待发布" as PUBLISH
+state "发布失败" as FAILED
+state "发布失效" as INVALID
 state "当前可用版" as CURRENT
 state "被替代旧版" as REPLACED
 state "已撤下" as WITHDRAWN
@@ -31,7 +33,10 @@ state "已撤回" as RETRACTED
 
 CAND --> PUBLISH : 审核通过
 PUBLISH --> CURRENT : 索引验证后原子激活
-PUBLISH --> RETRACTED : 撤下批准使候选失效
+PUBLISH --> FAILED : 发布失败，保留候选
+FAILED --> PUBLISH : 重试发布
+PUBLISH --> INVALID : 发布条件失效
+FAILED --> INVALID : 候选失效
 CAND --> REJECTED : 审核驳回
 CAND --> RETRACTED : 维护人撤回送审
 CURRENT --> REPLACED : 同资料新版索引原子激活

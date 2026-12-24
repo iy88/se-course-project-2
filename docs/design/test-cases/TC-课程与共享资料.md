@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.22
-Version-Datetime: 2026-12-24T11:02:45+08:00
+Version: 0.1.23
+Version-Datetime: 2026-12-24T12:36:21+08:00
 -->
 
 # TC 课程与共享资料
@@ -58,11 +58,11 @@ Version-Datetime: 2026-12-24T11:02:45+08:00
 - **正常路径**：TC-01、TC-02、TC-04、TC-07、TC-09、TC-10、TC-14、TC-15、TC-17。
 - **拒绝路径**：TC-05、TC-06、TC-08、TC-12、TC-14（版本与撤下拒绝）、TC-15（M-18 角色拒绝）。
 - **失败／恢复**：TC-06（版本过时）、TC-09（上传确认失败与票据重放）、TC-11（送审冻结、提取失败与重试、驳回不依赖 READY）、TC-12（影响变化）、TC-13（并发上线与撤下）、TC-16（清理意图崩溃回放）、TC-17（交接事务回滚）、TC-18（ES 投影崩溃回放与撤下资格）、TC-19（迟到提取结果隔离）、TC-20（逐资料修订回执）、TC-21（范围校验、重放与回滚）。
-- [普通操作与问答性能](reports/loadtest/测试报告.md)按驱动计时。[联合验收](../acceptance/最终部署验收记录.md)记录真实问答与引用打开，课程与资料的具体分支见逐项执行记录。
+- [普通操作与问答性能](../evidence/loadtest/测试报告.md)按驱动计时。[联合验收](../acceptance/最终部署验收记录.md)记录真实问答与引用打开，课程与资料的具体分支见逐项执行记录。
 
 ## 执行证据
 
-[IT-02](reports/integration/测试报告.md)记录联合发布与撤下的并发结果。[Playwright 文件统计](reports/frontend-playwright/回归统计.csv)区分课程页面回归和按配置跳过的真实搜索用例。[性能测试](reports/loadtest/测试报告.md)记录课程搜索与阅读的响应时间。
+[IT-02](reports/integration/测试报告.md)记录联合发布与撤下的并发结果。[Playwright 文件统计](reports/frontend-playwright/回归统计.csv)区分课程页面回归和按配置跳过的真实搜索用例。[性能测试](../evidence/loadtest/测试报告.md)记录课程搜索与阅读的响应时间。
 
 ## 确认
 
