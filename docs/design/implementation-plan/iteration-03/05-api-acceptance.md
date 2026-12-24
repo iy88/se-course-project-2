@@ -24,7 +24,7 @@
 | A-30 | 策略及 epoch 一致快照 | 非管理员/策略缺失 |
 | A-31 | 策略变更、全量 epoch reset；按 [A-31-SUCCESS](contract-fixtures.json) 校验 200 的精确字段，后端、生成客户端、管理端使用同一已提交代次 | 请求含 pricingVersion（含 null）或其他未声明字段返回 400，两个代次不变；同键返回原响应且不再递增代次；旧 revision/非法数值/授权竞争 |
 | A-32 | SELECTED 按 [A-32-SELECTED](contract-fixtures.json) 的 selectedAccounts/expectedPolicyRevision/expectedGlobalResetEpoch 整批 reset，返回每账号新 epoch；ALL 原语义不变，历史保留 | 旧 accountIds 请求 422 INPUT_INVALID；缺代次/重复/非管理员；任一选中或全局基线变化 409 ACCOUNT_SELECTION_STALE 整批回滚；策略 revision 409；同键重放/异负载；正常消费/窗到期/启停/角色转换不误拒绝 |
-| 既有 GET /account/llm-quota | 账号设置与问答侧栏同口径；CREDIT、剩余百分比、暂时占满及到期；首次获出站授权时即开始计时，供应商成功回执前即可读到起止时间 | 匿名 401、非适用账号 403、依赖不可用 503；管理员豁免并隐藏组件；响应不含在途金额或费率 |
+| 既有 GET /account/llm-quota | 账号设置与问答侧栏同口径；CREDIT、剩余百分比、暂时占满及到期；首次获出站授权时即开始计时，供应商成功回执前即可读到起止时间 | 匿名 401、非适用账号 403、依赖不可用 503；管理员豁免并显示本人最近 5 小时和 7 天已知 credits 和未计入次数；响应不含在途金额或费率 |
 | FB-01/02/03 | 两类反馈/本人详情/最小合法证据（无 thinking/规划/未绑定引用；共同原文渲染） | 重复、归档、越权、删除竞争、未接手管理员只摘要 |
 | FB-06 改派候选人 | 管理员 GET `/feedbacks/{feedbackId}/assignment-candidates` 返回 200 和当前合格维护人。问答反馈或无合格人选时返回空数组 | 匿名 401、非管理员 403、反馈或目标缺失 404、依赖不可用 503。选人后资格发生变化，提交改派返回 409 |
 | FB-04/05/06/07/09 + NT | 异议/回复/改派/受理/通知深链 | 旧修订/无权限/重投不增通知 |

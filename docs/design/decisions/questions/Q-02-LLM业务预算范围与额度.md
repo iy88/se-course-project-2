@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.12
-Version-Datetime: 2026-12-24T10:21:09+08:00
+Version: 0.1.13
+Version-Datetime: 2026-12-24T23:34:22+08:00
 -->
 
 # Q-02 LLM 业务预算范围与额度
@@ -18,6 +18,10 @@ Version-Datetime: 2026-12-24T10:21:09+08:00
 | 验证场景 | 初始/reset 后未开窗、独立换窗、双窗竞争、跨窗软结算、reset 与出站授权的两个提交顺序、未知与重复回执；管理员与系统调用豁免但计入全站观测；测试／CI 持有真实凭据时启动或门禁失败。详见 [TC-QM](../../test-cases/LLM额度管理.md) |
 | 协作入口 | [Issue #32](https://github.com/iy88/se-course-project-2/issues/32) |
 | 关闭证据 | 见下方记录、[PR #39](https://github.com/iy88/se-course-project-2/pull/39) 与 [TC-QM](../../test-cases/LLM额度管理.md)。生产额度值和目标环境实测证据随实现登记 |
+
+## 管理员本人用量
+
+管理员继续豁免预算。模型模块按登录账号和实际出站时间统计最近 5 小时和 7 天的管理员调用，账号设置和问答侧栏共用[本人额度查询](../../detailed-design/interfaces/账号与身份.md#本人模型额度)。两处均展示无限标记、已知 credits 和未计入的调用数。此项只改变本人读视图，不影响扣额和重置。
 
 ## 中断与结算
 
