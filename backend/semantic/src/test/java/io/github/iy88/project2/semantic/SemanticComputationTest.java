@@ -58,6 +58,20 @@ class SemanticComputationTest {
     }
 
     @Test
+    void validatesNetworkComputeLimits() {
+        var defaults = new SemanticSettings(new MockEnvironment());
+        assertThat(defaults.computeThreads).isEqualTo(2);
+        assertThat(defaults.blockSize).isEqualTo(128);
+        assertThat(defaults.networkMemoryMb).isEqualTo(512);
+        for (var key : List.of("COMPUTE_THREADS", "BLOCK_SIZE", "MEMORY_MB")) {
+            for (var value : List.of("0", "1025")) {
+                assertThatThrownBy(() -> new SemanticSettings(new MockEnvironment()
+                        .withProperty("SEMANTIC_NETWORK_" + key, value))).isInstanceOf(IllegalArgumentException.class);
+            }
+        }
+    }
+
+    @Test
     void validatesWorkerConnectionTimeout() {
         var environment = new MockEnvironment();
         assertThat(new SemanticSettings(environment).mqConnectionTimeoutMs()).isEqualTo(3000);
@@ -75,9 +89,12 @@ class SemanticComputationTest {
         assertThatThrownBy(() -> new SemanticSettings(new MockEnvironment()
                 .withProperty("SEMANTIC_EMA_ALPHA", "NaN"))).isInstanceOf(IllegalArgumentException.class);
         var settings = new SemanticSettings(new MockEnvironment());
-        var cache = new NeighborCache(mock(), settings, "test", JsonMapper.builder().build());
-        cache.put("key", List.of());
-        assertThat(cache.read("key", 1)).isNull();
+        var cache = new PersonalRecommendationCache(mock(), settings, "test", JsonMapper.builder().build());
+        assertThatThrownBy(() -> cache.put(null, "key", List.of())).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> cache.read(null, "key")).isInstanceOf(NullPointerException.class);
+        var account = UUID.randomUUID();
+        cache.put(account, "key", List.of());
+        assertThat(cache.read(account, "key")).isNull();
         assertThat(cache.errors.sum()).isOne();
         assertThat(cache.misses.sum()).isOne();
     }

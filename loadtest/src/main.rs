@@ -51,6 +51,9 @@ struct Options {
   workers: u16,
   #[arg(long,default_value_t=240,value_parser=clap::value_parser!(u32).range(1..=3600))]
   ready_secs: u32,
+  /// Worker memory estimate in MiB for building the semantic network.
+  #[arg(long, default_value_t=512, value_parser=clap::value_parser!(u16).range(1..=1024))]
+  network_memory_mb: u16,
   /// 1.0 preserves recorded relative timings.
   #[arg(long, default_value = "1.0")]
   replay_speed: f64,
@@ -243,6 +246,7 @@ impl Inputs {
         serde_json::to_vec_pretty(&json!({
             "run_id":id,"suite":opts.suite,"users":opts.users,"seeded_accounts":accounts,"apis":opts.apis,
             "workers":opts.workers,"scheduler":1,"seed_ms":seed_ms,
+            "network_memory_mb":opts.network_memory_mb,
             "provider":"offline-replay","speed":opts.replay_speed,"fault":opts.fault.label(),
             "fault_every":opts.fault_every,"overlap":opts.overlap,
             "profile_sha256":profile_hash()?,
@@ -472,6 +476,15 @@ mod tests {
       unreachable!()
     };
     *opts
+  }
+
+  #[test]
+  fn network_memory_matches_worker_bounds() {
+    assert_eq!(run_options(&[]).network_memory_mb, 512);
+    assert_eq!(run_options(&["--network-memory-mb", "1"]).network_memory_mb, 1);
+    for value in ["0", "1025"] {
+      assert!(Cli::try_parse_from(["cli", "run", "--network-memory-mb", value]).is_err());
+    }
   }
 
   #[test]

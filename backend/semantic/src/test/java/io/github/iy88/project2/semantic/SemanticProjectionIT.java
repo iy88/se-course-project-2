@@ -81,10 +81,11 @@ class SemanticProjectionIT {
     private Corpora corpora;
     private ProfileStore profiles;
     private SemanticComputation jobs;
+    private MatrixNeighbors matrix;
     private ReadPolicy policy;
     private NetworkReader reader;
     private RedisClient client;
-    private NeighborCache cache;
+    private PersonalRecommendationCache cache;
     private List<CourseEntry> visible = List.of(a, b);
 
     @BeforeEach
@@ -99,6 +100,9 @@ class SemanticProjectionIT {
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("semantic",
                 java.util.Map.of("spring.jpa.hibernate.ddl-auto", "none", "spring.flyway.enabled", "false")));
         context.registerBean("dataSource", javax.sql.DataSource.class, () -> data);
+        var settings = new SemanticSettings(new MockEnvironment().withProperty("SEMANTIC_QUERY_BATCH_SIZE", "1"));
+        context.registerBean(SemanticSettings.class, () -> settings);
+        context.registerBean(NetworkBuildStore.class);
         context.register(Config.class);
         context.refresh();
         jdbc = new JdbcTemplate(data);
@@ -107,14 +111,15 @@ class SemanticProjectionIT {
         String redis = settings("it.envFile").getProperty("REDIS_URL");
         assertThat(redis).matches("redis://127[.]0[.]0[.]1:[0-9]+(?:/[0-9]+)?");
         client = RedisClient.create(redis);
-        var settings = new SemanticSettings(new MockEnvironment().withProperty("SEMANTIC_QUERY_BATCH_SIZE", "1"));
-        cache = new NeighborCache(client.connect(), settings, database, json);
+        cache = new PersonalRecommendationCache(client.connect(), settings, database, json);
         var index = new VectorIndex(jdbc);
-        var query = new ExactNeighbors(jdbc, settings, cache);
+        var query = new PersonalRecommendationQuery(jdbc, settings, cache);
         profiles = new ProfileStore(jdbc, json, cache);
         policy = new ReadPolicy(accounts, catalog, source, corpora, settings);
+        matrix = new MatrixNeighbors(settings);
         jobs = new SemanticComputation(new VectorProjection(source, catalog, index, corpora, dirty, settings, json),
-                new NetworkProjection(corpora, index, query, settings, source, jdbc, json),
+                new NetworkProjection(corpora, settings, source, json,
+                        context.getBean(NetworkBuildStore.class), matrix),
                 new PersonalProjection(learning, accounts, catalog, source, corpora, index, query, profiles,
                         settings, dirty, json),
                 new LearnerRefresh(learning, accounts, source, profiles, dirty, settings, json));
@@ -148,6 +153,9 @@ class SemanticProjectionIT {
 
     @AfterEach
     void close() {
+        if (matrix != null) {
+            matrix.close();
+        }
         if (client != null) {
             client.shutdown();
         }
@@ -189,7 +197,8 @@ class SemanticProjectionIT {
         assertThat(reader.search(account, "A", null, null, 20).items())
                 .extracting(SemanticViews.Node::category).containsExactly(category);
         run(SemanticTaskType.NETWORK, GEN);
-        assertThat(cache.hits.sum()).isPositive();
+        assertThat(cache.hits.sum() + cache.misses.sum()).isZero();
+        assertThat(corpora.findById(GEN).orElseThrow().networkAlgorithm).isEqualTo(NetworkBuildStore.ALGORITHM);
         assertThat(reader.graph(account, section, null, null, 60).edges())
                 .containsExactlyElementsOf(focused.edges());
         assertThatThrownBy(() -> reader.graph(account, global, graph.projectionId(), null, 60))
@@ -283,6 +292,192 @@ class SemanticProjectionIT {
         assertThat(mapped(a)).isZero();
     }
 
+    @Test
+    void resumesEjmlPagesAcrossBudgetChangesWithoutPublishingPartialResults() {
+        populate(12, 20, 64);
+        var original = run(SemanticTaskType.NETWORK, GEN, 1);
+        var small = limited(1);
+        var batch = UUID.randomUUID();
+        var work = small.prepare(GEN, 1, batch, null);
+        tx.executeWithoutResult(status -> {
+            assertThat(work.commit().outcome()).isEqualTo(PageResult.Outcome.NEXT);
+            status.setRollbackOnly();
+        });
+        assertThat(edges(batch)).isZero();
+        var first = tx.execute(ignored -> work.commit());
+        assertThat(first.outcome()).isEqualTo(PageResult.Outcome.NEXT);
+        assertThat(edges(batch)).isBetween(1, edges(original) - 1);
+        assertThat(corpora.findById(GEN).orElseThrow().networkProjectionId).isEqualTo(original);
+        assertThat(small.prepare(GEN, 2, batch, first.checkpoint()).commit()).isEqualTo(PageResult.discard());
+        var changed = first.checkpoint().replace("\"crossK\":5", "\"crossK\":1");
+        assertThat(small.prepare(GEN, 1, batch, changed).commit()).isEqualTo(PageResult.discard());
+        var next = jobs.network().prepare(GEN, 1, batch, first.checkpoint());
+        var finished = tx.execute(ignored -> next.commit());
+        assertThat(finished).isEqualTo(PageResult.complete());
+        assertSameEdges(original, batch);
+        assertThat(cache.misses.sum() + cache.hits.sum()).isZero();
+        var head = corpora.findById(GEN).orElseThrow();
+        assertThat(head.networkProjectionId).isEqualTo(batch);
+        assertThat(head.networkAlgorithm).isEqualTo(NetworkBuildStore.ALGORITHM);
+        var reusable = jobs.network().store().load(GEN, 1).orElseThrow();
+        assertThat(reusable.prior()).hasSize(edges(batch));
+        assertThat(reusable.vectors()).isEmpty();
+        jdbc.update("update semantic_corpus set cross_k=1 where model_generation=?", GEN);
+        assertThat(jobs.network().store().load(GEN, 1).orElseThrow().prior()).isEmpty();
+    }
+
+    private NetworkProjection limited(int budget) {
+        var settings = new SemanticSettings(new MockEnvironment()
+                .withProperty("SEMANTIC_NETWORK_MEMORY_MB", Integer.toString(budget)));
+        var store = new NetworkBuildStore(jdbc, settings, corpora);
+        var proxied = context.getAutowireCapableBeanFactory().initializeBean(store, "limitedNetworkBuildStore");
+        return new NetworkProjection(corpora, settings, source, json, (NetworkBuildStore) proxied, matrix);
+    }
+
+    private void comparePaged(UUID graph, int budget) {
+        var network = limited(budget);
+        var batch = UUID.randomUUID();
+        int pages = 0;
+        String checkpoint = null;
+        long start = System.nanoTime();
+        PageResult page;
+        do {
+            var work = network.prepare(GEN, 1, batch, checkpoint);
+            page = tx.execute(ignored -> work.commit());
+            checkpoint = page.checkpoint();
+            pages++;
+        } while (page.outcome() == PageResult.Outcome.NEXT);
+        long elapsed = (System.nanoTime() - start) / 1000000;
+        assertThat(page.outcome()).isEqualTo(PageResult.Outcome.COMPLETE);
+        assertThat(pages).isGreaterThan(1);
+        assertSameEdges(graph, batch);
+        System.out.printf("Network paged: %d MiB, %d pages, %d edges, %d ms%n", budget, pages, edges(batch), elapsed);
+    }
+
+    @Test
+    void rollsBackCandidateAndPointerAndFencesGenerationChanges() {
+        project(a, List.of(1f, 0f), List.of(.8f, .6f));
+        project(b, List.of(1f, 0f), List.of(0f, 1f));
+        var published = run(SemanticTaskType.NETWORK, GEN);
+        var batch = UUID.randomUUID();
+        var prepared = jobs.network().prepare(GEN, 2, batch, null);
+        tx.executeWithoutResult(status -> {
+            assertThat(prepared.commit()).isEqualTo(PageResult.complete());
+            assertThat(edges(batch)).isPositive();
+            status.setRollbackOnly();
+        });
+        assertThat(edges(batch)).isZero();
+        assertThat(corpora.findById(GEN).orElseThrow().networkProjectionId).isEqualTo(published);
+        when(source.currentGeneration()).thenReturn("replacement");
+        tx.executeWithoutResult(ignored -> prepared.commit());
+        assertThat(edges(batch)).isZero();
+        assertThat(corpora.findById(GEN).orElseThrow().networkProjectionId).isEqualTo(published);
+    }
+
+    @Test
+    void bulkPublishesAllFamiliesAndReconcilesTheRemovedCourse() {
+        boolean large = Boolean.getBoolean("semantic.largeFixture");
+        int courses = large ? 100 : 12;
+        int sections = large ? 50 : 20;
+        int dimensions = large ? 1024 : 64;
+        populate(courses, sections, dimensions);
+        long start = System.nanoTime();
+        var graph = run(SemanticTaskType.NETWORK, GEN, 1);
+        long built = System.nanoTime();
+        assertThat(edges(graph)).isGreaterThan(2048);
+        assertThat(corpora.findById(GEN).orElseThrow().networkAlgorithm).isEqualTo(NetworkBuildStore.ALGORITHM);
+        assertThat(jdbc.queryForList("""
+                select distinct neighbor_family from semantic_network_neighbor where network_projection_id=?
+                """, String.class, graph)).containsExactlyInAnyOrder("COURSE", "SECTION_LOCAL", "SECTION_CROSS");
+        compareCrossSample(graph, large);
+        comparePaged(graph, large ? 32 : 1);
+        jdbc.update("update semantic_vector_projection set valid_until=2 where course_id=md5('1')::uuid");
+        long beforeRemoval = System.nanoTime();
+        var removed = run(SemanticTaskType.NETWORK, GEN, 2);
+        long finished = System.nanoTime();
+        assertThat(jdbc.queryForObject("""
+                select count(*) from semantic_network_neighbor where network_projection_id=? and
+                (split_part(source_node_key,':',2)::uuid=md5('1')::uuid
+                or split_part(target_node_key,':',2)::uuid=md5('1')::uuid)
+                """, Integer.class, removed)).isZero();
+        jdbc.update("update semantic_corpus set network_algorithm=null");
+        var full = run(SemanticTaskType.NETWORK, GEN, 2);
+        assertSameEdges(removed, full);
+        if (large) {
+            System.out.printf("Network fixture: %d nodes, %d edges, full %d ms, removal %d ms%n",
+                    courses * (sections + 1), edges(graph), (built - start) / 1000000, (finished - beforeRemoval) / 1000000);
+        }
+    }
+
+    private void assertSameEdges(UUID expected, UUID actual) {
+        assertThat(edges(actual)).isEqualTo(edges(expected)).isPositive();
+        assertThat(jdbc.queryForObject("""
+                select count(*) from (
+                  select neighbor_family,source_node_key,target_node_key,rank,similarity
+                  from semantic_network_neighbor where network_projection_id=?
+                  except all
+                  select neighbor_family,source_node_key,target_node_key,rank,similarity
+                  from semantic_network_neighbor where network_projection_id=?
+                ) diff
+                """, Integer.class, expected, actual)).isZero();
+    }
+
+    private void compareCrossSample(UUID projection, boolean report) {
+        var sample = jdbc.queryForMap("""
+                with nodes as materialized (
+                  select p.node_key,p.course_id,v.embedding from semantic_vector_projection p
+                  join semantic_vector_value v using(vector_digest)
+                  where p.model_generation=? and p.valid_until is null and p.section_id is not null
+                ), reference as (
+                  select s.node_key src,n.target,n.score,
+                         row_number() over(partition by s.node_key order by n.score desc,n.target) pos
+                  from (select * from nodes order by md5(node_key) limit 32) s
+                  cross join lateral (
+                    select p.node_key target,1-(s.embedding <=> p.embedding) score
+                    from nodes p where p.course_id<>s.course_id order by score desc,target limit 5
+                  ) n where n.score>=0.65
+                )
+                select count(*) total,count(e.target_node_key) hits,count(*) filter(where r.pos=e.rank) same_rank,
+                       max(abs(r.score-e.similarity)) max_error
+                from reference r left join semantic_network_neighbor e
+                on e.network_projection_id=? and e.neighbor_family='SECTION_CROSS'
+                and e.source_node_key=r.src and e.target_node_key=r.target
+                """, GEN, projection);
+        assertThat(sample.get("total")).isEqualTo(160L);
+        // This well-separated fixture tolerates near-ties at the cutoff.
+        assertThat((Long) sample.get("hits")).isGreaterThanOrEqualTo(152L);
+        assertThat((Double) sample.get("max_error")).isLessThan(0.00002);
+        if (report) {
+            System.out.println("Network sample vs pgvector " + sample);
+        }
+    }
+
+    private void populate(int courses, int sections, int dimensions) {
+        tx.executeWithoutResult(ignored -> {
+            jdbc.update("insert into semantic_corpus(model_generation,corpus_revision) values (?,2)", GEN);
+            jdbc.execute("select setseed(0.130)");
+            jdbc.update("""
+                    create temporary table fixture on commit drop as
+                    select c,i,md5(c::text)::uuid course_id,md5((c+150)::text)::uuid content_id,
+                      case when i>0 then md5((c*1000+i)::text)::uuid end section_id,
+                      md5(c||'-'||i) vector_digest
+                    from generate_series(1,?) c, generate_series(0,?) i
+                    """, courses, sections);
+            jdbc.update("""
+                    insert into semantic_vector_value(vector_digest,model_generation,dimensions,embedding,source_count)
+                    select vector_digest,?,?,l2_normalize(array(select
+                      (case when j%10=(i+c)%10 then 2 else 0 end + 1 + random() - 0.5)::real
+                      from generate_series(1,?) j)::vector),1 from fixture
+                    """, GEN, dimensions, dimensions);
+            jdbc.update("""
+                    insert into semantic_vector_projection(model_generation,valid_from,node_key,course_id,content_id,
+                      publication_epoch,section_id,chapter_id,vector_digest)
+                    select ?,1,case when i=0 then 'COURSE:'||course_id else 'SECTION:'||course_id||':'||section_id end,
+                      course_id,content_id,1,section_id,case when i>0 then course_id end,vector_digest from fixture
+                    """, GEN);
+        });
+    }
+
     private int mapped(CourseEntry course) {
         return jdbc.queryForObject("select count(*) from semantic_vector_projection where course_id=?", Integer.class,
                 course.courseId());
@@ -314,35 +509,50 @@ class SemanticProjectionIT {
     @Test
     void evictsOnlyTheDeletedLearnerAndReturnsTheAdmissionBudget() {
         var hits = List.of(new Neighbor("COURSE:" + a.courseId(), "digest", .8));
-        cache.put("mine", hits, account);
-        cache.put("other", hits, UUID.randomUUID());
-        cache.put("shared", hits);
-        assertThat(cache.read("mine", 1)).isEqualTo(hits);
+        var other = UUID.randomUUID();
+        cache.put(account, "query", hits);
+        assertThat(cache.read(other, "query")).isNull();
+        cache.put(other, "query", List.of());
+        assertThat(cache.read(account, "query")).isEqualTo(hits);
         profiles.clear(account);
-        assertThat(cache.read("mine", 1)).isNull();
-        assertThat(cache.read("other", 1)).isEqualTo(hits);
-        assertThat(cache.read("shared", 1)).isEqualTo(hits);
-        cache.put("mine", hits, account);
-        assertThat(cache.read("mine", 1)).isEqualTo(hits);
+        assertThat(cache.read(account, "query")).isNull();
+        assertThat(cache.read(other, "query")).isEmpty();
+        cache.put(account, "query", hits);
+        assertThat(cache.read(account, "query")).isEqualTo(hits);
+    }
+
+    @Test
+    void boundsRecommendationRowsAndKeysPerAccount() {
+        var hit = new Neighbor("COURSE:" + a.courseId(), "digest", .8);
+        cache.put(account, "oversize", java.util.Collections.nCopies(21, hit));
+        assertThat(cache.read(account, "oversize")).isNull();
+        for (int i = 0; i < 65; i++) {
+            cache.put(account, "key" + i, List.of(hit));
+        }
+        assertThat(cache.read(account, "key63")).containsExactly(hit);
+        assertThat(cache.read(account, "key64")).isNull();
+        var other = UUID.randomUUID();
+        cache.put(other, "key64", List.of(hit));
+        assertThat(cache.read(other, "key64")).containsExactly(hit);
     }
 
     @Test
     void enforcesCacheCapacityAndKeepsFirstTtlOnDuplicateAdmission() {
         var settings = new SemanticSettings(new MockEnvironment().withProperty("SEMANTIC_QUERY_CACHE_MAX_KEYS", "1"));
         try (var connection = client.connect()) {
-            var bounded = new NeighborCache(connection, settings, database, json);
+            var bounded = new PersonalRecommendationCache(connection, settings, database, json);
             var hits = List.of(new Neighbor("COURSE:" + a.courseId(), "digest", .8));
-            bounded.put("first", hits);
-            String first = database + ":{semantic-v1}:first";
+            bounded.put(account, "first", hits);
+            String first = database + ":{semantic-v1}:" + PersonalRecommendationCache.owner(account) + ":first";
             long ttl = connection.sync().pttl(first);
-            bounded.put("first", List.of());
-            bounded.put("second", hits);
+            bounded.put(account, "first", List.of());
+            bounded.put(account, "second", hits);
             assertThat(connection.sync().pttl(first)).isPositive().isLessThanOrEqualTo(ttl);
-            assertThat(bounded.read("first", 1)).isEqualTo(hits);
-            assertThat(bounded.read("second", 1)).isNull();
+            assertThat(bounded.read(account, "first")).isEqualTo(hits);
+            assertThat(bounded.read(account, "second")).isNull();
             assertThat(bounded.skipped.sum()).isEqualTo(2);
             connection.sync().set(first, "bad json");
-            assertThat(bounded.read("first", 1)).isNull();
+            assertThat(bounded.read(account, "first")).isNull();
         }
     }
 

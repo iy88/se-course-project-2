@@ -1,8 +1,6 @@
 package io.github.iy88.project2.semantic;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
@@ -63,7 +61,9 @@ class VectorSourceRecoveryIT {
         admin.execute("CREATE DATABASE " + database);
         try (var context = new AnnotationConfigApplicationContext()) {
             var data = dataSource(url.substring(0, url.lastIndexOf('/') + 1) + database, props);
-            Flyway.configure().dataSource(data).load().migrate();
+            var flyway = Flyway.configure().dataSource(data).load();
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(13);
+            assertThat(flyway.migrate().migrationsExecuted).isZero();
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("semantic-recovery",
                     Map.of("spring.jpa.hibernate.ddl-auto", "none", "spring.flyway.enabled", "false")));
             context.registerBean("dataSource", javax.sql.DataSource.class, () -> data);
@@ -84,10 +84,19 @@ class VectorSourceRecoveryIT {
         var settings = new SemanticSettings(new MockEnvironment());
         var index = new VectorIndex(jdbc);
         var vectors = new VectorProjection(source, catalog, index, corpora, dirty, settings, json);
-        var cache = mock(NeighborCache.class);
-        when(cache.read(anyString(), anyInt())).thenReturn(null);
-        var exact = new ExactNeighbors(jdbc, settings, cache);
-        var networks = new NetworkProjection(corpora, index, exact, settings, source, jdbc, json);
+        var matrix = new MatrixNeighbors(settings);
+        try {
+            var networks = new NetworkProjection(corpora, settings, source, json,
+                    new NetworkBuildStore(jdbc, settings, corpora), matrix);
+            exerciseRecovery(jdbc, corpora, tx, source, catalog, dirty, index, vectors, networks);
+        } finally {
+            matrix.close();
+        }
+    }
+
+    private static void exerciseRecovery(JdbcTemplate jdbc, Corpora corpora, TransactionTemplate tx,
+            SemanticSourcePort source, SemanticCourseCatalogPort catalog, SemanticDirty dirty, VectorIndex index,
+            VectorProjection vectors, NetworkProjection networks) {
         when(source.currentGeneration()).thenReturn(GEN);
         CourseEntry a = course();
         CourseEntry b = course();

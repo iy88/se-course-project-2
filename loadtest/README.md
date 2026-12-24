@@ -40,7 +40,7 @@ chmod 600 .env.admin
 
 ## 场景与判定
 
-每轮创建独立资源并执行 seed，启动指定数量的 API、worker 和一个 scheduler，检查各进程的 `/readyz`。默认最多各等 240 秒完成启动和发布。发布就绪要求主课程发布、至少 43 门已发布课程、9 份可用资料、52 次核验且索引零失败。还需等待网络修订追上语料修订，覆盖至少 43 门有向量的课程（`publication.json` 的 `network_courses`）。隔离环境将向量、网络、个人和语料任务的静默窗口缩至 1 秒，后台调度耗时仅适用于本套件。若教学 seed 变化，同步调整 LoadSeed 的就绪判据。压测前串行登录和定位课程，准备耗时不计入压测分位数。账号按顺序分配到不同 API，同一学生保持在同一 API。
+每轮创建独立资源并执行 seed，启动指定数量的 API、worker 和一个 scheduler，检查各进程的 `/readyz`。默认最多各等 240 秒完成启动和发布。发布就绪要求主课程发布、至少 43 门已发布课程、9 份可用资料、52 次核验且索引零失败。教学 seed 在写入事务内核对 43 门待发布课程的节正文及索引任务，Worker 负责后续建图。就绪时要求同一活动投影的网络修订追上语料修订，记录 `ejml-f32-v1` 和三族 K，至少覆盖 43 门有向量的当前课程，且含有效节向量。隔离环境将向量、网络、个人和语料任务的静默窗口缩至 1 秒，后台调度耗时仅适用于本套件。课程数量由 DemoSeed 和 LoadSeed 共享。压测前串行登录和定位课程，准备耗时不计入压测分位数。账号按顺序分配到不同 API，同一学生保持在同一 API。
 
 | 套件 | 负载和断言 |
 | --- | --- |
@@ -65,6 +65,14 @@ chmod 600 .env.admin
 ```
 
 ### 推荐和知识网络
+
+`--network-memory-mb` 设置本轮语义网络的估算预算，默认 512 MiB，范围 1–1024 MiB，写入 `run.json` 的 `network_memory_mb`。在同一教学数据集上降低预算可以覆盖分批路径。
+
+```sh
+./cli run --suite smoke --users 4 --workers 2 --replay-speed 0 --network-memory-mb 1 --min-samples-per-operation 4
+```
+
+`publication.json` 和 `drain.json` 记录活动网络的算法、课程和节数量、三族 K、有向边数及 `network_execution_epoch`。执行代次也会因重试增长，不能单独作为源批数。发布等待包含索引、调度及投影，独立的构建计时见[知识网络构建对照](../docs/design/evidence/loadtest/知识网络构建对照.md)。
 
 `smoke` 和 `verify` 的 smoke 阶段覆盖下表四项。用 `steady` 或 `capacity` 的 `--operation` 可以单测一项，均支持 `--ordinary-p95-ms` 和 `--min-samples-per-operation`。原有 `ordinary` 和 `mixed` 的轮换顺序保持不变。
 

@@ -241,7 +241,7 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 | 表 | 主键 | 其他字段 |
 |---|---|---|
-| `semantic_corpus` | `model_generation` | `corpus_revision, network_projection_id, network_revision, minimum_similarity, local_k, computed_at, inactive_since` |
+| `semantic_corpus` | `model_generation` | `corpus_revision, network_projection_id, network_revision, minimum_similarity, network_algorithm, course_k, local_k, cross_k, computed_at, inactive_since` |
 | `semantic_vector_value` | `vector_digest` | `model_generation, dimensions, embedding, source_count, created_at` |
 | `semantic_vector_projection` | `model_generation, node_key, valid_from` | `valid_until, retired_at, course_id, content_id, publication_epoch, section_id, chapter_id, vector_digest` |
 | `semantic_network_neighbor` | `network_projection_id, source_node_key, neighbor_family, rank` | `target_node_key, similarity, created_at` |

@@ -14,6 +14,7 @@ public final class SemanticSettings {
     final double alpha;
     final double threshold;
     final int history, bucket, courseK, localK, crossK, recommendK, cacheTtl, batch, timeoutMs, scanSize;
+    final int computeThreads, blockSize, networkMemoryMb;
     final int cacheKeys, cacheBytes, retentionDays;
     private final int concurrency, attempts, mqConnectionTimeoutMs;
     private final Duration executionLimit, taskLimit;
@@ -33,6 +34,9 @@ public final class SemanticSettings {
         cacheKeys = limit("QUERY_CACHE_MAX_KEYS", 10000, 1000000);
         cacheBytes = limit("QUERY_CACHE_MAX_BYTES", 67108864, 1073741824);
         batch = limit("QUERY_BATCH_SIZE", 64, 512);
+        computeThreads = limit("NETWORK_COMPUTE_THREADS", 2, 8);
+        blockSize = limit("NETWORK_BLOCK_SIZE", 128, 512);
+        networkMemoryMb = limit("NETWORK_MEMORY_MB", 512, 1024);
         timeoutMs = limit("STATEMENT_TIMEOUT_MS", 10000, 120000);
         scanSize = limit("LEARNER_SCAN_PAGE_SIZE", 100, 500);
         concurrency = limit("WORKER_CONCURRENCY", 1, 4);

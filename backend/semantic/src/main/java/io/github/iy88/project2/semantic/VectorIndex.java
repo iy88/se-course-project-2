@@ -54,9 +54,9 @@ class VectorIndex {
                 at(generation, revision).addValue("courses", courses), VectorIndex::node);
     }
 
-    List<VectorNode> page(String generation, long revision, String after, int size, boolean coursesOnly) {
+    List<VectorNode> courses(String generation, long revision, String after, int size) {
         return sql.query("select p.* from semantic_vector_projection p where " + ACTIVE
-                + " and node_key>:after" + (coursesOnly ? " and section_id is null" : "")
+                + " and node_key>:after and section_id is null"
                 + " order by node_key limit :size", at(generation, revision)
                 .addValue("after", after).addValue("size", size), VectorIndex::node);
     }

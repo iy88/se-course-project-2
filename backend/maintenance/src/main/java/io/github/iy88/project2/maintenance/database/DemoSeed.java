@@ -12,6 +12,9 @@ import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 public final class DemoSeed {
+    // The seed queues publications. Only the worker creates the corresponding network.
+    static final int NETWORK_COURSES = 43;
+
     private DemoSeed() { }
 
     public static String seed(DatabaseSettings settings, ExternalSettings external, Path output)
@@ -64,10 +67,26 @@ public final class DemoSeed {
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
+        verifyNetworkInputs(ctx.jdbc);
         DemoActivitySeed.seed(ctx, runtime.semanticEvents());
         DemoQaSeed.insert(ctx, qa);
         ctx.insertNotifications();
         return count;
+    }
+
+    private static void verifyNetworkInputs(JdbcTemplate jdbc) {
+        int courses = jdbc.queryForObject("""
+                SELECT count(DISTINCT content.course_id)
+                FROM public.course_publication publication
+                JOIN public.course_content content ON content.id = publication.content_id
+                JOIN public.course_section section ON section.content_id = content.id
+                JOIN public.async_outbox task ON task.event_or_task_id = content.id
+                WHERE publication.status = 'PENDING' AND task.routing_key = 'course.search'
+                  AND task.publish_state = 'PENDING' AND length(btrim(section.body_markdown)) > 0
+                """, Integer.class);
+        if (courses != NETWORK_COURSES) {
+            throw new IllegalStateException("Incomplete demo network inputs: " + courses + " courses");
+        }
     }
 
     private static boolean seeded(DemoContext ctx) {

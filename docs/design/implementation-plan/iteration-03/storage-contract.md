@@ -1,6 +1,6 @@
 # I03 PostgreSQL、索引与对象归属
 
-以 [D0 数据表](../../detailed-design/key-designs/TASK-001-数据与表设计.md) 与迁移源码为准。本地合并版本采用 V1—V13 分模块空库基线，执行租约与投递状态由各模块直接建表定义。引用直接归属回答版本，不恢复已废弃的段落表和事件。
+以 [D0 数据表](../../detailed-design/key-designs/TASK-001-数据与表设计.md) 与迁移源码为准。数据库从 V1 顺序迁移至 V13，执行租约与投递状态由各模块直接建表定义。引用直接归属回答版本，不恢复已废弃的段落表和事件。
 
 ## 迁移清单（V1—V13）
 
@@ -16,7 +16,7 @@
 | `V8__feedback_baseline.sql` | 反馈主表（含 QA 引用数组与 `feedback_qa_scope` CHECK）、相关材料、事件、转办请求 |
 | `V9__notification_baseline.sql` | 通知 Outbox 与通知 |
 | `V10__qa_baseline.sql` | QA 会话（`generated_title` 与同会话的 `title_question_id` 成对写入）、首轮标题任务（`qa_title_task` 按生成 ID 去重）/问题/回答/活动、反馈证据、生成与上下文、受理期限 `intake_deadline`、到期预约 `scheduled_deadline`、附件及提取心跳 `lease_heartbeat_at` 和活跃代次索引、现行引用 `qa_citation` 与依据 `qa_answer_basis`、流事件/批次、模型阶段、`qa_llm_message`/`qa_llm_call`/输入与对象引用、跨切片守卫 |
-| `V11__semantic_projections.sql` | 课程语料、学习索引、推荐与网络投影、异步任务及回执 |
+| `V11__semantic_projections.sql` | 课程语料、学习索引、推荐与网络投影、活动网络算法及三族 K、异步任务及回执 |
 | `V12__maintenance_redrive.sql` | 维护角色专用的索引清理重投函数和轮次审计表 |
 | `V13__recovery_ledger.sql` | 业务事务回执、待确认索引、检查点清单和数据库实例标识 |
 
@@ -48,5 +48,5 @@
 ## 空库执行与验收边界
 
 1. 空库顺序执行 V1—V13，核验 Flyway 历史恰有 13 条成功的版本记录、Hibernate 结构、两份只读诊断及重复启动幂等。
-2. 本候选按空库验收。已执行旧版 V2、V4、V6 或 V10 的数据库会有校验和差异。可丢弃环境经确认后可用新空库初始化，需保留数据的环境应另行制定升级方案。不得仅修改 Flyway 历史来绕过校验。
+2. 开发阶段将网络算法、课程和跨课节的 K 并入 V11。已执行旧版 V2、V4、V6、V10 或 V11 的开发库会有校验和差异，基线验证使用独立空库。不得修改 Flyway 历史绕过校验。
 3. `QaKContractMigrationTest` 核对脚本版本、模块归属及约束，`QaKContractMigrationIT` 验证空库建表、租约字段、附件活跃代次索引、邮件状态约束、问答与额度守卫。正式发布前仍须独立登记证据。
