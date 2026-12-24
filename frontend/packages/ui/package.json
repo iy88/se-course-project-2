@@ -22,7 +22,8 @@
     "./course-markdown": "./src/course-markdown.tsx",
     "./course-markdown.css": "./src/course-markdown.css",
     "./qa-markdown": "./src/qa-markdown.tsx",
-    "./qa-markdown.css": "./src/qa-markdown.css"
+    "./qa-markdown.css": "./src/qa-markdown.css",
+    "./status-panel": "./src/status-panel.tsx"
   },
   "scripts": {
     "typecheck": "tsc",

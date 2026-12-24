@@ -150,16 +150,3 @@ export function isQuotaSearchError(error: unknown): boolean {
     (error.code === "MODEL_BUDGET_EXCEEDED" || error.code === "MODEL_BUDGET_CONCURRENCY_LIMITED")
   );
 }
-
-/** Copy for a failed self quota read; the caller keeps its retry control visible. */
-export function llmQuotaErrorMessage(error: unknown): string {
-  if (!(error instanceof ApiError)) {
-    return "暂时无法加载模型调用额度，请稍后重试。";
-  }
-  if (error.status === 401) return "登录状态已失效，请重新登录后查看。";
-  if (error.status === 403) return "当前账号不适用模型调用额度。";
-  if (error.status === 503 || error.status === undefined) {
-    return "模型调用额度暂不可用，请稍后重试。";
-  }
-  return "暂时无法加载模型调用额度，请稍后重试。";
-}

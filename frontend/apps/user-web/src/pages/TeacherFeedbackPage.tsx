@@ -29,8 +29,8 @@ export function TeacherFeedbackPage() {
       <header className="page-head">
         <h1>反馈处理</h1>
         <p className="lead">查看分派给你的课程和资料反馈，受理后向提交人回复处理结论。</p>
-        <TeacherWorkspaceTabs active="feedback" />
       </header>
+      <TeacherWorkspaceTabs active="feedback" />
       <div className="panel">
         <div className="panel-heading">
           <h2>分派给我</h2>

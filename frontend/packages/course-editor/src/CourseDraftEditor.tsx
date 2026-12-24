@@ -1,7 +1,7 @@
 import { NavigationIcon } from "@project2/ui/shell";
-import { Link } from "@tanstack/react-router";
+import { EditorLink as Link } from "./EditorLink";
 import { useCallback, useState } from "react";
-import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
+import { LoadingScreen, RetryPanel } from "@project2/ui/status-panel";
 import type { CourseDraftView } from "./api";
 import { BindingsPanel } from "./BindingsPanel";
 import { courseErrorMessage } from "./messages";
@@ -12,13 +12,7 @@ import { StructureEditor } from "./StructureEditor";
 import { TaxonomyEditor } from "./TaxonomyEditor";
 import { useCourseDraft } from "./useCourseDraft";
 
-export const draftTabIds = ["metadata", "structure", "taxonomy", "bindings", "review"] as const;
-export type DraftTab = (typeof draftTabIds)[number];
-
-export function isDraftTab(value: unknown): value is DraftTab {
-  return typeof value === "string" && (draftTabIds as readonly string[]).includes(value);
-}
-
+import type { DraftTab } from "./tabs";
 const tabs: { id: DraftTab; label: string }[] = [
   { id: "metadata", label: "课程信息" },
   { id: "structure", label: "目录结构" },
@@ -68,18 +62,13 @@ function DraftHeader({
       <div className="actions">
         {firstSectionId ? (
           <Link
-            to="/teacher/courses/$courseId/sections/$sectionId"
-            params={{ courseId, sectionId: firstSectionId }}
+            route={{ destination: "sections", courseId, sectionId: firstSectionId }}
             className="button button-sm"
           >
             小节正文
           </Link>
         ) : (
-          <Link
-            to="/teacher/courses/$courseId/sections"
-            params={{ courseId }}
-            className="button button-sm"
-          >
+          <Link route={{ destination: "sections", courseId }} className="button button-sm">
             小节正文
           </Link>
         )}

@@ -30,8 +30,8 @@ export function MaintenanceQueuePage() {
       <header className="page-head">
         <h1>课程维护</h1>
         <p className="lead">查看课程审核要求修改的维护待办，接手并跟进处理。</p>
-        <TeacherWorkspaceTabs active="maintenance" />
       </header>
+      <TeacherWorkspaceTabs active="maintenance" />
       <MaintenanceQueueView
         heading="维护待办"
         tabs={teacherMaintenanceTabs}

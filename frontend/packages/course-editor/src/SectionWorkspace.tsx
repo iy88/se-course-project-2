@@ -1,8 +1,8 @@
 import { NavigationIcon } from "@project2/ui/shell";
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { EditorLink as Link } from "./EditorLink";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
-import { parseTeacherCoursePath } from "../../identity";
+import { LoadingScreen, RetryPanel } from "@project2/ui/status-panel";
+
 import type { CourseDraftView } from "./api";
 import { courseErrorMessage } from "./messages";
 import { SectionBodyEditor } from "./SectionBodyEditor";
@@ -45,9 +45,7 @@ function SectionEmptyState() {
         <div className="actions">
           <Link
             className="navigation-icon-link button button-secondary button-sm"
-            to="/teacher/courses/$courseId"
-            params={{ courseId }}
-            search={{ tab: "structure" }}
+            route={{ destination: "settings", courseId, tab: "structure" }}
             aria-label="前往目录结构"
             title="前往目录结构"
           >
@@ -65,8 +63,7 @@ function SectionEmptyState() {
       <div className="actions">
         <Link
           className="button button-secondary button-sm"
-          to="/teacher/courses/$courseId/sections/$sectionId"
-          params={{ courseId, sectionId: first.sectionId }}
+          route={{ destination: "sections", courseId, sectionId: first.sectionId }}
         >
           打开第一节
         </Link>
@@ -96,17 +93,14 @@ function MissingSection({ sectionId }: { sectionId: string }) {
         {first ? (
           <Link
             className="button button-secondary button-sm"
-            to="/teacher/courses/$courseId/sections/$sectionId"
-            params={{ courseId, sectionId: first.sectionId }}
+            route={{ destination: "sections", courseId, sectionId: first.sectionId }}
           >
             打开第一节
           </Link>
         ) : null}
         <Link
           className="navigation-icon-link button button-secondary button-sm"
-          to="/teacher/courses/$courseId"
-          params={{ courseId }}
-          search={{ tab: "structure" }}
+          route={{ destination: "settings", courseId, tab: "structure" }}
           aria-label="前往目录结构"
           title="前往目录结构"
         >
@@ -143,10 +137,17 @@ export function SectionWorkspaceSection({ sectionId }: { sectionId: string }) {
   );
 }
 
-export function SectionWorkspaceLayout({ courseId }: { courseId: string }) {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const location = parseTeacherCoursePath(pathname);
-  const selectedSectionId = location?.kind === "section" ? location.sectionId : undefined;
+export function SectionWorkspaceLayout({
+  courseId,
+  selectedSectionId,
+  title,
+  children,
+}: {
+  courseId: string;
+  selectedSectionId?: string;
+  title: string;
+  children: React.ReactNode;
+}) {
   const { draftQuery, revision, refreshDraft, saved } = useCourseDraft(courseId);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -189,13 +190,13 @@ export function SectionWorkspaceLayout({ courseId }: { courseId: string }) {
           <div className="back-heading">
             <Link
               className="back-link"
-              to="/teacher"
+              route={{ destination: "list" }}
               aria-label="返回课程列表"
               title="返回课程列表"
             >
               <NavigationIcon name="back" />
             </Link>
-            <h1>教师工作区</h1>
+            <h1>{title}</h1>
           </div>
           <p className="lead">
             {draft.name} · 草稿版本 {currentRevision}
@@ -215,8 +216,7 @@ export function SectionWorkspaceLayout({ courseId }: { courseId: string }) {
           <div className="actions">
             <Link
               className="button button-secondary button-sm"
-              to="/teacher/courses/$courseId"
-              params={{ courseId }}
+              route={{ destination: "settings", courseId }}
             >
               课程设置
             </Link>
@@ -230,9 +230,7 @@ export function SectionWorkspaceLayout({ courseId }: { courseId: string }) {
               selectedSectionId={selectedSectionId}
             />
           </aside>
-          <div className="section-editor-pane">
-            <Outlet />
-          </div>
+          <div className="section-editor-pane">{children}</div>
           {drawerOpen ? (
             <SectionDrawer selectedSectionId={selectedSectionId} closeDrawer={closeDrawer} />
           ) : null}

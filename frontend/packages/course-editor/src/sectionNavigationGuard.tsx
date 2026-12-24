@@ -1,13 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef } from "react";
-import { identityQueryKey, type Identity } from "../../identity";
 
 /** Confirms in-app route changes while the section editor holds unsaved body or references. */
 export function useUnsavedSectionGuard(dirty: boolean) {
   const queryClient = useQueryClient();
   const shouldBlock = useCallback(() => {
-    const identity = queryClient.getQueryData<Identity | null>(identityQueryKey);
+    const identity = queryClient.getQueryData(["identity"]);
     return dirty && identity !== null && identity !== undefined;
   }, [dirty, queryClient]);
   return useBlocker({
