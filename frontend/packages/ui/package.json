@@ -23,6 +23,7 @@
     "./course-markdown.css": "./src/course-markdown.css",
     "./qa-markdown": "./src/qa-markdown.tsx",
     "./qa-markdown.css": "./src/qa-markdown.css",
+    "./pdf-preview": "./src/pdf-preview.tsx",
     "./status-panel": "./src/status-panel.tsx"
   },
   "scripts": {

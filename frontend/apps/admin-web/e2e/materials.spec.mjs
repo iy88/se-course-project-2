@@ -42,6 +42,14 @@ async function openMaterials(page, query = "", prepare) {
   await page.route("https://storage.example.test/**", (route) =>
     route.fulfill({ status: 200, body: "" }),
   );
+  await page.route("**/material-versions/*/preview?*", (route) =>
+    route.fulfill({
+      status: 206,
+      contentType: "application/pdf",
+      headers: { "content-length": "5", "content-range": "bytes 0-4/1000" },
+      body: "%PDF-",
+    }),
+  );
   await prepare?.(page);
   await page.goto(`/materials${query}`);
   return server;
@@ -120,7 +128,7 @@ test.describe("资料工作台", () => {
     await expect(page.getByRole("heading", { name: "资料详情" })).toBeVisible();
     await expect(page.locator("iframe")).toHaveAttribute(
       "src",
-      `/api/v1/material-versions/${MATERIAL_IDS.versionAvailable}/preview?fileId=${MATERIAL_IDS.fileAvailable}`,
+      `${new URL(page.url()).origin}/api/v1/material-versions/${MATERIAL_IDS.versionAvailable}/preview?fileId=${MATERIAL_IDS.fileAvailable}`,
     );
     await checkMaterialDialogs(page);
     await page.getByRole("link", { name: "返回资料列表" }).click();
@@ -304,5 +312,51 @@ test("资料详情按版本切换原件，无可用版本时禁用撤下", async
   await expect(page.locator("iframe")).toHaveAttribute(
     "src",
     new RegExp(MATERIAL_IDS.fileAvailable),
+  );
+});
+
+test("PDF 预览拒绝错误文档，重试和打开均按版本重新鉴权", async ({ page }) => {
+  await openMaterials(page);
+  const grants = [];
+  await page.route("**/material-versions/*/preview?*", (route) => {
+    const request = route.request();
+    if (request.headers().range !== "bytes=0-4")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/pdf",
+        body: "%PDF-1.4\n%%EOF",
+      });
+    grants.push([
+      new URL(request.url()).pathname + new URL(request.url()).search,
+      request.headers().range,
+    ]);
+    if (grants.length === 1 || grants.length === 4)
+      return route.fulfill({ status: 403, body: "Denied" });
+    if (grants.length === 2)
+      return route.fulfill({ status: 206, contentType: "application/xml", body: "<err>" });
+    return route.fulfill({
+      status: 206,
+      contentType: "application/pdf",
+      body: "%PDF-",
+      headers: { "content-length": "5", "content-range": "bytes 0-4/1000" },
+    });
+  });
+  await page.getByRole("link", { name: "示例讲义" }).click();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await expect(page.getByRole("alert")).toContainText("无法预览");
+    await expect(page.locator("iframe")).toHaveCount(0);
+    await page.getByRole("button", { name: "重新加载 PDF" }).click();
+  }
+  await expect(page.locator("iframe")).toBeVisible();
+  const button = page.getByRole("button", { name: "在新窗口打开 PDF" });
+  const probes = () => grants.filter(([, range]) => range === "bytes=0-4");
+  await expect.poll(() => probes().length).toBe(3);
+  await button.click();
+  await expect(page.getByRole("alert")).toContainText("无法打开 PDF");
+  expect(probes()).toEqual(
+    Array(4).fill([
+      `/api/v1/material-versions/${MATERIAL_IDS.versionAvailable}/preview?fileId=${MATERIAL_IDS.fileAvailable}`,
+      "bytes=0-4",
+    ]),
   );
 });

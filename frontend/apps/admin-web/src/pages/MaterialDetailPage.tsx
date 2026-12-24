@@ -1,3 +1,4 @@
+import { OpenPdfButton, PdfFrame } from "@project2/ui/pdf-preview";
 import { Link, useParams, useSearch } from "@tanstack/react-router";
 import { NavigationIcon } from "@project2/ui/shell";
 import type {
@@ -26,6 +27,7 @@ function Preview({ version }: { version: MaterialManagementVersion }) {
   if (!file || file.uploadState !== "CONFIRMED")
     return <p className="panel-hint">该版本还没有已确认的文件，暂时无法预览。</p>;
   const url = api.materials.previewManagedMaterial(version.versionId, file.fileId);
+  const pdf = file.mediaType === "application/pdf";
   const image = ["image/png", "image/jpeg", "image/webp"].includes(file.mediaType);
   return (
     <>
@@ -33,9 +35,13 @@ function Preview({ version }: { version: MaterialManagementVersion }) {
         <span>
           {file.fileName} · {formatFileSize(file.sizeBytes)}
         </span>
-        <a className="link-button" href={url} target="_blank" rel="noreferrer">
-          在新标签页打开原件
-        </a>
+        {pdf ? (
+          <OpenPdfButton key={url} url={url} />
+        ) : (
+          <a className="link-button" href={url} target="_blank" rel="noreferrer">
+            在新标签页打开原件
+          </a>
+        )}
       </div>
       {failed ? (
         <p role="alert">文件加载失败，请尝试打开原件。</p>
@@ -46,12 +52,12 @@ function Preview({ version }: { version: MaterialManagementVersion }) {
           src={url}
           onError={() => setFailed(true)}
         />
-      ) : file.mediaType === "application/pdf" ? (
-        <iframe
+      ) : pdf ? (
+        <PdfFrame
+          key={url}
           className="material-preview"
           title={`第 ${version.versionNo} 版 · ${file.fileName}`}
-          src={url}
-          onError={() => setFailed(true)}
+          url={url}
         />
       ) : (
         <p className="panel-hint">此格式不支持页内预览，请打开原件查看。</p>
