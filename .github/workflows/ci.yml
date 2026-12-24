@@ -1,12 +1,10 @@
 name: Project2 CI
-# GitHub delivers every label event. Only the changed label can request a new plan.
 run-name: >-
-  ${{ github.event.label.name && github.event.label.name != 'full-ci' && 'Ignored PR label' ||
-      github.event.pull_request && format('PR #{0} · {1}', github.event.number, github.event.pull_request.title) || '' }}
+  ${{ github.event.pull_request && format('PR #{0} · {1}', github.event.number, github.event.pull_request.title) || '' }}
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
   workflow_dispatch:
@@ -15,16 +13,12 @@ permissions:
   contents: read
 
 concurrency:
-  # A shared group would evict a pending run even with cancellation disabled.
-  group: >-
-    ${{ github.workflow }}-${{ github.event.label.name && github.event.label.name != 'full-ci' &&
-      format('label-{0}', github.run_id) || github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && (!github.event.label.name || github.event.label.name == 'full-ci') }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
     name: Detect changed areas
-    if: ${{ !github.event.label.name || github.event.label.name == 'full-ci' }}
     permissions:
       contents: read
       actions: read
@@ -405,10 +399,9 @@ jobs:
           python3 -m unittest discover -s scripts/deploy/tests -v
 
   quality-gate:
-    # Never emit a skipped required check for an unrelated label.
-    name: ${{ github.event.label.name && github.event.label.name != 'full-ci' && 'Ignored PR label' || 'Quality Gate' }}
+    name: Quality Gate
     runs-on: ubuntu-latest
-    if: always() && (!github.event.label.name || github.event.label.name == 'full-ci')
+    if: always()
     needs:
       - changes
       - backend-build
