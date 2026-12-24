@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.35
-Version-Datetime: 2026-12-24T15:30:00+08:00
+Version: 0.1.36
+Version-Datetime: 2026-12-24T15:31:33+08:00
 -->
 
 # 课笺（Kejian）
@@ -44,16 +44,15 @@ Version-Datetime: 2026-12-24T15:30:00+08:00
 
 ## 系统架构
 
+### 应用架构
+
 [![课笺应用架构图，展示双端入口、检索与问答模块及底层服务](docs/design/architecture/diagrams/项目详细架构.png)](docs/design/architecture/diagrams/项目详细架构.png)
 
-<details>
-<summary>查看生产部署架构</summary>
+### 生产部署拓扑
 
 后端使用同一个应用包，按进程角色分别运行 API、Worker 和 Scheduler，负责处理请求、消费异步任务和调度任务。
 
-[![课笺生产部署架构图，展示公网入口、反向代理、后端进程与数据服务](docs/design/architecture/diagrams/生产部署架构.png)](docs/design/architecture/diagrams/生产部署架构.png)
-
-</details>
+[![课笺生产部署拓扑图，展示公网入口、反向代理、后端进程与数据服务](docs/design/architecture/diagrams/生产部署架构.png)](docs/design/architecture/diagrams/生产部署架构.png)
 
 ## 演示账号
 
