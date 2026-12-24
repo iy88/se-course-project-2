@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.34
-Version-Datetime: 2026-12-24T15:21:00+08:00
+Version: 0.1.35
+Version-Datetime: 2026-12-24T15:30:00+08:00
 -->
 
 # 课笺（Kejian）
@@ -41,6 +41,19 @@ Version-Datetime: 2026-12-24T15:21:00+08:00
 支持上传 PDF、Word（DOCX）、PowerPoint（PPTX）、Excel（XLSX）、TXT、Markdown、CSV 和图片（PNG、JPEG）。可以要求模型解释图表、比较表格数据，或结合课程资料分析上传的文档。
 
 同一对话中，后续追问可继续使用仍然有效的历史附件。系统优先为本轮上传的文件分配上下文空间。
+
+## 系统架构
+
+[![课笺应用架构图，展示双端入口、检索与问答模块及底层服务](docs/design/architecture/diagrams/项目详细架构.png)](docs/design/architecture/diagrams/项目详细架构.png)
+
+<details>
+<summary>查看生产部署架构</summary>
+
+后端使用同一个应用包，按进程角色分别运行 API、Worker 和 Scheduler，负责处理请求、消费异步任务和调度任务。
+
+[![课笺生产部署架构图，展示公网入口、反向代理、后端进程与数据服务](docs/design/architecture/diagrams/生产部署架构.png)](docs/design/architecture/diagrams/生产部署架构.png)
+
+</details>
 
 ## 演示账号
 
