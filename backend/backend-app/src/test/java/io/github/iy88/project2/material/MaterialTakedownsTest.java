@@ -91,6 +91,51 @@ class MaterialTakedownsTest {
     }
 
     @Test
+    void replayRestoresFinalApprovalOverEarlierConfirmationOnly() {
+        var original = request(MaterialTakedownStatus.OPEN);
+        var target = version();
+        var earlier = new CoursePorts.TakedownImpact(List.of(), "A");
+        var later = new CoursePorts.TakedownImpact(List.of(), "B");
+        when(takedowns.require(REQUEST, false)).thenReturn(original);
+        when(takedowns.require(REQUEST, true)).thenReturn(original);
+        when(materials.require(MATERIAL, true)).thenReturn(material());
+        when(versions.require(VERSION, false)).thenReturn(target);
+        when(versions.require(VERSION, true)).thenReturn(target);
+        when(versions.available(MATERIAL, false)).thenReturn(Optional.of(target));
+        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(target));
+        when(ports.takedownImpact(MATERIAL, VERSION)).thenReturn(earlier, later, earlier);
+        when(ports.recheckAndApplyTakedown(MATERIAL, VERSION, "B")).thenReturn(later);
+        when(ports.recheckAndApplyTakedown(MATERIAL, VERSION, "A")).thenReturn(earlier);
+        var events = new java.util.ArrayList<RecoveryChange>();
+        service.setApplicationEventPublisher(event -> events.add((RecoveryChange) event));
+        service.confirm(ACTOR, false, REQUEST, "A", NOW.plusSeconds(1));
+        var backup = request(MaterialTakedownStatus.OPEN);
+        backup.confirm("A", original.impactSnapshot(), original.impactConfirmedAt());
+        service.confirm(ACTOR, false, REQUEST, "B", NOW.plusSeconds(2));
+        service.decide(ADMIN, "ADMIN", REQUEST, "APPROVE", "approved", "B", NOW.plusSeconds(3));
+        var change = events.getFirst();
+        var restored = version();
+        when(materials.require(MATERIAL, true)).thenReturn(material());
+        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(restored));
+        for (int seconds : List.of(2, 4)) {
+            var conflict = request(MaterialTakedownStatus.OPEN);
+            conflict.confirm("C", "{}", NOW.plusSeconds(seconds));
+            when(takedowns.find(REQUEST, true)).thenReturn(Optional.of(conflict));
+            assertThrows(IllegalStateException.class, () -> service.restoreTakedown(change));
+            assertEquals("C", conflict.impactFingerprint());
+            assertEquals(MaterialVersionStatus.AVAILABLE, restored.status());
+        }
+        when(takedowns.find(REQUEST, true)).thenReturn(Optional.of(backup));
+        service.restoreTakedown(change);
+        assertEquals("B", backup.impactFingerprint());
+        assertEquals(original.impactConfirmedAt(), backup.impactConfirmedAt());
+        assertEquals(original.impactSnapshot(), backup.impactSnapshot());
+        assertEquals(MaterialTakedownStatus.APPROVED, backup.status());
+        assertEquals(MaterialVersionStatus.OFF_SHELF, restored.status());
+        verify(ports).recheckAndApplyTakedown(MATERIAL, VERSION, "A");
+    }
+
+    @Test
     void confirmingWithAChangedImpactIsRejected() {
         MaterialTakedownEntity request = request(MaterialTakedownStatus.OPEN);
         when(takedowns.require(REQUEST, false)).thenReturn(request);

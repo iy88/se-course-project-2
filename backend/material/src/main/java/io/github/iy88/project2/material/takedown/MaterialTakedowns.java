@@ -226,7 +226,7 @@ public class MaterialTakedowns implements ApplicationEventPublisherAware {
                 || request.status() != MaterialTakedownStatus.OPEN) {
             throw new IllegalStateException("Material recovery request mismatch");
         }
-        restoreConfirmation(request, target, decision);
+        restoreConfirmation(request, target, decision, change.occurredAt());
         // Preserve the signed-off snapshot, but recheck the bindings actually present at this restore point.
         var current = courses.takedownImpact(material.id(), target.id());
         applyDecision(request, material, target, change.actor(), decision.reviewerRole(), decision.reason(),
@@ -234,18 +234,33 @@ public class MaterialTakedowns implements ApplicationEventPublisherAware {
     }
 
     private static void restoreConfirmation(MaterialTakedownEntity request, MaterialVersionEntity target,
-            RecoveryChange.Decision decision) {
+            RecoveryChange.Decision decision, Instant approved) {
         var facts = decision.request();
-        if (facts != null && (!request.requestedBy().equals(facts.requester())
-                || !request.reason().equals(facts.reason()))) {
-            throw new IllegalStateException("Material recovery applicant mismatch");
-        }
-        if (request.impactConfirmedVersionId() == null && facts != null) {
-            request.confirm(decision.fingerprint(), facts.snapshot(), facts.confirmed());
+        if (facts != null) {
+            requireOriginalRequest(request, facts, approved);
+            var previous = request.impactConfirmedAt();
+            if (previous == null && request.impactConfirmedVersionId() == null) {
+                request.confirm(decision.fingerprint(), facts.snapshot(), facts.confirmed());
+            } else if (previous == null || !target.id().equals(request.impactConfirmedVersionId())
+                    || previous.isAfter(facts.confirmed()) || previous.isBefore(facts.created())) {
+                throw new IllegalStateException("Material recovery confirmation conflict");
+            } else if (previous.isBefore(facts.confirmed())) {
+                request.confirm(decision.fingerprint(), facts.snapshot(), facts.confirmed());
+            }
         }
         if (!target.id().equals(request.impactConfirmedVersionId()) || request.impactConfirmedAt() == null
                 || !decision.fingerprint().equals(request.impactFingerprint())) {
             throw new IllegalStateException("Material recovery confirmation mismatch");
+        }
+    }
+
+    private static void requireOriginalRequest(MaterialTakedownEntity request, RecoveryChange.RequestFacts facts,
+            Instant approved) {
+        if (!request.requestedBy().equals(facts.requester()) || !request.reason().equals(facts.reason())
+                || !request.createdAt().equals(facts.created()) || facts.snapshot() == null
+                || facts.confirmed() == null || facts.confirmed().isBefore(facts.created())
+                || facts.confirmed().isAfter(approved)) {
+            throw new IllegalStateException("Material recovery request facts mismatch");
         }
     }
 
