@@ -61,7 +61,7 @@ Version-Datetime: 2026-12-18T17:40:00+08:00
 | `GET /material-versions/{versionId}/preview` | 资料维护人或管理员，必传 `fileId`，核对目标版本与文件 | 302 原件短签，`private, no-store`；草稿和审核预览均不计资料访问 |
 | `POST /admin/material-publications/{versionId}/retry` | 管理员，可传 `Idempotency-Key`，复核失败候选仍有效 | 202 `{candidateId,publicationEpoch,attempt}`，已替代或不具重试资格的候选拒绝，等待异步核验 |
 | `GET /courses/{courseId}/sections/{sectionId}/references/{referenceId}/open` | 学生能力；必传 `contentId`，可传 `versionId,visitId`。核对当前课程内容、节引用、资料可用及指定版本 | 302 原件短签，`private, no-store`。下载卡签发带安全原文件名的 attachment，图片和 PDF 走普通读取；过期版本拒绝。成功后同一访问键只记一次 |
-| `GET /courses/{courseId}/draft/sections/{sectionId}/references/{referenceId}/preview` | 登录，必传 `contentId,draftRevision`；复核课程编辑权、草稿版本、引用和原件可展示性；非管理员还必须是资料维护人 | 302 原件短签，`private, no-store`；权限、文件状态或草稿冲突直接拒绝，不产生访问事实 |
+| `GET /courses/{courseId}/draft/sections/{sectionId}/references/{referenceId}/preview` | 登录，必传 `contentId,draftRevision`；复核课程编辑权、草稿版本、引用和原件可展示性；管理员或当前资料维护人可预览可绑定版本，其他具有课程编辑权的教师仅可预览仍有公开绑定的当前可用版 | 302 原件短签，`private, no-store`；权限、文件状态或草稿冲突直接拒绝，不产生访问事实 |
 
 审核决定的 `visibleReasonSummary` 用于反馈关联修订结果中的可见说明，由反馈端口按结果投影。资料的内部审核理由和原始证据不扩大到反馈读者。
 
