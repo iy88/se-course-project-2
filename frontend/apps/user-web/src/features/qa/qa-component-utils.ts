@@ -33,15 +33,31 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function mediaLabel(mediaType: string): string {
+export const attachmentLabels = {
+  pdf: "PDF",
+  word: "Word",
+  slides: "PowerPoint",
+  sheet: "Excel",
+  csv: "CSV",
+  markdown: "Markdown",
+  text: "文本",
+  image: "图片",
+  file: "文件",
+};
+
+export type AttachmentKind = keyof typeof attachmentLabels;
+
+export function attachmentKind(mediaType: string): AttachmentKind {
   const lower = mediaType.toLowerCase();
-  if (lower === "application/pdf") return "PDF";
-  if (lower.includes("word")) return "Word";
-  if (lower.includes("presentation") || lower.includes("powerpoint")) return "PowerPoint";
-  if (lower.includes("spreadsheet") || lower.includes("excel")) return "Excel";
-  if (lower.startsWith("image/")) return "图片";
-  if (lower.startsWith("text/")) return "文本";
-  return "文件";
+  if (lower === "application/pdf") return "pdf";
+  if (lower.includes("word")) return "word";
+  if (lower.includes("presentation") || lower.includes("powerpoint")) return "slides";
+  if (lower.includes("spreadsheet") || lower.includes("excel")) return "sheet";
+  if (lower === "text/csv") return "csv";
+  if (lower === "text/markdown") return "markdown";
+  if (lower.startsWith("image/")) return "image";
+  if (lower.startsWith("text/")) return "text";
+  return "file";
 }
 
 export function formatExpiry(expiresAt: string): string {

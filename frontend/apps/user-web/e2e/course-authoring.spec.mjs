@@ -44,6 +44,13 @@ test("列表、创建课程与草稿各编辑区可用", async ({ page }) => {
   await expect(page.getByText("示例课程", { exact: true })).toBeVisible();
   await expect(page.getByText("已上线课程", { exact: true })).toBeVisible();
 
+  const activeTab = page
+    .getByRole("navigation", { name: "教师工作区" })
+    .getByRole("link", { name: "课程", exact: true });
+  await expect(activeTab).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(activeTab).toHaveCSS("border-bottom-width", "2px");
+  await expect(activeTab).toHaveCSS("font-weight", "600");
+
   // Create a course and enter its draft editor.
   await page.getByRole("button", { name: "创建课程" }).click();
   await page.getByLabel("课程名称", { exact: true }).fill("全新课程");

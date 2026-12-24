@@ -210,7 +210,7 @@ test("captures an image attached before the first question", async ({ page }) =>
     mimeType: "image/png",
     buffer: image,
   });
-  await expect(page.locator(".qa-selected-attachments")).toContainText("标题.png");
+  await expect(page.getByRole("link", { name: "打开附件 标题.png" })).toBeVisible();
   await capture(page, "70-qa-image-upload");
 });
 

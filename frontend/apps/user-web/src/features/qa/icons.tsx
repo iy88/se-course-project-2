@@ -1,4 +1,5 @@
-import type { PropsWithChildren } from "react";
+import type { PropsWithChildren, ReactNode } from "react";
+import type { AttachmentKind } from "./qa-component-utils";
 
 function Icon({ size = 16, children }: PropsWithChildren<{ size?: number }>) {
   return (
@@ -160,5 +161,45 @@ export function PaperclipIcon() {
     <Icon size={17}>
       <path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7" />
     </Icon>
+  );
+}
+
+const fileMarks: Record<AttachmentKind, ReactNode> = {
+  pdf: (
+    <path
+      strokeWidth="1.25"
+      d="M11.3 12.2C8.4 5.3 14.3 4.8 12 11.6C10.3 16.7 6.6 20.4 6 18.2C5.4 16 13.5 13 17 14.3C20.6 15.8 15.5 18.1 11.3 12.2Z"
+    />
+  ),
+  word: <path strokeWidth="2" d="m6.8 10 2.3 8 2.9-6.3 2.9 6.3 2.3-8" />,
+  slides: (
+    <path
+      fill="white"
+      stroke="none"
+      d="M11.4 9v5.6H17A5 5 0 1 1 11.4 9Zm1.3-.8a5.2 5.2 0 0 1 5.2 5.2h-5.2Z"
+    />
+  ),
+  sheet: <path strokeWidth="2.3" d="m8.7 10 6.6 8m0-8-6.6 8" />,
+  csv: <path strokeWidth="1.3" d="M7 10h10v8H7zM7 14h10m-6-4v8" />,
+  markdown: <path d="M6.5 17v-6.5l2.8 3.8 2.8-3.8V17m4-6.5V17m-2-2 2 2 2-2" />,
+  text: <path d="M8 10h8m-8 4h8m-8 4h5" />,
+  image: (
+    <>
+      <circle cx="9" cy="10.5" r="1.5" fill="white" stroke="none" />
+      <path d="m6.5 17 3-3 2 2 3.5-4 2.5 3" />
+    </>
+  ),
+  file: null,
+};
+
+export function AttachmentIcon({ kind }: { kind: AttachmentKind }) {
+  return (
+    <svg width="25" height="25" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M3 3.5A2.5 2.5 0 0 1 5.5 1H14l7 7v12.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 20.5Z" />
+      <path fill="white" opacity=".45" d="M14 1v5a2 2 0 0 0 2 2h5Z" />
+      <g fill="none" stroke="white" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        {fileMarks[kind]}
+      </g>
+    </svg>
   );
 }

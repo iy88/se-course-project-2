@@ -508,8 +508,9 @@
   }
 }
 
-.qa-welcome-compact {
-  margin-top: 2rem;
+.qa-welcome-book {
+  inline-size: clamp(2.75rem, 7dvh, 3.75rem);
+  margin-block-end: 0.35rem;
 }
 
 .qa-generation-status {
@@ -588,11 +589,20 @@
   line-height: 1.6;
 }
 
+.qa-user-bubble:has(.qa-message-attachments > li:nth-child(2)) {
+  width: 100%;
+  padding-inline: 0.65rem;
+}
+
+.qa-user-text + .qa-message-attachments {
+  margin-top: 0.55rem;
+}
+
 .qa-message-attachments {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  margin: 0.55rem 0 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
+  gap: 0.45rem;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -1111,22 +1121,6 @@
   font-size: 0.78rem;
 }
 
-.qa-attachment-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.5rem 0.65rem;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
-}
-
-.qa-attachment-card.is-expired {
-  background: var(--bg);
-  color: var(--muted);
-}
-
 .qa-attachment-meta {
   display: flex;
   min-width: 0;
@@ -1484,26 +1478,71 @@
 
 /* ---------- new-session focus ---------- */
 
-.qa-main.is-new-session .qa-thread {
-  justify-content: safe center;
-  gap: 1.25rem;
-  padding: 1rem var(--qa-gutter) max(2rem, 8vh);
+.qa-thread:has(.qa-welcome) {
+  --composer-inset: 0.85rem;
+  --welcome-gap: 1.5rem;
+  padding: 1rem var(--qa-gutter) max(1rem, env(safe-area-inset-bottom));
   overflow-y: auto;
-}
 
-.qa-main.is-new-session .qa-message-scroll {
-  flex: 0 0 auto;
-  overflow: visible;
-  padding: 0;
-}
+  .qa-message-scroll {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: end;
+    flex: 1 0 auto;
+    min-block-size: max-content;
+    overflow: visible;
+    padding: 0 0 var(--welcome-gap);
+  }
 
-.qa-main.is-new-session .qa-composer-area {
-  padding: 0;
-}
+  /* Grow attachments upward, yielding the space below the toolbar on short screens. */
+  &::after {
+    content: "";
+    flex: 0 1 max(0px, calc(57% - 10rem));
+  }
 
-.qa-main.is-new-session .qa-composer-box {
-  border-radius: 22px;
-  box-shadow: 0 4px 18px rgb(16 32 58 / 7%);
+  .qa-composer-area {
+    padding: 0;
+  }
+
+  .qa-composer-box {
+    gap: 0.5rem;
+    padding: var(--composer-inset);
+    border-radius: 20px;
+    box-shadow:
+      0 6px 24px rgb(16 48 100 / 7%),
+      0 1px 4px rgb(16 48 100 / 4%);
+  }
+
+  .qa-composer-box:focus-within {
+    border-color: #91b5f5;
+    box-shadow:
+      0 0 0 3px rgb(7 86 217 / 7%),
+      0 6px 24px rgb(16 48 100 / 7%);
+  }
+
+  :is(.qa-composer-textarea, .qa-composer-preview) {
+    min-height: 3.75rem;
+    font-size: 1rem;
+  }
+
+  .qa-composer-toolbar {
+    padding: 0;
+    padding-inline-start: 2.5rem;
+  }
+
+  .qa-attachment-picker {
+    display: contents;
+  }
+
+  .qa-attachment-picker-tools {
+    inset-inline-start: var(--composer-inset);
+    bottom: var(--composer-inset);
+  }
+
+  .qa-attach-button {
+    background: var(--brand-50);
+    color: var(--brand-strong);
+  }
 }
 
 @media (min-width: 761px) {
@@ -1594,12 +1633,9 @@
     display: none;
   }
 
-  .qa-main.is-new-session .qa-thread {
-    padding: 0.75rem 0.85rem max(2rem, 10vh);
-  }
-
-  .qa-main.is-new-session .qa-composer-area {
-    padding: 0;
+  .qa-thread:has(.qa-welcome) {
+    --welcome-gap: 1.1rem;
+    --composer-inset: 0.65rem;
   }
 }
 

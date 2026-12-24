@@ -96,21 +96,24 @@ function createState() {
         id: CATEGORY_ID,
         name: "计算机基础",
         status: "ACTIVE",
+        sortOrder: 10,
         directoryRevision: 1,
       },
       {
         id: "dddddddd-dddd-4ddd-8ddd-ddddddddddd2",
         name: "数据结构",
         status: "ACTIVE",
+        sortOrder: 30,
         directoryRevision: 2,
       },
     ],
     tags: [
-      { id: TAG_ID, name: "算法", status: "ACTIVE", directoryRevision: 1 },
+      { id: TAG_ID, name: "算法", status: "ACTIVE", sortOrder: 10, directoryRevision: 1 },
       {
         id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2",
         name: "编程",
         status: "ACTIVE",
+        sortOrder: 15,
         directoryRevision: 3,
       },
     ],
@@ -525,6 +528,7 @@ function applyDraftTaxonomy(state, draft, body) {
       id: randomUUID(),
       name: String(body.newCategory.name ?? ""),
       status: "PROPOSED",
+      sortOrder: 10,
       directoryRevision: 1,
     };
     state.categories.push(entry);
@@ -535,6 +539,7 @@ function applyDraftTaxonomy(state, draft, body) {
       id: randomUUID(),
       name: String(newTag.name ?? ""),
       status: "PROPOSED",
+      sortOrder: 10,
       directoryRevision: 1,
     };
     state.tags.push(entry);

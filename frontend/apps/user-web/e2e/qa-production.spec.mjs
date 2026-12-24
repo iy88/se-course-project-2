@@ -317,12 +317,12 @@ test("attachment retry reuses logical request and replays confirmation before an
     mimeType: "application/pdf",
     buffer: Buffer.from("sample pdf bytes"),
   });
-  await expect(page.locator(".qa-upload-list progress")).toBeVisible();
+  await expect(page.locator(".qa-upload-item progress")).toBeVisible();
   release();
   await expect(page.locator(".qa-upload-item.is-error")).toBeVisible();
   expect(qa.state.confirmRequests).toHaveLength(1);
   await page.locator(".qa-upload-item").getByRole("button", { name: "重试" }).click();
-  await expect(page.locator(".qa-selected-attachments")).toContainText("notes.pdf");
+  await expect(page.getByRole("link", { name: "打开附件 notes.pdf" })).toBeVisible();
   expect(qa.state.confirmRequests).toHaveLength(2);
   const beginCount = qa.state.requests.filter(
     (item) => item.method === "POST" && item.pathname.endsWith("/attachments/uploads"),
@@ -337,7 +337,7 @@ test("attachment retry reuses logical request and replays confirmation before an
   });
   await expect(page.locator(".qa-upload-item.is-error")).toBeVisible();
   await page.locator(".qa-upload-item").getByRole("button", { name: "重试" }).click();
-  await expect(page.locator(".qa-selected-attachments")).toContainText("second.pdf");
+  await expect(page.getByRole("link", { name: "打开附件 second.pdf" })).toBeVisible();
   expect(
     qa.state.requests.filter(
       (item) => item.method === "POST" && item.pathname.endsWith("/attachments/uploads"),
@@ -391,8 +391,21 @@ test("all attachment cards use confirmation and history expiry independently of 
 
   async function expectExpiry(container, name, expiresAt) {
     const card = container.getByRole("article", { name: `附件 ${name}` });
-    await expect(card.getByRole("link", { name: `打开附件 ${name}` })).toBeVisible();
-    if (expiresAt) {
+    const link = card.getByRole("link", { name: `打开附件 ${name}` });
+    await expect(link).toBeVisible();
+    if (container === selected) {
+      await expect(card).not.toContainText("有效期至");
+      if (expiresAt) {
+        const date = new Date(expiresAt);
+        const pad = (value) => String(value).padStart(2, "0");
+        const hint = `有效期至 ${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+        await expect(card).toHaveAttribute("title", hint);
+        await expect(link).toHaveAccessibleDescription(hint);
+      } else {
+        await expect(card).not.toHaveAttribute("title");
+        await expect(link).toHaveAttribute("title", name);
+      }
+    } else if (expiresAt) {
       await expect(card.getByText(/有效期至/)).toHaveAttribute("title", expiresAt);
     } else {
       await expect(card.getByText(/有效期至|文件已过期/)).toHaveCount(0);
@@ -660,7 +673,8 @@ for (const [failure, rejectPreview] of [
     await page.goto(`/qa/${snapshot.sessionId}`);
     const card = page.getByRole("article", { name: "附件 观测记录.png" });
     const open = card.getByRole("link", { name: "打开附件 观测记录.png" });
-    await expect(card.locator(".qa-attachment-card-icon")).toHaveText("图片");
+    await expect(card.locator('.qa-attachment-card-icon[data-kind="image"] svg')).toBeVisible();
+    await expect(card.locator(".qa-attachment-card-meta")).toContainText("图片");
     await expect(card.locator("img")).toHaveCount(0);
     await expect(card).toHaveAttribute("data-attachment-available", "true");
     await expect(card).not.toContainText("文件已过期");

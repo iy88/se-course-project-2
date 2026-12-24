@@ -54,7 +54,6 @@ function useQaWorkspaceState(
   const archived = snapshot?.archivedAt !== null && snapshot?.archivedAt !== undefined;
   const loadingSession = gateway.conversation.loading && !snapshot;
   const readOnly = gateway.conversation.reconnectAvailable;
-  const newSession = snapshot === null && !loadingSession && !gateway.conversation.loadError;
   const runtime = useQaAssistantRuntime({
     snapshot,
     generating,
@@ -78,7 +77,6 @@ function useQaWorkspaceState(
     archived,
     loadingSession,
     readOnly,
-    newSession,
     runtime,
   };
 }
@@ -145,7 +143,6 @@ export function QaWorkspace({
     archived,
     loadingSession,
     readOnly,
-    newSession,
     runtime,
   } = state;
   const history = useQaHistory(identity);
@@ -185,7 +182,6 @@ export function QaWorkspace({
           <QaMainColumn
             sessionTitle={sessionTitle}
             snapshot={snapshot}
-            newSession={newSession}
             historyCollapsed={ui.historyCollapsed}
             onToggleHistory={() => ui.setHistoryCollapsed((value) => !value)}
             onOpenMobileHistory={ui.openMobileHistory}
@@ -201,7 +197,7 @@ export function QaWorkspace({
               actions,
               components,
               generating,
-              loadingSession,
+              loadingSession && initialSessionId !== null,
               ui.openCitation,
             )}
             archived={archived}
