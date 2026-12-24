@@ -211,7 +211,7 @@ function OpenPdfButton({ url }: { url: string }) {
     <>
       <button
         type="button"
-        className="markdown-material-download"
+        className="link-button markdown-material-download"
         disabled={opening}
         onClick={() => void openPdf()}
       >
