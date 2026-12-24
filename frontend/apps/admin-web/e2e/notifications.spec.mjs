@@ -1,3 +1,7 @@
+import {
+  expectMenuUnreadCount,
+  openNotificationsFromMenu,
+} from "../../../e2e/support/notification-menu.mjs";
 import { expect, test } from "@playwright/test";
 import { mockAdminApi } from "./support/admin-api.mjs";
 
@@ -9,15 +13,34 @@ async function openNotifications(page) {
   return server;
 }
 
-function headerNotificationLink(page) {
-  return page.locator(".app-header").getByRole("link", { name: /站内通知/ });
-}
-
 test.describe("管理端站内通知", () => {
+  test("窄屏从账号菜单进入通知，读完最后一条后头像红点和计数消失", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    server.state.notifications = server.state.notifications.filter(
+      (item) => item.notificationId === server.notificationIds.unknown,
+    );
+    await page.goto("/accounts");
+    const trigger = page.getByRole("button", { name: /^账号菜单/ });
+    await expect(trigger).toHaveAccessibleDescription("有未读站内通知");
+    await expect(trigger.locator(".account-unread-dot")).toBeVisible();
+    await expect(page.getByRole("link", { name: /站内通知/ })).toHaveCount(0);
+    await trigger.click();
+    const links = page.locator(".account-popover").getByRole("link");
+    await expect(links.first()).toHaveAccessibleName("站内通知 未读 1 条");
+    await links.first().click();
+    await expect(page).toHaveURL(/\/notifications$/);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await page.getByRole("button", { name: "标为已读：未来通知类型" }).click();
+    await expectMenuUnreadCount(page, 0);
+    await expect(trigger).toHaveAccessibleDescription("");
+  });
+
   test("本人通知列表、仅未读、批量标记已读与未读数刷新", async ({ page }) => {
     const server = await openNotifications(page);
     await expect(page.locator(".notification-item")).toHaveCount(6);
-    await expect(headerNotificationLink(page)).toContainText("5");
+    await expectMenuUnreadCount(page, 5);
     await expect(page.locator(".notification-item").first()).toContainText(
       "收到课程维护事项移交请求",
     );
@@ -34,7 +57,7 @@ test.describe("管理端站内通知", () => {
     await expect(target).toHaveCount(0);
     await page.getByRole("button", { name: "仅看未读" }).click();
     await expect(target).toHaveAttribute("data-read", "true");
-    await expect(headerNotificationLink(page)).toContainText("4");
+    await expectMenuUnreadCount(page, 4);
     expect(server.state.notificationReadCalls).toEqual([
       { notificationId: server.notificationIds.maintenanceFallback },
     ]);
@@ -66,7 +89,8 @@ test.describe("管理端通知来源", () => {
     await expect(page).toHaveURL(new RegExp(`/feedback/${server.feedbackIds.assigned}$`));
     await expect(page.getByRole("heading", { name: "反馈详情", level: 2 })).toBeVisible();
 
-    await page.goto("/notifications");
+    await openNotificationsFromMenu(page, 4);
+    await expect(feedbackRow).toHaveAttribute("data-read", "true");
     await page.route(
       /\/api\/v1\/notifications\/[^/]+\/read$/u,
       (route) =>
@@ -95,7 +119,7 @@ test.describe("管理端通知来源", () => {
       .filter({ hasText: "收到课程维护事项移交请求" });
     await expect(retryRow).toHaveAttribute("data-read", "false");
     await expect(page.getByRole("alert")).toContainText("标为已读服务暂不可用");
-    await expect(headerNotificationLink(page)).toContainText("4");
+    await expectMenuUnreadCount(page, 4);
     await page.getByRole("button", { name: "重试标读" }).click();
     await expect(retryRow).toHaveAttribute("data-read", "true");
     await expect(page.getByRole("alert")).toHaveCount(0);
@@ -103,7 +127,7 @@ test.describe("管理端通知来源", () => {
     expect(server.state.notificationReadCalls.at(-1)).toEqual({
       notificationId: server.notificationIds.maintenanceTransfer,
     });
-    await expect(headerNotificationLink(page)).toContainText("3");
+    await expectMenuUnreadCount(page, 3);
 
     await retryRow.getByRole("button", { name: "查看课程维护事项" }).click();
     await expect(page).toHaveURL(
@@ -311,7 +335,7 @@ test("切回窗口时同步新通知和未读数", async ({ page }) => {
   const server = await openNotifications(page);
   const cards = page.locator(".notification-item");
   await expect(cards).toHaveCount(6);
-  await expect(headerNotificationLink(page)).toContainText("5");
+  await expectMenuUnreadCount(page, 5);
   await page.evaluate(() => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
     document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
@@ -328,5 +352,5 @@ test("切回窗口时同步新通知和未读数", async ({ page }) => {
     document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
   });
   await expect(cards.first()).toContainText("切回窗口后出现的新通知");
-  await expect(headerNotificationLink(page)).toContainText("6");
+  await expectMenuUnreadCount(page, 6);
 });

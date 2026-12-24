@@ -373,13 +373,13 @@ function searchSummary(
 ) {
   if (keywordSearch) {
     if (total === undefined) return null;
-    return `可翻 ${total} 门课程${authenticated ? "" : "（公开结果）"}`;
+    return `有 ${total} 门相关课程`;
   }
   if (authenticated) {
     if (total === undefined) return null;
     return `共 ${total} 门课程`;
   }
-  return `本页 ${itemCount} 门课程（公开结果）`;
+  return `本页 ${itemCount} 门课程`;
 }
 
 function lastPageOf(

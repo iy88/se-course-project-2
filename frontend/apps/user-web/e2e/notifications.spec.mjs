@@ -1,3 +1,4 @@
+import { expectMenuUnreadCount } from "../../../e2e/support/notification-menu.mjs";
 import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
@@ -10,25 +11,6 @@ async function setup(page, { email = "teacher@example.test", displayName } = {})
   await account.attach(page);
   await activity.attach(page);
   return { account, activity };
-}
-
-function accountMenuTrigger(page) {
-  return page.getByRole("button", { name: /^账号菜单/ });
-}
-
-function headerNotificationLink(page) {
-  return page.locator(".account-popover").getByRole("link", { name: /站内通知/ });
-}
-
-async function expectMenuUnreadCount(page, count) {
-  const trigger = accountMenuTrigger(page);
-  await trigger.press("Enter");
-  if (count > 0) {
-    await expect(headerNotificationLink(page)).toContainText(`未读 ${count} 条`);
-  } else {
-    await expect(headerNotificationLink(page)).toHaveText("站内通知");
-  }
-  await trigger.press("Escape");
 }
 
 test.describe("通知标读操作", () => {

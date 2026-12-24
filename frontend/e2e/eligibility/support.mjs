@@ -176,23 +176,6 @@ export async function waitForNotification(page, predicate, options = {}) {
   throw new Error(`Notification not delivered for ${label}; visible count ${latest.length}`);
 }
 
-export async function expectNotificationBadge(page, count) {
-  const headerBadge = page.locator(".notification-entry .notification-badge");
-  const account = page.getByRole("button", { name: /^账号菜单/ });
-  const userWeb = (await page.locator(".notification-entry").count()) === 0;
-  if (userWeb) {
-    await expect(account.locator(".account-unread-dot")).toHaveCount(count > 0 ? 1 : 0);
-    await account.press("Enter");
-  }
-  const badge = userWeb ? page.locator(".account-popover .notification-badge") : headerBadge;
-  if (count === 0) {
-    await expect(badge).toHaveCount(0);
-  } else {
-    await expect(badge.locator(".visually-hidden")).toHaveText(`未读 ${count} 条`);
-  }
-  if (userWeb) await account.press("Escape");
-}
-
 export async function openNotificationsPage(page, baseUrl) {
   await page.goto(`${baseUrl}/notifications`);
   await expect(page.getByRole("heading", { name: "站内通知", level: 1 })).toBeVisible();

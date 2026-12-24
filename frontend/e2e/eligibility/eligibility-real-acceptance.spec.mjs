@@ -1,12 +1,12 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { expectMenuUnreadCount, openNotificationsFromMenu } from "../support/notification-menu.mjs";
 import {
   api,
   assertSignedInCookies,
   attemptAdminSignIn,
   envRequired,
   expectDetailValue,
-  expectNotificationBadge,
   loginAdmin,
   loginUser,
   loopbackBaseUrl,
@@ -233,7 +233,7 @@ async function verifyOldInvitationFails() {
   const { itemId, oldTransferId, newTransferId, oldNotice } = state.ids;
   const unreadBefore = await unreadCount(teacherB);
   await openNotificationsPage(teacherB, state.userWebUrl);
-  await expectNotificationBadge(teacherB, unreadBefore);
+  await expectMenuUnreadCount(teacherB, unreadBefore);
   await screenshot(teacherB, state.screenshotDir, "user-web-notifications-desktop.png");
   await openNotificationSource(
     teacherB,
@@ -408,7 +408,7 @@ async function verifyAdminNotificationMarkingAndFallback() {
   const unread = await unreadCount(admin);
   expect(unread).toBeGreaterThanOrEqual(2);
   await openNotificationsPage(admin, state.adminWebUrl);
-  await expectNotificationBadge(admin, unread);
+  await expectMenuUnreadCount(admin, unread);
   await expect(admin.getByText("有课程维护事项等待管理员处理")).toBeVisible();
   await expect(admin.getByText("有一条资料内容反馈交由管理员处理")).toBeVisible();
   await screenshot(admin, state.screenshotDir, "admin-web-notifications-fallback-desktop.png");
@@ -424,9 +424,12 @@ async function verifyAdminNotificationMarkingAndFallback() {
   expect(index).toBeGreaterThanOrEqual(0);
   expect(listed.items[index].readAt).toBeNull();
   const row = admin.locator(".notification-item").nth(index);
-  await row.getByRole("button", { name: "标为已读" }).click();
+  await expect(row.locator(".notification-summary")).toHaveText(listed.items[index].summary);
+  await row.getByRole("button", { name: "查看反馈详情" }).click();
+  await expect(admin).toHaveURL(new RegExp(`/feedback/${state.ids.feedbackId}$`, "u"));
+  await openNotificationsFromMenu(admin, unread - 1);
   await expect(row).toHaveAttribute("data-read", "true");
-  await expectNotificationBadge(admin, unread - 1);
+  await expectMenuUnreadCount(admin, unread - 1);
   expect(await unreadCount(admin)).toBe(unread - 1);
   const firstRead = await okApi(admin, `/notifications/${feedbackFallbackId}/read`, {
     method: "POST",
@@ -472,7 +475,7 @@ async function verifyAdminNotificationMarkingAndFallback() {
   expect(assignmentNotice.readAt).toBeNull();
   const bUnread = await unreadCount(teacherB);
   await openNotificationsPage(teacherB, state.userWebUrl);
-  await expectNotificationBadge(teacherB, bUnread);
+  await expectMenuUnreadCount(teacherB, bUnread);
   await expect(teacherB.getByText("有课程维护事项已指派给你")).toBeVisible();
 }
 
@@ -528,7 +531,7 @@ async function studentOpensFirstReplyAndDisputes(firstResult, disputeReason) {
   const unread = await unreadCount(student);
   expect(unread).toBeGreaterThanOrEqual(1);
   await openNotificationsPage(student, state.userWebUrl);
-  await expectNotificationBadge(student, unread);
+  await expectMenuUnreadCount(student, unread);
   await screenshot(student, state.screenshotDir, "user-web-notifications-reply-desktop.png");
   await openNotificationSource(
     student,
@@ -611,7 +614,7 @@ async function studentOpensFinalReply(finalResult, disputeReason) {
   const unread = await unreadCount(student);
   expect(unread).toBeGreaterThanOrEqual(1);
   await openNotificationsPage(student, state.userWebUrl);
-  await expectNotificationBadge(student, unread);
+  await expectMenuUnreadCount(student, unread);
   await openNotificationSource(
     student,
     state.userWebUrl,
