@@ -121,9 +121,11 @@ class RecoveryLedgerTest {
         final TreeMap<String, byte[]> data = new TreeMap<>();
         boolean rejectResolution;
         boolean rejectRegistration;
+        boolean rejectHead;
 
         @Override
         public void create(String key, byte[] value) {
+            RecoveryLedger.require(!rejectHead || !key.startsWith("heads/"));
             RecoveryLedger.require(!rejectRegistration || !key.startsWith("registered/"));
             RecoveryLedger.require(!rejectResolution || !key.startsWith("resolved/"));
             RecoveryLedger.require(data.putIfAbsent(key, value) == null);

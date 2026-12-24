@@ -36,11 +36,24 @@ CREATE FUNCTION project2_maintenance.redrive_index_cleanup(
         SET status = 'PENDING', failure_code = NULL, next_attempt_at = now(), updated_at = now()
         FROM failed f WHERE c.index_scope = f.index_scope
         RETURNING f.index_scope, f.cleanup_attempt, f.failure_code, f.recovery_epoch
-    )
+    ), dispatched AS (
+        SELECT *, gen_random_uuid() AS task_id FROM requeued
+    ), wake AS (
+        INSERT INTO public.async_outbox
+            (message_id,recovery_epoch,kind,schema_version,producer,source_type,source_id,source_version,
+             event_or_task_id,destination,routing_key,dispatch_no,payload_ref,dedupe_digest,available_at,next_publish_at)
+        SELECT gen_random_uuid(), recovery_epoch, 'TASK', '1', 'runtime', 'runtime_recovery', task_id, 1,
+               task_id, 'project2.task', 'runtime.recover', 1, task_id::text, task_id::text, now(), now()
+        FROM dispatched RETURNING event_or_task_id
+    ), audited AS (
     INSERT INTO project2_maintenance.task_redrive
         (task_kind, task_key, recovery_epoch, failed_attempt, next_attempt, failure_code, operator_name, reason)
     SELECT 'SEARCH_INDEX_CLEANUP', index_scope, recovery_epoch, cleanup_attempt, cleanup_attempt + 1,
            failure_code, actor, justification
-    FROM requeued RETURNING next_attempt
+    FROM dispatched JOIN wake ON event_or_task_id = task_id RETURNING next_attempt
+    )
+    -- PostgreSQL delivers NOTIFY only after the task, audit and outbox commit together.
+    SELECT next_attempt FROM audited, LATERAL
+        (SELECT pg_notify('project2_outbox', '') WHERE next_attempt > 0) signal
 $$;
 REVOKE ALL ON FUNCTION project2_maintenance.redrive_index_cleanup(text, bigint, uuid, text, text) FROM PUBLIC;

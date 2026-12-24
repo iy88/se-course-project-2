@@ -30,7 +30,7 @@ final class LiveBucket implements LedgerObjects, AutoCloseable {
 
     @Override
     public void create(String key, byte[] bytes) {
-        if (!key.matches("(registered|heads|resolved|checkpoints)/[a-f0-9]{1,64}")) {
+        if (!key.matches("(registered|heads|resolved|checkpoints|checkpoint-epochs)/[a-f0-9]{1,64}")) {
             throw new IllegalArgumentException("unexpected key");
         }
         written.add(key);

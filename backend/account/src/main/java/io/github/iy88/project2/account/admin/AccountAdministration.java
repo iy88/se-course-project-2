@@ -119,15 +119,28 @@ public class AccountAdministration implements ApplicationEventPublisherAware {
 
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void restoreStatus(RecoveryChange change) {
-        var account = accounts.account(change.target(), true).orElseThrow();
+        var pair = LockedAccountPair.load(accounts, change.actor(), change.target());
+        var account = pair.target();
+        var decision = java.util.Objects.requireNonNull(change.decision(), "Missing status decision");
+        AccountLifecycleRules.requireAdmin(pair.actor());
         if (account.revision() != change.revision() || account.role() == Role.ADMIN) {
             throw new IllegalStateException("Account recovery revision mismatch");
         }
         var target = change.action() == Action.DISABLE ? AccountStatus.DISABLED : AccountStatus.ENABLED;
-        account.changeStatus(target, change.occurredAt());
+        if (account.accountStatus() == target || !"ADMIN".equals(decision.reviewerRole())) {
+            throw new IllegalStateException("Account recovery decision mismatch");
+        }
+        applyStatus(pair, target, decision.reason(), change.occurredAt());
+    }
+
+    private void applyStatus(LockedAccountPair pair, AccountStatus target, String auditReason, Instant now) {
+        var account = pair.target();
+        var previous = account.accountStatus();
+        account.changeStatus(target, now);
         if (target == AccountStatus.DISABLED) {
             revoker.revokeAll(account.id());
         }
+        events.statusChange(account, pair.actor(), previous, auditReason, now);
     }
 
     @Transactional
@@ -148,12 +161,10 @@ public class AccountAdministration implements ApplicationEventPublisherAware {
                 ? (target == AccountStatus.DISABLED ? "账号停用" : "账号启用")
                 : AccountLifecycleRules.requiredText(reason, "reason", 500);
         Instant now = Instant.now();
-        registerChange(new RecoveryChange(UUID.randomUUID(), target == AccountStatus.DISABLED ? Action.DISABLE : Action.ENABLE, actorId, accountId, null, account.revision(), now));
-        account.changeStatus(target, now);
-        if (target == AccountStatus.DISABLED) {
-            revoker.revokeAll(account.id());
-        }
-        events.statusChange(account, pair.actor(), previous, auditReason, now);
+        registerChange(new RecoveryChange(UUID.randomUUID(),
+                target == AccountStatus.DISABLED ? Action.DISABLE : Action.ENABLE, actorId, accountId,
+                null, account.revision(), now, new RecoveryChange.Decision(null, "ADMIN", auditReason, null, null)));
+        applyStatus(pair, target, auditReason, now);
         return adminAccounts.adminView(account.id());
     }
 

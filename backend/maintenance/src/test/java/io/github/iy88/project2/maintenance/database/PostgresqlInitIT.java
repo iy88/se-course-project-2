@@ -153,6 +153,9 @@ class PostgresqlInitIT {
             values.store(writer, null);
         }
 
+        application.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
+        RedriveChecks.verify(file, application, owner);
+        application.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
         owner.update("UPDATE public.flyway_schema_history SET checksum = checksum + 1 WHERE checksum IS NOT NULL");
         try {
             assertEquals("Database already initialized; skipped initialization and migrations",

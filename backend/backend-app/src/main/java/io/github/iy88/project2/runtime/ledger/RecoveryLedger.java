@@ -84,6 +84,30 @@ final class RecoveryLedger {
         return entry;
     }
 
+    // Only the authoritative database can prove an unacknowledged transaction's outcome.
+    void reconcile(Position current, java.util.function.Function<Entry, Boolean> transaction) {
+        long registered = latest("registered/");
+        long heads = latest("heads/");
+        require(registered == heads || registered == heads + 1);
+        String previous = GENESIS;
+        for (long seq = 1; seq <= registered; seq++) {
+            var item = seq <= heads ? entry(seq) : read(key(seq), Entry.class);
+            require(item.seq == seq && item.change != null && previous.equals(item.previous));
+            previous = digest(item);
+            var result = outcome(item);
+            if (seq > heads || result == null) {
+                require(current.contains(item.origin) && item.txid != null && item.txid.matches("[0-9]+"));
+                Boolean committed = transaction.apply(item);
+                require(committed != null && (result == null || result.committed == committed));
+                if (seq > heads) {
+                    write(key(seq).replace("registered/", "heads/"), previous);
+                }
+                resolve(item, committed, committed ? current : null);
+            }
+        }
+        require(head() == registered);
+    }
+
     void resolve(Entry entry, boolean committed, Position upper) {
         var outcome = outcome(entry);
         if (outcome == null) {
@@ -112,6 +136,21 @@ final class RecoveryLedger {
         String proof = digest(checkpoint);
         write("checkpoints/" + proof, checkpoint);
         return new Backup(proof, checkpoint);
+    }
+
+    void bind(String proof, java.util.UUID epoch) {
+        write("checkpoint-epochs/" + proof, epoch.toString());
+    }
+
+    void requireSource(String proof, java.util.UUID epoch) {
+        require(epoch.toString().equals(read("checkpoint-epochs/" + proof, String.class)));
+    }
+
+    Position target(String proof) {
+        require(proof.matches("[0-9a-f]{64}"));
+        var saved = read("checkpoints/" + proof, Checkpoint.class);
+        require(proof.equals(digest(saved)));
+        return saved.target;
     }
 
     void replay(String proof, Position restored, Predicate<Entry> included, Consumer<Entry> apply) {

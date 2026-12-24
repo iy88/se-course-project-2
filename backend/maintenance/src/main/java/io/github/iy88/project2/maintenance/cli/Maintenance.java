@@ -29,6 +29,7 @@ public final class Maintenance {
     private static final String INTERACTIVE = "--interactive";
     private static final String INIT_ADMIN = " (--interactive | --admin-user <login>)";
     private static final String USAGE = "Usage: db init --env-file=<path>" + INIT_ADMIN
+            + " | recovery <command> --env-file=<maintenance> --runtime-file=<runtime> --app-jar=<jar>"
             + " | task redrive --env-file=<path> SEARCH_INDEX_CLEANUP <scope> <failed-attempt> <recovery-epoch>"
             + " --operator <name> --reason <reason>"
             + " | db migrate --env-file=<path> | db seed --env-file=<path> [--output-dir=<path>]"
@@ -46,6 +47,9 @@ public final class Maintenance {
     }
 
     public static String run(String[] args, Map<String, String> environment) throws IOException, SQLException {
+        if (args.length > 0 && args[0].equals("recovery")) {
+            return recovery(args);
+        }
         if (args.length > 0 && args[0].equals("task")) {
             return redrive(args, environment);
         }
@@ -65,6 +69,36 @@ public final class Maintenance {
             return runSearch(args, environment);
         }
         return runDatabase(args, environment);
+    }
+
+    private static String recovery(String[] args) throws IOException {
+        if (args.length != 5 || !args[1].matches("(checkpoint|reconcile|fence|replay-open):[0-9A-Fa-f:/-]+")
+                || !args[3].startsWith("--runtime-file=") || !args[4].startsWith("--app-jar=")) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        Path owner = envPath(args[2]);
+        Path runtime = Path.of(args[3].substring("--runtime-file=".length()));
+        Path jar = Path.of(args[4].substring("--app-jar=".length()));
+        if (!java.nio.file.Files.isRegularFile(jar) || !java.nio.file.Files.isRegularFile(runtime)
+                || !java.nio.file.Files.isRegularFile(owner)) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        // The matching application artifact owns the domain services. No credentials on the command line.
+        var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-jar", jar.toAbsolutePath().toString(), ENV_FILE + runtime.toAbsolutePath(),
+                "--recovery-owner-file=" + owner.toAbsolutePath(), "--recovery=" + args[1]).inheritIO();
+        process.environment().put("APP_ROLE", "api");
+        var child = process.start();
+        try {
+            if (child.waitFor() != 0) {
+                throw new IllegalStateException("Recovery command failed. Check the gate and proof before retrying.");
+            }
+        } catch (InterruptedException interrupted) {
+            child.destroy();
+            Thread.currentThread().interrupt();
+            throw new IOException("Recovery interrupted", interrupted);
+        }
+        return "Recovery command completed";
     }
 
     private static String redrive(String[] args, Map<String, String> environment) throws IOException, SQLException {

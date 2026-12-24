@@ -150,6 +150,36 @@ class CourseJointActivationTakedownIT {
         });
     }
 
+    @Test
+    void replayRechecksBindingsWithdrawsCandidateAndClosesTheOriginalRequest() throws Exception {
+        runScenario((context, jdbc, monitor) -> {
+            var race = prepareScenario(context, jdbc);
+            var service = context.getBean(MaterialTakedowns.class);
+            UUID candidate = UUID.randomUUID();
+            jdbc.update("""
+                    INSERT INTO material_version(id,material_id,version_no,version_status,created_by,file_set_fingerprint)
+                    VALUES (?,?,2,'PENDING_REVIEW',?,repeat('a',64))
+                    """, candidate, MATERIAL_A, TEACHER_ID);
+            var decision = new io.github.iy88.project2.core.recovery.RecoveryChange.Decision(
+                    race.takedownRequestId(), "ADMIN", "恢复撤下", race.fingerprint(), candidate);
+            var change = new io.github.iy88.project2.core.recovery.RecoveryChange(UUID.randomUUID(),
+                    io.github.iy88.project2.core.recovery.RecoveryChange.Action.TAKE_DOWN, ADMIN_ID,
+                    MATERIAL_A, VERSION_A, jdbc.queryForObject("SELECT source_revision FROM material WHERE id=?",
+                            Long.class, MATERIAL_A), Instant.now(), decision);
+            var tx = new org.springframework.transaction.support.TransactionTemplate(
+                    context.getBean(org.springframework.transaction.PlatformTransactionManager.class));
+            tx.executeWithoutResult(status -> service.restoreTakedown(change));
+            assertThat(column(jdbc, "publication_status", race.courseId())).isEqualTo("OFFLINE");
+            assertThat(versionStatus(jdbc, VERSION_A)).isEqualTo("OFF_SHELF");
+            assertThat(versionStatus(jdbc, candidate)).isEqualTo("WITHDRAWN");
+            assertThat(takedownStatus(jdbc, race.takedownRequestId())).isEqualTo("APPROVED");
+            assertThat(jdbc.queryForObject("""
+                    SELECT auto_withdrawn_version_id FROM material_takedown_request WHERE id=?
+                    """, UUID.class, race.takedownRequestId())).isEqualTo(candidate);
+            assertThat(snapshotCount(jdbc, race.courseId(), "CASCADE_OFFLINE")).isEqualTo(1);
+        });
+    }
+
     private static JointRace prepareScenario(AnnotationConfigApplicationContext context, JdbcTemplate jdbc) {
         assertThat(jdbc.queryForObject("SELECT to_regclass('public.material_version_joint_review') IS NOT NULL",
                 Boolean.class)).isTrue();

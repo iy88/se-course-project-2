@@ -87,15 +87,12 @@ test("TC-A-33 installation, private request bypass and separate admin origin", a
   });
   expect(manifest).toMatchObject({ id: "/", scope: "/", start_url: "/", display: "standalone" });
   expect(manifest.icons.some((icon) => icon.purpose === "maskable")).toBeTruthy();
-  await page.evaluate(() => {
-    const available = new Event("beforeinstallprompt", { cancelable: true });
-    available.prompt = async () => {
-      document.title = "install requested";
-    };
-    window.dispatchEvent(available);
-  });
-  await page.getByRole("button", { name: "安装课笺" }).click();
-  await expect(page).toHaveTitle("install requested");
+  expect(
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("beforeinstallprompt", { cancelable: true })),
+    ),
+  ).toBe(true);
+  await expect(page.getByRole("button", { name: "安装课笺" })).toHaveCount(0);
   const paths = [
     "/api/v1/qa/messages",
     "/api/v1/sse",
@@ -193,7 +190,9 @@ test("TC-A-33 course network deep link recovers from an offline refresh", async 
   await expect(page.getByText("当前已离线")).toHaveCount(0);
 });
 
-test("TC-A-33 update waits for confirmation and pending sign-in", async ({ page }) => {
+test("TC-A-33 update waits for the last tab to close without interrupting sign-in", async ({
+  page,
+}) => {
   const account = createAccountDouble();
   await account.attach(page);
   await page.goto(user.origin + "/login");
@@ -203,8 +202,9 @@ test("TC-A-33 update waits for confirmation and pending sign-in", async ({ page 
     await caches.open("unrelated");
     await (await navigator.serviceWorker.ready).update();
   });
-  const update = page.getByRole("button", { name: "更新并刷新" });
-  await expect(update).toBeEnabled();
+  const waiting = () =>
+    page.evaluate(async () => Boolean((await navigator.serviceWorker.ready).waiting));
+  await expect.poll(waiting).toBe(true);
   const gate = Promise.withResolvers();
   await page.route("**/api/v1/account/session", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
@@ -214,13 +214,22 @@ test("TC-A-33 update waits for confirmation and pending sign-in", async ({ page 
   await page.getByLabel("邮箱").fill("student@example.test");
   await page.getByLabel("密码").fill("mock-pass-1234");
   await page.getByRole("button", { name: "登录", exact: true }).click();
-  await expect(page.getByRole("button", { name: "提交或上传完成后可更新" })).toBeDisabled();
+  await expect(
+    page.getByRole("button", { name: /更新并刷新|提交或上传完成后可更新|稍后/ }),
+  ).toHaveCount(0);
+  expect(await waiting()).toBe(true);
+  const response = page.waitForResponse(
+    (r) => r.request().method() === "POST" && r.url().endsWith("/account/session"),
+  );
   gate.resolve();
-  await expect(update).toBeEnabled();
-  const refresh = page.waitForEvent("framenavigated");
-  await update.click();
-  await refresh;
+  await response;
+  expect(await waiting()).toBe(true);
+  await page.goto("about:blank");
+  await page.goto(user.origin + "/login");
   await controlled(page);
+  await expect
+    .poll(() => page.evaluate(() => caches.keys()))
+    .toEqual(expect.not.arrayContaining([expect.stringMatching(/^kejian-user-shell-(?!v2-)/)]));
   const keys = await page.evaluate(() => caches.keys());
   expect(keys).toContain("unrelated");
   expect(keys.filter((key) => key.startsWith("kejian-user-shell-"))).toEqual([

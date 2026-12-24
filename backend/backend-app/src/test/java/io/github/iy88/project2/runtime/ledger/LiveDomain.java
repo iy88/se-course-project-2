@@ -7,6 +7,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.account.admin.AccountAdministration;
+import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.core.async.outbox.OutboxStore;
+import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
+import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.material.takedown.MaterialTakedownRepository;
+import io.github.iy88.project2.material.version.MaterialFileRepository;
 import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
 import io.github.iy88.project2.account.session.AccountSessionRevoker;
 import io.github.iy88.project2.contracts.course.PublicationPort;
@@ -72,9 +79,16 @@ final class LiveDomain implements AutoCloseable {
         EntityManager em = SharedEntityManagerCreator.createSharedEntityManager(emf);
         versions = new MaterialVersionRepository(em);
         users = new AccountLifecycleRepository(em, jdbc);
-        materials = new MaterialTakedowns(new MaterialRepository(em), versions, null, null, null, null, null,
-                null, null, mock(PublicationPort.class));
-        accounts = construct(AccountAdministration.class, users, null, null, null, mock(AccountSessionRevoker.class), null);
+        var courses = mock(CoursePorts.class);
+        when(courses.recheckAndApplyTakedown(MATERIAL, VERSION, "impact"))
+                .thenReturn(new CoursePorts.TakedownImpact(List.of(), "impact"));
+        materials = new MaterialTakedowns(new MaterialRepository(em), versions, new MaterialTakedownRepository(em),
+                null, null, new MaterialFileRepository(em), null, null, courses, mock(PublicationPort.class));
+        var runtime = mock(RuntimeStateStore.class);
+        when(runtime.current()).thenReturn(java.util.Optional.of(new AsyncRuntimeState(
+                AsyncRuntimeState.GateState.OPEN, UUID.randomUUID(), "ledger-it")));
+        var events = new AccountIdentityEvents(em, mock(OutboxStore.class), runtime);
+        accounts = construct(AccountAdministration.class, users, null, null, events, mock(AccountSessionRevoker.class), null);
         var beans = new StaticListableBeanFactory();
         var attachments = mock(QaPorts.Attachments.class);
         beans.addBean("attachments", attachments);
@@ -120,6 +134,11 @@ final class LiveDomain implements AutoCloseable {
                     file_set_fingerprint,index_input_digest,effective_at,submitted_at)
                 VALUES (?,?,1,'AVAILABLE',?,repeat('a',64),repeat('b',64),now(),now())
                 """, VERSION, MATERIAL, ACTOR);
+        jdbc.update("""
+                INSERT INTO material_takedown_request(id,material_id,target_version_id,requested_by,
+                    takedown_status,reason,impact_fingerprint,impact_confirmed_version_id,impact_confirmed_at)
+                VALUES (?,?,?,?,'OPEN','sample','impact',?,now())
+                """, id("request"), MATERIAL, VERSION, ACTOR, VERSION);
         for (UUID session : List.of(SESSION, HISTORY)) {
             jdbc.update("""
                     INSERT INTO qa_session(id,owner_id,origin_type,origin_snapshot,history_revision)
@@ -137,8 +156,10 @@ final class LiveDomain implements AutoCloseable {
         return List.of(
                 new RecoveryChange(id("delete-message"), Action.DELETE_MESSAGE, OWNER, HISTORY, MESSAGE, 1, now),
                 new RecoveryChange(id("delete-session"), Action.DELETE_SESSION, OWNER, SESSION, null, 1, now),
-                new RecoveryChange(id("take-down"), Action.TAKE_DOWN, ACTOR, MATERIAL, VERSION, 1, now),
-                new RecoveryChange(id("disable"), Action.DISABLE, ACTOR, OWNER, null, 1, now));
+                new RecoveryChange(id("take-down"), Action.TAKE_DOWN, ACTOR, MATERIAL, VERSION, 1, now,
+                        new RecoveryChange.Decision(id("request"), "ADMIN", "withdraw", "impact", null)),
+                new RecoveryChange(id("disable"), Action.DISABLE, ACTOR, OWNER, null, 1, now,
+                        new RecoveryChange.Decision(null, "ADMIN", "disable", null, null)));
     }
 
     void apply(RecoveryChange change) {
@@ -158,6 +179,12 @@ final class LiveDomain implements AutoCloseable {
 
     void verify(boolean before) {
         assertThat(visible()).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT takedown_status FROM material_takedown_request WHERE id=?",
+                String.class, id("request"))).isEqualTo(before ? "OPEN" : "APPROVED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM account_status_change", Integer.class))
+                .isEqualTo(before ? 0 : 1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM identity_change_delivery", Integer.class))
+                .isGreaterThan(before ? -1 : 0);
         tx.executeWithoutResult(status -> {
             assertThat(users.account(OWNER, false).orElseThrow().enabled()).isEqualTo(before);
             assertThat(sessions.listSessions(OWNER, 1, 10).total()).isEqualTo(before ? 2L : 0L);

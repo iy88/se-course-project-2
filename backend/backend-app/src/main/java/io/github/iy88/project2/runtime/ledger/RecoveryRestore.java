@@ -46,6 +46,10 @@ public class RecoveryRestore {
         journal.lock();
         RecoveryLedger.require(Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT gate_state <> 'OPEN' FROM async_runtime_state WHERE singleton FOR UPDATE", Boolean.class)));
+        applyProof(proofDigest);
+    }
+
+    void applyProof(String proofDigest) {
         TransactionSynchronizationManager.bindResource(RecoveryRestore.class, proofDigest);
         try {
             ledger.replay(proofDigest, journal.position(), journal::included, this::apply);

@@ -34,6 +34,131 @@ class RecoveryJournalIT {
     private final MaterialTakedowns materials = mock(MaterialTakedowns.class);
 
     @Test
+    void committedAdministrativeChangesReportPendingUntilResolution() {
+        var journal = mock(RecoveryJournal.class);
+        var response = new RecoveryResponse(journal, tools.jackson.databind.json.JsonMapper.builder().build());
+        for (var action : java.util.List.of(Action.DISABLE, Action.ENABLE, Action.TAKE_DOWN)) {
+            var request = new org.springframework.mock.web.MockHttpServletRequest();
+            var attrs = new org.springframework.web.context.request.ServletRequestAttributes(request);
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(attrs);
+            try {
+                var change = change(action);
+                RecoveryResponse.record(change);
+                org.mockito.Mockito.when(journal.confirmation(change.operationId())).thenReturn("PENDING", "CONFIRMED");
+                for (var expected : java.util.List.of("PENDING", "CONFIRMED")) {
+                    var body = (tools.jackson.databind.node.ObjectNode) response.beforeBodyWrite(
+                            java.util.Map.of("result", "ok"), null, null, null,
+                            new org.springframework.http.server.ServletServerHttpRequest(request), null);
+                    assertThat(body.get("recoveryOperationId").asString()).isEqualTo(change.operationId().toString());
+                    assertThat(body.get("recoveryConfirmation").asString()).isEqualTo(expected);
+                    assertThat(body.get("result").asString()).isEqualTo("ok");
+                }
+            } finally {
+                org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+            }
+        }
+    }
+
+    @Test
+    void maintenanceCommandsReconcileOnlyKnownOutcomesAndGuardTheNewEpoch() throws Exception {
+        var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
+        var control = new JdbcTemplate(admin.source(admin.database()));
+        String db = "ops_it_" + UUID.randomUUID().toString().replace("-", "");
+        control.execute("CREATE DATABASE " + db);
+        try {
+            var source = admin.source(db);
+            Flyway.configure().dataSource(source).load().migrate();
+            var jdbc = new JdbcTemplate(source);
+            var epoch = UUID.randomUUID();
+            jdbc.update("INSERT INTO async_runtime_state VALUES (true,'OPEN',?,'ops-it')", epoch);
+            var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+            var journal = new RecoveryJournal(jdbc, ledger);
+            var restore = new RecoveryRestore(journal, ledger, jdbc, sessions, accounts, materials);
+            var commands = new RecoveryCommands(jdbc, journal, restore, ledger);
+            java.util.function.Function<String, String> run = input -> tx.execute(status -> commands.execute(input));
+            String repair = "reconcile:" + epoch;
+            objects.rejectHead = true;
+            assertThatThrownBy(() -> tx.executeWithoutResult(status -> journal.register(change(Action.DISABLE))))
+                    .isInstanceOf(io.github.iy88.project2.http.ApiFailure.class);
+            objects.rejectHead = false;
+            assertThatThrownBy(ledger::head).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> ledger.reconcile(journal.position(), item -> null))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(run.apply(repair)).isEqualTo("Reconciled 1");
+            assertThat(ledger.outcome(ledger.entry(1)).committed()).isFalse();
+            objects.rejectResolution = true;
+            tx.executeWithoutResult(status -> {
+                journal.register(change(Action.ENABLE));
+                status.setRollbackOnly();
+            });
+            objects.rejectResolution = false;
+            assertThat(run.apply(repair)).isEqualTo("Reconciled 2");
+            assertThat(ledger.outcome(ledger.entry(2)).committed()).isFalse();
+            var pos = journal.position();
+            var target = ":" + pos.system() + ":" + pos.timeline() + ":" + pos.lsn() + ":";
+            String proof = run.apply("checkpoint:" + epoch + target + pos.lsn());
+            objects.rejectResolution = true;
+            var pending = change(Action.DELETE_SESSION);
+            tx.executeWithoutResult(status -> journal.register(pending));
+            objects.rejectResolution = false;
+            assertThatThrownBy(() -> run.apply("fence:" + epoch + target + "bad"))
+                    .isInstanceOf(IllegalStateException.class);
+            var next = run.apply("fence:" + epoch + target + proof);
+            String open = "replay-open:" + next + target + proof;
+            assertThatThrownBy(() -> run.apply(open)).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> jdbc.update("UPDATE async_runtime_state SET gate_state='OPEN'"))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class);
+            assertThat(jdbc.queryForObject("SELECT gate_state FROM async_runtime_state", String.class))
+                    .isEqualTo("FENCED");
+            tx.executeWithoutResult(status -> journal.confirmPending());
+            assertThatThrownBy(() -> run.apply("replay-open:" + epoch + target + proof))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class);
+            assertThatThrownBy(() -> run.apply(open.replace(pos.lsn(), "0/0")))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(run.apply(open)).contains("Opened " + next);
+            assertThat(jdbc.queryForObject("""
+                    SELECT applied_head FROM project2_maintenance.recovery_session
+                    WHERE completed_at IS NOT NULL AND proof=? AND previous_epoch=?
+                    """, Long.class, proof, epoch)).isEqualTo(3);
+            assertThatThrownBy(() -> run.apply(open)).isInstanceOf(IllegalStateException.class);
+        } finally {
+            control.execute("DROP DATABASE IF EXISTS " + db + " WITH (FORCE)");
+        }
+    }
+
+    @Test
+    void decisionReplayClosesTheRequestAndWritesAccountAuditAndHandoff() throws Exception {
+        var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
+        var control = new JdbcTemplate(admin.source(admin.database()));
+        String db = "decision_it_" + UUID.randomUUID().toString().replace("-", "");
+        control.execute("CREATE DATABASE " + db);
+        try {
+            var source = admin.source(db);
+            Flyway.configure().dataSource(source).load().migrate();
+            try (var domain = new LiveDomain(source)) {
+                domain.seed();
+                domain.verify(true);
+                var changes = domain.changes();
+                for (var change : changes) {
+                    domain.tx.executeWithoutResult(status -> domain.apply(change));
+                }
+                domain.verify(false);
+                var disable = changes.getLast();
+                var enable = new RecoveryChange(UUID.randomUUID(), Action.ENABLE, disable.actor(), disable.target(),
+                        null, 2, Instant.now(), new RecoveryChange.Decision(null, "ADMIN", "enable", null, null));
+                domain.tx.executeWithoutResult(status -> domain.apply(enable));
+                var jdbc = new JdbcTemplate(source);
+                assertThat(jdbc.queryForObject("SELECT count(*) FROM account_status_change", Integer.class))
+                        .isEqualTo(2);
+                assertThat(jdbc.queryForObject("SELECT count(DISTINCT change_id) FROM identity_change_delivery",
+                        Integer.class)).isEqualTo(2);
+            }
+        } finally {
+            control.execute("DROP DATABASE IF EXISTS " + db + " WITH (FORCE)");
+        }
+    }
+
+    @Test
     void rollbackPendingRepairAndReplayIntoEarlierDatabase() throws Exception {
         var admin = AdminSettings.load(Path.of(System.getProperty("it.dbInitEnvFile")));
         var control = new JdbcTemplate(admin.source(admin.database()));

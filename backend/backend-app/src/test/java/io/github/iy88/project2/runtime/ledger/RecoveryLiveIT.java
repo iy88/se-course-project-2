@@ -23,11 +23,7 @@ class RecoveryLiveIT {
             throw new IllegalArgumentException("A dedicated loopback PostgreSQL cluster is required");
         }
         var control = new JdbcTemplate(admin.source(admin.database()));
-        var settings = new Properties();
-        try (var in = Files.newBufferedReader(Path.of(System.getProperty("it.ossEnvFile")))) {
-            settings.load(in);
-        }
-        assertThat(settings.getProperty("APP_ENV")).isEqualTo("dev");
+        var settings = developmentSettings();
         String db = "recovery_live_" + UUID.randomUUID().toString().replace("-", "");
         String copy = db + "_copy";
         control.execute("CREATE DATABASE " + db);
@@ -50,9 +46,12 @@ class RecoveryLiveIT {
             control.execute("CREATE DATABASE " + copy + " TEMPLATE " + db);
             index.open();
             String proof;
+            var sourceEpoch = jdbc.queryForObject("SELECT recovery_epoch FROM async_runtime_state", UUID.class);
+            var coordinate = ":" + pos.system() + ":" + pos.timeline() + ":" + pos.lsn() + ":";
             try (var origin = new LiveDomain(source)) {
                 var restore = new RecoveryRestore(journal, ledger, jdbc, origin.sessions, origin.accounts, origin.materials);
-                proof = origin.tx.execute(status -> restore.checkpoint(pos.system(), pos.timeline(), pos.lsn(), pos.lsn()));
+                var ops = new RecoveryCommands(jdbc, journal, restore, ledger);
+                proof = origin.tx.execute(status -> ops.execute("checkpoint:" + sourceEpoch + coordinate + pos.lsn()));
                 for (var change : origin.changes()) {
                     origin.tx.executeWithoutResult(status -> {
                         journal.register(change);
@@ -77,21 +76,33 @@ class RecoveryLiveIT {
             try (var target = new LiveDomain(recovered)) {
                 target.verify(true);
                 index.assertVisible(target.visible(), true);
+                var restoredJournal = new RecoveryJournal(restored, ledger);
+                var successful = new RecoveryRestore(restoredJournal, ledger, restored,
+                        target.sessions, target.accounts, target.materials);
+                var ops = new RecoveryCommands(restored, restoredJournal, successful, ledger);
+                var next = target.tx.execute(status -> ops.execute("fence:" + sourceEpoch + coordinate + proof));
+                var open = "replay-open:" + next + coordinate + proof;
                 for (String fault : List.of("missingHead", "inaccessible", "pending", "chain")) {
                     var damaged = new RecoveryLedger(faulty(bucket, fault));
                     var service = new RecoveryRestore(new RecoveryJournal(restored, damaged), damaged, restored,
                             target.sessions, target.accounts, target.materials);
-                    assertThatThrownBy(() -> target.tx.executeWithoutResult(status -> service.replay(proof)))
+                    var broken = new RecoveryCommands(restored, restoredJournal, service, damaged);
+                    assertThatThrownBy(() -> target.tx.executeWithoutResult(status -> broken.execute(open)))
                             .isInstanceOf(IllegalStateException.class);
                     assertThat(restored.queryForObject("SELECT count(*) FROM qa_recovery_tombstone", Integer.class)).isZero();
                     assertThat(restored.queryForObject("SELECT gate_state FROM async_runtime_state", String.class)).isEqualTo("FENCED");
                     target.verify(true);
                     System.out.println("LIVE_FENCED " + fault);
                 }
-                var service = new RecoveryRestore(new RecoveryJournal(restored, ledger), ledger, restored,
-                        target.sessions, target.accounts, target.materials);
                 for (int i = 1; i <= 2; i++) {
-                    target.tx.executeWithoutResult(status -> service.replay(proof));
+                    if (i == 1) {
+                        target.tx.executeWithoutResult(status -> ops.execute(open));
+                    } else {
+                        assertThatThrownBy(() -> target.tx.executeWithoutResult(status -> ops.execute(open)))
+                                .isInstanceOf(IllegalStateException.class);
+                    }
+                    assertThat(restored.queryForObject("SELECT gate_state FROM async_runtime_state", String.class))
+                            .isEqualTo("OPEN");
                     target.verify(false);
                     index.assertVisible(target.visible(), false);
                     assertThat(restored.queryForObject("SELECT count(*) FROM qa_recovery_tombstone", Integer.class)).isEqualTo(4);
@@ -103,6 +114,15 @@ class RecoveryLiveIT {
             control.execute("DROP DATABASE IF EXISTS " + db + " WITH (FORCE)");
             System.out.println("LIVE_DATABASE cleaned");
         }
+    }
+
+    private static Properties developmentSettings() throws java.io.IOException {
+        var settings = new Properties();
+        try (var in = Files.newBufferedReader(Path.of(System.getProperty("it.ossEnvFile")))) {
+            settings.load(in);
+        }
+        assertThat(settings.getProperty("APP_ENV")).isEqualTo("dev");
+        return settings;
     }
 
     private static LedgerObjects faulty(LiveBucket bucket, String fault) {

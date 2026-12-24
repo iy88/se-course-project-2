@@ -10,6 +10,14 @@ import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.maintenance.cli.Maintenance;
 import io.github.iy88.project2.search.index.IndexExecutionStore;
 import io.github.iy88.project2.search.index.IndexWakeSignal;
+import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
+import io.github.iy88.project2.search.SearchProjection;
+import io.github.iy88.project2.search.index.IndexExecutor;
+import io.github.iy88.project2.search.index.IndexGenerationStore;
+import io.github.iy88.project2.search.index.IndexWorkScheduler;
+import io.github.iy88.project2.search.index.IndexWorker;
+import io.github.iy88.project2.postgresql.PostgresNotificationChannels;
+import org.postgresql.PGConnection;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.Map;
@@ -49,7 +57,12 @@ final class RedriveChecks {
         app.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
         assertThrows(IllegalStateException.class, () -> Maintenance.run(args, Map.of()));
         app.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
-        assertEquals("Queued SEARCH_INDEX_CLEANUP attempt 3", Maintenance.run(args, Map.of()));
+        try (var listener = app.getDataSource().getConnection(); var statement = listener.createStatement()) {
+            statement.execute("LISTEN " + PostgresNotificationChannels.OUTBOX);
+            assertEquals("Queued SEARCH_INDEX_CLEANUP attempt 3", Maintenance.run(args, Map.of()));
+            assertEquals(PostgresNotificationChannels.OUTBOX,
+                    listener.unwrap(PGConnection.class).getNotifications(3000)[0].getName());
+        }
         assertThrows(IllegalStateException.class, () -> Maintenance.run(args, Map.of()));
         assertEquals(1, owner.queryForObject("""
                 SELECT count(*) FROM project2_maintenance.task_redrive WHERE task_key = 'redrive-test'
@@ -57,17 +70,37 @@ final class RedriveChecks {
                   AND operator_name = 'maintainer' AND reason = 'repair' AND database_login = current_user
                   AND failure_code = 'INDEX_CLEANUP_FAILED'
                 """, Integer.class, epoch));
-        var next = store.claimCleanup().orElseThrow();
-        assertEquals(old.scope(), next.scope());
-        assertEquals(old.subjectId(), next.subjectId());
-        assertEquals(old.candidateId(), next.candidateId());
-        assertEquals(old.publicationEpoch(), next.publicationEpoch());
-        assertEquals(3L, next.cleanupAttempt());
-        store.finishCleanup(old, true, null);
-        assertEquals("RUNNING", app.queryForObject(
-                "SELECT status FROM public.search_index_cleanup WHERE index_scope = 'redrive-test'", String.class));
-        store.finishCleanup(next, true, null);
-        assertEquals(1, app.update("DELETE FROM public.search_index_cleanup WHERE index_scope = 'redrive-test' AND status = 'DONE'"));
+        var wake = app.queryForObject("""
+                SELECT recovery_epoch FROM public.async_outbox WHERE producer = 'runtime'
+                 AND routing_key = 'runtime.recover' AND source_type = 'runtime_recovery'
+                 AND event_or_task_id = source_id AND payload_ref = source_id::text AND publish_state = 'PENDING'
+                """, UUID.class);
+        assertEquals(epoch, wake);
+        var projections = mock(SearchProjection.class);
+        var generations = mock(IndexGenerationStore.class);
+        when(generations.indexName("redrive-test")).thenReturn(Optional.of("redrive-index"));
+        when(projections.exists("redrive-index")).thenReturn(true);
+        try (var scheduler = new IndexWorkScheduler(Clock.systemUTC())) {
+            var worker = new IndexWorker(store, mock(IndexExecutor.class), projections, generations,
+                    scheduler, Clock.systemUTC());
+            store.finishCleanup(old, true, null);
+            assertEquals("PENDING", status(app));
+            worker.recoveryRequested(new RecoveryRequested(wake));
+            for (int i = 0; i < 300 && !"DONE".equals(status(app)); i++) {
+                Thread.sleep(20);
+            }
+            assertEquals("DONE", status(app));
+            org.mockito.Mockito.verify(projections).deleteScope("redrive-index", old.scope());
+        }
+        assertEquals(1, app.update("""
+                DELETE FROM public.search_index_cleanup WHERE index_scope = 'redrive-test' AND status = 'DONE'
+                AND cleanup_attempt = 3 AND subject_id = ? AND candidate_id = ? AND publication_epoch = ?
+                """, old.subjectId(), old.candidateId(), old.publicationEpoch()));
+    }
+
+    private static String status(JdbcTemplate app) {
+        return app.queryForObject("SELECT status FROM public.search_index_cleanup WHERE index_scope = 'redrive-test'",
+                String.class);
     }
 
     private static void reject(String[] args, int index, String value, Class<? extends Exception> failure) {

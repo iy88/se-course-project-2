@@ -187,7 +187,9 @@ public class MaterialTakedowns implements ApplicationEventPublisherAware {
         if (candidate != null && candidate.status() == MaterialVersionStatus.APPROVED_PENDING_PUBLICATION) {
             enqueueIndexCleanupIfVerified(publications, material, candidate, publishedEpoch + 1, now);
         }
-        registerChange(new RecoveryChange(UUID.randomUUID(), Action.TAKE_DOWN, reviewerId, material.id(), target.id(), publishedEpoch, now));
+        registerChange(new RecoveryChange(UUID.randomUUID(), Action.TAKE_DOWN, reviewerId, material.id(),
+                target.id(), publishedEpoch, now, new RecoveryChange.Decision(request.id(), reviewerRole,
+                        reason, fingerprint, candidate == null ? null : candidate.id())));
         target.offShelf(now);
         cleanupVersion(target.id(), now);
         UUID withdrawn = null;
@@ -205,20 +207,18 @@ public class MaterialTakedowns implements ApplicationEventPublisherAware {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void restoreTakedown(RecoveryChange change) {
         var material = materials.require(change.target(), true);
-        var available = versions.available(material.id(), true);
-        if (available.isEmpty()) {
-            throw new IllegalStateException("Missing material publication");
+        var decision = java.util.Objects.requireNonNull(change.decision(), "Missing takedown decision");
+        var request = takedowns.require(decision.requestId(), true);
+        if (!request.materialId().equals(material.id()) || request.status() != MaterialTakedownStatus.OPEN
+                || !request.targetVersionId().equals(change.child()) || material.sourceRevision() != change.revision()
+                || !"ADMIN".equals(decision.reviewerRole())) {
+            throw new IllegalStateException("Material recovery decision mismatch");
         }
-        var version = available.get();
-        if (material.sourceRevision() > change.revision() && !version.id().equals(change.child())) {
-            return;
+        approve(request, material, change.actor(), decision.reviewerRole(), decision.reason(),
+                decision.fingerprint(), change.occurredAt());
+        if (!java.util.Objects.equals(request.autoWithdrawnVersionId(), decision.candidate())) {
+            throw new IllegalStateException("Material recovery candidate mismatch");
         }
-        if (!version.id().equals(change.child()) || material.sourceRevision() != change.revision()) {
-            throw new IllegalStateException("Material recovery revision mismatch");
-        }
-        version.offShelf(change.occurredAt());
-        material.advanceSourceRevision();
-        publications.visibilityChanged();
     }
 
     private void enqueueIndexCleanupIfVerified(PublicationPort port, MaterialEntity material,

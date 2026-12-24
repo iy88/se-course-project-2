@@ -28,9 +28,6 @@ async function activate() {
 }
 
 self.addEventListener("activate", (event) => event.waitUntil(activate()));
-self.addEventListener("message", (event) => {
-  if (event.data === "activate-update") event.waitUntil(self.skipWaiting());
-});
 
 async function cached(request, fallback) {
   const cache = await caches.open(cacheName);

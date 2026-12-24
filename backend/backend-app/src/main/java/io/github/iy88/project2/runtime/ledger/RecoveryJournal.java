@@ -66,6 +66,7 @@ public class RecoveryJournal {
             }
         });
         insert(entry, false);
+        RecoveryResponse.record(change);
     }
 
     void insert(Entry entry, boolean confirmed) {
@@ -90,11 +91,29 @@ public class RecoveryJournal {
                 """, Boolean.class, entry.seq(), RecoveryLedger.digest(entry), entry.txid()));
     }
 
+    void reconcile() {
+        lock();
+        ledger.reconcile(position(), entry -> {
+            if (included(entry)) {
+                return true;
+            }
+            String status = jdbc.queryForObject("""
+                    SELECT pg_xact_status(?::xid8) WHERE NOT pg_is_in_recovery()
+                    AND NOT EXISTS (SELECT FROM qa_recovery_tombstone WHERE ledger_seq=? OR operation_id=?)
+                    """, String.class, entry.txid(), entry.seq(), entry.change().operationId());
+            RecoveryLedger.require("aborted".equals(status));
+            return false;
+        });
+    }
+
     public String confirmation(UUID operation) {
         try {
             return jdbc.query("SELECT ledger_seq, confirmed FROM qa_recovery_tombstone WHERE operation_id = ?",
                     rows -> {
-                        if (!rows.next() || rows.getBoolean(2)) {
+                        if (!rows.next()) {
+                            return "PENDING";
+                        }
+                        if (rows.getBoolean(2)) {
                             return "CONFIRMED";
                         }
                         var result = ledger.outcome(ledger.entry(rows.getLong(1)));
