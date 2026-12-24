@@ -1,5 +1,7 @@
 # Project2 Jenkins 发布
 
+首次部署请从[生产部署指南](../../docs/生产部署指南.md)开始。每次发布前都要[核对两份配置的变化](../../docs/生产部署指南.md#每次升级都要核对配置差异)，发布后按[业务和公网验收清单](../../docs/生产部署指南.md#5-发布和验收)复验。本文详述现有主机和流水线。
+
 关联 [#57 第二阶段](https://github.com/iy88/se-course-project-2/issues/57)。沿用 [Project1 legacy 的发布方式](https://github.com/iy88/se-course-project-1/blob/legacy/本次生产部署说明.md)：GitHub 用于日常开发和 CI；发布负责人手工把待发布的 main 推到内网 Gitea，再由 Jenkins 从 Gitea 构建并经 SSH 发布到 `ubuntu-pve`。
 
 ```text
@@ -83,7 +85,7 @@
 ## ubuntu-pve 发布准备
 
 1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd、Nginx、curl、setpriv、pgrep 和 ss。首次建机额外建立同名独立组的非登录系统账号 `project2-probe`，不加入附加组，不授予 sudo 和两份配置的读取权。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755），并把同目录的 `ReleasePreflight.java` 安装到 `/usr/local/sbin/ReleasePreflight.java`（root 所有、0644，发布预检时以 `project2-maintenance` 身份读取执行）；sudoers 只允许部署账号非交互运行固定入口，人工回退也使用同一固定入口。
-2. 创建 root 管理的 `/srv/project2/{releases,slots}`、`/etc/nginx/project2`。沿用 Project1 的 `incoming/` 命名：`/srv/project2/incoming` 归 SSH 发布账号（如 `deploy`）所有，权限 0700；`releases/`、`slots/` 和发布锁由 root 管理。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；应用配置只授权 `project2` 读取，维护配置只授权 `project2-maintenance` 读取。应用配置中补充 `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT`（默认 `2`、`2`），不要写入 `APP_ROLE`。`APP_ROLE` 与每进程 `APP_BACKEND_PORT` 由 systemd unit 注入。检查默认回环端口 `18180`、`18181`、`18280`、`18281`、`18380`（以及调大实例数时的其余端口）未被其他服务占用；Project1 v2 保留 `18081` 和 `18082`。
+2. 创建 root 管理的 `/srv/project2/{releases,slots}`、`/etc/nginx/project2`。沿用 Project1 的 `incoming/` 命名：`/srv/project2/incoming` 归 SSH 发布账号（如 `deploy`）所有，权限 0700；`releases/`、`slots/` 和发布锁由 root 管理。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；应用配置只授权 `project2` 读取，维护配置只授权 `project2-maintenance` 读取。应用配置中补充 `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT`（默认 `2`、`2`），不要写入 `APP_ROLE`。`APP_ROLE` 与每进程 `APP_BACKEND_PORT` 由 systemd unit 注入。检查默认回环端口 `18180`、`18181`、`18182`、`18183`、`18280`、`18281`、`18380`（以及调大实例数时的其余端口）未被其他服务占用；Project1 v2 保留 `18081` 和 `18082`。
 3. 将 `systemd/project2-api@.service`、`project2-worker@.service`、`project2-scheduler@.service` 安装到 `/etc/systemd/system/` 并执行 `systemctl daemon-reload`。不需要手工 enable：发布器在每个发布目录就绪后按当前实例数启用目标 unit，并禁用旧 unit。unit 的 `WorkingDirectory` 为 `/srv/project2/slots/<port>`，由发布器原子指向当前发布目录；每个 unit 只设置本角色的 `APP_ROLE` 和 `APP_BACKEND_PORT`，统一使用 `--env-file=/etc/project2/application.env` 和优雅停机。
 4. 配置两台 Nginx 并运行 `nginx -t`。在 Ubuntu 将 `nginx/bootstrap.conf` 分别装到 `/etc/project2/maintenance-nginx.conf` 和 `/etc/nginx/project2/active.conf`（仅首次），再安装 FRP 源站、SPA 与 API 片段；之后的 `active.conf` 由发布器原子生成并写入。
 5. 启用 webhook 前，运维配置 MQ、ES、Redis、OSS 和 SMTP 等依赖（见[项目运行说明](../../docs/design/运行与部署说明.md)），在源站用已审阅的维护 JAR 手动建库：
@@ -149,9 +151,9 @@ sudo /bin/bash -eu -c '
 4. 使用非生产 Jenkins Job 验证分支过滤、构建、迁移、预检、2+2+1 实例健康和槽位切换。记录 GitHub 候选提交、Gitea 提交、Jenkins 运行链接、实际活动发布及业务验收环境。停写并备份上一个发布的数据库、配置、发布包和应保留的对象，再由发布负责人切换。
 5. 恢复演练使用隔离目标。先进入维护态，暂停写入和消费者，核对数据库备份、对象版本或备份、配置和发布包来自同一恢复点；失败激活的切流前路由保存在 `/srv/project2/recovery.conf`，维护态普通重试会被拒绝并保留该目标。恢复至独立数据库和 OSS 前缀，按恢复后的业务事实重建 ES 投影和缓存，核对 MQ 未完成任务后恢复投递。使用上一发布包验证健康、双端登录与候选相关业务，再切回路由。记录恢复点、操作结果和仍待处理的任务。涉及删除的操作须单独确认实际目标与授权。
 
-## V1—V10 基线首次发布
+## 迁移链重写后的首次发布
 
-本次合并重写了迁移链。首次激活使用独立的空库和全新的发布目录，先用候选维护包初始化数据库与运行状态，确认入口处于维护模式，且没有旧活动路由、恢复标记或发布状态。若沿用现有主机，先按维护流程停用旧实例并单独归档旧发布目录和对应数据，防止两条迁移链共享状态。仅更换数据库仍会触发活动发布迁移校验。首次激活成功前不能跨基线回退，确需恢复时应成套恢复原发布与对应数据。后续增量发布继续执行以下预检。
+V1–V10 是历史重写起点，当前迁移链已延伸至 V13。只有切换到不兼容的重写基线时才按本节处理，兼容的追加迁移走常规发布。重写后首次激活使用独立的空库和全新的发布目录，先用候选维护包初始化数据库与运行状态，确认入口处于维护模式，且没有旧活动路由、恢复标记或发布状态。若沿用现有主机，先按维护流程停用旧实例并单独归档旧发布目录和对应数据，防止两条迁移链共享状态。仅更换数据库仍会触发活动发布迁移校验。首次激活成功前不能跨基线回退，确需恢复时应成套恢复原发布与对应数据。后续增量发布继续执行以下预检。
 
 ## MQ／DB 兼容预检与回退
 
@@ -162,7 +164,7 @@ sudo /bin/bash -eu -c '
 
 ## 下一次 Demo 更新清单
 
-由 #77 发布负责人在维护窗口手动执行。先记录候选提交、当前活动发布、库版本、未完成任务和资源边界。停止写入并保持维护页，等待在途上传及签名过期，停止全部旧角色实例（API、Worker、Scheduler）和发布器。备份数据库、Demo 素材、配置和发布包，核实可恢复性。保留域名证书、签名密钥、账号、凭据、资源名称、其他部署的数据和备份。
+仅用于已批准的演示环境重建。由发布负责人在维护窗口手动执行。先记录候选提交、当前活动发布、库版本、未完成任务和资源边界。停止写入并保持维护页，等待在途上传及签名过期，停止全部旧角色实例（API、Worker、Scheduler）和发布器。备份数据库、Demo 素材、配置和发布包，核实可恢复性。保留域名证书、签名密钥、账号、凭据、资源名称、其他部署的数据和备份。
 
 1. 对照候选版本的 `backend/.env.prod.example` 和 `backend/.env.maintenance.example` 补齐必填项，包括 `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT`（默认 2、2；Scheduler 固定 1）。运行文件配置 `RUNTIME_RECOVERY_INTERVAL_MS` 和 `ELASTICSEARCH_INDEX_PREFIX`。恢复命令默认每 `30000` 毫秒触发，正常任务由消息唤醒，自动重试按到期时间调度。核对 `DASHSCOPE_BASE_URL`、`DASHSCOPE_API_KEY`、`DASHSCOPE_EMBEDDING_MODEL`、`EMBEDDING_DIMENSIONS`、`EMBEDDING_QUOTA_GROUP`、`EMBEDDING_REQUESTS_PER_MINUTE`、`EMBEDDING_INPUT_UNITS_PER_MINUTE`、`EMBEDDING_MAX_IN_FLIGHT` 和 `EMBEDDING_CALL_TIMEOUT_MS`。首次初始化账户预算时按新键名填写经确认的 `APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT`、`APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT` 和 `APP_LLM_QUOTA_PRICING_VERSION`；额度单位为 credit，Token 按 `APP_LLM_QUOTA_*_CREDITS_PER_MILLION_TOKENS` 的模型费率折算，按实际百炼地域和部署范围填写费率。两份配置的 ES 地址、索引前缀、运行账号和密码须对应现有部署，并填写 `ELASTICSEARCH_TIMEOUT_MS`。保留已有配置和凭据（签名密钥、数据库与 MQ 运行账号、Redis 命名空间）以及域名证书；本轮不复用旧业务数据。
 2. 确认本次只重建已核对的 Project2 专属资源：数据库按库名与专用角色，RabbitMQ 按 vhost，Redis 按命名空间，ES 按索引前缀，OSS 按已确认的 Demo 前缀。I02 采用空环境重建，不做旧版兼容或原地升级；在隔离空库用候选维护 JAR 执行 `db init` 应用完整 Flyway 链，旧角色与所需权限不符时暂停，由管理员核实归属并重建专用角色。
@@ -176,7 +178,9 @@ java -jar maintenance.jar mq init --env-file=/etc/project2/maintenance.env --int
 java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --interactive
 ```
 
-3. 在 RabbitMQ Management 按候选 `mq init`／`mq provision` 核对项目专属 vhost、交换机、下表 quorum 队列、绑定与运行账号权限：发布账号只能写 `project2.task`（direct）、`project2.event`（topic）和 `project2.dead`（direct），消费账号只能读 `project2.(task|event|dead).*` 队列。首次发布语义功能前用候选维护工具预建下表的六条语义队列。缺少任一条时，预检会在停机和切流前拒绝发布。对资料提取／清理、头像清理、站内通知、恢复提示、资料访问投影与资格变化等链路，至少各做一次真实投递并核对结果。
+3. 在 RabbitMQ Management 按候选 `mq init`／`mq provision` 核对项目专属 vhost、交换机、下表所列部分 quorum 队列、绑定与运行账号权限：发布账号只能写 `project2.task`（direct）、`project2.event`（topic）和 `project2.dead`（direct），消费账号只能读 `project2.(task|event|dead).*` 队列。首次发布语义功能前用候选维护工具预建下表的六条语义队列。缺少任一条时，预检会在停机和切流前拒绝发布。对资料提取／清理、头像清理、站内通知、恢复提示、资料访问投影与资格变化等链路，至少各做一次真实投递并核对结果。
+
+下表用于查找典型路由。完整必需队列以候选 [release-contract.json](release-contract.json) 为准，含问答生成、截止、模型调用和统计事件等。当前 requiredQueues 共 26 条，drainQueues 共 15 条。逐名比对，隔离队列不计入必需数。
 
 | 交换机 | 队列 | Routing key |
 | --- | --- | --- |
@@ -202,7 +206,7 @@ java -jar maintenance.jar es init --env-file=/etc/project2/maintenance.env --int
 
 ## 教学演示数据
 
-由运维在应用停机窗口手动执行，Jenkins 只执行数据库迁移。如果 Jenkins 已启动候选，先保持维护页并暂停切流，停止连接目标库的所有角色实例、发布器和消费者，确认在途任务结束且无应用连接后，使用与候选提交一致的维护 JAR。先按上文完成专用空环境的 `db init`、`mq init` 和 `es init`。使用同一版本的维护 JAR 与后端。已有旧基线的数据库按 I02 重建流程处理。
+由运维在应用停机窗口手动执行，Jenkins 只执行数据库迁移。如果 Jenkins 已启动候选，先保持维护页并暂停切流，停止连接目标库的所有角色实例、发布器和消费者，确认在途任务结束且无应用连接后，使用与候选提交一致的维护 JAR。先按上文完成专用空环境的 `db init`、`mq init` 和 `es init`。使用同一版本的维护 JAR 与后端。已有业务数据的环境禁止直接 seed。仅在明确授权重建时按上文恢复流程处理。
 
 ```sh
 sudo -u project2-maintenance /opt/project2/java/bin/java -jar /path/to/maintenance.jar db seed \

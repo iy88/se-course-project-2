@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.36
-Version-Datetime: 2026-12-24T15:31:33+08:00
+Version: 0.1.38
+Version-Datetime: 2026-12-24T16:08:00+08:00
 -->
 
 # 课笺（Kejian）
@@ -80,6 +80,10 @@ Version-Datetime: 2026-12-24T15:31:33+08:00
 
 [问答示例与附件](backend/maintenance/src/main/resources/demo/qa/README.md) · [完整演示说明](docs/开发指南.md#完整课堂演示)
 
+## 生产部署
+
+首次搭建和版本升级请按[生产部署指南](docs/生产部署指南.md)准备依赖、配置权限、初始化数据并验收双站。发布前分别核对[应用配置](backend/.env.prod.example)和[维护配置](backend/.env.maintenance.example)，Jenkins 不会同步源站配置文件。主机安装、切流与回退见[Jenkins 发布手册](scripts/deploy/README.md)。
+
 <a id="启动与停止"></a>
 
 ## 本地开发
@@ -102,4 +106,4 @@ Version-Datetime: 2026-12-24T15:31:33+08:00
 ## 相关文档
 
 - [开发指南与 Windows 启动方式](docs/开发指南.md) · [数据库与示例数据](docs/开发指南.md#本地-postgresqlredis-和示例数据) · [统一重置](docs/开发指南.md#统一重置-postgresqlrabbitmqredisoss-和-elasticsearch)
-- [需求规格说明书](docs/需求规格说明书.md) · [设计基线索引](docs/design/基线索引.md) · [共享 API](docs/开发指南.md#sk-05-共享-api) · [质量门禁](docs/开发指南.md#sk-06-质量门禁) · [部署说明](scripts/deploy/README.md)
+- [需求规格说明书](docs/需求规格说明书.md) · [设计基线索引](docs/design/基线索引.md) · [共享 API](docs/开发指南.md#sk-05-共享-api) · [质量门禁](docs/开发指南.md#sk-06-质量门禁) · [生产部署指南](docs/生产部署指南.md)
