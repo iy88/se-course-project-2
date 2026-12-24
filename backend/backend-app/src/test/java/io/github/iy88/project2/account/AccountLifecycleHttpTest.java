@@ -1,6 +1,7 @@
 package io.github.iy88.project2.account;
 
 import io.github.iy88.project2.account.quota.AdminQuotaController;
+import io.github.iy88.project2.model.AdminUsageReader;
 import io.github.iy88.project2.account.quota.AdminQuotaDetail;
 import io.github.iy88.project2.account.quota.AdminQuotaViews;
 import io.github.iy88.project2.account.quota.QuotaAdministration;
@@ -101,6 +102,7 @@ class AccountLifecycleHttpTest {
     private final AccountAdministration accounts = mock(AccountAdministration.class);
     private final TeacherApplications applications = mock(TeacherApplications.class);
     private final OwnAccountProfile profiles = mock(OwnAccountProfile.class);
+    private final AdminUsageReader usageReader = mock(AdminUsageReader.class);
     private final AdminQuotaDetail quotas = mock(AdminQuotaDetail.class);
     private final QuotaAdministration policies = mock(QuotaAdministration.class);
     private MockMvc mvc;
@@ -110,7 +112,7 @@ class AccountLifecycleHttpTest {
         var beans = new StaticListableBeanFactory();
         beans.addBean("sessions", sessions);
         mvc = MockMvcBuilders.standaloneSetup(new AccountEnrollmentController(enrollment),
-                new AdminQuotaController(quotas, policies),
+                new AdminQuotaController(quotas, policies, usageReader),
                 new AdminAccountLifecycleController(accounts, enrollment, avatars, new PaginationLimits(100)),
                 new TeacherApplicationController(applications, new PaginationLimits(100)),
                 new OwnAccountProfileController(profiles, avatars)).addFilters(new RequestCorrelation())
@@ -178,6 +180,26 @@ class AccountLifecycleHttpTest {
     }
 
     @Test
+    void administratorDetailReadsExemptUsageForTheTargetOnly() throws Exception {
+        var raw = new AdminQuotaViews.RawUsage(null, null, null, null, null, null, null, 0, 0);
+        when(quotas.get(RECORD)).thenReturn(new AdminQuotaViews.Detail(RECORD, "ADMIN_EXEMPT", 1, 1, 1, 0,
+                null, null, raw, List.of(), List.of(), BigDecimal.ZERO, null, List.of()));
+        when(usageReader.read(RECORD)).thenReturn(new AdminUsageReader.Usage(NOW,
+                new AdminUsageReader.Window(BigDecimal.ONE, 1, 0),
+                new AdminUsageReader.Window(BigDecimal.TEN, 4, 1)));
+        var url = ADMIN_ACCOUNTS + "/" + RECORD + "/llm-quota";
+        mvc.perform(get(url).cookie(session("student"))).andExpect(status().isForbidden());
+        verifyNoInteractions(usageReader);
+        mvc.perform(get(url).cookie(session("admin")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accountId").value(RECORD.toString()))
+                .andExpect(jsonPath("$.exemptUsage.fiveHour.knownCost").value(1))
+                .andExpect(jsonPath("$.exemptUsage.sevenDay.knownCost").value(10))
+                .andExpect(jsonPath("$.exemptUsage.sevenDay.missingCostCount").value(1));
+        verify(usageReader).read(RECORD);
+    }
+
+    @Test
     void newAndResetAccountsExposeNumericZeroCountsWithoutInventingTokenMeasurements() throws Exception {
         var window = new AdminWindow(BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.TEN,
                 null, null, "UNSTARTED");
@@ -189,6 +211,7 @@ class AccountLifecycleHttpTest {
                     epoch == 1 ? List.of() : List.of(reset)));
             mvc.perform(get(ADMIN_ACCOUNTS + "/" + STUDENT + "/llm-quota").cookie(session("admin")))
                     .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.exemptUsage").doesNotExist())
                     .andExpect(jsonPath("$.accountResetEpoch").value(epoch))
                     .andExpect(jsonPath("$.rawUsage.attempts").value(0))
                     .andExpect(jsonPath("$.rawUsage.unknownUsageAttempts").value(0))

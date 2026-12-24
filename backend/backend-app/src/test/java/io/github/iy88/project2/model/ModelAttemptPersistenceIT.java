@@ -85,6 +85,27 @@ class ModelAttemptPersistenceIT {
     }
 
     @Test
+    void exemptUsageCountsOnlyPersonalSentCallsInHalfOpenIntervals() {
+        UUID admin = UUID.randomUUID();
+        var reader = new AdminUsageReader(jdbc, clock);
+        var empty = reader.read(admin);
+        assertThat(empty.sevenDay().callCount()).isZero();
+        assertThat(empty.sevenDay().knownCost()).isZero();
+        assertThat(empty.sevenDay().missingCostCount()).isZero();
+
+        new AdminUsageFixtures(jdbc, BASE).insertBoundaryCalls(admin);
+        var usage = reader.read(admin);
+        assertThat(usage.observedAt()).isEqualTo(BASE);
+        assertThat(usage.fiveHour().knownCost()).isEqualByComparingTo("0.000000000001");
+        assertThat(usage.fiveHour().callCount()).isEqualTo(3);
+        assertThat(usage.fiveHour().missingCostCount()).isOne();
+        assertThat(usage.sevenDay().knownCost()).isEqualByComparingTo("3.700000000001");
+        assertThat(usage.sevenDay().callCount()).isEqualTo(5);
+        assertThat(usage.sevenDay().missingCostCount()).isOne();
+        assertThat(count("SELECT count(*) FROM public.account_llm_quota_window WHERE account_id = ?", admin)).isZero();
+    }
+
+    @Test
     void taskModelCallsPersistsSinglePermitSettlementAndCompletionReceipt() {
         var calls = context.getBean(TaskModelCalls.class);
         var attempts = context.getBean(ModelAttemptStore.class);
