@@ -141,20 +141,15 @@ Elasticsearch 备份只用于加速恢复，不能成为版本权威。每次执
 
 ### PG 恢复后的删除与撤下证据
 
-仅凭恢复后的 PG 无法证明恢复点之后是否发生过撤下、删除或软删除。因此这些安全关键操作使用 OSS 中独立、仅追加的 `recovery-ledger/v1/` 事实日志，并纳入 OSS 版本化、对象锁和最小权限保护：
+会话删除、用户消息软删、资料撤下和账号停启通过同步事件登记到 `OSS_PREFIX/recovery-ledger/v1/`。对象存储使用资料桶，运行账号需要在该前缀列举、读取和创建对象的权限。部署时应确保该前缀具有独立的留存策略和防覆盖保护。
 
-1. 撤下资料、删除会话、软删除消息、停用/启用账号等操作在 PG 事务之前，以稳定 `operationId` 和单调序号写入不可变 `PREPARED` 对象，然后以 ETag 条件推进 `registeredHead`。内容包含操作类型、目标 ID、预期 revision/historyRevision、操作时间和前序摘要。`registeredHead` 一旦推进，恢复扫描就必须覆盖到该序号。
-2. `registeredHead` 耐久确认后才允许 PostgreSQL 提交业务状态。登记失败则不执行 PG 变更并返回依赖错误。
-3. PG 成功提交后追加 `COMMITTED` 对象并推进 `confirmedHead`；PG 明确拒绝或回滚时追加 `ABORTED`。`confirmedHead` 只推进已连续解决的操作，允许落后于 `registeredHead`。每条 `COMMITTED` 还必须记录用于恢复点证明的 `pg_system_identifier`、`pg_timeline_id`、`pg_txid8` 和 `pg_commit_upper_lsn`。创建业务事务时保留其 `txid8`；提交成功且 WAL 耐久后，在同一主节点读取 `pg_current_wal_flush_lsn()` 作为提交上界。该值是覆盖本次提交的 WAL 上界。任一证明字段缺失时仍必须按已提交事实处理安全和业务语义，但标记 `commit_proof_state=UNAVAILABLE`，不得用它推进检查点下界。
-4. PG 提交成功但 `COMMITTED` 或 `confirmedHead` 未落盘时，业务状态已经生效，不能向客户端报告“未删除/未撤下”。有响应体的操作返回成功状态并携带 `recoveryConfirmation=PENDING` 与 operationId；保持 204 无响应体的接口使用约定响应头 `X-Recovery-Operation-Id` 和 `X-Recovery-Confirmation: PENDING`。后台以同一 operationId 完成最终记录。若 PG 提交结果本身未知，则返回可恢复的操作状态，不自动重复业务变更。
-5. PostgreSQL 备份检查点必须与确定的 `pg_system_identifier`、`pg_timeline_id`、`base_backup_start_lsn`、`recovery_target_lsn` 和备份时间绑定，并记录 `snapshotConfirmedSeq`、`snapshotRegisteredSeq`、两个 head 的 ETag/hash 与检查点证明摘要。检查点另以不可变 manifest 随备份保存，恢复不假设该行一定包含在待恢复 PG 快照中。
-6. `snapshotConfirmedSeq` 是当前检查点 `recovery_target_lsn` 下可证明的连续已解决前缀上界，不是检查时读取到的 `confirmedHead`。序号按顺序检查：`ABORTED` 可越过；`COMMITTED` 仅在其证明可验证时越过。有效证明必须同时满足：业务事务与恢复目标具有相同 `pg_system_identifier` 和 `pg_timeline_id`；`pg_commit_upper_lsn <= recovery_target_lsn`；恢复后可按 `pg_txid8` 确认该事务已提交，或以等价的事务级证据证明其业务行位于目标 LSN 内。首个 `PREPARED`、缺失、时间线不匹配、未提交或无法验证的 `COMMITTED` 处立即停止，不能继续到更晚序号。
-7. 恢复回放下界固定为 **`snapshotConfirmedSeq + 1`**，上界为恢复时当前 `registeredHead`。不得使用 `snapshotRegisteredSeq + 1`，不得把检查点之后或备份完成后读取到的 `confirmedHead` 回填到 `snapshotConfirmedSeq`，也不得直接使用当前 `confirmedHead + 1`：这些做法都会跳过只存在于 ledger、尚未包含在恢复 PG 点内的操作。
-8. 回放严格按 ledger 序号应用状态转换。停用账号后又合法启用的，由后续 `ENABLE` 记录覆盖较早 `DISABLE`；资料撤下后若存在合法的后续新发布版本，则以新 publicationEpoch 为准。序号缺口或无法比较 revision 时保持隔离，禁止用“最后见到一条删除记录”永久压过后续合法状态。
+1. `RecoveryJournal` 在写事务内取得 PostgreSQL 事务级咨询锁，读取当前事务号、实例标识、时间线和 WAL 位置。`registered/` 保存操作与前序摘要，`heads/` 保存对应登记摘要，两者均以倒序序号命名，按键排序的首项给出登记上界。写入采用禁止覆盖的条件请求。登记失败时业务事务回滚。
+2. PG 在同一事务写入回执。事务结束后，`resolved/` 按序号记录提交或回滚。提交证明包含登记摘要与提交后读取的 WAL 刷盘上界。提交结果未知时保留未决登记。问答删除通过响应头或快照字段报告确认状态，确认延迟时仍返回业务成功。调度器从已提交的回执补写终态。
+3. 内部服务 `RecoveryRestore.checkpoint` 接收实例标识、时间线、备份起点和目标 LSN。扫描从第一条登记开始。回滚记录可跨过，提交记录需匹配回执中的事务号和摘要，且提交上界与备份同源、同时间线、早于或等于目标 LSN。连续满足条件的序号构成 `snapshotConfirmedSeq`，清单将它和登记上界分别保存为 `confirmed` 和 `registered`。备份方保存方法返回的清单摘要。
+4. 恢复期间保持业务入口隔离，异步运行门置为 `FENCED`。`RecoveryRestore.replay` 以备份方保存的摘要读取清单，校验实例、时间线、目标位置、登记头、序号链和已证明前缀，从 `confirmed + 1` 按序应用至当前登记上界。已存在的相同回执可重复核对。未决登记、对象读取失败、摘要冲突、无法比较的修订号或回放中上界变化都会中止事务。恢复服务保留隔离状态，业务放行另行核验。
+5. 已提交但证明不足的记录参与回放。资料按版本和发布修订号核对，账号按修订号依次停用、启用。第 101 条删除提交晚于备份目标时，即使终态已经可见，已证明前缀也停在 100，回放仍从 101 开始。
 
-反例必须按以下方式处理：PG 恢复点停在第 101 条软删除提交之前，之后才扫描到第 101 条 `COMMITTED`、`confirmedHead=101`。即使该值当时已经可见，检查点仍只能记录 `snapshotConfirmedSeq=100`，因为第 101 条的 `pg_commit_upper_lsn` 大于 `recovery_target_lsn`。恢复从 101 开始；101 为 `COMMITTED` 时把软删除应用到恢复后的 PG，101 只有 `PREPARED` 时隔离，之后补登 `ABORTED` 才解除。检查点之后读取到的 `confirmedHead` 不能反向推进下界。
-
-恢复准入前必须先确认实际恢复的 PG 已达到目标 system identifier、timeline 和 LSN，再选择与目标匹配且 manifest、head、proof digest 完整的检查点。没有匹配且证明完整的检查点时，回退到同一 system identifier 上较早的可信检查点并幂等重放，不能用当前 `confirmedHead` 缩短扫描范围。随后从选定下界核验到当前 `registeredHead`，不能只到 `confirmedHead`、`snapshotRegisteredSeq` 或最后一条 `COMMITTED`。如果 system identifier 不匹配、head 缺失或落后、对象数/序号/hash 链不一致，或区间内任一 `PREPARED` 未决，则受影响范围保持隔离，直到补登终态或逐对象恢复证据。
+[本地回放和检查点测试](../../test-cases/reports/九项本地定向复验.md)记录 PostgreSQL 克隆库、对象存储替身和领域状态的验证结果。
 
 ### 备份与恢复演练
 

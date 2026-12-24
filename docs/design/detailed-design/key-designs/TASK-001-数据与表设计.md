@@ -54,9 +54,9 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ### 跨存储恢复事实
 
-`qa_recovery_tombstone` 镜像 OSS `recovery-ledger/v1/` 的安全关键事实，主键 `operation_id`，记录序号、操作类型（含撤下、删除、软删、停用、启用）、目标 ID、预期 revision、状态 `PREPARED/COMMITTED/ABORTED`、occurredAt、ledger key/digest 和最近恢复 epoch 的保存结果。PG 变更前先写 PREPARED 并推进 `registeredHead`；只有已解决连续前缀推进 `confirmedHead`。`COMMITTED` 另存 `pg_system_identifier`、`pg_timeline_id`、`pg_txid8`、`pg_commit_upper_lsn`、`commit_proof_state` 和 `proof_digest`；提交上界由提交成功且 WAL 耐久后的 `pg_current_wal_flush_lsn()` 取得，证明不可取得时保留已提交业务语义但不推进检查点。
+`qa_recovery_tombstone` 保存业务事务内的账本回执。`ledger_seq` 是主键，`operation_id` 唯一，`entry_digest` 绑定 OSS 登记对象，`pg_txid8` 来自当前写事务。调度器按序锁定 `confirmed=false` 的回执，核对事务号和摘要，补齐提交终态并更新确认标志。目标、动作、预期修订号、前序摘要和事务来源保存在登记对象中，提交上界保存在终态对象中。
 
-`qa_recovery_checkpoint` 保存 `pg_system_identifier`、`pg_timeline_id`、`base_backup_start_lsn`、`recovery_target_lsn`、备份时间、`snapshotConfirmedSeq`、`snapshotRegisteredSeq`、两个 head 的 key/ETag/摘要及检查点 `proof_digest`，并在备份目录另存不可变清单。`snapshotConfirmedSeq` 只取目标 LSN、时间线和事务证据支持的连续已解决前缀；`ABORTED` 可越过，`COMMITTED` 必须满足 `pg_commit_upper_lsn <= recovery_target_lsn` 且恢复后事务状态可证明为已提交，首个未决或证明不足项即停止。不得使用检查点之后读取的 `confirmedHead` 回填该下界。
+`qa_recovery_checkpoint` 以 `proof_digest` 为主键，`manifest` 保存备份起点和目标的实例、时间线、LSN、备份时间、已证明前缀、登记上界及两项摘要。OSS 以同一摘要保存不可变清单。检查点按连续序号计算，回滚记录可跨过，提交记录须具备同源的 WAL 上界和事务回执。首条未决或证明不足的记录确定回放起点。
 
 恢复回放下界是 `snapshotConfirmedSeq+1`，上界是恢复时当前 `registeredHead`；不能从 snapshotRegisteredSeq 或当前 confirmedHead 之后开始。没有匹配且证明完整的检查点时，使用同一 system identifier 上较早的可信检查点幂等重放。只应用 COMMITTED，未决 PREPARED 隔离；回放按序号允许合法 ENABLE 覆盖较早 DISABLE。OSS ledger 才是 PG 恢复点之后的独立追加事实，不能用恢复后的 PG 中“无删除记录”反证安全。
 
@@ -74,4 +74,4 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ## 迁移与验证
 
-空库执行 V1—V10 基线。V10 包含首轮标题任务、恢复索引与终态约束。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。
+空库执行 V1—V12 迁移。V10 包含首轮标题任务、恢复索引与终态约束。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。

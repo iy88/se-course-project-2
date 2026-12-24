@@ -1,11 +1,13 @@
 <!--
-Version: 0.1.3
-Version-Datetime: 2026-12-18T23:50:00+08:00
+Version: 0.1.5
+Version-Datetime: 2026-12-24T11:02:45+08:00
 -->
 
 # 站内通知测试设计
 
-输入：[统一站内通知](../detailed-design/key-designs/统一站内通知.md)及 [NT-01—03](../detailed-design/interfaces/站内通知.md)。用例均未执行。实现阶段在目标 PostgreSQL 上用多连接验证锁、事务与唯一约束，使用真实 Session／CSRF 验证鉴权，使用故障注入验证工作器，在浏览器核对路由、未读数及错误状态。
+[逐项执行记录](reports/coverage/站内通知.md) · [全部用例与证据](reports/测试用例执行与覆盖追踪矩阵.md)
+
+输入：[统一站内通知](../detailed-design/key-designs/统一站内通知.md)及 [NT-01—03](../detailed-design/interfaces/站内通知.md)。通知页面回归见[双端统计](reports/frontend-playwright/回归统计.csv)，通知读取时延见[普通操作测试](reports/loadtest/测试报告.md)。实现阶段在目标 PostgreSQL 上用多连接验证锁、事务与唯一约束，使用真实 Session／CSRF 验证鉴权，使用故障注入验证工作器，在浏览器核对路由、未读数及错误状态。
 
 | 编号 | 类型与关联 | 操作与验收判据 |
 |---|---|---|
