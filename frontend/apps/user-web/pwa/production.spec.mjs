@@ -169,6 +169,30 @@ test("TC-A-33 offline deep link hides private data, reconnect checks session aga
   await expect(page.getByText("示例学生")).toHaveCount(0);
 });
 
+test("TC-A-33 course network deep link recovers from an offline refresh", async ({
+  page,
+  context,
+}) => {
+  const account = createAccountDouble();
+  account.signInAs("student@example.test");
+  await account.attach(page);
+  const url = user.origin + "/semantic-network?mode=COURSE";
+  await page.goto(url);
+  await controlled(page);
+  await expect(page).toHaveURL(url);
+  user.online = false;
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "重新连接" })).toBeVisible();
+  await expect(page.locator("strong")).toHaveText("课笺");
+  const check = page.waitForRequest("**/api/v1/account/session");
+  user.online = true;
+  await context.setOffline(false);
+  await check;
+  await expect(page).toHaveURL(url);
+  await expect(page.getByText("当前已离线")).toHaveCount(0);
+});
+
 test("TC-A-33 update waits for confirmation and pending sign-in", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);

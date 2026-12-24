@@ -63,7 +63,7 @@ python3 quality/backend_shards.py --modules it-search
 python3 quality/backend_shards.py it-search
 ```
 
-历史基准为 Surefire 294 类、1,739 例，Failsafe 70 类、287 例。原有 `SearchRabbitWakeIT` 因缺少隔离环境，在初始化时退出且记录 0 例。本次为它准备专用数据库和 RabbitMQ vhost，增加 4 例实际执行。原有 12 个需要另行配置的套件共跳过 21 例。新增的 `RecoveryLiveIT` 使用隔离的 PostgreSQL、真实 OSS 与 Elasticsearch，按[联测说明](../docs/design/test-cases/reports/百炼与跨存储恢复实测.md)显式启用 `it.recoveryLive=true`。默认 CI 合计 13 个套件跳过 22 例，各套件仍须生成 XML。允许跳过的模块、类及精确数量见 [KNOWN_SKIPS](shard_reports.py)，含真实邮件、OSS、模型和专用 RabbitMQ 环境探针。历史耗时表不会自动授权新的跳过。任何新增例外都须单独评审。全套本地运行见[仓库说明](../README.md)。
+历史基准为 Surefire 294 类、1,739 例，Failsafe 70 类、287 例。原有 `SearchRabbitWakeIT` 因缺少隔离环境，在初始化时退出且记录 0 例。本次为它准备专用数据库和 RabbitMQ vhost，增加 4 例实际执行。原有 12 个需要另行配置的套件共跳过 21 例。新增的 `RecoveryLiveIT` 使用隔离的 PostgreSQL、真实 OSS 与 Elasticsearch，按[联测说明](../docs/design/test-cases/reports/百炼与跨存储恢复实测.md)显式启用 `it.recoveryLive=true`。百炼图文注入验证与其余五项供应商测试共同由 `qa.live.config` 启用。默认 CI 合计 13 个套件跳过 23 例，各套件仍须生成 XML。允许跳过的模块、类及精确数量见 [KNOWN_SKIPS](shard_reports.py)，含真实邮件、OSS、模型和专用 RabbitMQ 环境探针。历史耗时表不会自动授权新的跳过。任何新增例外都须单独评审。全套本地运行见[仓库说明](../README.md)。
 
 ## Maven 和覆盖率
 

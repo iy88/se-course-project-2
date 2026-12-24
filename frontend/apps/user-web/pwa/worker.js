@@ -2,7 +2,7 @@ const prefix = "kejian-user-shell-";
 const cacheName = prefix + "__SHELL_VERSION__";
 const assets = new Set(self.__WB_MANIFEST.map(({ url }) => new URL(url, self.location.href).href));
 const route =
-  /^\/(?:$|(?:account|activate|courses|dashboard|feedback|forbidden|forgot-password|login|notifications|qa|questions|recent-browsing|register|teacher|teacher-qualification-applications)(?:\/|$))/u;
+  /^\/(?:$|(?:account|activate|courses|dashboard|feedback|forbidden|forgot-password|login|notifications|qa|questions|recent-browsing|register|semantic-network|teacher|teacher-qualification-applications)(?:\/|$))/u;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
