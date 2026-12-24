@@ -52,7 +52,8 @@ test("按邮箱变更维护人，切换角色清空已选账号", async ({ page 
   await page.route("**/materials/*/maintainer", (route) =>
     route.fulfill({ json: { accountId: server.accountIds.admin, displayName: "示例管理员" } }),
   );
-  await page.locator("tbody tr").first().getByRole("button", { name: "变更维护人" }).click();
+  await page.getByRole("link", { name: "示例讲义", exact: true }).click();
+  await page.getByRole("button", { name: "变更维护人" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("新维护人").selectOption(server.accountIds.teacher);
   await dialog.getByLabel("账号角色").selectOption("ADMIN");
@@ -69,6 +70,33 @@ test("按邮箱变更维护人，切换角色清空已选账号", async ({ page 
   });
 });
 
+async function checkMaterialDialogs(page) {
+  for (const action of ["变更维护人", "上传新版本", "撤下"]) {
+    await page.getByRole("button", { name: action, exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("heading", { name: action })).toBeVisible();
+    await expect(dialog).toContainText("示例讲义");
+    if (action !== "上传新版本") {
+      const field = dialog.getByLabel(action === "撤下" ? "撤下原因" : "变更理由");
+      const submit = dialog.getByRole("button", {
+        name: action === "撤下" ? "发起撤下申请" : action,
+      });
+      // Account choices load asynchronously. Measure both elements in the same frame.
+      await expect(field).toBeVisible();
+      await expect(submit).toBeVisible();
+      const gap = await dialog.evaluate((el) => {
+        const input = el.querySelector(".reject-panel .field:last-of-type input, textarea");
+        const button = el.querySelector(".actions button");
+        return button.getBoundingClientRect().top - input.getBoundingClientRect().bottom;
+      });
+      expect(gap).toBeGreaterThanOrEqual(0);
+      expect(gap).toBeLessThan(32);
+    }
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  }
+}
+
 test.describe("资料工作台", () => {
   test("列表展示资料并把筛选写进地址", async ({ page }) => {
     await openMaterials(page);
@@ -84,26 +112,18 @@ test.describe("资料工作台", () => {
     await page.getByRole("tab", { name: "资料列表" }).click();
     await expect(page.getByRole("tab", { selected: true })).toHaveText("资料列表");
     const row = page.locator("tbody tr").first();
-    for (const action of ["变更维护人", "上传新版本", "撤下"]) {
-      await row.getByRole("button", { name: action }).click();
-      const dialog = page.getByRole("dialog");
-      await expect(dialog.getByRole("heading", { name: action })).toBeVisible();
-      await expect(dialog).toContainText("示例讲义");
-      if (action !== "上传新版本") {
-        const field = dialog.getByLabel(action === "撤下" ? "撤下原因" : "变更理由");
-        const submit = dialog.getByRole("button", {
-          name: action === "撤下" ? "发起撤下申请" : action,
-        });
-        const inputBox = await field.boundingBox();
-        const buttonBox = await submit.boundingBox();
-        const gap = buttonBox.y - inputBox.y - inputBox.height;
-        expect(gap).toBeGreaterThanOrEqual(0);
-        expect(gap).toBeLessThan(32);
-      }
-      await page.keyboard.press("Escape");
-      await expect(dialog).toHaveCount(0);
-    }
-
+    await expect(row.getByRole("button", { name: /变更维护人|上传新版本/ })).toHaveCount(0);
+    await row.getByRole("button", { name: "撤下" }).click();
+    await expect(page.getByRole("dialog")).toContainText("发起撤下申请");
+    await page.keyboard.press("Escape");
+    await row.getByRole("link", { name: "示例讲义" }).click();
+    await expect(page.getByRole("heading", { name: "资料详情" })).toBeVisible();
+    await expect(page.locator("iframe")).toHaveAttribute(
+      "src",
+      `/api/v1/material-versions/${MATERIAL_IDS.versionAvailable}/preview?fileId=${MATERIAL_IDS.fileAvailable}`,
+    );
+    await checkMaterialDialogs(page);
+    await page.getByRole("link", { name: "返回资料列表" }).click();
     const requests = [];
     page.on("request", (request) => {
       if (new URL(request.url()).pathname.endsWith("/materials/management")) {
@@ -243,4 +263,46 @@ test.describe("上传与版本", () => {
     await page.getByRole("button", { name: "送审" }).first().click();
     await expect(page.getByText("已送审")).toHaveCount(1);
   });
+});
+
+test("资料详情按版本切换原件，无可用版本时禁用撤下", async ({ page }) => {
+  await openMaterials(page);
+  await page.getByRole("link", { name: "待审讲义" }).click();
+  await expect(page.getByRole("button", { name: "撤下", exact: true })).toBeDisabled();
+  await page.getByRole("link", { name: "返回资料列表" }).click();
+  await page.route("**/materials/*/management", (route) => {
+    const version = (versionId, versionNo, fileId) => ({
+      versionId,
+      versionNo,
+      status: versionNo === 1 ? "AVAILABLE" : "PENDING_REVIEW",
+      file: {
+        fileId,
+        fileName: "file.pdf",
+        mediaType: "application/pdf",
+        sizeBytes: 4096,
+        uploadState: "CONFIRMED",
+        extractionState: "READY",
+      },
+    });
+    return route.fulfill({
+      json: {
+        materialId: MATERIAL_IDS.available,
+        name: "示例讲义",
+        currentAvailableVersionId: MATERIAL_IDS.versionAvailable,
+        versions: [
+          version(MATERIAL_IDS.versionAvailable, 1, MATERIAL_IDS.fileAvailable),
+          version(MATERIAL_IDS.versionPending, 2, MATERIAL_IDS.filePending),
+        ],
+      },
+    });
+  });
+  await page.getByRole("link", { name: "示例讲义" }).click();
+  const selector = page.getByLabel("预览版本");
+  await expect(selector).toHaveValue(MATERIAL_IDS.versionPending);
+  await expect(page.locator("iframe")).toHaveAttribute("src", new RegExp(MATERIAL_IDS.filePending));
+  await selector.selectOption(MATERIAL_IDS.versionAvailable);
+  await expect(page.locator("iframe")).toHaveAttribute(
+    "src",
+    new RegExp(MATERIAL_IDS.fileAvailable),
+  );
 });

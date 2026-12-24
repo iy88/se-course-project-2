@@ -2019,3 +2019,69 @@ p {
   color: var(--muted);
   font-size: 0.9rem;
 }
+.material-detail .panel-heading,
+.material-file-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.material-file-line {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.material-facts {
+  display: flex;
+  gap: 1rem 3rem;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.material-facts > div {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  font-size: 0.9rem;
+}
+.material-facts dt {
+  color: var(--muted);
+}
+.material-facts dd {
+  margin: 0;
+}
+.material-name.link-button {
+  text-decoration: none;
+}
+.material-preview {
+  display: block;
+}
+.material-detail select {
+  width: auto;
+  max-width: 100%;
+}
+.material-preview {
+  width: 100%;
+  min-height: 18rem;
+  height: min(65vh, 48rem);
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.material-name.link-button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.material-name.link-button:hover {
+  text-decoration: underline;
+}
+
+.material-dialog > .panel {
+  gap: 0.8rem;
+}
+.material-dialog .reject-panel {
+  margin-top: 0;
+}
+.material-dialog .field {
+  margin: 0;
+}

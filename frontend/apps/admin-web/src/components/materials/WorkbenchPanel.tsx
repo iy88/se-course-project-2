@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { toast } from "@project2/ui/notifications";
@@ -105,27 +106,21 @@ function WorkbenchRows({
       {page.items.map((row) => (
         <tr key={row.materialId}>
           <td>
-            <span className="material-name">{row.name}</span>
+            <Link
+              className="link-button material-name"
+              title="查看资料详情"
+              to="/materials/$materialId"
+              params={{ materialId: row.materialId }}
+              search={true}
+            >
+              {row.name}
+            </Link>
           </td>
           <td>{versionStatusLabels[row.versionStatus]}</td>
           <td>{row.activeVersionNo === null ? "暂无" : `第 ${row.activeVersionNo} 版`}</td>
           <td>{formatDateTime(row.updatedAt)}</td>
           <td>
             <span className="material-row-actions">
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => onNavigate({ material: row.materialId })}
-              >
-                变更维护人
-              </button>
-              <button
-                type="button"
-                className="link-button"
-                onClick={() => onNavigate({ section: "upload", material: row.materialId })}
-              >
-                上传新版本
-              </button>
               <button
                 type="button"
                 className="link-button"

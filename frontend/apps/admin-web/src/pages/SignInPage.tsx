@@ -20,6 +20,13 @@ function useRestoreNavigation() {
   const navigate = useNavigate();
   return async (target: RestoreTarget) => {
     switch (target.kind) {
+      case "material-detail":
+        await navigate({
+          to: "/materials/$materialId",
+          params: { materialId: target.materialId },
+          search: target.search,
+        });
+        return;
       case "account-detail":
         await navigate({
           to: "/accounts/$accountId",

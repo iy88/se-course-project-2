@@ -1,3 +1,4 @@
+import { MaterialDetailPage } from "./pages/MaterialDetailPage";
 import { NavigationIcon } from "@project2/ui/shell";
 import { adminFeaturePaths } from "@project2/api-client";
 import type { ComponentType } from "react";
@@ -300,6 +301,15 @@ const courseAdminRoute = createRoute({
   errorComponent: RouteFailure,
 });
 
+const materialDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/materials/$materialId",
+  beforeLoad: ({ context, location }) =>
+    requireAdministrator(context.queryClient, targetOf(location.pathname, location.search)),
+  component: MaterialDetailPage,
+  errorComponent: RouteFailure,
+});
+
 const fallbackRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/$",
@@ -352,6 +362,7 @@ export function createAppRouter(queryClient: QueryClient, pages: AdminFeaturePag
     feedbackDetailRoute,
     maintenanceDetailRoute,
     courseAdminRoute,
+    materialDetailRoute,
     ...createAdminFeatureRoutes(pages),
     fallbackRoute,
   ]);

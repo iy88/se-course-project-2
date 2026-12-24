@@ -160,6 +160,7 @@ export function parseCourseAdminSearch(search: Record<string, unknown>): CourseA
 /** A management entry this SPA serves, together with the list filters in its address. */
 export type RestoreTarget =
   | { kind: "accounts"; search: AccountSearch }
+  | { kind: "material-detail"; materialId: string; search: Record<string, unknown> }
   | { kind: "account-detail"; accountId: string }
   | { kind: "applications"; search: ApplicationSearch }
   | { kind: "application-detail"; applicationId: string }
@@ -212,6 +213,8 @@ function detailRestoreTarget(
   path: string,
   query: Record<string, unknown>,
 ): RestoreTarget | undefined {
+  const materialId = detailId(path, "/materials/");
+  if (materialId) return { kind: "material-detail", materialId, search: query };
   const accountId = detailId(path, "/accounts/");
   if (accountId) return { kind: "account-detail", accountId };
   const applicationId = detailId(path, "/teacher-applications/");
