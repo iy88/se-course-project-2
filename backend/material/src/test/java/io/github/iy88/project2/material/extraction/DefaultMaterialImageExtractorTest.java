@@ -1,7 +1,9 @@
 package io.github.iy88.project2.material.extraction;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.iy88.project2.contracts.course.ContentExtractionException;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
@@ -85,6 +87,50 @@ class DefaultMaterialImageExtractorTest {
             assertThat(image.unitRef()).isEqualTo("p=1");
             assertThat(image.content().length).isGreaterThan(0);
         });
+    }
+
+    @Test
+    void stopsBeforeDecodingTheFirstExcessScanAndNeverReturnsAPartialManifest() throws IOException {
+        byte[] scans = scannedPdf(120, 33);
+        var adapter = new MaterialContentImageExtractorAdapter(extractor);
+        assertThatThrownBy(() -> adapter.extract("scans.pdf", "application/pdf", scans))
+                .isInstanceOfSatisfying(ContentExtractionException.class, error -> {
+                    assertThat(error.retryable()).isFalse();
+                    assertThat(error).hasMessage("PDF image budget exceeded.");
+                });
+    }
+
+    @Test
+    void rejectsOversizedRasterBeforeDecodingAndHonorsAccumulatedPixels() throws IOException {
+        byte[] huge = scannedPdf(1, 1);
+        assertThatThrownBy(() -> extractor.extract("large.pdf", "application/pdf", huge))
+                .isInstanceOf(PermanentExtractionException.class).hasMessageContaining("pixel budget");
+        var reader = new PdfPageReader();
+        for (int i = 0; i < 8; i++) {
+            reader.reservePixels(4000, 4000);
+        }
+        assertThatThrownBy(() -> reader.reservePixels(1, 1)).isInstanceOf(PermanentExtractionException.class);
+    }
+
+    private static byte[] scannedPdf(int count, int oversized) throws IOException {
+        try (var doc = new PDDocument()) {
+            byte[] bytes = png();
+            for (int i = 1; i <= count; i++) {
+                PDPage page = new PDPage();
+                doc.addPage(page);
+                var image = PDImageXObject.createFromByteArray(doc, bytes, "scan.png");
+                if (i == oversized) {
+                    image.setWidth(100_000);
+                    image.setHeight(100_000);
+                }
+                try (var stream = new PDPageContentStream(doc, page)) {
+                    stream.drawImage(image, 20, 20, 32, 32);
+                }
+            }
+            var result = new ByteArrayOutputStream();
+            doc.save(result);
+            return result.toByteArray();
+        }
     }
 
     @Test

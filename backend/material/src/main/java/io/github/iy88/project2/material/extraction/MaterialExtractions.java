@@ -407,9 +407,10 @@ public class MaterialExtractions {
             throw new PermanentExtractionException(
                     "The original object size does not match the confirmed size.");
         }
-        MaterialTextExtractor.Result result = extractor.extract(file.fileName(), file.mediaType(), content);
+        MaterialTextExtractor.Result result = lease.during(
+                () -> extractor.extract(file.fileName(), file.mediaType(), content));
         lease.progress();
-        MaterialImageExtractor.Result imageResult = imageResult(file, content);
+        MaterialImageExtractor.Result imageResult = lease.during(() -> imageResult(file, content));
         lease.progress();
         List<MaterialTextExtractor.Unit> units = mergeUnits(file, result, imageResult);
         List<StagedDerivedImage> staged = stageDerivedImages(claim, imageResult, fallbackTime, lease);

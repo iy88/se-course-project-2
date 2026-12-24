@@ -1,6 +1,7 @@
 package io.github.iy88.project2.material.extraction;
 
 import io.github.iy88.project2.contracts.course.ContentImageExtractor;
+import io.github.iy88.project2.contracts.course.ContentExtractionException;
 import java.util.Objects;
 import org.springframework.stereotype.Component;
 
@@ -15,7 +16,12 @@ public class MaterialContentImageExtractorAdapter implements ContentImageExtract
 
     @Override
     public Result extract(String fileName, String mediaType, byte[] content) {
-        MaterialImageExtractor.Result source = delegate.extract(fileName, mediaType, content);
+        MaterialImageExtractor.Result source;
+        try {
+            source = delegate.extract(fileName, mediaType, content);
+        } catch (PermanentExtractionException permanent) {
+            throw new ContentExtractionException(permanent.getMessage(), false, permanent);
+        }
         if (source == null || source.images().isEmpty()) {
             return Result.empty();
         }

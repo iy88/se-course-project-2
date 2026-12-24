@@ -9,21 +9,23 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import javax.imageio.ImageIO;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.cos.COSStream;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.graphics.PDXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.rendering.PDFRenderer;
-import org.apache.pdfbox.text.PDFTextStripper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -53,79 +55,66 @@ public class DefaultMaterialImageExtractor implements MaterialImageExtractor {
 
     private void extractPdf(byte[] content, List<ExtractedImage> images, int[] totalBytes) {
         try (PDDocument document = Loader.loadPDF(content)) {
-            PDFRenderer renderer = new PDFRenderer(document);
-            int pageNumber = 0;
-            for (PDPage page : document.getPages()) {
-                pageNumber++;
-                extractPdfPage(document, page, renderer, pageNumber, images, totalBytes);
-            }
-        } catch (IOException | RuntimeException failure) {
-            LOG.debug("PDF image extraction stopped ({})", failure.getClass().getSimpleName());
-        }
-    }
-
-    private void extractPdfPage(PDDocument document, PDPage page, PDFRenderer renderer, int pageNumber,
-            List<ExtractedImage> images, int[] totalBytes) {
-        int found = addEmbeddedPdfImages(page.getResources(), pageNumber, images, totalBytes);
-        if (found > 0 || hasTextQuietly(document, pageNumber) || !hasContent(page)) {
-            return;
-        }
-        try {
-            BufferedImage rendered = renderer.renderImageWithDPI(pageNumber - 1, 96);
-            add(images, totalBytes, "PAGE", "p=" + pageNumber, 1, "image/png", png(rendered));
-        } catch (IOException | RuntimeException failure) {
-            LOG.debug("Skipping unrenderable PDF page ({})", failure.getClass().getSimpleName());
-        }
-    }
-
-    private int addEmbeddedPdfImages(PDResources resources, int pageNumber, List<ExtractedImage> images,
-            int[] totalBytes) {
-        if (resources == null) {
-            return 0;
-        }
-        int added = 0;
-        for (COSName name : resources.getXObjectNames()) {
-            byte[] png = embeddedImagePng(resources, name);
-            if (png == null) {
-                continue;
-            }
-            add(images, totalBytes, "PAGE", "p=" + pageNumber, added + 1, "image/png", png);
-            added++;
-        }
-        return added;
-    }
-
-    private byte[] embeddedImagePng(PDResources resources, COSName name) {
-        try {
-            PDXObject object = resources.getXObject(name);
-            if (!(object instanceof PDImageXObject image) || image.getImage() == null) {
-                return null;
-            }
-            return png(image.getImage());
-        } catch (IOException | RuntimeException failure) {
-            LOG.debug("Skipping PDF image object ({})", failure.getClass().getSimpleName());
-            return null;
-        }
-    }
-
-    private boolean hasTextQuietly(PDDocument document, int pageNumber) {
-        try {
-            return hasText(document, pageNumber);
+            PdfImages pass = new PdfImages(new PdfPageReader(), new PDFRenderer(document),
+                    images, totalBytes, new HashSet<>());
+            pass.reader().scan(document, pass::extract);
         } catch (IOException failure) {
-            return false;
+            throw new PermanentExtractionException("Unable to extract PDF images.");
         }
     }
 
-    private static boolean hasText(PDDocument document, int pageNumber) throws IOException {
-        PDFTextStripper stripper = new PDFTextStripper();
-        stripper.setStartPage(pageNumber);
-        stripper.setEndPage(pageNumber);
-        String text = stripper.getText(document);
-        return text != null && !text.isBlank();
-    }
+    private record PdfImages(PdfPageReader reader, PDFRenderer renderer, List<ExtractedImage> images,
+            int[] totalBytes, Set<COSStream> seen) {
+        void extract(PDPage page, int number) throws IOException {
+            reader.check();
+            if (embedded(page.getResources(), number) || !reader.text(page).isEmpty()) {
+                return;
+            }
+            requireCapacity();
+            var box = page.getCropBox();
+            reader.reservePixels((long) Math.ceil(box.getWidth() * 96d / 72),
+                    (long) Math.ceil(box.getHeight() * 96d / 72));
+            store(renderer.renderImageWithDPI(number - 1, 96), number, 1);
+        }
 
-    private static boolean hasContent(PDPage page) {
-        return page.getContentStreams().hasNext();
+        private boolean embedded(PDResources resources, int number) throws IOException {
+            if (resources == null) {
+                return false;
+            }
+            int ordinal = 0;
+            boolean present = false;
+            for (COSName name : resources.getXObjectNames()) {
+                reader.check();
+                PDXObject object = resources.getXObject(name);
+                if (object instanceof PDImageXObject image) {
+                    present = true;
+                    // Repeated headers and logos can share one PDF stream across many pages.
+                    if (seen.add(image.getCOSObject())) {
+                        requireCapacity();
+                        reader.reservePixels(image.getWidth(), image.getHeight());
+                        store(image.getImage(), number, ++ordinal);
+                    }
+                }
+            }
+            return present;
+        }
+
+        private void requireCapacity() {
+            reader.check();
+            if (images.size() >= MAX_IMAGES || totalBytes[0] >= MAX_TOTAL_BYTES) {
+                throw new PermanentExtractionException("PDF image budget exceeded.");
+            }
+        }
+
+        private void store(BufferedImage image, int number, int ordinal) throws IOException {
+            reader.check();
+            byte[] bytes = png(image);
+            reader.check();
+            if (bytes.length > Math.min(MAX_IMAGE_BYTES, MAX_TOTAL_BYTES - totalBytes[0])) {
+                throw new PermanentExtractionException("PDF image byte budget exceeded.");
+            }
+            add(images, totalBytes, "PAGE", "p=" + number, ordinal, "image/png", bytes);
+        }
     }
 
     private void extractOfficeImages(byte[] content, List<ExtractedImage> images, int[] totalBytes) {

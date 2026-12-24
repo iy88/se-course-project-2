@@ -3,6 +3,8 @@ package io.github.iy88.project2.material.extraction;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.iy88.project2.core.async.runtime.GuardedWork;
+import io.github.iy88.project2.core.async.runtime.WorkLease;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -10,9 +12,13 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -48,6 +54,75 @@ public class DefaultMaterialTextExtractorTest {
         assertThat(result.units().get(0).text()).contains("First page");
         assertThat(result.units().get(1).text()).contains("Second page");
         assertThat(result.units()).allSatisfy(unit -> assertThat(unit.text()).isNotNull());
+    }
+
+    @Test
+    void extractsThroughTheLastPageOfLongDocumentsWithoutAnUploadPageLimit() throws IOException {
+        try (PDDocument document = new PDDocument()) {
+            var font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
+            for (int number = 1; number <= 120; number++) {
+                var page = new PDPage();
+                document.addPage(page);
+                try (var stream = new PDPageContentStream(document, page)) {
+                    stream.beginText();
+                    stream.setFont(font, 12);
+                    stream.newLineAtOffset(20, 400);
+                    stream.showText("Lecture " + number);
+                    stream.endText();
+                }
+            }
+            var bytes = new ByteArrayOutputStream();
+            document.save(bytes);
+            var units = extractor.extract("lecture.pdf", "application/pdf", bytes.toByteArray()).units();
+            assertThat(units).hasSize(120);
+            assertThat(units.getLast()).isEqualTo(new MaterialTextExtractor.Unit("PAGE", "p=120", "Lecture 120"));
+            var images = new DefaultMaterialImageExtractor().extract("lecture.pdf", "application/pdf",
+                    bytes.toByteArray());
+            assertThat(images.images()).isEmpty();
+        }
+    }
+
+    @Test
+    void expandedCharactersAccumulateAcrossPagesAndCannotSilentlyTruncate() throws IOException {
+        try (var doc = Loader.loadPDF(twoPagePdf())) {
+            var reader = new PdfPageReader(16);
+            var completed = new java.util.ArrayList<Integer>();
+            assertThatThrownBy(() -> reader.scan(doc, (page, number) -> {
+                reader.text(page);
+                completed.add(number);
+            })).isInstanceOf(PermanentExtractionException.class).hasMessageContaining("text expansion");
+            assertThat(completed).containsExactly(1);
+        }
+    }
+
+    @Test
+    void lostLeaseStopsPdfWorkAndReleasesTheOnlyGuardSlot() throws Exception {
+        var guard = new GuardedWork(1, Duration.ofSeconds(10));
+        var stopped = new CountDownLatch(1);
+        byte[] input = twoPagePdf();
+        assertThatThrownBy(() -> guard.run(() -> {
+            try (var lease = WorkLease.start(Duration.ofMillis(20), () -> false)) {
+                return lease.during(() -> {
+                    while (!Thread.currentThread().isInterrupted()) {
+                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+                    }
+                    return extractor.extract("stalled.pdf", "application/pdf", input);
+                });
+            } finally {
+                stopped.countDown();
+            }
+        })).isInstanceOf(GuardedWork.Unavailable.class);
+        assertThat(stopped.await(5, TimeUnit.SECONDS)).isTrue();
+        for (int i = 0; i < 100; i++) {
+            try {
+                assertThat(guard.run(() -> extractor.extract("ok.pdf", "application/pdf", input)).units())
+                        .hasSize(2);
+                return;
+            } catch (GuardedWork.Unavailable busy) {
+                Thread.sleep(5);
+            }
+        }
+        throw new AssertionError("Cancelled PDF extraction retained the guard slot");
     }
 
     @Test
