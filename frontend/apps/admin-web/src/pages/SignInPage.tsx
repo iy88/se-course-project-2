@@ -79,7 +79,9 @@ export function SignInPage({ redirectTo }: { redirectTo?: string }) {
     }
     setSubmitting(true);
     try {
-      const identity = await api.account.signIn({ email, password }, context.csrfToken);
+      const identity = await api.account.signIn({ email, password }, context.csrfToken, () =>
+        queryClient.fetchQuery({ ...entryContextQuery, staleTime: 0 }),
+      );
       queryClient.setQueryData(identityQueryKey, identity);
       publishIdentityEvent({ type: "signed-in", issuedAt: identity.session.issuedAt });
       // A signed-in account without the administrator level still cannot open management pages.

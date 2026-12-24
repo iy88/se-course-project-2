@@ -1,11 +1,14 @@
 import { beginWrite } from "@project2/api-client/write-activity";
-import axios, { AxiosHeaders, type AxiosError } from "axios";
+import { accountSessionMethods } from "#account-session";
+import axios from "axios";
+import { ApiError, apiError } from "#api-error";
 import type { components } from "@project2/contracts";
 import { notificationMethods } from "@project2/api-client/notifications";
 import { UPLOAD_CONFIRM_TIMEOUT_MS } from "@project2/api-client/object-upload";
 import { qaMethods } from "@project2/api-client/qa";
 import type {
   AccountListQuery,
+  AccountRequest,
   ApplicationListQuery,
   CourseDirectoryPage,
   CourseDirectoryQuery,
@@ -62,35 +65,10 @@ export type {
   MarkdownDisplayProps,
   MaterialReference,
 } from "@project2/contracts/course-composition";
-type ErrorBody = components["schemas"]["ApiError"];
+export { ApiError };
 
 export type FeedbackDispute = components["schemas"]["FeedbackDispute"];
 export type FeedbackDetail = components["schemas"]["FeedbackDetail"];
-
-export class ApiError extends Error {
-  readonly code: string;
-  readonly status?: number;
-  readonly details?: ErrorBody["details"];
-  readonly traceId?: string;
-  readonly retryAfterSeconds?: number;
-
-  constructor(
-    code: string,
-    message: string,
-    status?: number,
-    details?: ErrorBody["details"],
-    traceId?: string,
-    retryAfterSeconds?: number,
-  ) {
-    super(message);
-    this.name = "ApiError";
-    this.code = code;
-    this.status = status;
-    this.details = details;
-    this.traceId = traceId;
-    this.retryAfterSeconds = retryAfterSeconds;
-  }
-}
 
 const prefix = "/api/v1";
 const csrfHeader = "X-CSRF-Token";
@@ -106,38 +84,6 @@ function validatePath(path: string) {
   ) {
     throw new TypeError("Expected an API-relative path.");
   }
-}
-
-function parseRetryAfter(value: unknown): number | undefined {
-  if (typeof value !== "string" && typeof value !== "number") return undefined;
-  const digits = String(value).trim();
-  if (!/^[0-9]+$/u.test(digits)) return undefined;
-  const seconds = Number(digits);
-  return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : undefined;
-}
-
-function apiError(error: AxiosError<unknown>) {
-  const status = error.response?.status;
-  const body = error.response?.data;
-  const data = typeof body === "object" && body !== null ? (body as Partial<ErrorBody>) : {};
-  const headers = error.response?.headers;
-  const header = (name: string): unknown =>
-    headers instanceof AxiosHeaders
-      ? headers.get(name)
-      : Object.entries(headers ?? {}).find(([key]) => key.toLowerCase() === name)?.[1];
-  const traceId = header("x-request-id");
-  return new ApiError(
-    typeof data.code === "string" ? data.code : status ? "HTTP_ERROR" : "NETWORK_ERROR",
-    typeof data.message === "string" ? data.message : "请求失败，请重试。",
-    status,
-    data.details,
-    typeof data.traceId === "string"
-      ? data.traceId
-      : typeof traceId === "string"
-        ? traceId
-        : undefined,
-    status === 429 ? parseRetryAfter(header("retry-after")) : undefined,
-  );
 }
 
 export function createApiClient(onUnauthorized?: () => void) {
@@ -190,24 +136,11 @@ export function createApiClient(onUnauthorized?: () => void) {
     qa: qaMethods(request),
     account: {
       ...accountLifecycleMethods(request),
-      entryContext: () => request<components["schemas"]["EntryContext"]>("/account/entry-context"),
-      session: () =>
-        request<components["schemas"]["IdentityView"]>("/account/session", {
-          handleUnauthorized: false,
-        }),
-      signIn: (body: components["schemas"]["SignInRequest"], entryToken: string) =>
-        request<components["schemas"]["IdentityView"]>("/account/session", {
-          method: "POST",
-          body,
-          csrf: { entryToken },
-          handleUnauthorized: false,
-        }),
-      signOut: () => request<void>("/account/session", { method: "DELETE", csrf: "origin-only" }),
+      ...accountSessionMethods(request),
     },
   };
 }
 
-type AccountRequest = <T>(path: string, options?: Options) => Promise<T>;
 type Schemas = components["schemas"];
 
 function entryWrite(body: unknown, token: string, idempotencyKey?: string): Options {

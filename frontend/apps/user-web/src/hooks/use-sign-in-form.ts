@@ -40,7 +40,9 @@ export function useSignInForm(redirectTo: string | undefined) {
       if (!entryContext.data) {
         throw new Error("Entry context is not available.");
       }
-      return api.account.signIn({ email, password }, entryContext.data.csrfToken);
+      return api.account.signIn({ email, password }, entryContext.data.csrfToken, () =>
+        queryClient.fetchQuery({ ...entryContextQuery, staleTime: 0 }),
+      );
     },
     onSuccess: (identity: Identity) => {
       clearProtectedCaches(queryClient);
