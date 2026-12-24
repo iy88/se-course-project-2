@@ -20040,10 +20040,16 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "configVersion",
           "generationOptionsCapabilities",
           "attachmentLimits"
         ],
         "properties": {
+          "configVersion": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Digest of effective composer settings and secret reference revision."
+          },
           "generationOptionsCapabilities": {
             "$ref": "#/components/schemas/QaGenerationCapabilities"
           },

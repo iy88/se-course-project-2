@@ -1,5 +1,6 @@
 package io.github.iy88.project2.material;
 
+import io.github.iy88.project2.core.recovery.RecoveryChange;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.material.audit.MaterialChangeLogRepository;
@@ -63,6 +64,23 @@ class MaterialTakedownsTest {
         when(accounts.summary(any())).thenReturn(null);
         when(ports.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(), List.of(),
                 List.of(), List.of()));
+    }
+
+    @Test
+    void replayRemovesOnlyTheRecordedPublication() {
+        var material = material();
+        var target = version();
+        var change = new RecoveryChange(UUID.randomUUID(), RecoveryChange.Action.TAKE_DOWN, ADMIN,
+                MATERIAL, VERSION, material.sourceRevision(), NOW);
+        when(materials.require(MATERIAL, true)).thenReturn(material);
+        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(target));
+        service.restoreTakedown(change);
+        assertEquals(MaterialVersionStatus.OFF_SHELF, target.status());
+        verify(publicationPort).visibilityChanged();
+        var newer = version(OTHER_VERSION, MaterialVersionStatus.AVAILABLE);
+        when(versions.available(MATERIAL, true)).thenReturn(Optional.of(newer));
+        service.restoreTakedown(change);
+        assertEquals(MaterialVersionStatus.AVAILABLE, newer.status());
     }
 
     @Test

@@ -161,6 +161,25 @@ class Project2ApplicationTest {
         }
     }
 
+    @Test
+    void studentCannotReachMaintenanceRedrive(
+            @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings) throws Exception {
+        when(sessions.resolve("student")).thenReturn(Optional.of(
+                new SessionAccess.Identity(UUID.randomUUID(), AccessLevel.STUDENT)));
+        when(sessions.matchesSessionCsrf("student", "csrf")).thenReturn(true);
+        assertThat(springRoutes(mappings)).noneMatch(route -> route.contains("/redrive"));
+        String address = "http://127.0.0.1:" + port + "/api/v1/internal/tasks/redrive";
+        try (var client = HttpClient.newHttpClient()) {
+            var request = HttpRequest.newBuilder(URI.create(address))
+                    .header("Cookie", SessionAccess.SESSION_COOKIE + "=student")
+                    .header("X-CSRF-Token", "csrf")
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"taskKind\":\"SEARCH_INDEX_CLEANUP\"}")).build();
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(404);
+        }
+    }
+
     private static void assertRouteParity(Set<String> documented, Set<String> registered) {
         var missing = new TreeSet<>(documented);
         missing.removeAll(registered);

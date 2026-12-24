@@ -253,6 +253,12 @@ public final class QaViews {
                     generationOptionsCapabilities, recoveryOperationId, recoveryConfirmation, null);
         }
 
+        public SessionSnapshot withConfirmation(String confirmation) {
+            return new SessionSnapshot(sessionId, origin, historyRevision, throughSeq, tailAnswerVersionId,
+                    activeGeneration, archivedAt, archiveReason, messages, sourceSummaries, contextUsage,
+                    siblings, generationOptionsCapabilities, recoveryOperationId, confirmation, generatedTitle);
+        }
+
         public SessionSnapshot {
             if (recoveryConfirmation != null && !"CONFIRMED".equals(recoveryConfirmation)
                     && !"PENDING".equals(recoveryConfirmation)) {

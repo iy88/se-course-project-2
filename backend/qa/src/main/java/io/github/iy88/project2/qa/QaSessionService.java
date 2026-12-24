@@ -1,5 +1,9 @@
 package io.github.iy88.project2.qa;
 
+import io.github.iy88.project2.core.recovery.RecoveryChange;
+import io.github.iy88.project2.core.recovery.RecoveryChange.Action;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.ApplicationEventPublisherAware;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,7 +25,20 @@ import java.util.UUID;
 
 /** QA-01/04/05/06/07/13 session, history, activation, deletion and archive lifecycle. */
 @Service
-public class QaSessionService {
+public class QaSessionService implements ApplicationEventPublisherAware {
+    private ApplicationEventPublisher changesPublisher;
+
+    @Override
+    public void setApplicationEventPublisher(ApplicationEventPublisher publisher) {
+        changesPublisher = publisher;
+    }
+
+    private void registerChange(RecoveryChange change) {
+        if (changesPublisher != null) {
+            changesPublisher.publishEvent(change);
+        }
+    }
+
     private final QaRepository repo;
     private final QaSnapshotAssembler snapshots;
     private final QaPorts.SourceAccess sourceAccess;
@@ -187,6 +204,7 @@ public class QaSessionService {
         }
         Instant now = Instant.now();
         // The session lock prevents new tickets and confirmations during revocation.
+        registerChange(new RecoveryChange(operationId, Action.DELETE_SESSION, actorId, sessionId, null, session.historyRevision, now));
         attachments.revokeForSessionInTx(sessionId, now);
         session.markDeleted(now);
         session.advanceHistory(now);
@@ -243,6 +261,8 @@ public class QaSessionService {
             throw QaFailure.historyChanged(snapshots.snapshot(session, null, actorId));
         }
         Instant now = Instant.now();
+        registerChange(new RecoveryChange(operationId, Action.DELETE_MESSAGE, actorId, session.id,
+                target.id, expected, now));
         markDeleted(session, questionIds, answerIds, now);
         if (session.activeAnswerId != null && answerIds.contains(session.activeAnswerId)) {
             session.activeAnswerId = nearestLiveAncestor(session.id, target.parentAnswerId);

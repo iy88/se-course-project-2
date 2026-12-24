@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.web;
 
+import io.github.iy88.project2.runtime.ledger.RecoveryJournal;
 import io.github.iy88.project2.core.security.session.SessionAccess.Identity;
 import io.github.iy88.project2.http.ApiAccess;
 import io.github.iy88.project2.http.PageRequest;
@@ -36,10 +37,12 @@ import java.util.UUID;
 public class QaController {
     private static final String SESSION = "/qa/sessions/{sessionId}";
 
+    private final RecoveryJournal journal;
     private final QaSessionService service;
     private final PaginationLimits paginationLimits;
 
-    public QaController(QaSessionService service, PaginationLimits paginationLimits) {
+    public QaController(QaSessionService service, PaginationLimits paginationLimits, RecoveryJournal journal) {
+        this.journal = journal;
         this.service = service;
         this.paginationLimits = paginationLimits;
     }
@@ -103,7 +106,7 @@ public class QaController {
                 sessionId);
         return ResponseEntity.noContent()
                 .header("X-Recovery-Operation-Id", deletion.recoveryOperationId().toString())
-                .header("X-Recovery-Confirmation", deletion.confirmation())
+                .header("X-Recovery-Confirmation", journal.confirmation(deletion.recoveryOperationId()))
                 .build();
     }
 
@@ -114,8 +117,12 @@ public class QaController {
         if (expectedHistoryRevision == null) {
             throw QaFailure.input("expectedHistoryRevision");
         }
-        return service.deleteMessage(identity.accountId(), sessionId, messageId,
+        var snapshot = service.deleteMessage(identity.accountId(), sessionId, messageId,
                 expectedHistoryRevision);
+        if (snapshot.recoveryOperationId() == null) {
+            return snapshot;
+        }
+        return snapshot.withConfirmation(journal.confirmation(snapshot.recoveryOperationId()));
     }
 
     record CreateSessionRequest(String origin, UUID courseId, UUID sectionId,

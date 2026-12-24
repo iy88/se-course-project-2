@@ -1,5 +1,9 @@
 package io.github.iy88.project2.account.admin;
 
+import io.github.iy88.project2.core.recovery.RecoveryChange;
+import io.github.iy88.project2.core.recovery.RecoveryChange.Action;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.ApplicationEventPublisherAware;
 import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
 import io.github.iy88.project2.account.kernel.AccountLifecycleRepository;
@@ -27,7 +31,20 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class AccountAdministration {
+public class AccountAdministration implements ApplicationEventPublisherAware {
+    private ApplicationEventPublisher changesPublisher;
+
+    @Override
+    public void setApplicationEventPublisher(ApplicationEventPublisher publisher) {
+        changesPublisher = publisher;
+    }
+
+    private void registerChange(RecoveryChange change) {
+        if (changesPublisher != null) {
+            changesPublisher.publishEvent(change);
+        }
+    }
+
     private final AccountLifecycleRepository accounts;
     private final AdminAccountRepository adminAccounts;
     private final AdminTeacherInvitationRepository teacherInvitations;
@@ -100,6 +117,19 @@ public class AccountAdministration {
         return invitation.view(now);
     }
 
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void restoreStatus(RecoveryChange change) {
+        var account = accounts.account(change.target(), true).orElseThrow();
+        if (account.revision() != change.revision() || account.role() == Role.ADMIN) {
+            throw new IllegalStateException("Account recovery revision mismatch");
+        }
+        var target = change.action() == Action.DISABLE ? AccountStatus.DISABLED : AccountStatus.ENABLED;
+        account.changeStatus(target, change.occurredAt());
+        if (target == AccountStatus.DISABLED) {
+            revoker.revokeAll(account.id());
+        }
+    }
+
     @Transactional
     public AdminAccount setStatus(UUID actorId, UUID accountId, AccountStatus target, Long revision, String reason) {
         var pair = LockedAccountPair.load(accounts, actorId, accountId);
@@ -118,6 +148,7 @@ public class AccountAdministration {
                 ? (target == AccountStatus.DISABLED ? "账号停用" : "账号启用")
                 : AccountLifecycleRules.requiredText(reason, "reason", 500);
         Instant now = Instant.now();
+        registerChange(new RecoveryChange(UUID.randomUUID(), target == AccountStatus.DISABLED ? Action.DISABLE : Action.ENABLE, actorId, accountId, null, account.revision(), now));
         account.changeStatus(target, now);
         if (target == AccountStatus.DISABLED) {
             revoker.revokeAll(account.id());

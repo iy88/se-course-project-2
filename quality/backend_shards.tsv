@@ -110,6 +110,7 @@ backend-app	surefire	io.github.iy88.project2.qa.messaging.GenerationMessagingTes
 backend-app	surefire	io.github.iy88.project2.qa.projection.AnswerUsageProjectionTest	unit	-	0.019	2	0
 backend-app	surefire	io.github.iy88.project2.qa.projection.QaProjectionConfigurationTest	unit	-	0.463	3	0
 backend-app	surefire	io.github.iy88.project2.qa.web.QaHttpTest	unit	-	0.917	9	0
+backend-app	surefire	io.github.iy88.project2.runtime.ledger.RecoveryLedgerTest	unit	-	-	-	-
 backend-app	surefire	io.github.iy88.project2.runtime.DatabasePoolSettingsTest	unit	-	0.015	10	0
 backend-app	surefire	io.github.iy88.project2.runtime.NonApiAccessFilterTest	unit	-	0.174	15	0
 backend-app	surefire	io.github.iy88.project2.runtime.ReadinessControllerTest	unit	-	0.046	10	0
@@ -345,6 +346,7 @@ backend-app	failsafe	io.github.iy88.project2.qa.messaging.GenerationWorkerChainI
 backend-app	failsafe	io.github.iy88.project2.qa.stream.CrossInstanceStreamIT	it-redis	postgres,redis	1.708	1	0
 backend-app	failsafe	io.github.iy88.project2.qa.stream.StreamPersistenceIT	it-messaging	postgres	2.334	5	0
 backend-app	failsafe	io.github.iy88.project2.runtime.SchedulerOwnershipIT	it-messaging	postgres	22.45	5	0
+backend-app	failsafe	io.github.iy88.project2.runtime.ledger.RecoveryJournalIT	it-postgres-1	postgres	-	-	-
 backend-app	failsafe	io.github.iy88.project2.search.SearchRabbitWakeIT	it-messaging	postgres,rabbitmq	1.911	0	0
 backend-app	failsafe	io.github.iy88.project2.statistics.StatisticsMaterialOpenRabbitIT	it-messaging	postgres,rabbitmq	7.944	1	0
 backend-app	failsafe	io.github.iy88.project2.statistics.messaging.QuestionActivityMessagingIT	it-messaging	postgres,rabbitmq	27.22	2	0
@@ -358,6 +360,7 @@ maintenance	failsafe	io.github.iy88.project2.maintenance.database.PostgresqlIT	i
 maintenance	failsafe	io.github.iy88.project2.maintenance.database.PostgresqlInitIT	it-postgres-3	postgres	27.24	1	0
 maintenance	failsafe	io.github.iy88.project2.maintenance.search.ElasticsearchResetIT	it-search	elasticsearch	13.17	1	0
 qa	failsafe	io.github.iy88.project2.qa.QaFlowIT	it-postgres-1	postgres	48.43	8	0
+qa	surefire	io.github.iy88.project2.qa.AcceptanceTransactionTest	unit	-	-	-	-
 qa	failsafe	io.github.iy88.project2.qa.QaGuardsIT	it-postgres-2	postgres	65.50	10	0
 qa	failsafe	io.github.iy88.project2.qa.QaPathAndAcceptanceIT	it-postgres-2	postgres	44.31	12	0
 qa	failsafe	io.github.iy88.project2.qa.QaPersistenceIT	it-messaging	postgres	45.25	11	0

@@ -1,0 +1,34 @@
+.pwa-controls {
+  position: fixed;
+  z-index: 20;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  right: 1rem;
+  max-width: calc(100vw - 2rem);
+  display: flex;
+  padding: 0.4rem;
+  border-radius: 0.9rem;
+  background: var(--surface);
+  box-shadow: 0 2px 18px #0002;
+}
+.pwa-offline {
+  display: grid;
+  justify-items: start;
+  gap: 1rem;
+  margin: 12vh auto;
+  padding: 1.5rem;
+  max-width: 26rem;
+}
+.pwa-controls button,
+.pwa-offline button {
+  border: 0;
+  padding: 0.65rem 1rem;
+  border-radius: 0.5rem;
+  background: var(--brand);
+  color: white;
+  font: inherit;
+  cursor: pointer;
+}
+.pwa-controls button + button {
+  background: transparent;
+  color: var(--ink-soft);
+}

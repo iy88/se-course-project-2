@@ -62,6 +62,10 @@ class PostgresqlInitIT {
                     """, Boolean.class));
             assertTrue(jdbc.queryForObject(
                     "SELECT to_regclass('public.async_runtime_state') IS NOT NULL", Boolean.class));
+            assertEquals(admin.queryForObject("SELECT system_identifier::text FROM pg_control_system()", String.class),
+                    jdbc.queryForObject("SELECT public.recovery_system_id()", String.class));
+            assertTrue(jdbc.queryForObject("SELECT pg_walfile_name(pg_current_wal_flush_lsn()) IS NOT NULL",
+                    Boolean.class));
             assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
             assertEquals(List.of("account_status", "teacher_qualification_status"), jdbc.queryForList("""
                     SELECT column_name

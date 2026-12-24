@@ -90,7 +90,7 @@ class QaGenerationService {
             Preflight preflight = preparePreflight(actorId, sessionId, command, operation);
             QaPorts.ProbeStamp stamp = probe(preflight);
             try {
-                Outcome outcome = writeTx.execute(status -> acceptInTx(actorId, accessLevel,
+                Outcome outcome = AcceptanceTransaction.execute(writeTx, () -> acceptInTx(actorId, accessLevel,
                         sessionId, command, operation, requestedOptions, preflight, stamp));
                 if (outcome == null) {
                     throw QaFailure.unavailable();
@@ -99,6 +99,8 @@ class QaGenerationService {
                     throw new QaArchivedFailure(outcome.archived());
                 }
                 return outcome.accepted();
+            } catch (AcceptanceTransaction.RolledBackConflict conflict) {
+                conflict.awaitRetry(attempt);
             } catch (RetryPreflight retry) {
                 if (attempt == 1) {
                     throw retry.failure();

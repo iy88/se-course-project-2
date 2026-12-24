@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.github.iy88.project2.runtime.ledger.RecoveryJournal;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess;
 import io.github.iy88.project2.http.ApiErrorAdvice;
@@ -46,6 +47,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.http.MediaType;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -62,6 +64,8 @@ class QaHttpTest {
     private final QaSessionService service = mock(QaSessionService.class);
     private MockMvc mvc;
 
+    private final RecoveryJournal journal = mock(RecoveryJournal.class);
+
     @BeforeEach
     void setUp() {
         var beans = new StaticListableBeanFactory();
@@ -71,8 +75,8 @@ class QaHttpTest {
         when(attachments.maxCount()).thenReturn(3);
         when(uploads.maxBytes()).thenReturn(8192L);
         var capabilities = new QaCapabilitiesController(QaGenerationOptions.Policy.dashScopeVerified(),
-                attachments, uploads);
-        mvc = MockMvcBuilders.standaloneSetup(new QaController(service, new PaginationLimits(100)), capabilities)
+                attachments, uploads, new MockEnvironment());
+        mvc = MockMvcBuilders.standaloneSetup(new QaController(service, new PaginationLimits(100), journal), capabilities)
                 .setControllerAdvice(new QaErrorAdvice(), new ApiErrorAdvice())
                 .addInterceptors(new ApiSecurity(beans.getBean(SessionAccess.class)))
                 .addFilters(new RequestCorrelation()).build();
@@ -95,6 +99,48 @@ class QaHttpTest {
                 .andExpect(jsonPath("$.generationOptionsCapabilities.defaultThinkingLevel").value("MEDIUM"))
                 .andExpect(jsonPath("$.attachmentLimits.maxCount").value(3))
                 .andExpect(jsonPath("$.attachmentLimits.maxBytes").value(8192));
+    }
+
+    @Test
+    void capabilitiesExposeOnlyVersionedComposerFieldsToStudentsAndAdmins() throws Exception {
+        when(sessions.resolve("admin")).thenReturn(Optional.of(
+                new SessionAccess.Identity(UUID.randomUUID(), AccessLevel.ADMIN)));
+        String path = "/api/v1/qa/capabilities";
+        mvc.perform(get(path)).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.configVersion").doesNotExist())
+                .andExpect(jsonPath("$.attachmentLimits").doesNotExist());
+        String student = mvc.perform(get(path).cookie(session("student"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.configVersion").value(org.hamcrest.Matchers.matchesPattern("[0-9a-f]{64}")))
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$.generationOptionsCapabilities.length()").value(5))
+                .andExpect(jsonPath("$.attachmentLimits.length()").value(2))
+                .andReturn().getResponse().getContentAsString();
+        String admin = mvc.perform(get(path).cookie(session("admin"))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(admin).isEqualTo(student);
+    }
+
+    @Test
+    void composerVersionTracksLimitsAndReferenceRevisionButIgnoresCredentials() {
+        var policy = QaGenerationOptions.Policy.dashScopeVerified();
+        var attachments = mock(QaAttachmentPorts.class);
+        var uploads = mock(QaAttachmentService.class);
+        when(attachments.maxCount()).thenReturn(3);
+        when(uploads.maxBytes()).thenReturn(8192L);
+        var environment = new MockEnvironment().withProperty("SECRET_REFERENCE_VERSION", "r1");
+        var first = new QaCapabilitiesController(policy, attachments, uploads, environment);
+        String version = first.capabilities().configVersion();
+        environment.setProperty("DATABASE_PASSWORD", "dummy");
+        assertThat(new QaCapabilitiesController(policy, attachments, uploads, environment)
+                .capabilities().configVersion()).isEqualTo(version);
+        environment.setProperty("SECRET_REFERENCE_VERSION", "r2");
+        assertThat(new QaCapabilitiesController(policy, attachments, uploads, environment)
+                .capabilities().configVersion()).isNotEqualTo(version);
+        environment.setProperty("SECRET_REFERENCE_VERSION", "r1");
+        when(attachments.maxCount()).thenReturn(4);
+        assertThat(new QaCapabilitiesController(policy, attachments, uploads, environment)
+                .capabilities().configVersion()).isNotEqualTo(version);
+        assertThat(first.capabilities().configVersion()).isEqualTo(version);
     }
 
     @Test
@@ -185,8 +231,22 @@ class QaHttpTest {
     }
 
     @Test
+    void pendingConfirmationPreservesSuccessfulDeletion() throws Exception {
+        when(journal.confirmation(REQUEST)).thenReturn("PENDING");
+        when(service.deleteSession(any(), eq(SESSION)))
+                .thenReturn(new QaSessionService.SessionDeletion(REQUEST, "CONFIRMED"));
+        mvc.perform(delete(WRITE_ORIGIN + "/api/v1/qa/sessions/" + SESSION)
+                        .cookie(session("student")).header("Origin", ORIGIN)
+                        .header("X-CSRF-Token", "csrf"))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string("X-Recovery-Operation-Id", REQUEST.toString()))
+                .andExpect(header().string("X-Recovery-Confirmation", "PENDING"));
+    }
+
+    @Test
     void deletesSessionWithRecoveryHeadersAndDeletesMessages() throws Exception {
         UUID operation = UUID.fromString("50000000-0000-4000-8000-000000000001");
+        when(journal.confirmation(operation)).thenReturn("CONFIRMED");
         when(service.deleteSession(any(), eq(SESSION)))
                 .thenReturn(new SessionDeletion(operation, "CONFIRMED"));
         mvc.perform(delete(WRITE_ORIGIN + "/api/v1/qa/sessions/" + SESSION)

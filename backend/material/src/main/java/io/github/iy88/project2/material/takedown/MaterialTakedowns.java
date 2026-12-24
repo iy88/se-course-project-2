@@ -1,5 +1,9 @@
 package io.github.iy88.project2.material.takedown;
 
+import io.github.iy88.project2.core.recovery.RecoveryChange;
+import io.github.iy88.project2.core.recovery.RecoveryChange.Action;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.ApplicationEventPublisherAware;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.material.audit.MaterialChangeLogEntity;
@@ -33,7 +37,20 @@ import org.springframework.transaction.annotation.Transactional;
  * course slice recheck and lock its own courses inside the same transaction.
  */
 @Service
-public class MaterialTakedowns {
+public class MaterialTakedowns implements ApplicationEventPublisherAware {
+    private ApplicationEventPublisher changesPublisher;
+
+    @Override
+    public void setApplicationEventPublisher(ApplicationEventPublisher publisher) {
+        changesPublisher = publisher;
+    }
+
+    private void registerChange(RecoveryChange change) {
+        if (changesPublisher != null) {
+            changesPublisher.publishEvent(change);
+        }
+    }
+
     private final MaterialRepository materials;
     private final MaterialVersionRepository versions;
     private final MaterialTakedownRepository takedowns;
@@ -170,6 +187,7 @@ public class MaterialTakedowns {
         if (candidate != null && candidate.status() == MaterialVersionStatus.APPROVED_PENDING_PUBLICATION) {
             enqueueIndexCleanupIfVerified(publications, material, candidate, publishedEpoch + 1, now);
         }
+        registerChange(new RecoveryChange(UUID.randomUUID(), Action.TAKE_DOWN, reviewerId, material.id(), target.id(), publishedEpoch, now));
         target.offShelf(now);
         cleanupVersion(target.id(), now);
         UUID withdrawn = null;
@@ -182,6 +200,25 @@ public class MaterialTakedowns {
         material.advanceSourceRevision();
         publications.visibilityChanged();
         return affected;
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void restoreTakedown(RecoveryChange change) {
+        var material = materials.require(change.target(), true);
+        var available = versions.available(material.id(), true);
+        if (available.isEmpty()) {
+            throw new IllegalStateException("Missing material publication");
+        }
+        var version = available.get();
+        if (material.sourceRevision() > change.revision() && !version.id().equals(change.child())) {
+            return;
+        }
+        if (!version.id().equals(change.child()) || material.sourceRevision() != change.revision()) {
+            throw new IllegalStateException("Material recovery revision mismatch");
+        }
+        version.offShelf(change.occurredAt());
+        material.advanceSourceRevision();
+        publications.visibilityChanged();
     }
 
     private void enqueueIndexCleanupIfVerified(PublicationPort port, MaterialEntity material,

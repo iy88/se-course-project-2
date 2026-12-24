@@ -4554,6 +4554,8 @@ export interface components {
             version: components["schemas"]["QaGenerationOptionsVersion"];
         };
         QaCapabilities: {
+            /** @description Digest of effective composer settings and secret reference revision. */
+            configVersion: string;
             generationOptionsCapabilities: components["schemas"]["QaGenerationCapabilities"];
             attachmentLimits: {
                 maxCount: number;

@@ -874,7 +874,17 @@ test("选择和拖入文件均按服务端限额校验，超限不建会话", as
   const { qa } = await setup(page);
   await page.route("**/qa/capabilities", (route) =>
     route.fulfill({
-      json: { attachmentLimits: { maxCount: 1, maxBytes: 4 } },
+      json: {
+        configVersion: "b".repeat(64),
+        generationOptionsCapabilities: {
+          queryRewriteEnabledSupported: true,
+          queryRewriteEnabledDefault: false,
+          supportedThinkingLevels: ["OFF", "LOW", "MEDIUM", "HIGH"],
+          defaultThinkingLevel: "MEDIUM",
+          optionsVersion: "qa-generation-options-v2",
+        },
+        attachmentLimits: { maxCount: 1, maxBytes: 4 },
+      },
     }),
   );
   await page.goto("/qa");

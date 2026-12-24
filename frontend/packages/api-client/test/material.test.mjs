@@ -1,3 +1,4 @@
+import { writesPending } from "../src/write-activity.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import axios, { AxiosError } from "axios";
@@ -716,4 +717,20 @@ test("confirmation failures stop with clear guidance while server rejections kee
     assert.equal(error.message, "上传凭证与所选文件不匹配，请重新上传。");
     return true;
   });
+});
+
+test("TC-A-33 concurrent object uploads keep updates blocked until the last transfer ends", async () => {
+  const requests = [new FakeXMLHttpRequest(), new FakeXMLHttpRequest()];
+  assert.equal(writesPending(), false);
+  const uploads = requests.map((request) =>
+    putObject(ticket, uploadFile, { createRequest: () => request }),
+  );
+  assert.equal(writesPending(), true);
+  requests[0].abort();
+  await uploads[0];
+  assert.equal(writesPending(), true);
+  requests[1].status = 200;
+  requests[1].onload();
+  await uploads[1];
+  assert.equal(writesPending(), false);
 });
