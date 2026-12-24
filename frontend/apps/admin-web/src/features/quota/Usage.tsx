@@ -1,3 +1,4 @@
+import { QuotaWindows, UnlimitedIcon } from "@project2/account-ui/quota";
 import { useQuery } from "@tanstack/react-query";
 import { modelCallPurposeLabels } from "../../labels";
 import { api } from "../../api";
@@ -67,28 +68,6 @@ export function SummaryCells({ summary }: { summary?: Summary | null }) {
       {usageCell("7 天", summary?.sevenDay, exempt)}
       <td data-field="最近使用">{dateText(summary?.lastConsumedAt ?? null)}</td>
     </>
-  );
-}
-function WindowFacts({ title, usage }: { title: string; usage: WindowUsage }) {
-  return (
-    <article className="budget-summary" data-window-status={usage.quotaWindowState}>
-      <h4>
-        {title}
-        <span className="budget-badge">{windowStatus(usage)}</span>
-      </h4>
-      <div>
-        <strong>剩余 {amount(usage.remainingCost)}</strong>
-        <span>上限 {amount(usage.limit)}</span>
-      </div>
-      <p>
-        已结算 {amount(usage.settledCost)} · 在途 {amount(usage.reservedCost)}
-      </p>
-      <p>
-        {usage.windowStartedAt
-          ? `${dateText(usage.windowStartedAt)} 至 ${dateText(usage.windowEndsAt)}`
-          : "尚未开始"}
-      </p>
-    </article>
   );
 }
 function RawUsage({ raw }: { raw: Detail["rawUsage"] }) {
@@ -166,25 +145,20 @@ export function QuotaDetail({ accountId }: { accountId: string }) {
     );
   return (
     <section className="budget-detail" aria-label="模型额度">
-      <h3>模型额度</h3>
+      <h3>模型额度{detail.quotaMode === "ADMIN_EXEMPT" && <UnlimitedIcon />}</h3>
       <p className="panel-hint">
         策略版本 {detail.policyRevision} · 全局代次 {detail.globalResetEpoch} · 账号代次{" "}
         {detail.accountResetEpoch} · 北京时间
       </p>
-      {detail.quotaMode === "ADMIN_EXEMPT" ? (
-        <p>管理员豁免账号额度。</p>
-      ) : (
+      <QuotaWindows view={detail} />
+      {detail.quotaMode !== "ADMIN_EXEMPT" ? (
         <>
-          <div className="budget-pair">
-            <WindowFacts title="5 小时" usage={detail.fiveHour} />
-            <WindowFacts title="7 天" usage={detail.sevenDay} />
-          </div>
           <p>
             超额 {amount(detail.debtCost)} credits · 最近使用 {dateText(detail.lastConsumedAt)}
           </p>
+          <UsageHistory detail={detail} />
         </>
-      )}
-      <UsageHistory detail={detail} />
+      ) : null}
     </section>
   );
 }

@@ -1491,7 +1491,7 @@ p {
 
   .statistics-period {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     inline-size: 100%;
   }
 
@@ -1825,10 +1825,150 @@ p {
   gap: 0.5rem;
 }
 
-.inline-form {
+.taxonomy-panel {
+  gap: 1rem;
+}
+.taxonomy-filters,
+.taxonomy-switch,
+.taxonomy-search,
+.taxonomy-order {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.65rem;
+}
+
+.taxonomy-filters {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.taxonomy-switch {
+  gap: 0.15rem;
+  padding: 0.2rem;
+  border-radius: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.taxonomy-switch button {
+  padding: 0.4rem 0.95rem;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+.taxonomy-switch button:hover {
+  color: var(--brand);
+}
+.taxonomy-switch [aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--brand-strong);
+  box-shadow: 0 1px 4px rgb(16 32 58 / 14%);
+}
+.taxonomy-search {
+  width: min(100%, 23rem);
+}
+.taxonomy-search input {
+  flex: 1;
+  min-width: 0;
+  height: 2.6rem;
+  padding: 0 0.8rem;
+  font: inherit;
+  font-size: 0.9rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+}
+.taxonomy-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.taxonomy-status::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: #939cac;
+}
+.taxonomy-status[data-status="ACTIVE"]::before {
+  background: #169763;
+}
+.taxonomy-status[data-status="PROPOSED"]::before {
+  background: #df8a12;
+}
+.taxonomy-table :is(th, td):first-child {
+  width: 40%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.taxonomy-table :is(th, td):nth-child(3) {
+  width: 14rem;
+}
+.taxonomy-table :is(th, td):last-child {
+  text-align: right;
+  width: 6rem;
+}
+.taxonomy-order {
+  min-height: 2rem;
+  font-variant-numeric: tabular-nums;
+}
+.taxonomy-order > span {
+  min-width: 2ch;
+}
+.taxonomy-table .link-button {
+  font-size: 0.88rem;
+  text-decoration: none;
+}
+.taxonomy-table .link-button:hover:enabled {
+  text-decoration: underline;
+}
+.taxonomy-table .link-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.taxonomy-table .taxonomy-cancel {
+  color: var(--muted);
+}
+@media (max-width: 680px) {
+  .taxonomy-search {
+    width: 100%;
+  }
+  .taxonomy-table thead {
+    display: none;
+  }
+  .taxonomy-table tbody,
+  .taxonomy-table {
+    display: block;
+  }
+  .taxonomy-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 0.65rem 0;
+    gap: 0.3rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .taxonomy-table tr td:nth-child(n) {
+    width: auto;
+    padding: 0;
+    border: none;
+  }
+  .taxonomy-table td:first-child {
+    font-weight: 600;
+  }
+  .taxonomy-table td:nth-child(2) {
+    text-align: right;
+  }
+  .taxonomy-order {
+    flex-wrap: wrap;
+  }
+  .taxonomy-order > span::before {
+    content: "排序 ";
+    color: var(--muted);
+  }
 }
 
 .sort-input {
@@ -1838,28 +1978,132 @@ p {
   border-radius: 6px;
   font: inherit;
 }
-
-.tab-bar {
-  display: flex;
-  gap: 0.4rem;
+.all-courses .panel-heading,
+.admin-course-editor .panel-heading {
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 1rem;
+  align-items: center;
 }
-
-.tab-button {
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: none;
-  padding: 0.6rem 0.75rem;
+.all-courses td:nth-child(-n + 2) {
+  min-width: 10rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.all-courses td:nth-child(2) {
+  min-width: 15rem;
+  width: 30%;
+}
+.all-courses .link-button {
+  text-decoration: none;
+}
+.all-courses .link-button:hover {
+  text-decoration: underline;
+}
+.admin-course-editor .inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+.admin-course-editor .field-grow {
+  flex: 1;
+  min-width: 0;
+}
+.admin-course-editor .button {
+  text-decoration: none;
+}
+.admin-course-editor .button:not(.button-secondary, :disabled, .toolbar-button) {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: white;
+}
+.admin-course-editor .button-sm {
+  min-height: 32px;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.86rem;
+}
+.admin-course-editor .muted {
   color: var(--muted);
-  font: inherit;
   font-size: 0.9rem;
-  font-weight: 600;
-  cursor: pointer;
+}
+.material-detail .panel-heading,
+.material-file-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.material-file-line {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.material-facts {
+  display: flex;
+  gap: 1rem 3rem;
+  flex-wrap: wrap;
+  margin: 0;
+}
+.material-facts > div {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  font-size: 0.9rem;
+}
+.material-facts dt {
+  color: var(--muted);
+}
+.material-facts dd {
+  margin: 0;
+}
+.material-name.link-button {
+  text-decoration: none;
+}
+.material-preview {
+  display: block;
+}
+.material-detail select {
+  width: auto;
+  max-width: 100%;
+}
+.material-preview {
+  width: 100%;
+  min-height: 18rem;
+  height: min(65vh, 48rem);
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.material-name.link-button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.material-name.link-button:hover {
+  text-decoration: underline;
 }
 
-.tab-button.is-active {
-  color: var(--brand-strong);
-  border-bottom-color: var(--brand);
+.daily-chart[data-hourly="true"] .daily-chart-tick {
+  overflow: visible;
+  max-inline-size: none;
+}
+.daily-chart[data-hourly="true"] .daily-chart-bucket:not(:nth-child(3n + 2)) .daily-chart-tick {
+  visibility: hidden;
+}
+@media (max-width: 650px) {
+  .daily-chart[data-hourly="true"] .daily-chart-bucket:not(:nth-child(6n + 2)) .daily-chart-tick {
+    visibility: hidden;
+  }
+  .statistics-period-option {
+    padding-inline: 0.25rem;
+    white-space: nowrap;
+  }
+}
+.material-dialog > .panel {
+  gap: 0.8rem;
+}
+.material-dialog .reject-panel {
+  margin-top: 0;
+}
+.material-dialog .field {
+  margin: 0;
 }

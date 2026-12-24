@@ -5,7 +5,9 @@ import io.github.iy88.project2.account.quota.OwnAccountQuota;
 import io.github.iy88.project2.account.quota.QuotaPolicySettings;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort.Operation;
+import io.github.iy88.project2.model.AdminUsageReader;
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import org.springframework.boot.ApplicationRunner;
@@ -55,6 +57,11 @@ class AccountQuotaConfiguration {
     }
 
     private record ModelRates(String modelId, ModelCosting.Rates rates) { }
+
+    @Bean
+    AdminUsageReader adminUsageReader(JdbcTemplate jdbc) {
+        return new AdminUsageReader(jdbc, Clock.systemUTC());
+    }
 
     @Bean
     OwnAccountQuota ownAccountQuota(JdbcTemplate jdbc) {

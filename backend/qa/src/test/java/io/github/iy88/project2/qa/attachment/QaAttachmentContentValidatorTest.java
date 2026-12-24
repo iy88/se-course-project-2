@@ -20,12 +20,12 @@ class QaAttachmentContentValidatorTest {
     private final QaAttachmentContentValidator validator = new QaAttachmentContentValidator(null);
 
     @Test
-    void acceptsWellFormedBoundedPdfAndEnforcesPageLimit() {
-        byte[] pdf = rawPdf(2);
-        QaAttachmentLimits limits = new QaAttachmentLimits(2, 4, 16, 16, 32, 2);
+    void acceptsLongPdfsButRejectsEmptyEncryptedOrInvalidFiles() {
+        byte[] pdf = rawPdf(120);
+        QaAttachmentLimits limits = QaAttachmentLimits.defaults();
 
         assertThatCode(() -> validator.validate("application/pdf", pdf, limits)).doesNotThrowAnyException();
-        assertThatThrownBy(() -> validator.validate("application/pdf", rawPdf(3), limits))
+        assertThatThrownBy(() -> validator.validate("application/pdf", rawPdf(0), limits))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("UPLOAD_MISMATCH"));
         assertThatThrownBy(() -> validator.validate("application/pdf",
@@ -37,35 +37,28 @@ class QaAttachmentContentValidatorTest {
 
     @Test
     void usesInjectedPdfInspectorWithoutExtractingText() {
-        QaAttachmentPdfInspector inspector = content -> {
-            if (content.length < 5) {
-                throw new QaAttachmentPdfInspector.InvalidPdfException("corrupt");
-            }
-            return 4;
-        };
-        QaAttachmentContentValidator inspected = new QaAttachmentContentValidator(inspector);
-        QaAttachmentLimits limits = new QaAttachmentLimits(3, 4, 16, 16, 32, 2);
-
-        assertThatThrownBy(() -> inspected.validate("application/pdf", rawPdf(1), limits))
+        QaAttachmentLimits limits = QaAttachmentLimits.defaults();
+        var inspected = new QaAttachmentContentValidator(content -> 120);
+        assertThatCode(() -> inspected.validate("application/pdf", rawPdf(1), limits)).doesNotThrowAnyException();
+        var empty = new QaAttachmentContentValidator(content -> 0);
+        assertThatThrownBy(() -> empty.validate("application/pdf", rawPdf(1), limits))
                 .isInstanceOf(QaAttachmentFailure.class);
-        assertThatCode(() -> inspected.validate("application/pdf",
-                rawPdf(5), new QaAttachmentLimits(4, 4, 16, 16, 32, 2))).doesNotThrowAnyException();
     }
 
     @Test
     void validatesImageFormatAndPixelBoundsWithoutFullDecode() throws Exception {
         byte[] png = image("png", 3, 2);
         byte[] jpeg = image("jpeg", 3, 2);
-        QaAttachmentLimits limits = new QaAttachmentLimits(2, 4, 16, 16, 32, 2);
+        QaAttachmentLimits limits = new QaAttachmentLimits(4, 16, 16, 32, 2);
 
         assertThatCode(() -> validator.validate("image/png", png, limits)).doesNotThrowAnyException();
         assertThatCode(() -> validator.validate("image/jpeg", jpeg, limits)).doesNotThrowAnyException();
         assertThatThrownBy(() -> validator.validate("image/jpeg", png, limits))
                 .isInstanceOf(QaAttachmentFailure.class);
         assertThatThrownBy(() -> validator.validate("image/png", image("png", 5, 1),
-                new QaAttachmentLimits(2, 4, 16, 16, 32, 2))).isInstanceOf(QaAttachmentFailure.class);
+                new QaAttachmentLimits(4, 16, 16, 32, 2))).isInstanceOf(QaAttachmentFailure.class);
         assertThatThrownBy(() -> validator.validate("image/png", png,
-                new QaAttachmentLimits(2, 4, 5, 16, 32, 2))).isInstanceOf(QaAttachmentFailure.class);
+                new QaAttachmentLimits(4, 5, 16, 32, 2))).isInstanceOf(QaAttachmentFailure.class);
         assertThatThrownBy(() -> validator.validate("image/png", "not an image".getBytes(StandardCharsets.UTF_8),
                 limits)).isInstanceOf(QaAttachmentFailure.class);
     }
@@ -73,7 +66,7 @@ class QaAttachmentContentValidatorTest {
     @Test
     void validatesOfficeContainersMarkerAndArchiveBounds() throws Exception {
         byte[] docx = zip("word/document.xml", "<w:document/>");
-        QaAttachmentLimits limits = new QaAttachmentLimits(2, 4, 16, 64, 128, 4);
+        QaAttachmentLimits limits = new QaAttachmentLimits(4, 16, 64, 128, 4);
         String docxType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
         assertThatCode(() -> validator.validate(docxType, docx, limits)).doesNotThrowAnyException();

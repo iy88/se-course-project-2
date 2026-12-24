@@ -12,9 +12,9 @@ export function StatisticsPeriodPicker({
   onChange,
   onRefresh,
 }: {
-  period: StatisticsPeriod;
+  period: StatisticsPeriod | undefined;
   onChange: (period: StatisticsPeriod) => void;
-  onRefresh: () => void;
+  onRefresh?: () => void;
 }) {
   return (
     <div className="statistics-toolbar">
@@ -33,7 +33,7 @@ export function StatisticsPeriodPicker({
           </button>
         ))}
       </div>
-      <RefreshButton onClick={onRefresh} />
+      {onRefresh && <RefreshButton onClick={onRefresh} />}
     </div>
   );
 }

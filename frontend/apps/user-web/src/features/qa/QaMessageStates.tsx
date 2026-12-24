@@ -2,13 +2,10 @@ import { NavigationIcon } from "@project2/ui/shell";
 import { useQaSource } from "./QaSource";
 import { qaErrorMessage } from "./api";
 
-export function QaWelcome({ emptySession }: { emptySession: boolean }) {
+export function QaWelcome() {
   const source = useQaSource();
   return (
-    <section
-      className={`qa-welcome${emptySession ? " qa-welcome-compact" : ""}`}
-      aria-label={emptySession ? "空会话" : "新会话"}
-    >
+    <section className="qa-welcome" aria-label="新会话">
       {source ? (
         <>
           <span className="qa-source-tag">
@@ -26,12 +23,19 @@ export function QaWelcome({ emptySession }: { emptySession: boolean }) {
         </>
       ) : (
         <>
+          <svg className="qa-welcome-book" viewBox="0 0 64 48" fill="none" aria-hidden="true">
+            <path d="M3 11h58v31H3z" fill="#cfdeff" />
+            <path d="M32 44Q20 37 7 39V6q14-2 25 5" fill="#417bf0" />
+            <path d="M32 44q12-7 25-5V6q-14-2-25 5" fill="#1754c8" />
+            <path
+              d="M14 16q6 0 11 3m-11 5q6 0 11 3m14-8q5-3 11-3m-11 11q5-3 11-3"
+              stroke="white"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+          </svg>
           <h2>有什么可以帮你？</h2>
-          <p className="qa-welcome-lead">
-            {emptySession
-              ? "输入问题开始问答。"
-              : "从课程资料提问，回答会标注引用来源，便于核对原文。"}
-          </p>
+          <p className="qa-welcome-lead">结合课程资料或附件提问，点击引用可查看原文。</p>
         </>
       )}
     </section>

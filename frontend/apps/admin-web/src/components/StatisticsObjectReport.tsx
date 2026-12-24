@@ -14,14 +14,22 @@ function visitSeries(daily: readonly ObjectDailyBucket[]): TrendSeries[] {
   return [
     {
       key: "visits",
-      label: "每日访问次数",
+      label: "访问次数",
       tone: "course",
       values: daily.map((bucket) => bucket.visits),
     },
   ];
 }
 
-function ObjectMetrics({ data, objectName }: { data: ObjectStatistics; objectName?: string }) {
+function ObjectMetrics({
+  period,
+  data,
+  objectName,
+}: {
+  period: StatisticsPeriod;
+  data: ObjectStatistics;
+  objectName?: string;
+}) {
   const typeLabel = statisticsObjectTypeLabels[data.objectType];
   const heading = objectName === undefined ? typeLabel : typeLabel + "：" + objectName;
   const daily = completeDailyBuckets(data.daily, data.from, data.to, (window) => ({
@@ -39,9 +47,9 @@ function ObjectMetrics({ data, objectName }: { data: ObjectStatistics; objectNam
         <p className="panel-hint">累计人数不受周期影响；周期访问次数与人数不是同一刻度。</p>
       </section>
       <section className="panel statistics-panel">
-        <h3>按日访问次数</h3>
+        <h3>按{period === "24h" ? "小时" : "日"}访问次数</h3>
         <DailyTrendChart
-          caption="按访问发生时间归入北京时间（Asia/Shanghai）自然日。"
+          caption="按访问发生时间统计（北京时间）。"
           buckets={daily}
           series={visitSeries(daily)}
           emptyMessage="该周期没有访问记录。"
@@ -76,6 +84,6 @@ export function StatisticsObjectReport({
     );
   }
   return statistics.data === undefined ? null : (
-    <ObjectMetrics data={statistics.data} objectName={objectName} />
+    <ObjectMetrics period={period} data={statistics.data} objectName={objectName} />
   );
 }

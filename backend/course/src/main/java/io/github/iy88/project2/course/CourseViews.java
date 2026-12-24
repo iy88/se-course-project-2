@@ -24,10 +24,17 @@ public final class CourseViews {
 
     public record CourseAuthoringPage(List<CourseAuthoringRow> items, int page, int size, long total) { }
 
+    public record AdminCourseRow(UUID courseId, String name, List<MaintainerContact> maintainers,
+            String publicationState, String reviewStatus, Instant updatedAt) { }
+
+    public record AdminCoursePage(List<AdminCourseRow> items, int page, int size, long total) { }
+
+    public record MaintainerContact(UUID accountId, String displayName, String email) { }
+
     public record AccountSummary(UUID accountId, String displayName) { }
 
     public record CourseDraftView(UUID courseId, UUID contentId, String name, String intro, String cover,
-            long draftRevision, List<AccountSummary> maintainers, List<DraftChapterView> chapters,
+            long draftRevision, List<MaintainerContact> maintainers, List<DraftChapterView> chapters,
             List<DraftBindingView> bindings, List<DraftMaterialView> materials, PublishedInfo published,
             boolean previouslyPublished,
             OpenReviewInfo openReviewRequest, PendingOfflineInfo pendingOfflineRequest,
@@ -80,7 +87,7 @@ public final class CourseViews {
     public record TaxonomyView(long draftRevision, TaxonomyEntry category, List<TaxonomyEntry> tags,
             RenameInput renameCategory, List<RenameInput> renameTags) { }
 
-    public record TaxonomyEntry(UUID id, String name, String status, long directoryRevision) { }
+    public record TaxonomyEntry(UUID id, String name, String status, long directoryRevision, int sortOrder) { }
 
     public record RenameInput(UUID directoryId, long expectedDirectoryRevision, String name) { }
 

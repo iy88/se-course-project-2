@@ -676,11 +676,11 @@ public class CourseReviewService extends CourseSupport {
         CourseViews.TaxonomyEntry category = content.categoryId == null ? null
                 : repo.category(content.categoryId, false)
                         .map(value -> new CourseViews.TaxonomyEntry(value.id, value.name, value.status,
-                                value.directoryRevision)).orElse(null);
+                                value.directoryRevision, value.sortOrder)).orElse(null);
         List<CourseViews.TaxonomyEntry> tags = new ArrayList<>();
         for (CourseContentTagEntity tag : repo.contentTags(contentId)) {
             repo.tag(tag.tagId, false).ifPresent(value -> tags.add(new CourseViews.TaxonomyEntry(value.id,
-                    value.name, value.status, value.directoryRevision)));
+                    value.name, value.status, value.directoryRevision, value.sortOrder)));
         }
         CourseViews.RenameInput renameCategory = repo.categoryRenames(contentId).stream()
                 .map(value -> new CourseViews.RenameInput(value.directoryId, value.expectedDirectoryRevision,

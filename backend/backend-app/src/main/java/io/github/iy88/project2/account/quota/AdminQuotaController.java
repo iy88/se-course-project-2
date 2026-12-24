@@ -11,6 +11,9 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.core.security.session.SessionAccess.Identity;
 import io.github.iy88.project2.http.ApiAccess;
 
+import io.github.iy88.project2.model.AdminUsageReader;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import java.util.UUID;
 
 import org.springframework.http.CacheControl;
@@ -32,16 +35,24 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminQuotaController {
     private final AdminQuotaDetail details;
     private final QuotaAdministration administration;
+    private final AdminUsageReader usage;
 
-    public AdminQuotaController(AdminQuotaDetail details, QuotaAdministration administration) {
+    public AdminQuotaController(AdminQuotaDetail details, QuotaAdministration administration,
+            AdminUsageReader usage) {
+        this.usage = usage;
         this.details = details;
         this.administration = administration;
     }
 
     @GetMapping("/accounts/{accountId}/llm-quota")
-    ResponseEntity<Detail> get(@PathVariable UUID accountId) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(details.get(accountId));
+    ResponseEntity<DetailResponse> get(@PathVariable UUID accountId) {
+        var detail = details.get(accountId);
+        var exempt = "ADMIN_EXEMPT".equals(detail.quotaMode()) ? usage.read(accountId) : null;
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new DetailResponse(detail, exempt));
     }
+
+    record DetailResponse(@JsonUnwrapped Detail detail,
+            @JsonInclude(JsonInclude.Include.NON_NULL) AdminUsageReader.Usage exemptUsage) { }
 
     @GetMapping("/llm-quota-policy")
     ResponseEntity<Policy> policy() {

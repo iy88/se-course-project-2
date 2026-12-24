@@ -6,7 +6,7 @@ import type {
   MaterialVersionView,
 } from "@project2/api-client/material";
 import { UPLOAD_CONFIRM_TIMEOUT_MS } from "@project2/api-client/object-upload";
-import { api } from "../../api";
+import { api } from "@project2/api-client/session-client";
 
 export type CourseAuthoringPage = components["schemas"]["CourseAuthoringPage"];
 export type CourseDraftView = components["schemas"]["CourseDraftView"];

@@ -226,11 +226,41 @@ class CoursePersistenceIT {
         assertThat(catalog.scanPendingFirstPublications(null, 1)).isEmpty();
         verifySemanticCatalog(catalog, draft, published.candidateId());
         assertThat(semanticCourseChangeCount(jdbc, draft.courseId())).isEqualTo(1);
+        var publishedRow = authoring.listAll(users.admin(), null, 1, 10).items().getFirst();
+        assertThat(publishedRow.publicationState()).isEqualTo("PUBLISHED");
+        assertThat(publishedRow.reviewStatus()).isEqualTo("APPROVED");
         verifyReviewHistoryBaseline(authoring, reviews, publication, jdbc, users, published);
         int beforeOffline = semanticCourseChangeCount(jdbc, draft.courseId());
         verifyConcurrencyAndOffline(authoring, reviews, reads, ports, jdbc, appSource, users, draft);
         assertThat(semanticCourseChangeCount(jdbc, draft.courseId())).isEqualTo(beforeOffline + 1);
+        assertThat(authoring.listAll(users.admin(), "", 1, 10).items().getFirst().publicationState())
+                .isEqualTo("OFFLINE");
+        verifyAdminEditing(authoring, users);
         verifyFrozenCandidate(authoring, reviews, jdbc, users);
+    }
+
+    private static void verifyAdminEditing(CourseAuthoringService authoring, FlowUsers users) {
+        var id = authoring.create(users.teacher(), new CourseAuthoringService.CreateRequest("Test%课", "")).courseId();
+        var other = new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false);
+        assertThatThrownBy(() -> authoring.listAll(other, null, 1, 10)).isInstanceOf(CourseFailure.class);
+        assertThatThrownBy(() -> authoring.getDraft(other, id)).isInstanceOf(CourseFailure.class);
+        var update = new CourseAuthoringService.MetadataRequest("修改后的名称", "介绍", 0);
+        assertThatThrownBy(() -> authoring.saveMetadata(other, id, update)).isInstanceOf(CourseFailure.class);
+        var result = authoring.listAll(users.admin(), " test% ", 1, 1);
+        assertThat(result.total()).isEqualTo(1);
+        assertThat(result.items().getFirst().publicationState()).isEqualTo("DRAFT");
+        assertThat(result.items().getFirst().reviewStatus()).isEqualTo("NOT_SUBMITTED");
+        assertThat(result.items().getFirst().maintainers()).extracting(CourseViews.MaintainerContact::accountId)
+                .containsExactly(users.teacher().accountId());
+        var contacts = result.items().getFirst().maintainers();
+        assertThat(authoring.getDraft(users.teacher(), id).maintainers()).isEqualTo(contacts);
+        assertThat(authoring.getDraft(users.admin(), id).maintainers()).isEqualTo(contacts);
+        assertThat(authoring.listAll(users.admin(), "Test%", 2, 1).items()).isEmpty();
+        assertThat(authoring.getDraft(users.admin(), id).draftRevision()).isZero();
+        assertThat(authoring.saveMetadata(users.admin(), id, update).draftRevision()).isEqualTo(1);
+        assertThatThrownBy(() -> authoring.saveMetadata(users.admin(), id, update)).isInstanceOf(CourseFailure.class);
+        assertThat(authoring.getDraft(users.teacher(), id).name()).isEqualTo("修改后的名称");
+        assertThat(authoring.listMine(users.admin(), "修改后的名称", 1, 10).items()).isEmpty();
     }
 
     private static void verifyReviewHistoryBaseline(CourseAuthoringService authoring, CourseReviewService reviews,

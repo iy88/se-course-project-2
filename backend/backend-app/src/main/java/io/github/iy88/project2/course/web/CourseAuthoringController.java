@@ -53,6 +53,15 @@ public class CourseAuthoringController {
                 CourseWebSupport.size(limits, size));
     }
 
+    @GetMapping("/admin/courses")
+    @ApiAccess(minimum = AccessLevel.ADMIN)
+    CourseViews.AdminCoursePage listAll(@RequestAttribute(ApiAccess.IDENTITY) SessionAccess.Identity identity,
+            @RequestParam(required = false) String keyword, @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return authoring.listAll(CourseWebSupport.actor(identity), keyword, CourseWebSupport.page(page),
+                CourseWebSupport.size(limits, size));
+    }
+
     @GetMapping("/courses/{courseId}/draft")
     @ApiAccess(minimum = AccessLevel.TEACHER)
     CourseViews.CourseDraftView getDraft(@RequestAttribute(ApiAccess.IDENTITY) SessionAccess.Identity identity,

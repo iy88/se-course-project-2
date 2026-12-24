@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import type { AttachmentCardProps } from "@project2/api-client";
 import { qaAttachmentOpenHref } from "@project2/api-client";
-import { formatExpiry, formatFileSize, mediaLabel } from "./qa-component-utils";
+import { AttachmentIcon, CloseIcon } from "./icons";
+import {
+  attachmentKind,
+  attachmentLabels,
+  formatExpiry,
+  formatFileSize,
+} from "./qa-component-utils";
 
 function useExpired(expiresAt: string | null, serverExpired: boolean): boolean {
   const deadline = expiresAt ? Date.parse(expiresAt) : NaN;
@@ -20,15 +26,71 @@ function useExpired(expiresAt: string | null, serverExpired: boolean): boolean {
   return serverExpired || elapsed === deadline || deadline <= Date.now();
 }
 
-function AttachmentExpiry({ expired, expiresAt }: { expired: boolean; expiresAt: string | null }) {
-  if (!expired && !expiresAt) return null;
+function AttachmentName({
+  attachment,
+  href,
+  expiryHint,
+  onOpen,
+}: Pick<AttachmentCardProps, "attachment" | "onOpen"> & { href?: string; expiryHint?: string }) {
+  const { filename } = attachment;
+  const props = {
+    className: "qa-attachment-card-name",
+    title: expiryHint ? `${filename} · ${expiryHint}` : filename,
+    "aria-description": expiryHint,
+    "aria-label": `打开附件 ${filename}`,
+  };
+  if (href) {
+    return (
+      <a
+        {...props}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(event) => {
+          if (onOpen) {
+            event.preventDefault();
+            onOpen(attachment);
+          }
+        }}
+      >
+        {filename}
+      </a>
+    );
+  }
+  if (onOpen) {
+    return (
+      <button {...props} type="button" onClick={() => onOpen(attachment)}>
+        {filename}
+      </button>
+    );
+  }
   return (
-    <>
+    <span className="qa-attachment-card-name" title={filename}>
+      {filename}
+    </span>
+  );
+}
+
+function AttachmentMeta({
+  attachment,
+  expired,
+  expiry,
+}: Pick<AttachmentCardProps, "attachment"> & { expired: boolean; expiry?: string }) {
+  const kind = attachmentKind(attachment.mediaType);
+  const missing = attachment.availability === "MISSING";
+  const unavailable = missing || expired;
+  return (
+    <p className="qa-attachment-card-meta">
+      <span>{attachmentLabels[kind]}</span>
       <span aria-hidden="true">·</span>
-      <span title={expired ? undefined : (expiresAt ?? undefined)}>
-        {expired || !expiresAt ? "文件已过期" : `有效期至 ${formatExpiry(expiresAt)}`}
-      </span>
-    </>
+      <span>{formatFileSize(attachment.sizeBytes)}</span>
+      {unavailable || expiry ? <span aria-hidden="true">·</span> : null}
+      {unavailable ? (
+        <span className="qa-attachment-status">{missing ? "原件缺失" : "文件已过期"}</span>
+      ) : expiry ? (
+        <span title={attachment.expiresAt ?? undefined}>{expiry}</span>
+      ) : null}
+    </p>
   );
 }
 
@@ -38,9 +100,14 @@ function AttachmentExpiry({ expired, expiresAt }: { expired: boolean; expiresAt:
  */
 export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: AttachmentCardProps) {
   const [failedPreviewHref, setFailedPreviewHref] = useState<string>();
+  const kind = attachmentKind(attachment.mediaType);
   const missing = attachment.availability === "MISSING";
   const expired = useExpired(attachment.expiresAt, attachment.availability === "EXPIRED");
   const unavailable = expired || missing;
+  const expiry =
+    !unavailable && attachment.expiresAt
+      ? `有效期至 ${formatExpiry(attachment.expiresAt)}`
+      : undefined;
   const href =
     !unavailable && sessionId
       ? qaAttachmentOpenHref({ sessionId, attachmentId: attachment.attachmentId })
@@ -52,9 +119,10 @@ export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: Atta
     <article
       className={`qa-attachment-card${expired ? " is-expired" : ""}`}
       aria-label={`附件 ${attachment.filename}`}
+      title={onRemove ? expiry : undefined}
       data-attachment-available={!unavailable}
     >
-      <div className="qa-attachment-card-icon" aria-hidden="true">
+      <div className="qa-attachment-card-icon" data-kind={kind} aria-hidden="true">
         {previewHref ? (
           <img
             key={previewHref}
@@ -66,60 +134,33 @@ export function AttachmentCard({ sessionId, attachment, onOpen, onRemove }: Atta
             onError={() => setFailedPreviewHref(previewHref)}
           />
         ) : (
-          mediaLabel(attachment.mediaType)
+          <AttachmentIcon kind={kind} />
         )}
       </div>
       <div className="qa-attachment-card-body">
-        <p className="qa-attachment-card-name" title={attachment.filename}>
-          {attachment.filename}
-        </p>
-        <p className="qa-attachment-card-meta">
-          <span>{mediaLabel(attachment.mediaType)}</span>
-          <span aria-hidden="true">·</span>
-          <span>{formatFileSize(attachment.sizeBytes)}</span>
-          {!missing && <AttachmentExpiry expired={expired} expiresAt={attachment.expiresAt} />}
-        </p>
+        <AttachmentName
+          attachment={attachment}
+          href={href}
+          expiryHint={onRemove ? expiry : undefined}
+          onOpen={unavailable ? undefined : onOpen}
+        />
+        <AttachmentMeta
+          attachment={attachment}
+          expired={expired}
+          expiry={onRemove ? undefined : expiry}
+        />
       </div>
-      <div className="qa-attachment-card-actions">
-        {unavailable ? (
-          <span className="qa-attachment-status is-expired">{missing ? "原件缺失" : "已过期"}</span>
-        ) : href ? (
-          <a
-            href={href}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="qa-attachment-open"
-            aria-label={`打开附件 ${attachment.filename}`}
-            onClick={(event) => {
-              if (onOpen) {
-                event.preventDefault();
-                onOpen(attachment);
-              }
-            }}
-          >
-            打开
-          </a>
-        ) : (
-          <button
-            type="button"
-            className="qa-attachment-open"
-            disabled={!onOpen}
-            onClick={() => onOpen?.(attachment)}
-          >
-            打开
-          </button>
-        )}
-        {onRemove ? (
-          <button
-            type="button"
-            className="qa-attachment-remove"
-            aria-label={`移除附件 ${attachment.filename}`}
-            onClick={() => onRemove(attachment)}
-          >
-            移除
-          </button>
-        ) : null}
-      </div>
+      {onRemove ? (
+        <button
+          type="button"
+          className="qa-attachment-remove"
+          aria-label={`移除附件 ${attachment.filename}`}
+          title="移除附件"
+          onClick={() => onRemove(attachment)}
+        >
+          <CloseIcon />
+        </button>
+      ) : null}
     </article>
   );
 }

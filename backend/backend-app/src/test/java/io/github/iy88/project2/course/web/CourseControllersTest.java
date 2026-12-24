@@ -55,6 +55,10 @@ class CourseControllersTest {
         when(authoring.listMine(any(), any(), eq(1), eq(20))).thenReturn(new CourseViews.CourseAuthoringPage(List.of(),
                 1, 20, 0));
         assertThat(controller.listMine(identity, null, null, null).total()).isZero();
+        var admin = new SessionAccess.Identity(UUID.randomUUID(), AccessLevel.ADMIN);
+        when(authoring.listAll(eq(CourseWebSupport.actor(admin)), eq("课"), eq(2), eq(10)))
+                .thenReturn(new CourseViews.AdminCoursePage(List.of(), 2, 10, 0));
+        assertThat(controller.listAll(admin, "课", 2, 10).page()).isEqualTo(2);
         when(authoring.getDraft(any(), eq(courseId))).thenReturn(null);
         assertThat(controller.getDraft(identity, courseId)).isNull();
         when(authoring.saveMetadata(any(), eq(courseId), any())).thenReturn(new CourseViews.DraftRevision(2));
@@ -221,6 +225,8 @@ class CourseControllersTest {
                 AccountSessionIdentity.AccountStatus.ENABLED, AccessLevel.TEACHER, 1, 1);
         when(identityPort.findIdentity(id)).thenReturn(Optional.of(teacher));
         assertThat(adapter.displayNames(List.of(id))).containsEntry(id, "教师");
+        assertThat(adapter.maintainerContacts(List.of(id))).containsEntry(id,
+                new CourseViews.MaintainerContact(id, "教师", "teacher@example.test"));
         assertThat(adapter.eligibleMaintainer(id)).isTrue();
         assertThat(adapter.transferCandidates(List.of(id, UUID.randomUUID())))
                 .singleElement().satisfies(candidate -> {
@@ -240,6 +246,7 @@ class CourseControllersTest {
                 AccountSessionIdentity.AccountStatus.DISABLED, AccessLevel.TEACHER, 1, 1)));
         assertThat(adapter.eligibleMaintainer(id)).isFalse();
         assertThat(adapter.transferCandidates(List.of(id))).isEmpty();
+        assertThat(adapter.maintainerContacts(List.of(id)).get(id).email()).isEqualTo("disabled@example.test");
         when(identityPort.findIdentity(id)).thenThrow(new AccountSessionIdentity.Unavailable(null));
         assertThatThrownBy(() -> adapter.displayNames(List.of(id)))
                 .isInstanceOfSatisfying(CourseFailure.class,

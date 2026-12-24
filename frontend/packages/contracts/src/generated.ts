@@ -44,6 +44,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/courses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List all courses for administration
+         * @description Administrator only. Search draft names across draft, published and offline courses. The latest review decision is independent of publication.
+         */
+        get: operations["listAdminCourses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/course-review-requests": {
         parameters: {
             query?: never;
@@ -612,7 +632,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read platform learning totals and daily activity */
+        /** Read platform learning totals and activity trends */
         get: operations["getAdminStatistics"];
         put?: never;
         post?: never;
@@ -629,7 +649,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read cumulative reach and daily visits for one course, section or material */
+        /** Read cumulative reach and visit trends for one course, section or material */
         get: operations["getAdminObjectStatistics"];
         put?: never;
         post?: never;
@@ -646,7 +666,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Read correction metrics and daily submission and reply counts */
+        /** Read correction metrics and bucketed submission and reply counts */
         get: operations["getAdminFeedbackStatistics"];
         put?: never;
         post?: never;
@@ -1681,7 +1701,7 @@ export interface paths {
         };
         /**
          * Current account LLM quota
-         * @description Read-only 7-day and 5-hour rolling cost-point quota for the current student or teacher session account. Uses only the trusted session account, never creates windows or state rows, excludes administrators, and must not be cached across accounts.
+         * @description Read-only quota for students and teachers, or recent exempt usage for administrators. The authenticated session determines the account and mode. Never creates quota state.
          */
         get: operations["getMyLlmQuota"];
         put?: never;
@@ -2441,6 +2461,24 @@ export interface components {
             page: number;
             size: number;
         };
+        AdminCourseRow: {
+            /** Format: uuid */
+            courseId: string;
+            name: string;
+            maintainers: components["schemas"]["CourseMaintainerContact"][];
+            /** @enum {string} */
+            publicationState: "DRAFT" | "PUBLISHED" | "OFFLINE";
+            /** @enum {string} */
+            reviewStatus: "NOT_SUBMITTED" | "OPEN" | "APPROVED" | "REJECTED" | "WITHDRAWN";
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        AdminCoursePage: {
+            items: components["schemas"]["AdminCourseRow"][];
+            total: number;
+            page: number;
+            size: number;
+        };
         CourseReviewQueuePage: {
             items: components["schemas"]["CourseReviewRequestView"][];
             total: number;
@@ -2721,6 +2759,7 @@ export interface components {
             name: string;
             /** @enum {string} */
             status: "PROPOSED" | "ACTIVE" | "DISABLED";
+            sortOrder: number;
             directoryRevision: number;
         };
         CourseDraftTaxonomyView: {
@@ -2775,7 +2814,7 @@ export interface components {
             intro: string;
             cover: string | null;
             draftRevision: number;
-            maintainers: components["schemas"]["ContentAccountSummary"][];
+            maintainers: components["schemas"]["CourseMaintainerContact"][];
             chapters: components["schemas"]["CourseDraftChapterView"][];
             bindings: components["schemas"]["CourseDraftBindingView"][];
             materials?: components["schemas"]["CourseDraftMaterialView"][];
@@ -3130,6 +3169,14 @@ export interface components {
             unknownUsage: number;
             cacheHitInputTokens: number;
             authorizedUnsentCount: number;
+        };
+        /** @description 仅用于课程草稿和管理员全部课程列表。离线目录或账号缺失时可省略邮箱。 */
+        CourseMaintainerContact: {
+            /** Format: uuid */
+            accountId: string;
+            displayName: string;
+            /** Format: email */
+            email?: string | null;
         };
         ContentAccountSummary: {
             /** Format: uuid */
@@ -3689,7 +3736,8 @@ export interface components {
             windowEndsAt: string | null;
             quotaWindowState: components["schemas"]["QuotaWindowState"];
         };
-        MyLlmQuotaView: {
+        MyLlmQuotaView: components["schemas"]["MeteredLlmQuotaView"] | components["schemas"]["AdminExemptUsageView"];
+        MeteredLlmQuotaView: {
             /** Format: uuid */
             accountId: string;
             /** @enum {string} */
@@ -3698,6 +3746,32 @@ export interface components {
             costUnit: "CREDIT";
             sevenDay: components["schemas"]["QuotaWindow"];
             fiveHour: components["schemas"]["QuotaWindow"];
+        };
+        AdminExemptUsageView: {
+            /** Format: uuid */
+            accountId: string;
+            /** @enum {string} */
+            quotaMode: "ADMIN_EXEMPT";
+            /** @enum {string} */
+            costUnit: "CREDIT";
+            /**
+             * Format: date-time
+             * @description Exclusive end of the 5-hour and 168-hour lookbacks. Both lower bounds are inclusive.
+             */
+            observedAt: string;
+            sevenDay: components["schemas"]["ExemptUsageWindow"];
+            fiveHour: components["schemas"]["ExemptUsageWindow"];
+        };
+        ExemptUsageWindow: {
+            /** @description Sum of known actual credits for sent ADMIN_EXEMPT calls of this account. Zero when no costs are known. */
+            knownCost: number;
+            /** Format: int64 */
+            callCount: number;
+            /**
+             * Format: int64
+             * @description Sent calls with no actual cost, excluded from knownCost.
+             */
+            missingCostCount: number;
         };
         RegisterAccountRequest: {
             /** Format: email */
@@ -4920,6 +4994,13 @@ export interface components {
             /** Format: uuid */
             accountId: string;
             quotaMode: components["schemas"]["BudgetMode"];
+            /** @description Only for ADMIN_EXEMPT. Actual usage of the target account over the last 5 and 168 hours. The quota ledger windows do not measure exempt calls. */
+            exemptUsage?: {
+                /** Format: date-time */
+                observedAt: string;
+                sevenDay: components["schemas"]["ExemptUsageWindow"];
+                fiveHour: components["schemas"]["ExemptUsageWindow"];
+            };
             /** @description Policy revision in the same consistent read view. */
             policyRevision: number;
             /** @description Policy global reset epoch in the same consistent read view. */
@@ -5291,6 +5372,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CourseAuthoringPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listAdminCourses: {
+        parameters: {
+            query?: {
+                page?: components["parameters"]["Page"];
+                /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
+                size?: components["parameters"]["PageSize"];
+                keyword?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminCoursePage"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -6355,7 +6468,7 @@ export interface operations {
     getAdminStatistics: {
         parameters: {
             query?: {
-                period?: "7d" | "30d";
+                period?: "24h" | "7d" | "30d";
             };
             header?: never;
             path?: never;
@@ -6382,7 +6495,7 @@ export interface operations {
     getAdminObjectStatistics: {
         parameters: {
             query: {
-                period?: "7d" | "30d";
+                period?: "24h" | "7d" | "30d";
                 objectType: "course" | "section" | "material";
                 objectId: string;
             };
@@ -6411,7 +6524,7 @@ export interface operations {
     getAdminFeedbackStatistics: {
         parameters: {
             query?: {
-                period?: "7d" | "30d";
+                period?: "24h" | "7d" | "30d";
             };
             header?: never;
             path?: never;
@@ -9606,7 +9719,7 @@ export interface operations {
                 model?: string;
                 purpose?: components["schemas"]["ModelCallPurpose"];
                 outcome?: components["schemas"]["ModelCallOutcome"];
-                /** @description Include Asia/Shanghai daily buckets for the same filter. Only days with matching facts are returned and bucket bounds are clipped to the filter. Maximum interval for this option is 31 days. */
+                /** @description Include consecutive hourly buckets anchored at from for an exact 24-hour window, otherwise clipped Asia/Shanghai days. Only intervals with matching facts are returned. Maximum interval for this option is 31 days. */
                 includeDaily?: boolean;
             };
             header?: never;
@@ -9651,7 +9764,7 @@ export interface operations {
                         }[];
                         /** Format: date-time */
                         asOf: string;
-                        /** @description Only days with matching facts; bucket bounds are clipped to the filter. */
+                        /** @description Only intervals with matching facts. Exact 24-hour windows use hourly intervals anchored at from. Other windows use Beijing calendar days clipped to the filter. */
                         daily?: components["schemas"]["AdminModelDailyUsage"][];
                         cacheHitInputTokens: number;
                         authorizedUnsentCount: number;

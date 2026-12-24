@@ -10,7 +10,6 @@ import type { QaSessionSnapshot } from "./types";
 export type QaMainColumnProps = {
   snapshot: QaSessionSnapshot | null;
   sessionTitle: string | undefined;
-  newSession: boolean;
   historyCollapsed: boolean;
   onToggleHistory: () => void;
   onOpenMobileHistory: () => void;
@@ -27,7 +26,7 @@ export type QaMainColumnProps = {
 
 export function QaMainColumn(props: QaMainColumnProps) {
   return (
-    <div className={`qa-main${props.newSession ? " is-new-session" : ""}`}>
+    <div className="qa-main">
       <QaTopbar
         sessionTitle={props.sessionTitle}
         snapshot={props.snapshot}

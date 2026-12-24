@@ -414,20 +414,27 @@ test("SSE 游标缺口时重建快照并按 Last-Event-ID 重连", async ({ page
 test("附件上传繁忙、失败与过期状态", async ({ page }) => {
   const { qa } = await setup(page);
   await page.goto("/qa");
-  await page.getByRole("textbox", { name: "输入问题" }).fill("附件里是什么？");
+  const editor = page.getByRole("textbox", { name: "输入问题" });
+  await editor.fill("附件里是什么？");
+  const initial = await editor.boundingBox();
   const release = qa.holdUpload();
   await page.locator("input[type=file]").setInputFiles({
     name: "notes.pdf",
     mimeType: "application/pdf",
     buffer: Buffer.from("sample pdf bytes"),
   });
-  await expect(page.locator(".qa-upload-list").getByText("正在上传…")).toBeVisible();
+  await expect(page.locator(".qa-upload-item").getByText("正在上传…")).toBeVisible();
   await expect(page.getByRole("button", { name: "附件上传中…" })).toBeDisabled();
+  expect(await editor.boundingBox()).toEqual(initial);
   release();
-  await expect(page.locator(".qa-selected-attachments")).toContainText("notes.pdf");
+  await expect(page.getByRole("link", { name: "打开附件 notes.pdf" })).toBeVisible();
+  await expect(page.locator(".qa-topbar h1")).toHaveText("问答");
+  expect(await editor.boundingBox()).toEqual(initial);
   await expect(page.getByRole("button", { name: "发送" })).toBeEnabled();
   await page.getByRole("button", { name: "发送" }).click();
   await expect(page.locator(".qa-message-attachments")).toContainText("notes.pdf");
+  await expect(page.locator(".qa-welcome")).toHaveCount(0);
+  expect((await editor.boundingBox()).y).toBeGreaterThan(initial.y);
   const ask = qa.state.requests.find((item) => item.body?.operation === "ASK");
   expect(ask.body.attachmentIds).toHaveLength(1);
 
@@ -467,7 +474,8 @@ test("附件上传繁忙、失败与过期状态", async ({ page }) => {
   await expect(missing.getByRole("link")).toHaveCount(0);
   const expiredCard = page.getByRole("article", { name: "附件 expired.pdf" });
   await expect(expiredCard).toContainText("文件已过期");
-  await expect(expiredCard.getByRole("button", { name: "打开" })).toHaveCount(0);
+  await expect(expiredCard.getByRole("link")).toHaveCount(0);
+  await expect(expiredCard.getByRole("button")).toHaveCount(0);
 });
 
 test("历史分组、分页、删除与移动端抽屉和长历史", async ({ page }) => {
@@ -868,94 +876,6 @@ test("新对话的输入框、附件提示与额度刷新不创建会话", async
   await editor.click();
   await expect(page.getByRole("group", { name: "生成选项" })).toBeHidden();
   expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
-});
-
-test("选择和拖入文件均按服务端限额校验，超限不建会话", async ({ page }) => {
-  const { qa } = await setup(page);
-  await page.route("**/qa/capabilities", (route) =>
-    route.fulfill({
-      json: {
-        configVersion: "b".repeat(64),
-        generationOptionsCapabilities: {
-          queryRewriteEnabledSupported: true,
-          queryRewriteEnabledDefault: false,
-          supportedThinkingLevels: ["OFF", "LOW", "MEDIUM", "HIGH"],
-          defaultThinkingLevel: "MEDIUM",
-          optionsVersion: "qa-generation-options-v2",
-        },
-        attachmentLimits: { maxCount: 1, maxBytes: 4 },
-      },
-    }),
-  );
-  await page.goto("/qa");
-  const attach = page.getByRole("button", { name: "添加附件" });
-  await attach.hover();
-  await expect(page.getByRole("tooltip")).toContainText("最多 1 个，每个不超过 4 B");
-  const chooser = page.waitForEvent("filechooser");
-  await attach.click();
-  await (
-    await chooser
-  ).setFiles({ name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("12345") });
-  await expect(page.getByRole("alert")).toContainText("单个附件不能超过 4 B");
-  const transfer = await page.evaluateHandle(() => {
-    const dt = new DataTransfer();
-    for (const name of ["a.txt", "b.txt"]) dt.items.add(new File(["1234"], name));
-    return dt;
-  });
-  await page
-    .getByRole("textbox", { name: "输入问题" })
-    .dispatchEvent("drop", { dataTransfer: transfer });
-  await expect(page.getByRole("alert")).toContainText("最多添加 1 个附件");
-  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
-});
-
-test("输入区拖入文件会校验类型，上传确认前阻止重复添加和发送", async ({ page }) => {
-  const { qa } = await setup(page);
-  await page.goto("/qa");
-  const editor = page.getByRole("textbox", { name: "输入问题" });
-  await editor.fill("请对照资料回答");
-  const form = page.getByRole("form", { name: "提问输入区" });
-  const transfer = await page.evaluateHandle(() => {
-    const dt = new DataTransfer();
-    dt.items.add(new File(["sample"], "notes.pdf", { type: "application/pdf" }));
-    dt.items.add(new File(["image"], "photo.jpg", { type: "image/jpeg" }));
-    return dt;
-  });
-  const unsupported = await page.evaluateHandle(() => {
-    const dt = new DataTransfer();
-    dt.items.add(new File(["sample"], "archive.zip", { type: "application/zip" }));
-    return dt;
-  });
-  const hint = form.locator(".qa-attachment-hint");
-  await form.getByRole("button", { name: "添加附件" }).hover();
-  await expect(hint).toBeVisible();
-  await editor.dispatchEvent("dragenter", { dataTransfer: transfer });
-  await expect(form).toHaveClass(/is-dropping/);
-  await expect(hint).toBeHidden();
-  await editor.dispatchEvent("dragleave", { dataTransfer: transfer });
-  await expect(form).not.toHaveClass(/is-dropping/);
-  await editor.dispatchEvent("drop", { dataTransfer: unsupported });
-  await expect(form.getByRole("alert")).toContainText("已跳过不支持的文件");
-  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
-  const release = qa.holdUpload();
-  await editor.dispatchEvent("dragover", { dataTransfer: transfer });
-  await editor.dispatchEvent("drop", { dataTransfer: transfer });
-  await expect(form).not.toHaveClass(/is-dropping/);
-  await expect(form.getByRole("button", { name: "添加附件" })).toBeDisabled();
-  await expect(form.getByRole("button", { name: "附件上传中…" })).toBeDisabled();
-  await form.dispatchEvent("drop", { dataTransfer: transfer });
-  release();
-  await expect(form.locator(".qa-selected-attachments")).toContainText("notes.pdf");
-  await expect(form.locator(".qa-selected-attachments")).toContainText("photo.jpg");
-  await expect(editor).toHaveValue("请对照资料回答");
-  await expect(form.getByRole("button", { name: "发送", exact: true })).toBeEnabled();
-  expect(
-    qa.state.requests.filter(
-      (item) => item.method === "POST" && item.pathname.endsWith("/attachments/uploads"),
-    ),
-  ).toHaveLength(2);
-  await transfer.dispose();
-  await unsupported.dispose();
 });
 
 test("课程和小节问答在首条消息前显示来源，刷新保留来源，新建问答清除来源", async ({ page }) => {

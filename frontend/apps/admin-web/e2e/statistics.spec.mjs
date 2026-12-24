@@ -146,3 +146,71 @@ test.describe("对象统计选择", () => {
     await expect(page.locator("figure.daily-chart")).toHaveCount(0);
   });
 });
+
+for (const path of ["/statistics", "/statistics/learning", "/statistics/feedback"]) {
+  test(path + " 切换滚动 24 小时，缺失小时补零", async ({ page }) => {
+    const server = await open(page, path);
+    await page.getByRole("button", { name: "近 24 小时" }).click();
+    const chart = page.locator("figure.daily-chart").first();
+    await expect(chart).toHaveAttribute("data-hourly", "true");
+    const buckets = chart.locator(".daily-chart-bucket");
+    await expect(buckets).toHaveCount(24);
+    await expect(buckets.nth(1).locator(".daily-chart-bar").first()).toHaveAttribute(
+      "data-value",
+      "0",
+    );
+    await expect(buckets.nth(2)).toHaveAttribute("title", /北京时间.*02:00 至 .*03:00/u);
+    expect(server.state.statisticsRequests.some((item) => item.period === "24h")).toBe(true);
+    if (path === "/statistics/learning")
+      await expect(page.locator('figure[data-hourly="true"]')).toHaveCount(3);
+    await page.getByRole("button", { name: "近 7 天" }).click();
+    await expect(chart).toHaveAttribute("data-bucket-count", "7");
+  });
+}
+
+for (const kind of ["course", "section", "material"]) {
+  test("对象统计 " + kind + " 的全天范围保留累计人数", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    const ids = server.statisticsObjectIds;
+    await page.goto(
+      `/statistics/objects?objectType=${kind}&objectId=${ids[kind]}&courseId=${ids.course}`,
+    );
+    const total = page
+      .locator(".summary-grid div")
+      .filter({ hasText: "累计去重学生" })
+      .locator("dd")
+      .first();
+    const before = await total.innerText();
+    await page.getByRole("button", { name: "近 24 小时" }).click();
+    await expect(page.locator("figure.daily-chart")).toHaveAttribute("data-bucket-count", "24");
+    await expect(total).toHaveText(before);
+    expect(server.state.statisticsRequests.at(-1)).toMatchObject({
+      period: "24h",
+      objectType: kind,
+    });
+  });
+}
+test("模型用量 24 小时的调用明细和汇总趋势共用完整起止时刻", async ({ page }) => {
+  const requests = [];
+  page.on("request", (req) => {
+    const u = new URL(req.url());
+    if (u.pathname.includes("/admin/llm-calls")) requests.push(u);
+  });
+  await open(page, "/statistics/model-usage");
+  await page.getByRole("button", { name: "近 7 天" }).click();
+  await expect(page.getByRole("heading", { name: "按日趋势" })).toBeVisible();
+  requests.length = 0;
+  await page.getByRole("button", { name: "近 24 小时" }).click();
+  await expect(page.locator("figure.daily-chart")).toHaveAttribute("data-bucket-count", "24");
+  await expect
+    .poll(() => requests.filter((u) => u.pathname.endsWith("/llm-calls")).length)
+    .toBeGreaterThan(0);
+  const hourly = requests.filter(
+    (u) =>
+      Date.parse(u.searchParams.get("to")) - Date.parse(u.searchParams.get("from")) === 86400000,
+  );
+  expect(hourly.some((u) => u.searchParams.get("includeDaily") === "true")).toBe(true);
+  expect(hourly.some((u) => u.pathname.endsWith("/llm-calls"))).toBe(true);
+  expect(new Set(hourly.map((u) => u.searchParams.get("from"))).size).toBe(1);
+});

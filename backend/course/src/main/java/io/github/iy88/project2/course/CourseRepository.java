@@ -255,6 +255,39 @@ class CourseRepository extends CourseCatalogRepository {
                 .setMaxResults(1).getResultList().isEmpty();
     }
 
+    private static final String ADMIN_COURSES = """
+            FROM CourseEntity c
+            WHERE :keyword = '' OR locate(lower(:keyword), lower(c.name)) > 0
+            """;
+
+    long adminCourseCount(String keyword) {
+        return em.createQuery("SELECT count(c) " + ADMIN_COURSES, Long.class)
+                .setParameter("keyword", keyword).getSingleResult();
+    }
+
+    List<CourseEntity> adminCourses(String keyword, int offset, int size) {
+        return em.createQuery(ADMIN_COURSES + " ORDER BY c.updatedAt DESC, c.id", CourseEntity.class)
+                .setParameter("keyword", keyword).setFirstResult(offset).setMaxResults(size).getResultList();
+    }
+
+    List<CourseMaintainerEntity> courseMaintainers(List<UUID> courseIds) {
+        return em.createQuery("""
+                FROM CourseMaintainerEntity m WHERE m.courseId IN :courseIds ORDER BY m.grantedAt, m.accountId
+                """, CourseMaintainerEntity.class).setParameter("courseIds", courseIds).getResultList();
+    }
+
+    Map<UUID, String> latestReviewStatuses(List<UUID> courseIds) {
+        var statuses = new HashMap<UUID, String>();
+        em.createQuery("""
+                SELECT r.courseId, r.status FROM CourseReviewRequestEntity r
+                WHERE r.courseId IN :courseIds AND NOT EXISTS (
+                    SELECT n.id FROM CourseReviewRequestEntity n WHERE n.courseId = r.courseId
+                    AND (n.submittedAt > r.submittedAt OR (n.submittedAt = r.submittedAt AND n.id > r.id)))
+                """, Object[].class).setParameter("courseIds", courseIds).getResultList()
+                .forEach(row -> statuses.put((UUID) row[0], (String) row[1]));
+        return statuses;
+    }
+
     List<CourseEntity> maintainedCourses(UUID accountId, String keyword) {
         var query = new StringBuilder("""
                 SELECT c FROM CourseEntity c

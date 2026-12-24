@@ -1379,7 +1379,8 @@
             "id": "00000000-0000-4000-8000-000000000011",
             "name": "示例",
             "status": "PROPOSED",
-            "directoryRevision": 0
+            "directoryRevision": 0,
+            "sortOrder": 12
           },
           "tags": [],
           "renameCategory": {
@@ -1418,7 +1419,8 @@
             "id": "00000000-0000-4000-8000-000000000011",
             "name": "示例",
             "status": "PROPOSED",
-            "directoryRevision": 0
+            "directoryRevision": 0,
+            "sortOrder": 12
           },
           "tags": [],
           "renameCategory": {
@@ -1451,7 +1453,8 @@
           "id": "00000000-0000-4000-8000-000000000011",
           "name": "示例",
           "status": "PROPOSED",
-          "directoryRevision": 0
+          "directoryRevision": 0,
+          "sortOrder": 12
         }
       },
       {
@@ -1683,6 +1686,17 @@
       {
         "method": "GET",
         "path": "/me/courses",
+        "status": 200,
+        "response": {
+          "items": [],
+          "total": 0,
+          "page": 1,
+          "size": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/admin/courses",
         "status": 200,
         "response": {
           "items": [],

@@ -18,13 +18,13 @@ function feedbackSeries(daily: readonly FeedbackDailyBucket[]): TrendSeries[] {
   return [
     {
       key: "submitted",
-      label: "每日提交",
+      label: "提交",
       tone: "course",
       values: daily.map((bucket) => bucket.submitted),
     },
     {
       key: "replied",
-      label: "每日回复",
+      label: "回复",
       tone: "section",
       values: daily.map((bucket) => bucket.replied),
     },
@@ -50,7 +50,7 @@ export function StatisticsFeedbackPage() {
     <StatisticsLayout
       current="/statistics/feedback"
       title="纠错统计"
-      description="纠错的阶段分布、按日提交与回复趋势，以及处理耗时。具体处理仍在反馈处理页。"
+      description="纠错的阶段分布、提交与回复趋势，以及处理耗时。具体处理仍在反馈处理页。"
       toolbar={
         <StatisticsPeriodPicker
           period={period}
@@ -89,9 +89,9 @@ export function StatisticsFeedbackPage() {
             </dl>
           </section>
           <section className="panel statistics-panel">
-            <h3>按日提交与回复</h3>
+            <h3>按{period === "24h" ? "小时" : "日"}提交与回复</h3>
             <DailyTrendChart
-              caption="分别按提交时间和回复动作时间归入北京时间（Asia/Shanghai）自然日。"
+              caption="分别按提交和回复的发生时间统计（北京时间）。"
               buckets={daily}
               series={feedbackSeries(daily)}
               emptyMessage="该周期没有纠错提交或回复记录。"

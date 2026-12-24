@@ -1,20 +1,6 @@
-import {
-  createApiClient,
-  type components,
-  type FeedbackDetail,
-  type paths,
-} from "@project2/api-client";
-import { maintenanceMethods } from "@project2/api-client/maintenance";
-import { materialMethods } from "@project2/api-client/material";
-
-// The shared client reports an expired session through this hook. The shell installs it once so
-// any business request that returns 401 drops the local identity in one place.
-let unauthorizedHandler: (() => void) | undefined;
-
-const client = createApiClient(() => {
-  unauthorizedHandler?.();
-});
-
+import { api as client } from "@project2/api-client/session-client";
+export { setUnauthorizedHandler } from "@project2/api-client/session-client";
+import { type components, type FeedbackDetail, type paths } from "@project2/api-client";
 type Schemas = components["schemas"];
 
 export type ModelCallAttempt = Schemas["ModelCallAttempt"];
@@ -61,7 +47,7 @@ export type FeedbackInboxQuery = {
 };
 
 /** ST-05 reads one rolling window that ends at the server read time. */
-export type StatisticsPeriod = "7d" | "30d";
+export type StatisticsPeriod = "24h" | "7d" | "30d";
 export type StatisticsObjectType = "course" | "section" | "material";
 
 export type LearningStatistics = Schemas["AdminLearningStatistics"];
@@ -176,14 +162,8 @@ function catalogMethods(request: ApiRequest) {
 
 export const api = {
   ...client,
-  materials: materialMethods(client.request),
-  maintenance: maintenanceMethods(client.request),
   adminModelUsage: modelUsageMethods(client.request),
   adminFeedback: feedbackMethods(client.request),
   adminStatistics: statisticsMethods(client.request),
   adminCatalog: catalogMethods(client.request),
 };
-
-export function setUnauthorizedHandler(handler: (() => void) | undefined) {
-  unauthorizedHandler = handler;
-}

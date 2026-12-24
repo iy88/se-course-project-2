@@ -1,3 +1,4 @@
+import { isDraftTab, type DraftTab } from "@project2/course-editor/tabs";
 import type { components } from "@project2/api-client";
 
 type AccountRole = components["schemas"]["AccountRole"];
@@ -128,18 +129,38 @@ export function parseInvitationSearch(search: Record<string, unknown>): Invitati
 
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 
-export function parseCourseAdminSearch(search: Record<string, unknown>): {
+export type CourseAdminSearch = {
   reviewRequestId?: string;
-} {
-  const reviewRequestId = search.reviewRequestId;
-  return typeof reviewRequestId === "string" && uuidPattern.test(reviewRequestId)
-    ? { reviewRequestId }
-    : {};
+  view?: "all" | "taxonomy";
+  keyword?: string;
+  page?: number;
+  size?: number;
+  courseId?: string;
+  draftTab?: DraftTab;
+  sectionId?: string;
+};
+
+export function parseCourseAdminSearch(search: Record<string, unknown>): CourseAdminSearch {
+  const { reviewRequestId, view, courseId, sectionId, keyword, draftTab } = search;
+  if (typeof reviewRequestId === "string" && uuidPattern.test(reviewRequestId))
+    return { reviewRequestId };
+  if (view !== "all") return view === "taxonomy" ? { view } : {};
+  const list: CourseAdminSearch = {
+    view,
+    page: positiveInteger(search.page, 1),
+    size: pageSize(search.size),
+    keyword: typeof keyword === "string" ? keyword.trim() || undefined : undefined,
+  };
+  if (typeof courseId !== "string" || !uuidPattern.test(courseId)) return list;
+  if (typeof sectionId === "string" && (sectionId === "index" || uuidPattern.test(sectionId)))
+    return { ...list, courseId, sectionId };
+  return { ...list, courseId, draftTab: isDraftTab(draftTab) ? draftTab : undefined };
 }
 
 /** A management entry this SPA serves, together with the list filters in its address. */
 export type RestoreTarget =
   | { kind: "accounts"; search: AccountSearch }
+  | { kind: "material-detail"; materialId: string; search: Record<string, unknown> }
   | { kind: "account-detail"; accountId: string }
   | { kind: "applications"; search: ApplicationSearch }
   | { kind: "application-detail"; applicationId: string }
@@ -192,6 +213,8 @@ function detailRestoreTarget(
   path: string,
   query: Record<string, unknown>,
 ): RestoreTarget | undefined {
+  const materialId = detailId(path, "/materials/");
+  if (materialId) return { kind: "material-detail", materialId, search: query };
   const accountId = detailId(path, "/accounts/");
   if (accountId) return { kind: "account-detail", accountId };
   const applicationId = detailId(path, "/teacher-applications/");

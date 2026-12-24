@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.19
-Version-Datetime: 2026-12-24T10:35:06+08:00
+Version: 0.1.21
+Version-Datetime: 2026-12-25T00:08:14+08:00
 -->
 
 # 课程模块接口契约
@@ -24,7 +24,7 @@ Version-Datetime: 2026-12-24T10:35:06+08:00
 
 | 名称 | 主要字段 |
 |---|---|
-| `CourseDraftView` | `courseId`、`contentId`、`name`、`intro`、`cover`、`draftRevision`、`maintainers[{accountId,displayName}]`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title,bindingCount}]}]`、`bindings[{bindingId,targetType,targetId,materialId,materialName,materialOpenable}]`、`materials[{materialId,materialName,logicalFileId,fileName,mediaType,availableVersionId,availableVersionNo,targetVersionId,targetVersionNo,targetVersionStatus,targetFileId,targetFileUploadState,targetFileExtractionState,bindable,maintainedByActor,shared,waitingForTargetVersion,inCurrentReview}]`、`previouslyPublished`（是否曾成功上线，曾上线且 `published` 为空时按 `REPUBLISH` 送审）、`published{publishedContentId,publishedAt}`、`openReviewRequest{requestId,type,targetRevision,submittedAt}`、`pendingOfflineRequest{requestId,submittedAt}`、`publication{candidateContentId,status,failureCode,attempt}` |
+| `CourseDraftView` | `courseId`、`contentId`、`name`、`intro`、`cover`、`draftRevision`、`maintainers[{accountId,displayName,email?}]`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title,bindingCount}]}]`、`bindings[{bindingId,targetType,targetId,materialId,materialName,materialOpenable}]`、`materials[{materialId,materialName,logicalFileId,fileName,mediaType,availableVersionId,availableVersionNo,targetVersionId,targetVersionNo,targetVersionStatus,targetFileId,targetFileUploadState,targetFileExtractionState,bindable,maintainedByActor,shared,waitingForTargetVersion,inCurrentReview}]`、`previouslyPublished`（是否曾成功上线，曾上线且 `published` 为空时按 `REPUBLISH` 送审）、`published{publishedContentId,publishedAt}`、`openReviewRequest{requestId,type,targetRevision,submittedAt}`、`pendingOfflineRequest{requestId,submittedAt}`、`publication{candidateContentId,status,failureCode,attempt}` |
 | `CourseDetail` | `courseId`、`contentId`（当前上线版）、`name`、`intro`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title}]}]`、`materials[{materialId,materialName,targetType,targetId}]`、`accessSummary{studentCount}` |
 | `SectionBody` | `contentId`（当前上线版）、`sectionId`、`courseId`、`title`、`chapterTitle`、`bodyMarkdown`、`references[{referenceId,logicalFileId,displayMode,materialName,materialVersionId?}]`、`prefetchBytes`、可空 `prev`／`next`（`sectionId,title`） |
 | `ReviewRequestView` | `requestId`、`courseId`、`courseName`、`type`、`status`、`targetRevision`、`applicant{accountId,displayName}`、`reviewer`、`reason`、`requireModification`、`modificationRequirement`、`maintenanceItemId?`、`submittedAt`、`decidedAt`、`publishedContentId`、`snapshotId`、`precheck[]`、`jointReview`、`publicationProgress`；审核结果与发布进度分开 |
@@ -85,14 +85,15 @@ C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料�
 
 | 方法与路径 | 权限与输入 | 响应与失败 |
 |---|---|---|
+| `GET /admin/courses` | 仅管理员。按草稿名称搜索，支持 `keyword,page,size`，按更新时间倒序、课程 ID 升序分页 | 200 分页，含课程名称、维护人（与 C-05 共用 `CourseMaintainerContact`，按授权顺序返回昵称与邮箱，账号缺失或离线目录无邮箱时允许省略邮箱）、发布状态（未上线、已上线、已下线）、最近审核状态与更新时间。沿用教师端草稿及小节编辑接口与修订校验，无需变更维护关系，保存后仍须按原流程审核发布 |
 | `GET /me/courses` | 教师、管理员。可传 `keyword,page,size`，按当前维护权限取课程 | 200 分页，条目含 `courseId,name,draftRevision,publishedContentId,openReviewRequestId,updatedAt` |
 | `GET /courses/{courseId}/toc` | 登录且具学生能力。只读当前上线版 | 200 `{courseId,contentId,chapters}`，章下只有节标识、顺序和标题；未开放或不可见返回 404 |
 | `GET /courses/{courseId}/draft/sections/{sectionId}/body` | 当前维护教师或管理员 | 200 `{draftRevision,bodyMarkdown,references}`，按草稿和节校验归属 |
 | `PUT /courses/{courseId}/draft/sections/{sectionId}/body` | 同上。传 `{draftRevision,bodyMarkdown,references:[{referenceId,logicalFileId,displayMode}]}` | 200 同读响应。校验修订、引用标记及文件绑定，冲突保留原草稿 |
-| `GET /courses/{courseId}/draft/taxonomy` | 当前维护教师或管理员 | 200 `{draftRevision,category,tags,renameCategory,renameTags}`，目录条目含 `id,name,status,directoryRevision` |
+| `GET /courses/{courseId}/draft/taxonomy` | 当前维护教师或管理员 | 200 `{draftRevision,category,tags,renameCategory,renameTags}`，目录条目含 `id,name,status,directoryRevision,sortOrder` |
 | `PUT /courses/{courseId}/draft/taxonomy` | 同上。传当前修订、`category,tags`、`newCategory,newTags,renameCategory,renameTags`；新建项含 `clientRef,name`，改名项含 `directoryId,expectedDirectoryRevision,name`；绑定目标可指向 `directoryId` 或本次新建的 `clientRef` | 200 分类视图；无效提案或目录已变更时拒绝，暂不改变线上名称 |
-| `GET /course-taxonomy` | 教师、管理员。必传 `kind=category\|tag`，可传 `keyword,page,size` | 200 目录分页；`kind` 非法为 400 |
-| `PUT /admin/course-taxonomy/{directoryId}` | 管理员。必传同一 `kind`，请求体 `{expectedDirectoryRevision,disabled?,sortOrder?}` | 200 目录条目。修订冲突或仍有线上引用时拒绝停用 |
+| `GET /course-taxonomy` | 教师、管理员。必传 `kind=category\|tag`，可传 `keyword,page,size` | 200 目录分页，条目返回真实 `sortOrder`，按排序值和 ID 升序；`kind` 非法为 400 |
+| `PUT /admin/course-taxonomy/{directoryId}` | 管理员。必传同一 `kind`，请求体 `{expectedDirectoryRevision,disabled?,sortOrder?}` | 200 目录条目，含更新后的排序值和修订号。仅修改排序时保留原状态。修订冲突或仍有线上引用时拒绝停用 |
 | `POST /courses/{courseId}/draft/cover-uploads` | 当前维护教师或管理员。传 `{sizeBytes,mediaType}` | 201 `{uploadId,mediaType,putUrl,requiredHeaders,expiresAt}`。文件规格无效 422；存储失败 503 |
 | `PUT /courses/{courseId}/draft/cover` | 同上。传 `{draftRevision,uploadId?,mediaType?}`，省略 `uploadId` 表示移除 | 200 `{draftRevision}`。修订冲突或未上传为 409，文件不合格 422，存储失败 503 |
 | `GET /courses/{courseId}/covers/{contentId}` | 当前维护教师或管理员。核对内容归属，供草稿或审核预览 | 302 短签，`private, no-store`；缺封面或版本不存在 404，签名失败 503 |

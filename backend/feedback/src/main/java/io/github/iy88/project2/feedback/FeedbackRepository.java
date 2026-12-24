@@ -1,5 +1,6 @@
 package io.github.iy88.project2.feedback;
 
+import io.github.iy88.project2.core.time.TrendBucket;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -182,23 +183,28 @@ class FeedbackRepository {
                 .setParameter("to", to).getSingleResult();
     }
 
-    // Asia/Shanghai calendar days need date_trunc AT TIME ZONE, which JPQL cannot express.
+    private static String bucket(String column, Instant from, Instant to) {
+        return TrendBucket.hourly(from, to)
+                ? "floor(extract(epoch FROM (" + column + " - CAST(:from AS timestamptz))) / 3600)"
+                : "CAST(" + column + " AT TIME ZONE 'Asia/Shanghai' AS date)";
+    }
+
     List<Object[]> dailySubmitted(Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', submitted_at AT TIME ZONE 'Asia/Shanghai'))::date AS day, COUNT(*) AS submitted
+                SELECT %s AS day, COUNT(*) AS submitted
                 FROM public.feedback
                 WHERE submitted_at >= :from AND submitted_at < :to
                 GROUP BY 1 ORDER BY 1
-                """).setParameter("from", from).setParameter("to", to).getResultList();
+                """.formatted(bucket("submitted_at", from, to))).setParameter("from", from).setParameter("to", to).getResultList();
     }
 
     List<Object[]> dailyReplied(Instant from, Instant to) {
         return em.createNativeQuery("""
-                SELECT (date_trunc('day', occurred_at AT TIME ZONE 'Asia/Shanghai'))::date AS day, COUNT(*) AS replied
+                SELECT %s AS day, COUNT(*) AS replied
                 FROM public.feedback_event
                 WHERE event_type = 'CONCLUDED' AND occurred_at >= :from AND occurred_at < :to
                 GROUP BY 1 ORDER BY 1
-                """).setParameter("from", from).setParameter("to", to).getResultList();
+                """.formatted(bucket("occurred_at", from, to))).setParameter("from", from).setParameter("to", to).getResultList();
     }
 
     private static String ownFilter(FeedbackStage stage) {

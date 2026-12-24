@@ -10,18 +10,28 @@ export const STATISTICS_OBJECT_IDS = {
   missing: "c1000000-0000-4000-8000-0000000000ff",
 };
 
-const periodValues = ["7d", "30d"];
+const periodValues = ["24h", "7d", "30d"];
 const objectTypeValues = ["course", "section", "material"];
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 
-const PERIOD_DAYS = { "7d": 7, "30d": 30 };
+const PERIOD_DAYS = { "24h": 1, "7d": 7, "30d": 30 };
 
 const LEARNING = {
+  "24h": { activeStudents: 9, courseVisits: 26, sectionVisits: 30, materialVisits: 21 },
   "7d": { activeStudents: 213, courseVisits: 1204, sectionVisits: 3876, materialVisits: 2540 },
   "30d": { activeStudents: 512, courseVisits: 4980, sectionVisits: 15230, materialVisits: 9880 },
 };
 
 const FEEDBACK = {
+  "24h": {
+    total: 5,
+    pending: 1,
+    inProgress: 0,
+    replied: 4,
+    avgReplySeconds: 1800,
+    disputeCount: 0,
+    fallbackCount: 0,
+  },
   "7d": {
     total: 42,
     pending: 5,
@@ -105,6 +115,14 @@ function bucket(offset, values) {
 }
 
 function dailyBuckets(period, builder) {
+  if (period === "24h") {
+    const start = Date.parse(dayStart(1));
+    return [0, 2, 23].map((index) => ({
+      bucketFrom: new Date(start + index * 3600000).toISOString(),
+      bucketTo: new Date(start + (index + 1) * 3600000).toISOString(),
+      ...builder(index),
+    }));
+  }
   const days = PERIOD_DAYS[period];
   return Array.from({ length: days }, (_, index) => bucket(days - 1 - index, builder(index)));
 }
@@ -133,13 +151,13 @@ export function learning(state, request) {
   const days = PERIOD_DAYS[period];
   return ok(200, {
     ...LEARNING[period],
-    newQuestionCount: (days * (days - 1)) / 2,
+    questionCount: (days * (days - 1)) / 2,
     from: dayStart(days),
     to: dayStart(0),
     asOf: now(),
     daily: dailyBuckets(period, (index) => ({
       activeStudents: 20 + index,
-      newQuestionCount: index,
+      questionCount: index,
       courseVisits: 60 + index * 3,
       sectionVisits: 120 + index * 5,
       materialVisits: 40 + index * 2,

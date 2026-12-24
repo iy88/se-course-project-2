@@ -1,5 +1,6 @@
 package io.github.iy88.project2.search.embedding;
 
+import io.github.iy88.project2.core.time.TrendBucket;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import jakarta.persistence.EntityManager;
@@ -310,23 +311,27 @@ public class JpaModelCallRepository implements ModelCallRepository {
     @Override
     @Transactional(readOnly = true)
     public List<ModelUsagePort.DailyBucket> daily(ModelUsagePort.Filter filter) {
+        boolean hourly = TrendBucket.hourly(filter.from(), filter.to());
+        String start = hourly ? "date_bin(interval '1 hour', started_at, CAST(:from AS timestamptz))"
+                : "date_trunc('day', started_at, 'Asia/Shanghai')";
+        String width = hourly ? "interval '1 hour'" : "interval '24 hours'";
         String sql = """
                 WITH filtered AS (
                     SELECT
-                        date_trunc('day', started_at AT TIME ZONE 'Asia/Shanghai') AS local_day,
+                        %s AS bucket_start,
                         started_at, outcome, error_code, retry_of_call_id, tokens_in, tokens_out, total_tokens,
                         cache_hit_input_tokens, authorized_at, sent_at, outbound_state
                     FROM public.model_attempt
                     WHERE %s
                 )
                 SELECT
-                    GREATEST(local_day AT TIME ZONE 'Asia/Shanghai', :from) AS bucket_from,
-                    LEAST((local_day + interval '1 day') AT TIME ZONE 'Asia/Shanghai', :to) AS bucket_to,
+                    GREATEST(bucket_start, :from) AS bucket_from,
+                    LEAST(bucket_start + %s, :to) AS bucket_to,
                     %s
                 FROM filtered
-                GROUP BY local_day
-                ORDER BY local_day
-                """.formatted(where(filter), AGGREGATES);
+                GROUP BY bucket_start
+                ORDER BY bucket_start
+                """.formatted(start, where(filter), width, AGGREGATES);
         Query query = entities.createNativeQuery(sql);
         bindNative(query, filter);
         List<ModelUsagePort.DailyBucket> buckets = new ArrayList<>();

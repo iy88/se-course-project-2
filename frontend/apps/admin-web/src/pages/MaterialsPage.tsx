@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { MaterialManagePanel } from "../components/materials/MaterialManagePanel";
+
 import { ReviewQueuePanel } from "../components/materials/ReviewQueuePanel";
 import { TakedownPanel } from "../components/materials/TakedownPanel";
 import { UploadPanel } from "../components/materials/UploadPanel";
@@ -8,7 +8,7 @@ import { WorkbenchPanel } from "../components/materials/WorkbenchPanel";
 import { useManagedMaterials, useMaterialManagement } from "../hooks/use-materials";
 import { parseMaterialSearch, type MaterialSearch, type MaterialSection } from "../material-search";
 
-function MaterialDialog({
+export function MaterialDialog({
   name,
   onClose,
   children,
@@ -48,7 +48,7 @@ function MaterialDialog({
  * Serializes the workbench state for the address. Absent values stay undefined so the router drops
  * them, which keeps a copied address to the filters the operator actually selected.
  */
-function toSearch(search: MaterialSearch) {
+export function toSearch(search: MaterialSearch) {
   return {
     section: search.section === "workbench" ? undefined : search.section,
     page: search.page,
@@ -85,6 +85,29 @@ function MaterialTabs({
   );
 }
 
+function useLegacyMaterialRedirect(search: MaterialSearch) {
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (search.material && search.section === "workbench") {
+      void navigate({
+        to: "/materials/$materialId",
+        params: { materialId: search.material },
+        replace: true,
+        search: toSearch({ ...search, material: undefined }),
+      });
+    }
+  }, [
+    navigate,
+    search.material,
+    search.section,
+    search.page,
+    search.size,
+    search.keyword,
+    search.versionStatus,
+    search.queuePage,
+  ]);
+}
+
 /**
  * Material lifecycle management. The guarded `/materials` route injects this page without props and
  * without a search schema, so the address is parsed here and the request parameters are derived
@@ -107,12 +130,13 @@ export function MaterialsPage() {
   const selected = workbench.data?.items.find((row) => row.materialId === search.material);
   const uploading = search.section === "upload";
 
-  const go = (next: Partial<MaterialSearch>) =>
+  const go = (next: Partial<MaterialSearch>) => {
     void navigate({
       to: "/materials",
       resetScroll: !next.material && next.section !== "upload",
       search: toSearch({ ...search, ...next }),
     });
+  };
   const close = () =>
     void navigate({
       to: "/materials",
@@ -120,6 +144,7 @@ export function MaterialsPage() {
       resetScroll: false,
       search: toSearch({ ...search, section: "workbench", material: undefined }),
     });
+  useLegacyMaterialRedirect(search);
   return (
     <section className="page">
       <header className="page-head">
@@ -152,7 +177,7 @@ export function MaterialsPage() {
       ) : (
         <ReviewQueuePanel search={search} onNavigate={go} />
       )}
-      {needsRows && (search.material || uploading) ? (
+      {needsRows && ((search.material && search.section === "takedown") || uploading) ? (
         <MaterialDialog
           key={search.material ?? "new"}
           name={
@@ -165,12 +190,9 @@ export function MaterialsPage() {
           {uploading ? (
             <UploadPanel materialId={search.material} />
           ) : (
-            search.material &&
-            (search.section === "takedown" ? (
+            search.material && (
               <TakedownPanel materialId={search.material} management={management} />
-            ) : (
-              <MaterialManagePanel materialId={search.material} query={management} />
-            ))
+            )
           )}
         </MaterialDialog>
       ) : null}

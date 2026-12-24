@@ -1,3 +1,4 @@
+import { MaterialDetailPage } from "./pages/MaterialDetailPage";
 import { NavigationIcon } from "@project2/ui/shell";
 import { adminFeaturePaths } from "@project2/api-client";
 import type { ComponentType } from "react";
@@ -279,15 +280,12 @@ const maintenanceDetailRoute = createRoute({
 });
 
 function CourseAdminRoute() {
-  const { reviewRequestId } = courseAdminRoute.useSearch();
+  const search = courseAdminRoute.useSearch();
   const navigate = useNavigate();
   return (
     <CourseAdminPage
-      reviewRequestId={reviewRequestId}
-      onOpenRequest={(requestId) =>
-        void navigate({ to: "/courses", search: { reviewRequestId: requestId } })
-      }
-      onBack={() => void navigate({ to: "/courses", search: {} })}
+      search={search}
+      onChange={(next, replace) => void navigate({ to: "/courses", search: next, replace })}
     />
   );
 }
@@ -300,6 +298,15 @@ const courseAdminRoute = createRoute({
     await requireAdministrator(context.queryClient, targetOf(location.pathname, location.search));
   },
   component: CourseAdminRoute,
+  errorComponent: RouteFailure,
+});
+
+const materialDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/materials/$materialId",
+  beforeLoad: ({ context, location }) =>
+    requireAdministrator(context.queryClient, targetOf(location.pathname, location.search)),
+  component: MaterialDetailPage,
   errorComponent: RouteFailure,
 });
 
@@ -355,6 +362,7 @@ export function createAppRouter(queryClient: QueryClient, pages: AdminFeaturePag
     feedbackDetailRoute,
     maintenanceDetailRoute,
     courseAdminRoute,
+    materialDetailRoute,
     ...createAdminFeatureRoutes(pages),
     fallbackRoute,
   ]);

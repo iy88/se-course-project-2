@@ -1,7 +1,8 @@
+import { formatMaintainers } from "./maintainers";
 import { NavigationIcon } from "@project2/ui/shell";
-import { Link } from "@tanstack/react-router";
+import { EditorLink as Link } from "./EditorLink";
 import { useCallback, useState } from "react";
-import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
+import { LoadingScreen, RetryPanel } from "@project2/ui/status-panel";
 import type { CourseDraftView } from "./api";
 import { BindingsPanel } from "./BindingsPanel";
 import { courseErrorMessage } from "./messages";
@@ -12,13 +13,7 @@ import { StructureEditor } from "./StructureEditor";
 import { TaxonomyEditor } from "./TaxonomyEditor";
 import { useCourseDraft } from "./useCourseDraft";
 
-export const draftTabIds = ["metadata", "structure", "taxonomy", "bindings", "review"] as const;
-export type DraftTab = (typeof draftTabIds)[number];
-
-export function isDraftTab(value: unknown): value is DraftTab {
-  return typeof value === "string" && (draftTabIds as readonly string[]).includes(value);
-}
-
+import type { DraftTab } from "./tabs";
 const tabs: { id: DraftTab; label: string }[] = [
   { id: "metadata", label: "课程信息" },
   { id: "structure", label: "目录结构" },
@@ -58,28 +53,24 @@ function DraftHeader({
           <h2>{draft.name}</h2>
         </div>
         <p className="muted">
-          维护人：{draft.maintainers.map((item) => item.displayName).join("、") || "暂无"}
-          {" · "}
-          {draft.published ? "已上线" : draft.previouslyPublished ? "已下线" : "尚未上线"}
-          {" · 草稿版本 "}
-          {currentRevision}
+          维护人：{formatMaintainers(draft.maintainers)}{" "}
+          <span className="draft-status">
+            · {draft.published ? "已上线" : draft.previouslyPublished ? "已下线" : "尚未上线"}
+            {" · 草稿版本 "}
+            {currentRevision}
+          </span>
         </p>
       </div>
       <div className="actions">
         {firstSectionId ? (
           <Link
-            to="/teacher/courses/$courseId/sections/$sectionId"
-            params={{ courseId, sectionId: firstSectionId }}
+            route={{ destination: "sections", courseId, sectionId: firstSectionId }}
             className="button button-sm"
           >
             小节正文
           </Link>
         ) : (
-          <Link
-            to="/teacher/courses/$courseId/sections"
-            params={{ courseId }}
-            className="button button-sm"
-          >
+          <Link route={{ destination: "sections", courseId }} className="button button-sm">
             小节正文
           </Link>
         )}

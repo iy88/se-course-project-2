@@ -23,7 +23,7 @@ const session = {
   idleExpiresAt: "2026-12-14T02:00:00Z",
 };
 const identity = {
-  accountId: "student",
+  accountId: admin ? "admin" : "student",
   displayName: admin ? "示例管理员" : "示例学生",
   email: admin ? "admin@example.test" : "student@example.test",
   accessLevel: admin ? "ADMIN" : "STUDENT",
@@ -41,7 +41,6 @@ function QuotaPreview() {
     <div>
       <QuotaIndicator
         view={query.data ?? null}
-        admin={identity.accessLevel === "ADMIN"}
         loading={query.isFetching}
         failed={query.isError}
         onRefresh={() => void query.refetch()}

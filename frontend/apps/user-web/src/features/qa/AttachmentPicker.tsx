@@ -1,11 +1,42 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { AttachmentPickerProps } from "@project2/api-client";
 import { attachmentAccept, attachmentFormats, supportsAttachment } from "./attachment-upload-flow";
-import { PaperclipIcon } from "./icons";
+import { CloseIcon, PaperclipIcon } from "./icons";
 import { useAttachmentDrop } from "./useAttachmentDrop";
 import { AttachmentCard } from "./AttachmentCard";
 import { useAttachmentUploads, type PendingUpload } from "./useAttachmentUploads";
 import "./qa-attachments.css";
+
+function useAttachmentStrip(count: number) {
+  const ref = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const strip = ref.current;
+    if (!strip) return;
+    const updateEdges = () => {
+      const remaining = strip.scrollWidth - strip.clientWidth - strip.scrollLeft;
+      strip.toggleAttribute("data-left", strip.scrollLeft > 1);
+      strip.toggleAttribute("data-right", remaining > 1);
+    };
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return;
+      const before = strip.scrollLeft;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
+      strip.scrollLeft += event.deltaY * unit;
+      if (strip.scrollLeft !== before) event.preventDefault();
+    };
+    const observer = new ResizeObserver(updateEdges);
+    observer.observe(strip);
+    strip.addEventListener("scroll", updateEdges);
+    strip.addEventListener("wheel", wheel, { passive: false });
+    updateEdges();
+    return () => {
+      observer.disconnect();
+      strip.removeEventListener("scroll", updateEdges);
+      strip.removeEventListener("wheel", wheel);
+    };
+  }, [count]);
+  return ref;
+}
 
 function formatLimit(bytes: number) {
   if (bytes % (1024 * 1024) === 0) return `${bytes / (1024 * 1024)} MiB`;
@@ -22,7 +53,6 @@ function PendingUploadItem({
   onRetry: (entry: PendingUpload) => void;
   onRemove: (key: string) => void;
 }) {
-  const busy = entry.status !== "error";
   const status =
     entry.status === "hashing"
       ? "正在计算校验值…"
@@ -33,35 +63,43 @@ function PendingUploadItem({
           : entry.error;
   return (
     <li className={`qa-upload-item${entry.status === "error" ? " is-error" : ""}`}>
-      <span className="qa-upload-name" title={entry.file.name}>
-        {entry.file.name}
-      </span>
-      <span
-        className={entry.status === "error" ? "qa-upload-error" : "muted"}
-        role={entry.status === "error" ? "alert" : "status"}
-      >
-        {status}
-      </span>
-      {entry.status === "uploading" ? (
-        <progress
-          className="qa-upload-progress"
-          max={100}
-          value={entry.progress ?? 0}
-          aria-label={`${entry.file.name} 上传进度`}
-        />
-      ) : null}
+      <div className="qa-upload-info">
+        <span className="qa-upload-name" title={entry.file.name}>
+          {entry.file.name}
+        </span>
+        <span
+          className={entry.status === "error" ? "qa-upload-error" : "muted"}
+          role={entry.status === "error" ? "alert" : "status"}
+        >
+          {status}
+        </span>
+        {entry.status === "uploading" ? (
+          <progress
+            className="qa-upload-progress"
+            max={100}
+            value={entry.progress ?? 0}
+            aria-label={`${entry.file.name} 上传进度`}
+          />
+        ) : null}
+      </div>
       {entry.status === "error" ? (
-        <span className="qa-upload-actions">
+        <div className="qa-upload-actions">
+          <button
+            type="button"
+            className="qa-attachment-remove"
+            title="移除附件"
+            aria-label={`移除附件 ${entry.file.name}`}
+            onClick={() => onRemove(entry.key)}
+          >
+            <CloseIcon />
+          </button>
           <button type="button" className="link-button" onClick={() => onRetry(entry)}>
             重试
           </button>
-          <button type="button" className="link-button" onClick={() => onRemove(entry.key)}>
-            移除
-          </button>
-        </span>
-      ) : busy ? (
+        </div>
+      ) : (
         <span className="qa-upload-spinner" aria-hidden="true" />
-      ) : null}
+      )}
     </li>
   );
 }
@@ -134,6 +172,7 @@ export function AttachmentPicker(props: AttachmentPickerProps) {
   const { attachmentLimits, value } = props;
   const { effectiveSessionId, uploads, unavailable, fileError, clearError, addFiles } =
     usePickerUploads(props);
+  const strip = useAttachmentStrip(value.length + uploads.pending.length);
   const hintId = useId();
   const input = useRef<HTMLInputElement>(null);
   useAttachmentDrop(input, addFiles);
@@ -182,21 +221,17 @@ export function AttachmentPicker(props: AttachmentPickerProps) {
         </p>
       ) : null}
 
-      {value.length > 0 ? (
-        <div className="qa-selected-attachments" aria-label="已选附件">
+      {value.length > 0 || uploads.pending.length > 0 ? (
+        <ul ref={strip} className="qa-selected-attachments" aria-label="已选附件">
           {value.map((attachment) => (
-            <AttachmentCard
-              key={attachment.attachmentId}
-              sessionId={effectiveSessionId}
-              attachment={attachment}
-              onRemove={(selected) => uploads.removeAttachment(selected.attachmentId)}
-            />
+            <li key={attachment.attachmentId}>
+              <AttachmentCard
+                sessionId={effectiveSessionId}
+                attachment={attachment}
+                onRemove={(selected) => uploads.removeAttachment(selected.attachmentId)}
+              />
+            </li>
           ))}
-        </div>
-      ) : null}
-
-      {uploads.pending.length > 0 ? (
-        <ul className="qa-upload-list" aria-label="附件上传状态">
           {uploads.pending.map((entry) => (
             <PendingUploadItem
               key={entry.key}

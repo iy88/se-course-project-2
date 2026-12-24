@@ -136,8 +136,14 @@ function updatePrevious() {
     ],
     taxonomy: {
       draftRevision: 4,
-      category: { id: CATEGORY_ID, name: "计算机基础", status: "ACTIVE", directoryRevision: 1 },
-      tags: [{ id: TAG_ID, name: "算法", status: "ACTIVE", directoryRevision: 1 }],
+      category: {
+        id: CATEGORY_ID,
+        name: "计算机基础",
+        status: "ACTIVE",
+        sortOrder: 10,
+        directoryRevision: 1,
+      },
+      tags: [{ id: TAG_ID, name: "算法", status: "ACTIVE", sortOrder: 10, directoryRevision: 1 }],
       renameCategory: null,
       renameTags: [],
     },
@@ -147,10 +153,16 @@ function updatePrevious() {
 function updateTaxonomy() {
   return {
     draftRevision: 5,
-    category: { id: CATEGORY_ID, name: "计算机基础", status: "ACTIVE", directoryRevision: 1 },
+    category: {
+      id: CATEGORY_ID,
+      name: "计算机基础",
+      status: "ACTIVE",
+      sortOrder: 10,
+      directoryRevision: 1,
+    },
     tags: [
-      { id: TAG_ID, name: "算法", status: "ACTIVE", directoryRevision: 1 },
-      { id: NEW_TAG_ID, name: "新标签", status: "PROPOSED", directoryRevision: 1 },
+      { id: TAG_ID, name: "算法", status: "ACTIVE", sortOrder: 10, directoryRevision: 1 },
+      { id: NEW_TAG_ID, name: "新标签", status: "PROPOSED", sortOrder: 10, directoryRevision: 1 },
     ],
     renameCategory: null,
     renameTags: [{ directoryId: TAG_ID, expectedDirectoryRevision: 1, name: "算法基础" }],
@@ -210,21 +222,34 @@ function createState() {
     previous: null,
     taxonomy: {
       draftRevision: 4,
-      category: { id: CATEGORY_ID, name: "计算机基础", status: "ACTIVE", directoryRevision: 1 },
-      tags: [{ id: TAG_ID, name: "算法", status: "ACTIVE", directoryRevision: 1 }],
+      category: {
+        id: CATEGORY_ID,
+        name: "计算机基础",
+        status: "ACTIVE",
+        sortOrder: 10,
+        directoryRevision: 1,
+      },
+      tags: [{ id: TAG_ID, name: "算法", status: "ACTIVE", sortOrder: 10, directoryRevision: 1 }],
       renameCategory: null,
       renameTags: [],
     },
     taxonomyEntries: [
-      { id: CATEGORY_ID, name: "计算机基础", status: "ACTIVE", directoryRevision: 1 },
+      {
+        id: CATEGORY_ID,
+        name: "计算机基础",
+        status: "ACTIVE",
+        sortOrder: 10,
+        directoryRevision: 1,
+      },
       {
         id: "efefefef-efef-4fef-8fef-efefefefef01",
         name: "数据结构",
         status: "ACTIVE",
+        sortOrder: 30,
         directoryRevision: 2,
       },
     ],
-    tags: [{ id: TAG_ID, name: "算法", status: "ACTIVE", directoryRevision: 1 }],
+    tags: [{ id: TAG_ID, name: "算法", status: "ACTIVE", sortOrder: 10, directoryRevision: 1 }],
     attachedMaterials: [],
     decisions: [],
   };
@@ -359,7 +384,9 @@ function taxonomySource(state, query) {
 
 function handleTaxonomyList(state, method, path, query) {
   if (path !== "/course-taxonomy" || method !== "GET") return undefined;
-  const source = taxonomySource(state, query);
+  const source = taxonomySource(state, query)
+    .filter((item) => item.name.includes(query.keyword ?? ""))
+    .sort((a, b) => a.sortOrder - b.sortOrder);
   return ok(200, { items: clone(source), total: source.length, page: 1, size: 20 });
 }
 
@@ -373,11 +400,12 @@ function handleTaxonomyManage(state, method, match, query, body) {
     return failure(409, "DIRECTORY_REVISION_CONFLICT", "目录项已更新。");
   }
   if (typeof body.disabled === "boolean") {
-    if (body.disabled && entry.status === "ACTIVE") {
-      return failure(409, "TAXONOMY_IN_USE", "目录项仍被上线课程引用。");
+    if (body.disabled && entry.id === CATEGORY_ID) {
+      return failure(409, "DIRECTORY_IN_USE", "目录项仍被上线课程引用。");
     }
     entry.status = body.disabled ? "DISABLED" : "ACTIVE";
   }
+  if (typeof body.sortOrder === "number") entry.sortOrder = body.sortOrder;
   entry.directoryRevision += 1;
   return ok(200, clone(entry));
 }

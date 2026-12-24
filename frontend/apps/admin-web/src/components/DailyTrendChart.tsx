@@ -54,13 +54,15 @@ function DailyChartBucket({
   index,
   series,
   peak,
+  hourly,
 }: {
   bucket: TrendBucket;
   index: number;
   series: readonly TrendSeries[];
   peak: number;
+  hourly: boolean;
 }) {
-  const partial = isPartialDayBucket(bucket.bucketFrom, bucket.bucketTo);
+  const partial = !hourly && isPartialDayBucket(bucket.bucketFrom, bucket.bucketTo);
   return (
     <div
       className="daily-chart-bucket"
@@ -85,13 +87,15 @@ function DailyChartBucket({
               style={{ height: barHeight(value, peak) }}
               data-series={entry.key}
               data-value={value === null ? "" : String(value)}
-              title={`${entry.label}：${valueText(value)}`}
+              title={`${bucketTitle(bucket, index)} · ${entry.label}：${valueText(value)}`}
             />
           );
         })}
       </div>
       <span className={partial ? "daily-chart-tick is-partial" : "daily-chart-tick"}>
-        {beijingDayText(bucket.bucketFrom)}
+        {hourly
+          ? beijingTimestampText(bucket.bucketFrom).slice(-5)
+          : beijingDayText(bucket.bucketFrom)}
         {partial ? "*" : ""}
       </span>
     </div>
@@ -109,10 +113,10 @@ function DailyChartTable({
 }) {
   return (
     <table className="daily-chart-table">
-      <caption>{caption}（逐日数值）</caption>
+      <caption>{caption}（分时段数值）</caption>
       <thead>
         <tr>
-          <th scope="col">北京时间日期</th>
+          <th scope="col">北京时间段</th>
           {series.map((entry) => (
             <th key={entry.key} scope="col">
               {entry.label}
@@ -165,10 +169,13 @@ export function DailyTrendChart({
       </div>
     );
   }
+  const hourly =
+    buckets.length === 24 &&
+    buckets.every((b) => Date.parse(b.bucketTo) - Date.parse(b.bucketFrom) === 3600000);
   const peak = peakOf(series);
   const hasUnknown = series.some((entry) => entry.values.includes(null));
   return (
-    <figure className="daily-chart" data-bucket-count={buckets.length}>
+    <figure className="daily-chart" data-bucket-count={buckets.length} data-hourly={hourly}>
       <figcaption className="daily-chart-caption">{caption}</figcaption>
       {description === undefined ? null : <p className="panel-hint">{description}</p>}
       <DailyChartLegend series={series} />
@@ -183,11 +190,12 @@ export function DailyTrendChart({
             index={index}
             series={series}
             peak={peak}
+            hourly={hourly}
           />
         ))}
       </div>
       <p className="panel-hint daily-chart-note">
-        * 表示当天仅统计部分时段。
+        {hourly ? "每列为连续 1 小时，横轴显示北京时间。" : "* 表示当天仅统计部分时段。"}
         {hasUnknown ? "斜纹表示结果未知。" : ""}
       </p>
       <div className="visually-hidden">

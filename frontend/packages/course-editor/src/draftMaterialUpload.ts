@@ -1,6 +1,6 @@
 import { uploadAndConfirmMaterial } from "@project2/api-client/material";
 import type { components } from "@project2/api-client";
-import { api } from "../../api";
+import { api } from "@project2/api-client/session-client";
 import { courseAuthoringApi, type PickerMaterialRow } from "./api";
 
 type MaterialFileInput = components["schemas"]["MaterialFileInput"];

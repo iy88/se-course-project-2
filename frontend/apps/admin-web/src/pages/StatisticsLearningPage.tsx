@@ -23,13 +23,14 @@ export function StatisticsLearningPage() {
   const [requestRevision, setRequestRevision] = useState(0);
   const learning = useLearningStatistics(period, requestRevision);
   const data = learning.data;
+  const unit = period === "24h" ? "小时" : "日";
   const daily =
     data === undefined
       ? []
       : completeDailyBuckets(data.daily, data.from, data.to, (window) => ({
           ...window,
           activeStudents: 0,
-          newQuestionCount: 0,
+          questionCount: 0,
           courseVisits: 0,
           sectionVisits: 0,
           materialVisits: 0,
@@ -39,7 +40,7 @@ export function StatisticsLearningPage() {
     <StatisticsLayout
       current="/statistics/learning"
       title="学习统计"
-      description="查看学生提问、访问与每日趋势。"
+      description="查看学生提问、访问与变化趋势。"
       toolbar={
         <StatisticsPeriodPicker
           period={period}
@@ -76,28 +77,28 @@ export function StatisticsLearningPage() {
             </p>
           </section>
           <section className="panel statistics-panel" aria-labelledby="learning-trend-heading">
-            <h3 id="learning-trend-heading">按日访问趋势</h3>
+            <h3 id="learning-trend-heading">按{unit}访问趋势</h3>
             <DailyTrendChart
-              caption="课程、节、资料每日访问次数（北京时间）"
+              caption={`课程、节、资料每${unit}访问次数（北京时间）`}
               buckets={daily}
               series={learningVisitSeries(daily)}
-              emptyMessage="该周期没有每日访问数据。"
+              emptyMessage="该周期没有访问数据。"
             />
           </section>
           <section
             className="panel statistics-panel"
             aria-labelledby="learning-daily-students-heading"
           >
-            <h3 id="learning-daily-students-heading">每日活跃学生</h3>
+            <h3 id="learning-daily-students-heading">每{unit}活跃学生</h3>
             <DailyTrendChart
-              caption="每日活跃学生人数（北京时间）"
+              caption={`每${unit}活跃学生人数（北京时间）`}
               description="单独成图：人数与访问次数不是同一刻度，也不相加。"
               buckets={daily}
               series={learningStudentSeries(daily)}
-              emptyMessage="该周期没有每日活跃学生数据。"
+              emptyMessage="该周期没有活跃学生数据。"
             />
           </section>
-          <QuestionActivity total={data.newQuestionCount} daily={daily} />
+          <QuestionActivity total={data.questionCount} daily={daily} />
           <StatisticsWindowNote from={data.from} to={data.to} asOf={data.asOf} />
         </>
       )}
@@ -110,7 +111,7 @@ function QuestionActivity({
   daily,
 }: {
   total: number | undefined;
-  daily: readonly (LearningDailyBucket & { newQuestionCount?: number })[];
+  daily: readonly LearningDailyBucket[];
 }) {
   return (
     <section className="panel statistics-panel" aria-labelledby="learning-questions-heading">
@@ -119,16 +120,16 @@ function QuestionActivity({
         {total === undefined ? "暂不可用" : groupedCountText(total)}
       </p>
       <p className="panel-hint">每个问题只统计首次提问，编辑问题和重新生成回答不重复计数。</p>
-      {total !== undefined && daily.every((bucket) => bucket.newQuestionCount !== undefined) ? (
+      {total !== undefined && daily.every((bucket) => bucket.questionCount !== undefined) ? (
         <DailyTrendChart
-          caption="每日新增提问次数（北京时间）"
+          caption="新增提问次数（北京时间）"
           buckets={daily}
           series={[
             {
-              key: "newQuestionCount",
+              key: "questionCount",
               label: "新增提问",
               tone: "section",
-              values: daily.map((bucket) => bucket.newQuestionCount ?? 0),
+              values: daily.map((bucket) => bucket.questionCount ?? 0),
             },
           ]}
           emptyMessage="该周期没有新增提问。"

@@ -65,10 +65,8 @@ function QaMessageState({
     );
   }
   if (!snapshot && Boolean(loadError)) return <QaLoadError error={loadError} onReload={onReload} />;
-  if (!snapshot) return <QaWelcome emptySession={false} />;
-  if (snapshot.archivedAt) return null;
-  if (snapshot.messages.length === 0) return <QaWelcome emptySession />;
-  return null;
+  if (snapshot?.archivedAt || snapshot?.messages.length) return null;
+  return <QaWelcome />;
 }
 
 function buildViewValue(props: QaMessageFeedProps, archived: boolean): QaMessageViewValue {

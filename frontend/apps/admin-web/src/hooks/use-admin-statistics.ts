@@ -1,17 +1,10 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import {
-  api,
-  isUuid,
-  type LearningStatistics,
-  type LearningDailyBucket,
-  type ObjectStatisticsQuery,
-  type StatisticsPeriod,
-} from "../api";
+import { api, isUuid, type ObjectStatisticsQuery, type StatisticsPeriod } from "../api";
 import { protectedQueryKey } from "../identity";
 import type { CatalogCourse, CatalogMaterial } from "../statistics-object-selection";
 
-export const statisticsPeriods: readonly StatisticsPeriod[] = ["7d", "30d"];
+export const statisticsPeriods: readonly StatisticsPeriod[] = ["24h", "7d", "30d"];
 
 const statisticsRoot = "statistics";
 
@@ -127,14 +120,11 @@ export function useMaterialDetail(materialId: string | undefined) {
   });
 }
 
-type QuestionCount = { newQuestionCount?: number };
-type LearningSummary = Omit<LearningStatistics, "daily"> &
-  QuestionCount & { daily: (LearningDailyBucket & QuestionCount)[] };
-
 export function useLearningStatistics(period: StatisticsPeriod, requestRevision: number) {
   return useQuery({
     queryKey: learningStatisticsQueryKey(period, requestRevision),
-    queryFn: () => api.request<LearningSummary>("/admin/statistics", { query: { period } }),
+    queryFn: () => api.adminStatistics.learning(period),
+    staleTime: 0,
     retry: false,
   });
 }
@@ -143,6 +133,7 @@ export function useFeedbackStatistics(period: StatisticsPeriod, requestRevision:
   return useQuery({
     queryKey: feedbackStatisticsQueryKey(period, requestRevision),
     queryFn: () => api.adminStatistics.feedback(period),
+    staleTime: 0,
     retry: false,
   });
 }
@@ -152,6 +143,7 @@ export function useObjectStatistics(query: ObjectStatisticsQuery, requestRevisio
   return useQuery({
     queryKey: objectStatisticsQueryKey(query, requestRevision),
     queryFn: () => api.adminStatistics.object(query),
+    staleTime: 0,
     retry: false,
   });
 }

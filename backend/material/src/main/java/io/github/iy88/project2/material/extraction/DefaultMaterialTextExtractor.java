@@ -18,7 +18,6 @@ import java.util.zip.ZipInputStream;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException;
-import org.apache.pdfbox.text.PDFTextStripper;
 
 /**
  * Sniffs the content of one confirmed material file and emits the ordered text units that the
@@ -153,19 +152,15 @@ public class DefaultMaterialTextExtractor implements MaterialTextExtractor {
             if (document.isEncrypted()) {
                 throw new PermanentExtractionException(ENCRYPTED);
             }
-            PDFTextStripper stripper = new PDFTextStripper();
-            int pageCount = document.getNumberOfPages();
-            for (int page = 1; page <= pageCount; page++) {
-                stripper.setStartPage(page);
-                stripper.setEndPage(page);
-                String extracted = stripper.getText(document);
-                String pageText = extracted == null ? "" : extracted.trim();
+            PdfPageReader reader = new PdfPageReader();
+            reader.scan(document, (page, pageNumber) -> {
+                String pageText = reader.text(page);
                 if (!pageText.isEmpty()) {
-                    units.add(new Unit("PAGE", "p=" + page, pageText));
+                    units.add(new Unit("PAGE", "p=" + pageNumber, pageText));
                 }
-            }
-        } catch (PermanentExtractionException permanent) {
-            throw permanent;
+            });
+        } catch (PermanentExtractionException | IllegalStateException failure) {
+            throw failure;
         } catch (InvalidPasswordException encrypted) {
             throw new PermanentExtractionException(ENCRYPTED);
         } catch (IOException | RuntimeException failure) {

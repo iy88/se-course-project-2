@@ -54,12 +54,12 @@ function MaterialModeTabs({
   onModeChange: (mode: "existing" | "new") => void;
 }) {
   return (
-    <div className="actions" role="tablist" aria-label="资料来源">
+    <div className="tab-bar" role="tablist" aria-label="资料来源">
       <button
         type="button"
         role="tab"
         aria-selected={mode === "existing"}
-        className={mode === "existing" ? "button button-sm" : "button button-secondary button-sm"}
+        className={mode === "existing" ? "tab-button is-active" : "tab-button"}
         disabled={busy}
         onClick={() => onModeChange("existing")}
       >
@@ -69,7 +69,7 @@ function MaterialModeTabs({
         type="button"
         role="tab"
         aria-selected={mode === "new"}
-        className={mode === "new" ? "button button-sm" : "button button-secondary button-sm"}
+        className={mode === "new" ? "tab-button is-active" : "tab-button"}
         disabled={busy}
         onClick={() => onModeChange("new")}
       >

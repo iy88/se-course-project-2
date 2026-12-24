@@ -12,6 +12,7 @@
   "dependencies": {
     "@project2/account-ui": "workspace:*",
     "@project2/api-client": "workspace:*",
+    "@project2/course-editor": "workspace:*",
     "@project2/ui": "workspace:*",
     "@tanstack/react-query": "5.108.4",
     "@tanstack/react-router": "1.171.0",

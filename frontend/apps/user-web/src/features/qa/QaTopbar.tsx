@@ -25,7 +25,8 @@ export function QaTopbar({
   onOpenMobileHistory: () => void;
 }) {
   const source = useQaSource();
-  const title = snapshot ? sessionTitle?.trim() || firstQuestionTitle(snapshot) : "问答";
+  const showTitle = snapshot && (snapshot.messages.length > 0 || snapshot.archivedAt);
+  const title = showTitle ? sessionTitle?.trim() || firstQuestionTitle(snapshot) : "问答";
   const course = snapshot?.origin.titleSnapshots?.courseTitle;
   const subtitle = source
     ? [source.label, snapshot?.origin.type !== "COURSE" && course, source.title]
@@ -71,7 +72,7 @@ export function QaTopbar({
               </span>
             ) : null}
           </div>
-          {snapshot && subtitle ? (
+          {showTitle && subtitle ? (
             <p className="qa-origin-line" title={subtitle}>
               {subtitle}
             </p>

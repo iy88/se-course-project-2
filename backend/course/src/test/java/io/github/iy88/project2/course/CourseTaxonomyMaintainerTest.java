@@ -266,10 +266,12 @@ class CourseTaxonomyMaintainerTest {
         assertThat(view.renameCategory().name()).isEqualTo("新分类");
         assertThat(view.renameTags()).singleElement();
 
+        activeCategory.sortOrder = 41;
+        activeTag.sortOrder = 23;
         when(repo.categories("k", true)).thenReturn(List.of(activeCategory));
-        assertThat(service.listTaxonomy("category", "k", 1, 10).items()).hasSize(1);
+        assertThat(service.listTaxonomy("category", "k", 1, 10).items().getFirst().sortOrder()).isEqualTo(41);
         when(repo.tags("k", true)).thenReturn(List.of(activeTag));
-        assertThat(service.listTaxonomy("tag", "k", 1, 10).items()).hasSize(1);
+        assertThat(service.listTaxonomy("tag", "k", 1, 10).items().getFirst().sortOrder()).isEqualTo(23);
 
         when(repo.category(categoryId, true)).thenReturn(Optional.of(activeCategory));
         assertFailure(() -> service.manageDirectory(teacher, "category", categoryId,
@@ -284,6 +286,7 @@ class CourseTaxonomyMaintainerTest {
         var updated = service.manageDirectory(admin, "category", categoryId,
                 new CourseAuthoringService.AdminDirectoryRequest(2, false, 7));
         assertThat(updated.status()).isEqualTo("ACTIVE");
+        assertThat(updated.sortOrder()).isEqualTo(7);
         assertThat(activeCategory.sortOrder).isEqualTo(7);
         assertThat(activeCategory.directoryRevision).isEqualTo(3);
 
@@ -293,7 +296,18 @@ class CourseTaxonomyMaintainerTest {
         var updatedTag = service.manageDirectory(admin, "tag", tagId,
                 new CourseAuthoringService.AdminDirectoryRequest(0, true, 3));
         assertThat(updatedTag.status()).isEqualTo("DISABLED");
-        assertThat(activeTag.sortOrder).isEqualTo(3);
+        assertThat(updatedTag.sortOrder()).isEqualTo(3);
+        var reordered = service.manageDirectory(admin, "tag", tagId,
+                new CourseAuthoringService.AdminDirectoryRequest(1, null, 11));
+        assertThat(reordered.status()).isEqualTo("DISABLED");
+        assertThat(reordered.sortOrder()).isEqualTo(11);
+        activeTag.status = "PROPOSED";
+        var pending = service.manageDirectory(admin, "tag", tagId,
+                new CourseAuthoringService.AdminDirectoryRequest(2, null, 0));
+        assertThat(pending.status()).isEqualTo("PROPOSED");
+        assertThat(pending.sortOrder()).isZero();
+        assertFailure(() -> service.manageDirectory(admin, "tag", tagId,
+                new CourseAuthoringService.AdminDirectoryRequest(3, null, -1)), "INVALID_REQUEST");
     }
 
     @Test

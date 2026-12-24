@@ -88,7 +88,6 @@ export type QuotaIndicatorProps = {
   onRefresh?: () => void;
   loading?: boolean;
   failed?: boolean;
-  admin?: boolean;
 };
 
 export type MessageRendererProps = {

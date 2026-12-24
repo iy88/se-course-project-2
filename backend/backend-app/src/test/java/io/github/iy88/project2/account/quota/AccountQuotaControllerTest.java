@@ -21,6 +21,7 @@ import io.github.iy88.project2.core.security.session.SessionAccess;
 import io.github.iy88.project2.http.ApiErrorAdvice;
 import io.github.iy88.project2.http.ApiSecurity;
 import io.github.iy88.project2.http.RequestCorrelation;
+import io.github.iy88.project2.model.AdminUsageReader;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -48,11 +49,12 @@ class AccountQuotaControllerTest {
 
     private final SessionAccess sessions = mock(SessionAccess.class);
     private final OwnAccountQuota quota = mock(OwnAccountQuota.class);
+    private final AdminUsageReader usage = mock(AdminUsageReader.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new AccountQuotaController(quota))
+        mvc = MockMvcBuilders.standaloneSetup(new AccountQuotaController(quota, usage))
                 .addFilters(new RequestCorrelation())
                 .addInterceptors(new ApiSecurity(sessions))
                 .setControllerAdvice(new AccountLifecycleErrorAdvice(), new ApiErrorAdvice())
@@ -105,24 +107,48 @@ class AccountQuotaControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.accountId").value(PENDING.toString()));
         verify(quota).get(PENDING);
+        verify(usage, never()).read(any());
     }
 
     @Test
-    void excludesAdministratorsAndAnonymousRequests() throws Exception {
-        mvc.perform(get(URL).cookie(session("admin")))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("FORBIDDEN"))
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"));
+    void administratorSeesOnlyPersonalUsageAndNeverOpensQuotaWindows() throws Exception {
+        when(usage.read(ADMIN)).thenReturn(new AdminUsageReader.Usage(END,
+                new AdminUsageReader.Window(BigDecimal.ZERO, 0, 0),
+                new AdminUsageReader.Window(new BigDecimal("3.25"), 4, 1)));
+        mvc.perform(get(URL).cookie(session("admin")).param("accountId", OTHER.toString()))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.accountId").value(ADMIN.toString()))
+                .andExpect(jsonPath("$.quotaMode").value("ADMIN_EXEMPT"))
+                .andExpect(jsonPath("$.costUnit").value("CREDIT"))
+                .andExpect(jsonPath("$.observedAt").value(END.toString()))
+                .andExpect(jsonPath("$.fiveHour.knownCost").value(0))
+                .andExpect(jsonPath("$.sevenDay.knownCost").value(3.25))
+                .andExpect(jsonPath("$.sevenDay.callCount").value(4))
+                .andExpect(jsonPath("$.sevenDay.missingCostCount").value(1))
+                .andExpect(jsonPath("$.sevenDay.limit").doesNotExist())
+                .andExpect(jsonPath("$.sevenDay.windowEndsAt").doesNotExist());
+        verify(usage).read(ADMIN);
+        verify(usage, never()).read(OTHER);
         verify(quota, never()).get(any());
+    }
 
+    @Test
+    void anonymousRequestCannotReadUsage() throws Exception {
         mvc.perform(get(URL))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
         verify(quota, never()).get(any());
+        verify(usage, never()).read(any());
     }
 
     @Test
     void mapsAccountAndDatabaseFailuresToPublishedErrors() throws Exception {
+        when(usage.read(ADMIN)).thenThrow(new DataAccessResourceFailureException("synthetic database outage"));
+        mvc.perform(get(URL).cookie(session("admin")))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("DEPENDENCY_UNAVAILABLE"));
+
         when(quota.get(STUDENT)).thenThrow(new AccountLifecycleFailure(403, "FORBIDDEN", "Permission denied."));
         mvc.perform(get(URL).cookie(session("student")))
                 .andExpect(status().isForbidden())

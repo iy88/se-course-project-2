@@ -349,7 +349,7 @@ public class QaAttachmentExtractionService {
             WorkLease lease) {
         ExtractionOutput result;
         try {
-            result = extract(attachment, bytes, lease);
+            result = lease.during(() -> extract(attachment, bytes, lease));
             extractionProgress(lease);
         } catch (QaAttachmentExtractionFailure stale) {
             throw stale;

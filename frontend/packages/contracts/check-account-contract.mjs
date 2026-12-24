@@ -95,17 +95,43 @@ assert.deepEqual(contract.components.schemas.QuotaWindow.required, [
   "windowEndsAt",
   "quotaWindowState",
 ]);
-assert.deepEqual(contract.components.schemas.MyLlmQuotaView.required, [
+const { MyLlmQuotaView, AdminExemptUsageView, ExemptUsageWindow } = contract.components.schemas;
+assert.deepEqual(MyLlmQuotaView.oneOf, [
+  { $ref: "#/components/schemas/MeteredLlmQuotaView" },
+  { $ref: "#/components/schemas/AdminExemptUsageView" },
+]);
+assert.deepEqual(AdminExemptUsageView.properties.quotaMode.enum, ["ADMIN_EXEMPT"]);
+assert.deepEqual(AdminExemptUsageView.properties.costUnit.enum, ["CREDIT"]);
+assert.deepEqual(AdminExemptUsageView.required, [
+  "accountId",
+  "quotaMode",
+  "costUnit",
+  "observedAt",
+  "sevenDay",
+  "fiveHour",
+]);
+assert.equal(
+  AdminExemptUsageView.properties.fiveHour.$ref,
+  "#/components/schemas/ExemptUsageWindow",
+);
+assert.equal(
+  AdminExemptUsageView.properties.sevenDay.$ref,
+  "#/components/schemas/ExemptUsageWindow",
+);
+assert.deepEqual(ExemptUsageWindow.required, ["knownCost", "callCount", "missingCostCount"]);
+assert.deepEqual(contract.components.schemas.MeteredLlmQuotaView.required, [
   "accountId",
   "quotaMode",
   "costUnit",
   "sevenDay",
   "fiveHour",
 ]);
-assert.deepEqual(contract.components.schemas.MyLlmQuotaView.properties.quotaMode.enum, [
+assert.deepEqual(contract.components.schemas.MeteredLlmQuotaView.properties.quotaMode.enum, [
   "STUDENT_OR_TEACHER",
 ]);
-assert.deepEqual(contract.components.schemas.MyLlmQuotaView.properties.costUnit.enum, ["CREDIT"]);
+assert.deepEqual(contract.components.schemas.MeteredLlmQuotaView.properties.costUnit.enum, [
+  "CREDIT",
+]);
 const llmQuotaPaths = Object.keys(contract.paths).filter((path) => path.includes("llm-quota"));
 assert.ok(llmQuotaPaths.includes("/account/llm-quota"));
 for (const path of llmQuotaPaths.filter((path) => path !== "/account/llm-quota")) {

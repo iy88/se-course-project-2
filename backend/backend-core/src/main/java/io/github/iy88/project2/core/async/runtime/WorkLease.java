@@ -5,9 +5,30 @@ import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /** One local heartbeat per claimed operation. Ownership checks must also fence the durable commit. */
 public final class WorkLease implements AutoCloseable {
+    private static final ScopedValue<WorkLease> CURRENT = ScopedValue.newInstance();
+
+    /** Bind only for the synchronous operation that owns this lease. */
+    public <T> T during(Supplier<T> work) {
+        check();
+        return ScopedValue.where(CURRENT, this).call(work::get);
+    }
+
+    public static void checkCurrent() {
+        if (CURRENT.isBound()) {
+            CURRENT.get().check();
+        }
+    }
+
+    public static void progressCurrent() {
+        if (CURRENT.isBound()) {
+            CURRENT.get().progress();
+        }
+    }
+
     private final CountDownLatch stopped = new CountDownLatch(1);
     private final GuardedWork.Watch watch = GuardedWork.current();
     private final long idleNanos;

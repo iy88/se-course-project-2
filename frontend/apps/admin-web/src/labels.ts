@@ -194,6 +194,7 @@ export function providerRequestIdText(value: string | null): string {
 }
 
 export const statisticsPeriodLabels: Record<StatisticsPeriod, string> = {
+  "24h": "近 24 小时",
   "7d": "近 7 天",
   "30d": "近 30 天",
 };

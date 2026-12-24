@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { accounts, createAccountDouble } from "./support/fake-account-api.mjs";
+import { accounts, createAccountDouble, exemptQuota } from "./support/fake-account-api.mjs";
 import { createDiscoveryDouble, pagedKeyword } from "./support/fake-discovery-api.mjs";
 import { signOut } from "./support/session.mjs";
 
@@ -319,21 +319,27 @@ test("refetches quota when the window regains focus", async ({ page }) => {
   );
 });
 
-test("hides the quota panel and sends no quota request for administrators", async ({ page }) => {
+test("管理员个人额度区分零用量、部分缺失和全部未知，拒绝其他账号数据", async ({ page }) => {
   const server = createAccountDouble();
   server.signInAs("admin@example.test");
   await server.attach(page);
-  const quotaRequests = [];
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/v1/account/llm-quota") {
-      quotaRequests.push(request.url());
-    }
-  });
-
   await page.goto("/account");
-  await expect(page.getByRole("heading", { name: "账号设置" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "模型调用额度" })).toHaveCount(0);
-  expect(quotaRequests).toHaveLength(0);
+  const panel = page.locator("#model-quota");
+  await expect(panel.getByRole("img", { name: "不限额" })).toHaveCount(1);
+  await expect(panel.getByRole("article", { name: "近 5 小时" })).toContainText("0 credits");
+  await expect(panel.getByRole("article", { name: "近 7 天" })).toContainText("7.25 credits");
+  await expect(panel).toContainText("1 次调用缺少成本");
+  await expect(panel).not.toContainText(/剩余|重置|%/);
+  const response = exemptQuota(accounts["admin@example.test"].identity.accountId);
+  response.fiveHour = { knownCost: 0, callCount: 2, missingCostCount: 2 };
+  await page.route("**/api/v1/account/llm-quota", (route) => route.fulfill({ json: response }));
+  await panel.getByRole("button", { name: "刷新" }).click();
+  await expect(panel).toContainText("用量未知");
+  await expect(panel).not.toContainText("0 credits");
+  response.accountId = studentId;
+  await panel.getByRole("button", { name: "刷新" }).click();
+  await expect(panel.getByRole("alert")).toBeVisible();
+  await expect(panel.getByRole("article")).toHaveCount(0);
 });
 
 test("refetches quota for another signed-in account without showing the previous account values", async ({

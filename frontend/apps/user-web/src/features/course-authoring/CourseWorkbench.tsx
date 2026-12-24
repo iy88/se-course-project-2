@@ -3,8 +3,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { LoadingScreen, RetryPanel } from "../../components/StatusPanel";
 import { TeacherWorkspaceTabs } from "../../components/TeacherWorkspaceTabs";
-import { courseAuthoringApi, type CourseAuthoringPage } from "./api";
-import { courseErrorMessage } from "./messages";
+import { courseAuthoringApi, type CourseAuthoringPage } from "@project2/course-editor/api";
+import { courseErrorMessage } from "@project2/course-editor/messages";
 
 const pageSize = 20;
 
@@ -229,8 +229,8 @@ export function CourseWorkbench() {
       <header className="page-head">
         <h1>教师工作区</h1>
         <p className="lead">管理你负责的课程。</p>
-        <TeacherWorkspaceTabs active="courses" />
       </header>
+      <TeacherWorkspaceTabs active="courses" />
 
       <section className="panel" aria-labelledby="my-courses-heading">
         <div className="panel-heading">

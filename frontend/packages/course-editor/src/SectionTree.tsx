@@ -1,5 +1,5 @@
 import { NavigationIcon } from "@project2/ui/shell";
-import { Link } from "@tanstack/react-router";
+import { EditorLink as Link } from "./EditorLink";
 import type { CourseDraftView } from "./api";
 
 export function SectionTree({
@@ -19,9 +19,7 @@ export function SectionTree({
         <p className="muted">还没有章节，请先维护目录结构。</p>
         <Link
           className="navigation-icon-link button button-secondary button-sm"
-          to="/teacher/courses/$courseId"
-          params={{ courseId }}
-          search={{ tab: "structure" }}
+          route={{ destination: "settings", courseId, tab: "structure" }}
           aria-label="前往目录结构"
           title="前往目录结构"
         >
@@ -45,8 +43,7 @@ export function SectionTree({
                 return (
                   <li key={section.sectionId}>
                     <Link
-                      to="/teacher/courses/$courseId/sections/$sectionId"
-                      params={{ courseId, sectionId: section.sectionId }}
+                      route={{ destination: "sections", courseId, sectionId: section.sectionId }}
                       className={selected ? "section-tree-link is-active" : "section-tree-link"}
                       aria-current={selected ? "page" : undefined}
                       onClick={onSelectSection}
