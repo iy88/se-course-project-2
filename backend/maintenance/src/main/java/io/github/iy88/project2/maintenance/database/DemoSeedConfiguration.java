@@ -111,9 +111,8 @@ final class DemoSeedConfiguration {
     }
 
     @Bean
-    SemanticEventOutbox semanticEventOutbox(OutboxStore outbox, RuntimeStateStore runtime, DemoContext context) {
-        boolean enabled = Boolean.parseBoolean(context.external.values().getProperty("SEMANTIC_ENABLED", "true"));
-        return new SemanticEventOutbox(outbox, runtime, enabled);
+    SemanticEventOutbox semanticEventOutbox(OutboxStore outbox, RuntimeStateStore runtime) {
+        return new SemanticEventOutbox(outbox, runtime);
     }
 
     @Bean(destroyMethod = "close")

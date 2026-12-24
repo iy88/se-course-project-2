@@ -42,12 +42,12 @@ public final class SemanticTasks implements SemanticDirty {
 
     @Override
     public boolean updating(SemanticTaskType type, String scopeKey) {
-        return settings.enabled() && store.updating(type, scopeKey);
+        return store.updating(type, scopeKey);
     }
 
     @Override
     public NetworkState networkState(String generation) {
-        return settings.enabled() ? store.networkState(generation) : NetworkState.IDLE;
+        return store.networkState(generation);
     }
 
     @Override
@@ -71,9 +71,6 @@ public final class SemanticTasks implements SemanticDirty {
 
     @Override
     public void awaitFirstPublication(UUID courseId) {
-        if (!settings.enabled()) {
-            return;
-        }
         var scope = lockedScope(SemanticTaskType.VECTOR, courseId.toString());
         if (scope.pendingBatchId == null && scope.activeBatchId == null && scope.processedRevision == 0) {
             scope.pendingRecoveryScan = true;
@@ -90,9 +87,6 @@ public final class SemanticTasks implements SemanticDirty {
 
     private void mark(SemanticTaskType type, String scopeKey, String generation, Long corpusRevision,
             boolean recoveryScan) {
-        if (!settings.enabled()) {
-            return;
-        }
         var scope = lockedScope(type, scopeKey);
         scope.target(generation, corpusRevision);
         register(scope, recoveryScan);

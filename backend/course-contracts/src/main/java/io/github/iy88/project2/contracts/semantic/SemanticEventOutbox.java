@@ -15,16 +15,10 @@ import java.util.UUID;
 public final class SemanticEventOutbox {
     private final OutboxStore store;
     private final RuntimeStateStore runtime;
-    private final boolean enabled;
 
     public SemanticEventOutbox(OutboxStore store, RuntimeStateStore runtime) {
-        this(store, runtime, true);
-    }
-
-    public SemanticEventOutbox(OutboxStore store, RuntimeStateStore runtime, boolean enabled) {
         this.store = store;
         this.runtime = runtime;
-        this.enabled = enabled;
     }
 
     public void courseChanged(UUID courseId, String sourceVersion, Instant now) {
@@ -44,9 +38,6 @@ public final class SemanticEventOutbox {
     }
 
     private void record(String route, String scope, String sourceVersion, Instant now) {
-        if (!enabled) {
-            return;
-        }
         AsyncRuntimeState state = runtime.current()
                 .orElseThrow(() -> new IllegalStateException("Async runtime state is not initialized"));
         // Recovery rebuilds projections from authoritative facts committed while fenced.

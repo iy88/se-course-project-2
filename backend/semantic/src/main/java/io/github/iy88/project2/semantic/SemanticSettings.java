@@ -11,7 +11,6 @@ public final class SemanticSettings {
     private final EnumMap<SemanticTaskType, Duration> windows = new EnumMap<>(SemanticTaskType.class);
     private final EnumMap<SemanticTaskType, Duration> deadlines = new EnumMap<>(SemanticTaskType.class);
     private final Environment env;
-    private final boolean enabled;
     final double alpha;
     final double threshold;
     final int history, bucket, courseK, localK, crossK, recommendK, cacheTtl, batch, timeoutMs, scanSize;
@@ -21,7 +20,6 @@ public final class SemanticSettings {
 
     public SemanticSettings(Environment env) {
         this.env = env;
-        enabled = env.getProperty("SEMANTIC_ENABLED", Boolean.class, true);
         alpha = fraction("EMA_ALPHA", 0.2);
         threshold = fraction("MIN_COSINE", 0.65);
         history = limit("HISTORY_LIMIT", 100, 1000);
@@ -79,7 +77,6 @@ public final class SemanticSettings {
         return value;
     }
 
-    public boolean enabled() { return enabled; }
     public Duration window(SemanticTaskType type) { return windows.get(type); }
     public Duration maxWait(SemanticTaskType type) { return deadlines.get(type); }
     public Duration executionAttemptTimeout() { return executionLimit; }

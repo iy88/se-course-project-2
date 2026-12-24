@@ -38,7 +38,7 @@ public class SemanticRetention {
     @Transactional(timeout = 10)
     public void prune() {
         String current = source.currentGeneration();
-        if (current == null || !settings.enabled()) {
+        if (current == null) {
             return;
         }
         var args = Map.<String, Object>of("gen", current, "limit", settings.batch, "days", settings.retentionDays);

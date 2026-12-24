@@ -17,9 +17,6 @@ record ReadPolicy(SemanticAccountPort accounts, SemanticCourseCatalogPort catalo
         SemanticSourcePort source, Corpora corpora, SemanticSettings settings) {
 
     Corpus current(UUID account) {
-        if (!settings.enabled()) {
-            throw new SemanticViews.Missing();
-        }
         if (!accounts.eligibleAccounts(List.of(account)).contains(account)) {
             throw new SemanticViews.Forbidden();
         }

@@ -27,20 +27,18 @@ class SemanticAsyncConfiguration {
     }
 
     @Bean
-    SemanticEventOutbox semanticEventOutbox(OutboxStore outbox, RuntimeStateStore runtime, SemanticSettings settings) {
-        return new SemanticEventOutbox(outbox, runtime, settings.enabled());
+    SemanticEventOutbox semanticEventOutbox(OutboxStore outbox, RuntimeStateStore runtime) {
+        return new SemanticEventOutbox(outbox, runtime);
     }
 
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "scheduler")
-    @ConditionalOnProperty(name = "SEMANTIC_ENABLED", havingValue = "true", matchIfMissing = true)
     SchedulerOutboxRouteContributor semanticOutboxRoutes() {
         return SemanticTopology::outboxRoutes;
     }
 
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
-    @ConditionalOnProperty(name = "SEMANTIC_ENABLED", havingValue = "true", matchIfMissing = true)
     static class WorkerConfiguration {
         @Bean(destroyMethod = "close")
         SemanticMessaging semanticMessaging(RuntimeStateStore runtime, ConsumerReceiptStore receipts,
