@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SectionMaterialReference } from "./api";
 
 const displayModeLabels: Record<SectionMaterialReference["displayMode"], string> = {
@@ -109,38 +109,56 @@ function ImagePreview({ url, fileName }: PreviewProps) {
   );
 }
 
+// Check the signature without buffering the document. The native viewer handles subsequent ranges.
+async function resolvePdf(url: string, signal: AbortSignal) {
+  const response = await fetch(url, {
+    headers: { Range: "bytes=0-4" },
+    signal,
+    referrerPolicy: "no-referrer",
+  });
+  if (
+    response.status !== 206 ||
+    response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
+      "application/pdf" ||
+    response.headers.get("content-length") !== "5"
+  ) {
+    await response.body?.cancel();
+    return null;
+  }
+  return (await response.text()) === "%PDF-" ? response.url : null;
+}
+
 function PdfPreview({ url, fileName }: PreviewProps) {
+  const placeholder = useRef<HTMLParagraphElement>(null);
   const [source, setSource] = useState<string | null>();
   useEffect(() => {
+    const target = placeholder.current;
+    if (!target) return;
     const controller = new AbortController();
     const { signal } = controller;
-    let objectUrl: string | undefined;
-    // An iframe renders API errors as documents. Only give it a verified PDF response.
-    async function load() {
-      const response = await fetch(url, { signal, referrerPolicy: "no-referrer" });
-      if (
-        !response.ok ||
-        response.headers.get("content-type")?.split(";")[0]?.trim() !== "application/pdf"
-      ) {
-        throw new Error("PDF unavailable");
-      }
-      const pdf = await response.blob();
-      if ((await pdf.slice(0, 5).text()) !== "%PDF-") throw new Error("Invalid PDF");
-      if (signal.aborted) return;
-      objectUrl = URL.createObjectURL(pdf);
-      setSource(objectUrl);
-    }
-    void load().catch(() => {
-      if (!signal.aborted) setSource(null);
+    const observer = new IntersectionObserver((entries) => {
+      if (signal.aborted || !entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      void resolvePdf(url, signal)
+        .catch(() => null)
+        .then((result) => {
+          if (!signal.aborted) setSource(result);
+        });
     });
+    observer.observe(target);
     return () => {
       controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      observer.disconnect();
     };
   }, [url]);
 
   if (source === null) return <PreviewError />;
-  if (!source) return <p className="muted">正在加载 PDF…</p>;
+  if (!source)
+    return (
+      <p ref={placeholder} className="muted">
+        正在加载 PDF…
+      </p>
+    );
   return (
     <>
       <iframe

@@ -449,6 +449,17 @@ function handleDraftReferencePreview(state, request) {
     return { status: 200, headers: { "content-type": "image/png" }, body: PNG_BYTES };
   }
   if (material.mediaType === "application/pdf") {
+    if (request.range === "bytes=0-4") {
+      return {
+        status: 206,
+        headers: {
+          "content-type": "application/pdf",
+          "content-range": "bytes 0-4/" + PDF_BYTES.length,
+          "content-length": "5",
+        },
+        body: PDF_BYTES.subarray(0, 5),
+      };
+    }
     return { status: 200, headers: { "content-type": "application/pdf" }, body: PDF_BYTES };
   }
   return {
@@ -746,6 +757,7 @@ async function attachDouble(page, state, handle) {
         method: request.method(),
         path,
         query: Object.fromEntries(url.searchParams),
+        range: request.headers().range,
         body,
       });
       if (!result) {
