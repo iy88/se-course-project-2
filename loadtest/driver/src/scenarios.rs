@@ -62,6 +62,7 @@ impl Operation {
 
 #[derive(Clone)]
 pub struct Workload {
+  pub qa_turns: u32,
   pub keywords: Vec<String>,
   pub qa_timeout: Duration,
   pub http_timeout: Duration,
@@ -70,7 +71,17 @@ pub struct Workload {
   pub expected_qa_failure_code: Option<String>,
 }
 
+pub struct Conversation {
+  id: String,
+  revision: String,
+  tail: Option<String>,
+  turns: u32,
+  stream: Stream,
+  snapshot: Snapshot,
+}
+
 pub struct User {
+  pub conversation: std::sync::Mutex<Option<Conversation>>,
   pub session: Session,
   pub course: Option<String>,
 }
@@ -276,11 +287,36 @@ impl User {
   }
 
   async fn qa(&self, operation: Operation, config: &Workload, metrics: &Metrics) -> Outcome<()> {
-    let (id, revision) = self.create_session(metrics).await?;
+    // Each virtual user has one in-flight operation. Discard state on any failure.
+    let cached = self.conversation.lock().unwrap().take();
+    let Conversation {
+      id,
+      revision,
+      tail,
+      turns,
+      stream,
+      snapshot: initial,
+    } = match cached {
+      Some(active) => active,
+      None => {
+        let (id, revision) = self.create_session(metrics).await?;
+        let events = format!("/api/v1/qa/sessions/{id}/events");
+        let (stream, snapshot) =
+          sse::open(&self.session, &events, None, config.http_timeout, metrics).await?;
+        if snapshot.session_id() != Some(id.as_str()) {
+          return Err("SSE_SESSION_MISMATCH".into());
+        }
+        Conversation {
+          id,
+          revision,
+          tail: None,
+          turns: 0,
+          stream,
+          snapshot,
+        }
+      }
+    };
     let path = format!("/api/v1/qa/sessions/{id}");
-    let events = format!("{path}/events");
-    let (stream, initial) =
-      sse::open(&self.session, &events, None, config.http_timeout, metrics).await?;
     let reconnect = matches!(operation, Operation::QaReconnect);
     let mut stream = Some(stream);
     if reconnect {
@@ -296,7 +332,7 @@ impl User {
         "requestId": request_id,
         "operation": "ASK",
         "text": prompt,
-        "base": {"tailAnswerVersionId": null, "historyRevision": revision}
+        "base": {"tailAnswerVersionId": tail, "historyRevision": revision}
     });
     let generate = format!("{path}/generations");
     let submitted = Instant::now();
@@ -307,12 +343,12 @@ impl User {
     } else {
       self.accept(&generate, &body, &request_id, metrics).await?
     };
-    let (mut stream, snapshot) = match stream {
+    let (mut stream, mut snapshot) = match stream {
       Some(stream) => (stream, initial),
       None => {
         sse::open(
           &self.session,
-          &events,
+          &format!("{path}/events"),
           Some(initial.seq),
           config.http_timeout,
           metrics,
@@ -325,7 +361,7 @@ impl User {
     }
     let terminal = Self::qa_terminal(
       &mut stream,
-      snapshot,
+      &mut snapshot,
       &answer,
       submitted,
       config,
@@ -333,7 +369,7 @@ impl User {
       metrics,
     )
     .await?;
-    self
+    let revision = self
       .get_checked("qa_terminal_history", &path, metrics, |body| {
         equal_field(&body, "sessionId", &id)?;
         let messages = body["messages"]
@@ -348,10 +384,10 @@ impl User {
           .iter()
           .filter(|message| message["role"] == "ASSISTANT")
           .collect::<Vec<_>>();
-        if answers.len() != 1 {
-          return Err("QA_EXPECTED_ONE_ANSWER".into());
+        if answers.len() != turns as usize + 1 {
+          return Err("QA_ANSWER_COUNT_MISMATCH".into());
         }
-        let response = answers[0];
+        let response = answers[turns as usize];
         equal_field(response, "messageId", &answer)?;
         equal_field(response, "status", expected_status)?;
         if expected_status == "COMPLETED" {
@@ -370,9 +406,23 @@ impl User {
         {
           return Err("SSE_READBACK_FAILURE_MISMATCH".into());
         }
-        Ok(())
+        if matches!(operation, Operation::Qa) {
+          equal_field(&body, "tailAnswerVersionId", &answer)?;
+        }
+        Ok(field(&body, "historyRevision")?.to_owned())
       })
-      .await
+      .await?;
+    if matches!(operation, Operation::Qa) && turns + 1 < config.qa_turns {
+      *self.conversation.lock().unwrap() = Some(Conversation {
+        id,
+        revision,
+        tail: Some(answer),
+        turns: turns + 1,
+        stream,
+        snapshot,
+      });
+    }
+    Ok(())
   }
 
   async fn race(
@@ -412,7 +462,7 @@ impl User {
 
   async fn qa_terminal(
     stream: &mut Stream,
-    snapshot: Snapshot,
+    snapshot: &mut Snapshot,
     answer: &str,
     submitted: Instant,
     config: &Workload,
@@ -436,7 +486,7 @@ impl User {
       }
       None => {
         stream
-          .terminal(answer, &snapshot, submitted, config.qa_timeout)
+          .terminal(answer, snapshot, submitted, config.qa_timeout)
           .await
       }
     };

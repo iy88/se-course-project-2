@@ -63,6 +63,9 @@ struct Options {
   overlap: bool,
   #[arg(long)]
   duration_secs: Option<u32>,
+  /// Max questions per SSE session for mixed and steady QA.
+  #[arg(long, value_parser=clap::value_parser!(u32).range(1..=100))]
+  qa_turns: Option<u32>,
   #[arg(long)]
   warmup_secs: Option<u32>,
   #[arg(long)]

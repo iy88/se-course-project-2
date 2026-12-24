@@ -61,6 +61,8 @@ struct Args {
   /// Admission window, or idle hold per connection for SSE. Defaults to 10s or 20s for SSE.
   #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
   duration_secs: Option<u64>,
+  #[arg(long, default_value_t = 8, value_parser=clap::value_parser!(u32).range(1..=100))]
+  qa_turns: u32,
   /// Limit iterations per user in closed-loop runs.
   #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
   iterations: Option<u32>,
@@ -128,6 +130,7 @@ struct Report {
   operation: Operation,
   operations: Vec<Operation>,
   api_nodes: usize,
+  qa_turns: u32,
   requested_users: u32,
   ready_users: u64,
   target_rps: Option<f64>,
@@ -184,23 +187,23 @@ impl Plan {
     }
   }
 
-  async fn run(self, user: &User, sequence: u64, config: &Workload, metrics: &Metrics) -> bool {
+  async fn run(
+    self,
+    user: &User,
+    sequence: u64,
+    config: &Workload,
+    metrics: &Metrics,
+  ) -> metrics::Outcome<()> {
     let operation = self.operation(sequence);
-    if user
-      .run(operation, sequence, config, metrics)
-      .await
-      .is_err()
-    {
-      return false;
-    }
+    user.run(operation, sequence, config, metrics).await?;
     if matches!(self.suite, Suite::Smoke) {
-      let mut passed = true;
+      let mut result = Ok(());
       for operation in ORDINARY {
-        passed &= user.run(operation, sequence, config, metrics).await.is_ok();
+        result = result.and(user.run(operation, sequence, config, metrics).await);
       }
-      return passed;
+      return result;
     }
-    true
+    Ok(())
   }
 }
 
@@ -346,6 +349,7 @@ async fn prepare(
     let mut user = User {
       session,
       course: None,
+      conversation: Default::default(),
     };
     if needs_course {
       let course = user.search(config.keyword(index as u64), metrics).await;
@@ -357,6 +361,15 @@ async fn prepare(
     users.push(Arc::new(user));
   }
   users
+}
+
+fn rate_limit_delay(error: Option<&str>, previous: Duration) -> Duration {
+  let minimum = match error {
+    Some("QA_FAILED:MODEL_PROVIDER_RATE_LIMITED") => 5,
+    Some(code) if code.starts_with("HTTP_429:") => 1,
+    _ => return Duration::ZERO,
+  };
+  (previous * 2).clamp(Duration::from_secs(minimum), Duration::from_secs(16))
 }
 
 async fn closed_loop(
@@ -376,6 +389,7 @@ async fn closed_loop(
     let metrics = metrics.clone();
     workers.spawn(async move {
       let mut attempts = 0u64;
+      let mut cooldown = Duration::ZERO;
       let mut succeeded = 0u64;
       while if let Some(limit) = iterations {
         attempts < u64::from(limit)
@@ -383,8 +397,19 @@ async fn closed_loop(
         Instant::now() < deadline
       } {
         let sequence = attempts * user_count + index as u64;
-        succeeded += u64::from(plan.run(&user, sequence, &config, &metrics).await);
+        let result = plan.run(&user, sequence, &config, &metrics).await;
+        succeeded += u64::from(result.is_ok());
         attempts += 1;
+        cooldown = rate_limit_delay(result.err().as_deref(), cooldown);
+        if !cooldown.is_zero() && iterations.is_none_or(|limit| attempts < u64::from(limit)) {
+          let resume = Instant::now() + cooldown;
+          tokio::time::sleep_until(if iterations.is_some() {
+            resume
+          } else {
+            resume.min(deadline)
+          })
+          .await;
+        }
         tokio::task::yield_now().await;
       }
       (attempts, succeeded)
@@ -474,7 +499,7 @@ async fn fixed_arrival(
     let config = config.clone();
     let metrics = metrics.clone();
     tasks.spawn(async move {
-      let ok = plan.run(&user, sequence, &config, &metrics).await;
+      let ok = plan.run(&user, sequence, &config, &metrics).await.is_ok();
       (user, ok)
     });
   }
@@ -610,6 +635,11 @@ async fn main() -> Result<()> {
     .context("invalid account range")?;
   let manifest = read_manifest(&manifest_path, end, plan.needs_course())?;
   let config = Arc::new(Workload {
+    qa_turns: if matches!(args.suite, Suite::Mixed | Suite::Steady) {
+      args.qa_turns
+    } else {
+      1
+    },
     keywords: manifest.search_terms,
     qa_timeout: Duration::from_secs(args.qa_timeout_secs),
     http_timeout: Duration::from_secs(args.timeout_secs),
@@ -640,7 +670,7 @@ async fn main() -> Result<()> {
     if args.warmup_secs > 0 {
       warmup = Some(run_stage(plan, &args, config.clone(), &users, true).await?);
     }
-    measured = run_stage(plan, &args, config, &users, false).await?;
+    measured = run_stage(plan, &args, config.clone(), &users, false).await?;
   }
   let attempts = measured.admitted + measured.dropped;
   let error_rate = if attempts == 0 {
@@ -687,6 +717,7 @@ async fn main() -> Result<()> {
     operation: args.operation,
     operations: plan.measured_operations(),
     api_nodes: clients.len(),
+    qa_turns: config.qa_turns,
     requested_users: args.users,
     ready_users: users.len() as u64,
     target_rps: matches!(plan.suite, Suite::Capacity).then_some(args.target_rps),
@@ -713,6 +744,32 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn closed_loop_backs_off_on_429_and_resets_after_success() {
+    let mut delay = Duration::ZERO;
+    for seconds in [1, 2, 4, 8, 16, 16] {
+      delay = rate_limit_delay(Some("HTTP_429:QA_SSE_CONNECTION_LIMITED"), delay);
+      assert_eq!(delay, Duration::from_secs(seconds));
+    }
+    assert_eq!(rate_limit_delay(None, delay), Duration::ZERO);
+    assert_eq!(
+      rate_limit_delay(Some("HTTP_409:CONFLICT"), delay),
+      Duration::ZERO
+    );
+  }
+
+  #[test]
+  fn model_throttling_also_slows_new_sessions() {
+    let error = Some("QA_FAILED:MODEL_PROVIDER_RATE_LIMITED");
+    let first = rate_limit_delay(error, Duration::ZERO);
+    assert_eq!(first, Duration::from_secs(5));
+    assert_eq!(rate_limit_delay(error, first), Duration::from_secs(10));
+    assert_eq!(
+      rate_limit_delay(Some("QA_FAILED:OTHER"), first),
+      Duration::ZERO
+    );
+  }
 
   #[test]
   fn fixed_arrivals_follow_offsets_without_interarrival_drift() {

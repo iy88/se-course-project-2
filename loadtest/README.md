@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.1
-Version-Datetime: 2026-12-24T00:45:57+08:00
+Version: 0.1.2
+Version-Datetime: 2026-12-24T10:23:58+08:00
 -->
 
 # Project2 接口与异步链路压测
@@ -61,6 +61,12 @@ chmod 600 .env.admin
 ./cli run --suite materials --workers 2
 ./cli run --help
 ```
+
+### 连续问答与连接限流
+
+`mixed` 和 `steady --operation qa` 默认每位学生在同一会话和 SSE 连接内连续提问，满 8 轮后换新会话。可用 `--qa-turns 1` 恢复逐次新建，取值范围 1–100。报告的 `qa_turns` 表示每个会话的轮数上限。预热和测量共享会话，分开统计耗时。每轮沿用上一轮经历史接口确认的回答 ID 和历史版本，连续检查事件序号，分别比对本轮回答正文及思考内容。任一步失败都丢弃该会话，保留失败样本。其他套件每次独立建会话，重连仍使用原会话的事件序号。
+
+闭环用户收到 HTTP 429 后，下一次操作前至少等待 1 秒。若 SSE 返回 `MODEL_PROVIDER_RATE_LIMITED`，至少等待 5 秒。连续限流时等待时长翻倍，最多 16 秒，其他结果重置退避。等待计入场景吞吐的总时长，单次请求延迟不含退避。固定到达率套件仍按原计划发压。对比不同轮数时需同时看 `qa`、`qa_sse_open` 和 `qa_first_content`，多轮上下文会改变负载。
 
 需要在后台索引期间开始压测时，可对不依赖已发布课程的场景使用 `--overlap`，例如 `--suite steady --operation qa --overlap`。
 

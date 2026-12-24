@@ -307,12 +307,11 @@ impl Stream {
   pub async fn terminal(
     &mut self,
     answer: &str,
-    snapshot: &Snapshot,
+    snapshot: &mut Snapshot,
     submitted: Instant,
     timeout: Duration,
   ) -> Outcome<Terminal> {
     tokio::time::timeout(timeout.saturating_sub(submitted.elapsed()), async {
-      let mut cursor = snapshot.seq;
       let mut first_content = None;
       let (mut content, mut thinking) = snapshot.answer_text(answer);
       loop {
@@ -330,13 +329,13 @@ impl Stream {
           return Err("SSE_UNEXPECTED_RESNAPSHOT".into());
         }
         let next = frame.id.ok_or("SSE_MISSING_EVENT_ID")?;
-        if next <= cursor {
+        if next <= snapshot.seq {
           return Err("SSE_NONMONOTONIC_ID".into());
         }
-        if next != cursor + 1 {
+        if next != snapshot.seq + 1 {
           return Err("SSE_SEQUENCE_GAP".into());
         }
-        cursor = next;
+        snapshot.seq = next;
         if frame.data["answerVersionId"].as_str() != Some(answer) {
           continue;
         }
@@ -423,12 +422,12 @@ mod tests {
       "id: 9\nevent: delta\ndata: {\"answerVersionId\":\"a\",\"channel\":\"CONTENT\",\"textAppend\":\"热岛\"}\n\n",
       "id: 10\nevent: completed\ndata: {\"answerVersionId\":\"a\",\"state\":\"COMPLETED\"}\n\n",
     ));
-    let snapshot = Snapshot {
+    let mut snapshot = Snapshot {
       seq: 7,
       body: serde_json::json!({"messages": [{"messageId":"a", "thinking":"A", "content":"城市"}]}),
     };
     let terminal = stream
-      .terminal("a", &snapshot, submitted, Duration::from_secs(1))
+      .terminal("a", &mut snapshot, submitted, Duration::from_secs(1))
       .await
       .unwrap();
     assert_eq!(terminal.result, Ok(()));
@@ -438,16 +437,44 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn next_turn_keeps_sequence_but_starts_with_empty_text() {
+    let (mut stream, submitted) = fixture(concat!(
+      "id: 1\nevent: completed\ndata: {\"answerVersionId\":\"a\",\"state\":\"COMPLETED\"}\n\n",
+      "id: 2\nevent: title\ndata: {}\n\n",
+      "id: 3\nevent: delta\ndata: {\"answerVersionId\":\"b\",\"channel\":\"CONTENT\",\"textAppend\":\"new\"}\n\n",
+      "id: 4\nevent: completed\ndata: {\"answerVersionId\":\"b\",\"state\":\"COMPLETED\"}\n\n",
+      "id: 6\nevent: completed\ndata: {\"answerVersionId\":\"c\",\"state\":\"COMPLETED\"}\n\n",
+    ));
+    let mut snapshot = Snapshot {
+      seq: 0,
+      body: serde_json::json!({"messages": [{"messageId":"a","content":"old"}]}),
+    };
+    let timeout = Duration::from_secs(1);
+    for (answer, text, seq) in [("a", "old", 1), ("b", "new", 4)] {
+      let terminal = stream
+        .terminal(answer, &mut snapshot, submitted, timeout)
+        .await
+        .unwrap();
+      assert_eq!(terminal.content, text);
+      assert_eq!(snapshot.seq, seq);
+    }
+    let next = stream
+      .terminal("c", &mut snapshot, submitted, timeout)
+      .await;
+    assert_eq!(next.err().as_deref(), Some("SSE_SEQUENCE_GAP"));
+  }
+
+  #[tokio::test]
   async fn missing_sequence_fails_even_when_terminal_is_valid() {
     let (mut stream, submitted) = fixture(
       "id: 9\nevent: completed\ndata: {\"answerVersionId\":\"a\",\"state\":\"COMPLETED\"}\n\n",
     );
-    let snapshot = Snapshot {
+    let mut snapshot = Snapshot {
       seq: 7,
       body: Value::Null,
     };
     let error = stream
-      .terminal("a", &snapshot, submitted, Duration::from_secs(1))
+      .terminal("a", &mut snapshot, submitted, Duration::from_secs(1))
       .await
       .err();
     assert_eq!(error.as_deref(), Some("SSE_SEQUENCE_GAP"));

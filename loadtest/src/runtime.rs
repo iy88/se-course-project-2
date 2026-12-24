@@ -334,6 +334,7 @@ fn run_stage(
     .arg("--output")
     .arg(dir.join(output));
   for (key, value) in [
+    ("--qa-turns", opts.qa_turns),
     ("--qa-timeout-secs", opts.qa_timeout_secs),
     (
       "--min-samples-per-operation",
