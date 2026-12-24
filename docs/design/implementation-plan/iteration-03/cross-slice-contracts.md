@@ -19,9 +19,9 @@
 
 ## 03 ↔ 04：预算、用量与管理员 A-32
 
-- 04 在既有 ModelBudgetPort 与账户额度服务上补 AccountBudget.precheck(actorId,budgetMode) → ALLOW|EXHAUSTED(retryAfter)|UNAVAILABLE（不开户/占用）；authorizeInTx(AttemptAuthorization{callId,actorId,budgetMode,pricingVersion,estimatedCost,providerPermitId,sendBefore,taskId,executionEpoch}) → Authorized{windowIds,epochs,pricingVersion}|EXHAUSTED|CONCURRENCY_LIMITED|STALE；调用方 03 按约定锁序协调同事务 model_attempt 一次性出站授权，04 写预算表，03 写 attempt，任一失败回滚。I02 查询 Embedding 也使用同一端口和账本，保持原归属及缓存不扣规则；不建第二套账。
+- 04 在既有 ModelBudgetPort 与账户额度服务上补 AccountBudget.precheck(actorId,budgetMode) → ALLOW|EXHAUSTED(retryAfter)|CONCURRENCY_LIMITED|UNAVAILABLE（不开户或占用额度）；authorizeInTx(AttemptAuthorization{callId,actorId,budgetMode,pricingVersion,estimatedCost,providerPermitId,sendBefore,taskId,executionEpoch}) → Authorized{windowIds,epochs,pricingVersion}|EXHAUSTED|CONCURRENCY_LIMITED|STALE；调用方 03 按约定锁序协调同事务 model_attempt 一次性出站授权，04 写预算表，03 写 attempt，任一失败回滚。I02 查询 Embedding 也使用同一端口和账本，保持原归属及缓存不扣规则；不建第二套账。
 - 04 AccountBudget.updateInFlightInTx(callId,monotonicTrustedCost) 替换保守占用；settleInTx(callId,actualUsage?,actualCost?,terminalReason) 按原两个窗口、计价版本及 reset epoch 一次释放/结算；可信部分可结算，未知释放，晚到诊断不得补扣。授权先于 reset 的回执只写旧账；reset 先提交则新授权用新代。03 attempt 终态与预算结算同事务。
-- 03 ModelUsagePort（现有 course-contracts）扩展 purpose=QA_PLAN/QA_QUERY/QA_RERANK/QA_GENERATION（实际 purpose 枚举保持 OpenAPI/生成类型一致）、provider+model、cacheHitInputTokens、sent 事实；保留 I02 原 purpose、provider+model 筛选与日桶、预留恢复后发送未确认的统计口径（已授权无 sentAt 不计 calls/unknown/unknownUsage，单列 authorizedUnsentCount）。03 所有 operation 独占实际调用事实写入；04 只读 summarize/read 同窗一致聚合，不写 model_attempt。
+- 03 ModelUsagePort（现有 course-contracts）扩展 purpose=QA_PLAN/QA_QUERY/QA_RERANK/QA_GENERATION/QA_TITLE（实际 purpose 枚举保持 OpenAPI/生成类型一致）、provider+model、cacheHitInputTokens、sent 事实；保留 I02 原 purpose、provider+model 筛选与日桶、预留恢复后发送未确认的统计口径（已授权无 sentAt 不计 calls/unknown/unknownUsage，单列 authorizedUnsentCount）。03 所有 operation 独占实际调用事实写入；04 只读 summarize/read 同窗一致聚合，不写 model_attempt。
 - **A-32 D7 读写端口**（04 内部及 backend-app 映射）：
   ```java
   record SelectedAccount(UUID accountId, long expectedAccountResetEpoch) {}
@@ -39,14 +39,14 @@
 ## 真实调用追溯、对象引用与 D3—D5 端口
 
 ```java
-enum QaLlmPurpose { QA_PLAN, QA_GENERATION }
+enum QaLlmPurpose { QA_PLAN, QA_GENERATION, QA_TITLE }
 enum QaLlmCallState { PREPARED, AUTHORIZED, SENT }
 enum QaLlmOutcome { PREPARED, SUCCEEDED, FAILED, UNKNOWN }
 enum QaLlmOutputState { NONE, PARTIAL, COMPLETE }
 enum QaStreamChannel { CONTENT, THINKING }
 enum QaMessageSourceKind {
     SYSTEM_TEMPLATE, APPLICATION_CONTEXT, QUESTION_VERSION, ANSWER_VERSION,
-    PLAN_OUTPUT, ASSISTANT_OUTPUT, EFFECTIVE_INPUT
+    PLAN_OUTPUT, ASSISTANT_OUTPUT, TITLE_OUTPUT, EFFECTIVE_INPUT
 }
 enum ObjectRefDomain { QA_ATTACHMENT_ORIGINAL, QA_ATTACHMENT_IMAGE, MATERIAL_EVIDENCE_IMAGE }
 

@@ -7,7 +7,7 @@ Version-Datetime: 2026-12-24T12:36:21+08:00
 
 ## 1. 模块及唯一写入责任
 
-新增 Maven semantic（projection、recommendation、network、persistence、async），对外接口由共享 contracts 提供；backend-app 负责 HTTP 与运行装配。不直接读写其他模块私表。普通持久化使用 JPA；向量专用 SQL 放所属领域仓储，绑定参数。以下名称为拟封板名称，不是已存在 Java 类。
+新增 Maven semantic（projection、recommendation、network、persistence、async），对外接口由共享 contracts 提供；backend-app 负责 HTTP 与运行装配。不直接读写其他模块私表。普通持久化使用 JPA；向量专用 SQL 放所属领域仓储，绑定参数。数据关系及投影实现见 V11 迁移与[详细设计](../../detailed-design/key-designs/学习推荐与知识网络.md)。
 
 | Provider → Consumer | Port/事件 | 语义 |
 | --- | --- | --- |
@@ -39,28 +39,24 @@ LearnerScanRef = {upperAccountId?, scanOpenedAt}，由 statistics 在短事务�
 
 ## 2. PG 关系与不变量
 
-原表 search_vector_snapshot、learning_visit、课程发布指针保留。以下为逻辑 schema，实施前确定 Flyway 编号、类型、FK、索引和授予；不指定生产现存迁移号，不修改已发布迁移。UUID 与现有对象 ID 一致，timestamptz、UTC 计算；业务状态字段按 AGENTS 使用对象专名。
+原表 `search_vector_snapshot`、`learning_visit` 与课程发布指针继续由各原模块负责。语义模块的 PostgreSQL 关系由 V11 迁移定义。有向邻接以完整候选投影的 ID 分组，图读取仅使用语料头所指向的活动投影。旧节点映射以半开修订区间复用，无需逐代复制向量。
 
-| 表（semantic 唯一写） | 核心列/约束 |
-| --- | --- |
-| semantic_vector_value | vector_digest PK，model_generation、model_id、dimensions、algorithm_version、source_digest、embedding vector、source_count、created_at；同模型/算法/源摘要唯一，CHECK dimensions>0、vector_dims一致；写前有限/非零校验 |
-| semantic_vector_projection | (corpus_revision,node_type,course_id,node_id) PK，content_id、publication_epoch、vector_digest FK、chapter_id nullable；COURSE node_id=course_id、SECTION chapter_id必有，模型代一致；只存映射，不存正文 |
-| semantic_corpus | (model_generation,corpus_revision) PK，algorithm_version、candidate_manifest_digest、created_at、corpus_projection_status、completed_at；独立当前 ready 指针按 generation 唯一；local scope_revision 登记随课程映射变更 |
-| semantic_profile | account_id PK，model_generation、profile_revision、source_digest、corpus_revision、interest_embedding vector、dimensions、last_visit_at、updated_at；无有效画像时移除向量或清空；账号删除级联由生命周期事件处理 |
-| semantic_network_projection | network_projection_id PK，model_generation、corpus_revision、algorithm_version、network_projection_status、computed_at、manifest_digest；单一活动指针，防回退 |
-| semantic_network_neighbor | (network_projection_id,neighbor_family,source_node_key,target_node_key) PK，source/target courseId、contentId、vector_digest、rank、similarity；每源/族 rank 唯一，rank>0，similarity 有限且 [-1,1]，禁止自环；族范围符合课程/节身份；源、目标 B-tree 双索引，反向失效可查；有向榜单即图谱持久边，API union 无向不另存重复边表 |
-| semantic_recommendation_projection | recommendation_projection_id PK，account_id、profile_revision、corpus_revision、model_generation、recommendation_projection_status、computed_at；账号单一活动榜单指针 |
-| semantic_recommendation_item | (recommendation_projection_id,rank) PK，course_id、content_id、vector_digest、similarity、reason_course_id、reason_section_id、reason_content_id；同榜 course_id 唯一，最多配置 K；排序不可在读时重新打分 |
-| semantic_compute_state | (task_type,scope_key) PK，dirty_revision、processed_revision、active_batch_id nullable、pending_batch_id nullable、pending_from_revision/to_revision、pending_first_dirty_at、pending_last_dirty_at、pending_due_at、pending_hard_due_at、desired_corpus_generation/revision（个人/全局任务）、compute_scope_status；processed<=dirty，待处理字段整组有/无，pending_due<=pending_hard_due，活动与待处理批次 ID 不同；不得用活动批次字段覆盖 pending 窗口 |
-| semantic_compute_batch | batch_id UUID PK（稳定 taskId），task_type、scope_key、captured_from_revision/to_revision、window_first_dirty_at/last_dirty_at/hard_due_at、recovery_epoch、dispatch_no、execution_epoch、execution_attempt_id、attempt_count、attempt_started_at、attempt_deadline_at、task_deadline_at、compute_batch_status、retry_at、input_manifest_ref、page_cursor/checkpoint、last_error_code；同 scope 最多一个活动批次，执行标识及截止非空（RUNNING），捕获范围/窗口时间在领取后不可变；首次 pending 建行时执行字段与捕获字段可空，领取时填充；终态及回执不可改写；存储两路账号扫描 checkpoint 和冻结来源引用，跨页 staging 按 batch 隔离 |
-| semantic_recommend_dispatch_receipt | (model_generation,corpus_revision,account_id) PK，batch_id、registered_at；普通刷新按主键去重，恢复重扫仅在批次变化时更新；与个人 dirty 合并及全局页游标同事务；未收口回执不按时间裁剪 |
-| semantic_scope_pointer | (projection_type,scope_key) PK，active_projection_id、active_revision、model_generation；事务 CAS 只推进合法代次，投影归属由数据库/服务双验 |
+| 表 | 关键关系 |
+|---|---|
+| `semantic_corpus` | `model_generation` 主键，维护 `corpus_revision,network_revision,network_projection_id,minimum_similarity,local_k,computed_at`；图谱修订不超过语料修订 |
+| `semantic_vector_value` | `vector_digest` 主键，记录代次、维度、向量值和来源计数；数据库检查维度和非零模 |
+| `semantic_vector_projection` | `(model_generation,node_key,valid_from)` 主键，`valid_until` 为半开结束，有效向量可空。同代同节点只有一个当前区间。节点携所属课、节、章、内容和发布代 |
+| `semantic_network_neighbor` | `(network_projection_id,source_node_key,neighbor_family,rank)` 主键，同投影与源的目标唯一。有向邻接分三族，禁止自环并记录相似度 |
+| `semantic_profile` | `account_id` 主键，画像行同时为活动榜单头，保存代次、语料修订、画像修订、输入摘要、EMA 向量和学过的来源节点 |
+| `semantic_recommendation_item` | `(account_id,rank)` 主键，同账号课程唯一，保存内容版本、向量摘要、分数及原因课程、节和内容版本；画像与榜单同事务替换 |
+| `semantic_compute_state` / `semantic_compute_batch` | 合并状态以任务类型和范围为键，保存当前活动批次与独立待处理窗口。批次单独记录恢复代、派发号、执行代、尝试 ID、截止期、冻结来源和检查点 |
+| `semantic_recommend_dispatch_receipt` / `semantic_cache_eviction` | 前者按模型代次、语料修订、账号去重；后者登记账号缓存清理，允许调度角色补做 |
 
-候选及已发布映射允许使用 COW/引用既有 vector value；不物理复制原始向量。规模增大再做分区/ANN，不把预估当实测。索引覆盖节点/课程/代次、正反邻接、accountId/rank、待处理任务到期；运行身份权限按 domain-storage-registry 扩展，不给 API 语义计算写权限（共享进程部署时以逻辑调用边界约束，#111 后分别授予）。缓存全部 Redis 非持久表。不要将 Top-K cache 与业务投影混为一谈。
+普通读取走领域服务和共享端口。近邻与账号筛选使用绑定参数的原生 SQL；Redis 只复用后台计算的中间结果。
 
 ## 3. 事件与路由
 
-在既有 broker topology、信封及事件去重规则上登记拟议路由：semantic.course.changed、semantic.learning.confirmed、semantic.generation.changed、semantic.account.invalidated；到期执行 semantic.vector.project、semantic.network.refresh、semantic.personal.refresh、semantic.corpus.recommend.refresh。课程变更按 courseId，个人按 accountId，全局按 generation 固定分片。消息 payloadRef 指向权威对象/任务，包含 schemaVersion、eventId/taskId、sourceVersion；源事务写 Outbox，事件消费短事务合并 dirty 后 ACK，长计算消息只在提交结果/重试处置后 ACK。旧 recoveryEpoch/dispatchNo/executionEpoch 拒绝。拓扑和 .env 样例同步既有 init/maintenance/权限清单；不引入新 exchange 服务、不新增轮询。实际 routingKey 命名在共享契约封板依据当前拓扑定稿。
+在既有 broker topology、信封及事件去重规则上登记以下路由：semantic.course.changed、semantic.learning.confirmed、semantic.generation.changed、semantic.account.invalidated；到期执行 semantic.vector.project、semantic.network.refresh、semantic.personal.refresh、semantic.corpus.recommend.refresh。课程变更按 courseId，个人按 accountId，全局按 generation 固定分片。消息 payloadRef 指向权威对象/任务，包含 schemaVersion、eventId/taskId、sourceVersion；源事务写 Outbox，事件消费短事务合并 dirty 后 ACK，长计算消息只在提交结果/重试处置后 ACK。旧 recoveryEpoch/dispatchNo/executionEpoch 拒绝。拓扑和 .env 样例同步既有 init/maintenance/权限清单；不引入新 exchange 服务、不新增轮询。事件及任务进入 `project2.event` 与 `project2.task`，语义死信进入 `project2.dead.semantic`。
 
 ### 3.1 持久执行协议
 
@@ -75,14 +71,14 @@ LearnerScanRef = {upperAccountId?, scanOpenedAt}，由 statistics 在短事务�
 
 ## 4. HTTP 和共享类型
 
-路径候选采用当前 API 统一前缀（实施前核对路由约定）；统一 envelope/error、会话/CSRF、UUID、分页规则由现有基线负责。均 GET，登录且具学生能力；匿名 401、登录无能力 403、不可访问/不存在对象沿现有课程读取防探测口径，非法参数 400。正常无数据 200 空列表，未计算不是 5xx，持久层不可用 5xx；不开放管理员读取他人画像。缓存/图拓展绝不触发语义计算。
+使用生产 `/api/v1` 前缀。统一 envelope/error、会话/CSRF、UUID、分页规则由现有基线负责。均 GET，登录且具学生能力；匿名 401、登录无能力 403、不可访问/不存在对象沿现有课程读取防探测口径，非法参数 400。正常无数据 200 空列表，未计算不是 5xx，图未建成且构建失败为 503 `SEMANTIC_NETWORK_UNAVAILABLE`；不开放管理员读取他人画像。缓存/图拓展绝不触发语义计算。
 
 | Method/path | 输入/限制 | 输出 |
 | --- | --- | --- |
 | GET /api/v1/me/recommendations | limit 默认4，1..20 | recommendationAvailability = EMPTY / READY / UPDATING；computedAt 可空、items（共享课程卡字段、rank、reason 可空） |
-| GET /api/v1/semantic-network | mode=COURSE，focusCourseId 可选，projectionId 可选，cursor 可选，limit 默认60/最大100 | networkAvailability、projectionId、computedAt、nodes、edges、nextCursor；全局列表稳定排序（有焦点先按已计算近邻，无焦点按当前合法课程 ID），不根据临时查询打分 |
+| GET /api/v1/semantic-network | mode=COURSE，focusCourseId 可选，projectionId 可选，cursor 可选，limit 默认60/最大100 | networkAvailability、projectionId、computedAt、nodes、edges、nextCursor、minimumSimilarity；全局列表稳定排序（有焦点先按已计算近邻，无焦点按当前合法课程 ID），不根据临时查询打分 |
 | GET /api/v1/courses/{courseId}/semantic-network | focusSectionId 可选，includeCrossCourse=true/false，projectionId 可选，cursor 可选，limit 默认60/最大100 | 同 GraphView；课内节点及已算近邻/跨课端点，展开/分页固定投影 |
-| GET /api/v1/semantic-network/nodes | q 标题文本、courseId 可选、cursor、limit 默认20/最大50 | 当前可见标题的普通数据库查找，NodeSummary；不调用向量/ES 语义搜索 |
+| GET /api/v1/semantic-network/nodes | q 标题文本、courseId 可选、cursor、limit 默认20/最大50 | 当前可见标题及已投影节点的普通数据库查找，`{items,nextCursor}`；不调用向量/ES 语义搜索 |
 
 Node = nodeKey（COURSE:uuid 或 SECTION:courseUuid:sectionUuid）、nodeType、courseId、sectionId?、chapterId?、contentId、title、courseTitle、chapterTitle?、category（所属课程当前可见的 CourseCategory，缺失或停用时为 null）。图谱和标题搜索共用该结构。Edge = source、target、edgeType=COURSE_SIMILARITY / SECTION_LOCAL_SIMILARITY / SECTION_CROSS_SIMILARITY / COURSE_MEMBERSHIP、similarity?。结构边 score null；语义边端点按 canonical 顺序，双向去重。无正文或内部向量字段。GraphView 最多 100 节点/500 边，边只能连接同响应节点；聚焦/扩展可返回有界关联节点；每页附 projectionId，跨页收到旧代次用 409 SEMANTIC_PROJECTION_CHANGED、UI 提示更新并重新取首屏；cursor 签入过滤条件与投影标识，不包含私人正文。权限变化立即重验，即使版本不变仍删掉不可见边/节点，不泄露隐藏数量。不能让无资格结果占可见分页计数；候选不足如实返回。
 
@@ -93,7 +89,7 @@ Node = nodeKey（COURSE:uuid 或 SECTION:courseUuid:sectionUuid）、nodeType、
   "recommendationAvailability": "READY",
   "computedAt": "2026-12-20T12:30:00Z",
   "items": [
-    {"courseId":"course-b","title":"数据库系统","rank":1,
+    {"courseId":"course-b","name":"数据库系统","rank":1,
      "reason":{"reasonType":"RELATED_RECENT_SECTION","courseId":"course-a","sectionId":"section-a","title":"并发控制"}}
   ]
 }

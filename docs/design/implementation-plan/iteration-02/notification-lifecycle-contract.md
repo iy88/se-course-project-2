@@ -14,7 +14,7 @@
 
 ## 应用端口、数据与投递
 
-- 既有 [统一站内通知设计](../../detailed-design/key-designs/统一站内通知.md) 的触发表、事件类型、接收快照、两张表及原移交 ID 仍为准；新增的课程新提交审核通知（`COURSE_REVIEW_REQUEST`／`COURSE_REVIEW_SUBMITTED`）与课程事项接手、移交结果、进展、办结事件按该设计变化矩阵执行，约束在 V47 建表时生效。课程和纠错提供业务事实、接收者与不重复的源事件；公共模块独占通知意图、收件箱和已读。两类业务只通过端口登记，不写通知私表、不直接发消息。
+- 既有 [统一站内通知设计](../../detailed-design/key-designs/统一站内通知.md) 的触发表、事件类型、接收快照、两张表及原移交 ID 仍为准；新增的课程新提交审核通知（`COURSE_REVIEW_REQUEST`／`COURSE_REVIEW_SUBMITTED`）与课程事项接手、移交结果、进展、办结事件按该设计变化矩阵执行，约束在 V9 建表时生效。课程和纠错提供业务事实、接收者与不重复的源事件；公共模块独占通知意图、收件箱和已读。两类业务只通过端口登记，不写通知私表、不直接发消息。
 - 固定应用签名：`NotificationRegistration.register(NotificationIntent intent): void`。`NotificationIntent` 包含 `subjectType`、`subjectId: UUID`、`eventKey: String`、`eventType`、`occurredAt: Instant`、`recipientIds: Set<UUID>` 与可空的 `transferId: UUID`。仅指定课程移交通知要求且允许 `transferId`；类型和来源组合按触发表验证。端口不接受自由摘要、业务链接或用户凭证。
 - 固定身份读取签名：`ActiveAdministratorReader.listActiveAdministratorIds(): Set<UUID>`。账号模块通过应用装配提供实现；按当前启用且拥有管理员角色筛选，去重；读取失败抛出错误，空集合是有效结果。业务方在当前事务解析一次接收快照，空集合不调用登记；消费端不重新计算管理员或接收者。
 - 登记在业务状态和历史写入后、同一事务完成。源键 `(subjectType, subjectId, eventKey)` 同键同内容不重复登记；同键异内容或登记失败回滚业务；事务未提交不唤醒。提交成功主动触发公共投递器，投递到既定 `notification.inbox`，复用现有消息信封，以意图 ID 作引用，不在消息中复制收件名单及正文。扫描仅用于恢复与补偿。消费者在同一事务幂等入箱并写回执后确认消息；重投不改既有读态，暂态失败按公共设计重试，耗尽可诊断。无通知专用 Redis 数据源，未读与已读以 PostgreSQL 为准。
