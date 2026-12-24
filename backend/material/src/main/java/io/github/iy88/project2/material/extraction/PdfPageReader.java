@@ -57,11 +57,15 @@ final class PdfPageReader extends PDFTextStripper {
 
     @Override
     protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
+        chargeOperator();
+        super.processOperator(operator, operands);
+    }
+
+    void chargeOperator() {
         check();
         if (--remainingOperators < 0) {
             throw new PermanentExtractionException("PDF operator budget exceeded.");
         }
-        super.processOperator(operator, operands);
     }
 
     void check() {

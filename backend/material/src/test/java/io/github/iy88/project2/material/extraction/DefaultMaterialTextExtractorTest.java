@@ -99,20 +99,33 @@ public class DefaultMaterialTextExtractorTest {
     void lostLeaseStopsPdfWorkAndReleasesTheOnlyGuardSlot() throws Exception {
         var guard = new GuardedWork(1, Duration.ofSeconds(10));
         var stopped = new CountDownLatch(1);
+        var firstPage = new CountDownLatch(1);
         byte[] input = twoPagePdf();
         assertThatThrownBy(() -> guard.run(() -> {
-            try (var lease = WorkLease.start(Duration.ofMillis(20), () -> false)) {
+            try (var lease = WorkLease.start(Duration.ofMillis(20), () -> firstPage.getCount() != 0)) {
                 return lease.during(() -> {
-                    while (!Thread.currentThread().isInterrupted()) {
-                        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+                    try (var doc = Loader.loadPDF(input)) {
+                        var reader = new PdfPageReader();
+                        reader.scan(doc, (page, number) -> {
+                            assertThat(number).isOne();
+                            assertThat(reader.text(page)).contains("First page");
+                            firstPage.countDown();
+                            while (!Thread.currentThread().isInterrupted()) {
+                                LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5));
+                            }
+                            reader.check();
+                        });
+                    } catch (IOException failure) {
+                        throw new AssertionError(failure);
                     }
-                    return extractor.extract("stalled.pdf", "application/pdf", input);
+                    return null;
                 });
             } finally {
                 stopped.countDown();
             }
         })).isInstanceOf(GuardedWork.Unavailable.class);
         assertThat(stopped.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(firstPage.getCount()).isZero();
         for (int i = 0; i < 100; i++) {
             try {
                 assertThat(guard.run(() -> extractor.extract("ok.pdf", "application/pdf", input)).units())

@@ -25,7 +25,6 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.graphics.PDXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
-import org.apache.pdfbox.rendering.PDFRenderer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -55,7 +54,8 @@ public class DefaultMaterialImageExtractor implements MaterialImageExtractor {
 
     private void extractPdf(byte[] content, List<ExtractedImage> images, int[] totalBytes) {
         try (PDDocument document = Loader.loadPDF(content)) {
-            PdfImages pass = new PdfImages(new PdfPageReader(), new PDFRenderer(document),
+            var reader = new PdfPageReader();
+            PdfImages pass = new PdfImages(reader, new BudgetedPdfRenderer(document, reader),
                     images, totalBytes, new HashSet<>());
             pass.reader().scan(document, pass::extract);
         } catch (IOException failure) {
@@ -63,7 +63,7 @@ public class DefaultMaterialImageExtractor implements MaterialImageExtractor {
         }
     }
 
-    private record PdfImages(PdfPageReader reader, PDFRenderer renderer, List<ExtractedImage> images,
+    private record PdfImages(PdfPageReader reader, BudgetedPdfRenderer renderer, List<ExtractedImage> images,
             int[] totalBytes, Set<COSStream> seen) {
         void extract(PDPage page, int number) throws IOException {
             reader.check();
@@ -74,10 +74,19 @@ public class DefaultMaterialImageExtractor implements MaterialImageExtractor {
             var box = page.getCropBox();
             reader.reservePixels((long) Math.ceil(box.getWidth() * 96d / 72),
                     (long) Math.ceil(box.getHeight() * 96d / 72));
-            store(renderer.renderImageWithDPI(number - 1, 96), number, 1);
+            try {
+                store(renderer.renderImageWithDPI(number - 1, 96), number, 1);
+            } catch (IOException failure) {
+                warn(number, failure);
+            }
         }
 
-        private boolean embedded(PDResources resources, int number) throws IOException {
+        private void warn(int number, IOException failure) {
+            reader.check();
+            LOG.warn("Skipped unreadable PDF image on page {} ({})", number, failure.getClass().getSimpleName());
+        }
+
+        private boolean embedded(PDResources resources, int number) {
             if (resources == null) {
                 return false;
             }
@@ -85,15 +94,19 @@ public class DefaultMaterialImageExtractor implements MaterialImageExtractor {
             boolean present = false;
             for (COSName name : resources.getXObjectNames()) {
                 reader.check();
-                PDXObject object = resources.getXObject(name);
-                if (object instanceof PDImageXObject image) {
-                    present = true;
-                    // Repeated headers and logos can share one PDF stream across many pages.
-                    if (seen.add(image.getCOSObject())) {
-                        requireCapacity();
-                        reader.reservePixels(image.getWidth(), image.getHeight());
-                        store(image.getImage(), number, ++ordinal);
+                try {
+                    PDXObject object = resources.getXObject(name);
+                    if (object instanceof PDImageXObject image) {
+                        present = true;
+                        if (seen.add(image.getCOSObject())) {
+                            requireCapacity();
+                            renderer.reserveImage(image);
+                            store(image.getImage(), number, ++ordinal);
+                        }
                     }
+                } catch (IOException failure) {
+                    present = true;
+                    warn(number, failure);
                 }
             }
             return present;

@@ -9,12 +9,19 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.imageio.ImageIO;
+import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDFormContentStream;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.PDResources;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.common.PDStream;
+import org.apache.pdfbox.pdmodel.graphics.form.PDFormXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.junit.jupiter.api.Test;
 
@@ -110,6 +117,87 @@ class DefaultMaterialImageExtractorTest {
             reader.reservePixels(4000, 4000);
         }
         assertThatThrownBy(() -> reader.reservePixels(1, 1)).isInstanceOf(PermanentExtractionException.class);
+    }
+
+    @Test
+    void fallbackChecksFormRasterBeforeDecodingEvenOnSmallPages() throws IOException {
+        try (var doc = new PDDocument()) {
+            var form = new PDFormXObject(doc);
+            form.setResources(new PDResources());
+            form.setBBox(new PDRectangle(40, 40));
+            var image = PDImageXObject.createFromByteArray(doc, png(), "nested.png");
+            image.setWidth(5000);
+            image.setHeight(5000);
+            try (var stream = new PDFormContentStream(form)) {
+                stream.drawImage(image, 0, 0, 32, 32);
+            }
+            var page = new PDPage(new PDRectangle(64, 64));
+            doc.addPage(page);
+            try (var stream = new PDPageContentStream(doc, page)) {
+                stream.drawForm(form);
+            }
+            assertPixelLimit(doc);
+        }
+    }
+
+    @Test
+    void fallbackRejectsInlineDimensionsBeforeDecodingFilters() throws IOException {
+        try (var doc = new PDDocument()) {
+            var page = new PDPage();
+            doc.addPage(page);
+            var contents = new PDStream(doc);
+            try (var out = contents.createOutputStream()) {
+                out.write("BI /W 5000 /H 5000 /BPC 8 /CS /G ID abc EI\n".getBytes(StandardCharsets.US_ASCII));
+            }
+            page.setContents(contents);
+            assertPixelLimit(doc);
+        }
+    }
+
+    @Test
+    void embeddedSoftMaskAlsoConsumesPixelBudget() throws IOException {
+        try (var doc = new PDDocument()) {
+            var page = new PDPage();
+            doc.addPage(page);
+            var mask = PDImageXObject.createFromByteArray(doc, png(), "mask.png");
+            mask.setWidth(5000);
+            mask.setHeight(5000);
+            var image = PDImageXObject.createFromByteArray(doc, png(), "image.png");
+            image.getCOSObject().setItem(COSName.SMASK, mask);
+            try (var stream = new PDPageContentStream(doc, page)) {
+                stream.drawImage(image, 0, 0, 32, 32);
+            }
+            assertPixelLimit(doc);
+        }
+    }
+
+    private void assertPixelLimit(PDDocument doc) throws IOException {
+        var output = new ByteArrayOutputStream();
+        doc.save(output);
+        byte[] pdf = output.toByteArray();
+        assertThatThrownBy(() -> extractor.extract("image.pdf", "application/pdf", pdf))
+                .isInstanceOf(PermanentExtractionException.class).hasMessageContaining("pixel budget");
+    }
+
+    @Test
+    void unreadableImageDoesNotDiscardLaterPages() throws IOException {
+        try (var doc = new PDDocument()) {
+            for (int i = 0; i < 2; i++) {
+                var page = new PDPage();
+                doc.addPage(page);
+                var image = PDImageXObject.createFromByteArray(doc, png(), "image.png");
+                if (i == 0) {
+                    image.getCOSObject().setName(COSName.FILTER, "UnsupportedFilter");
+                }
+                try (var stream = new PDPageContentStream(doc, page)) {
+                    stream.drawImage(image, 0, 0, 32, 32);
+                }
+            }
+            var output = new ByteArrayOutputStream();
+            doc.save(output);
+            assertThat(extractor.extract("image.pdf", "application/pdf", output.toByteArray()).images())
+                    .singleElement().satisfies(image -> assertThat(image.unitRef()).isEqualTo("p=2"));
+        }
     }
 
     private static byte[] scannedPdf(int count, int oversized) throws IOException {
