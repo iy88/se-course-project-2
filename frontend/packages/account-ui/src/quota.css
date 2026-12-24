@@ -188,9 +188,13 @@
   color: var(--muted);
   font-size: 0.8rem;
 }
+:is(h2, h3):has(> .quota-infinity) {
+  display: flex;
+  align-items: center;
+}
 .quota-infinity {
-  display: inline-flex;
-  vertical-align: middle;
+  display: flex;
+  flex: none;
   margin-inline-start: 0.45rem;
   color: var(--brand);
 }
