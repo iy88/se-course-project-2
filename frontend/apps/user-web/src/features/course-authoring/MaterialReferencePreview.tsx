@@ -112,6 +112,7 @@ function ImagePreview({ url, fileName }: PreviewProps) {
 // Check the signature without buffering the document. The native viewer handles subsequent ranges.
 async function resolvePdf(url: string, signal: AbortSignal) {
   const response = await fetch(url, {
+    cache: "no-store",
     headers: { Range: "bytes=0-4" },
     signal,
     referrerPolicy: "no-referrer",
@@ -167,14 +168,60 @@ function PdfPreview({ url, fileName }: PreviewProps) {
         title={fileName ? `PDF 预览：${fileName}` : "PDF 资料预览"}
         referrerPolicy="no-referrer"
       />
-      <a
+      <OpenPdfButton url={url} />
+    </>
+  );
+}
+
+function OpenPdfButton({ url }: { url: string }) {
+  const pending = useRef<AbortController | null>(null);
+  const [error, setError] = useState("");
+  const [opening, setOpening] = useState(false);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  async function openPdf() {
+    // Reserve the tab during the user gesture, then reauthorize the current draft.
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) {
+      setError("浏览器阻止了新窗口，请允许弹出窗口后重试。");
+      return;
+    }
+    tab.opener = null;
+    tab.document.title = "正在打开 PDF…";
+    const controller = new AbortController();
+    pending.current = controller;
+    setOpening(true);
+    setError("");
+    try {
+      const fresh = await resolvePdf(url, controller.signal);
+      if (!fresh || controller.signal.aborted) throw new Error("PDF unavailable");
+      if (!tab.closed) tab.location.replace(fresh);
+    } catch {
+      tab.close();
+      if (!controller.signal.aborted) {
+        setError("无法打开 PDF。请确认你仍有权查看该版本，或刷新页面后重试。");
+      }
+    } finally {
+      pending.current = null;
+      if (!controller.signal.aborted) setOpening(false);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
         className="markdown-material-download"
-        href={source}
-        target="_blank"
-        rel="noopener noreferrer"
+        disabled={opening}
+        onClick={() => void openPdf()}
       >
         在新窗口打开 PDF
-      </a>
+      </button>
+      {error && (
+        <p className="markdown-material-error" role="alert">
+          {error}
+        </p>
+      )}
     </>
   );
 }

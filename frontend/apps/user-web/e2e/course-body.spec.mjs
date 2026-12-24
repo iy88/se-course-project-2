@@ -95,6 +95,10 @@ test("所见即所得插入资料切换源码与预览保存不丢引用", async
   await page.getByRole("button", { name: "保存小节正文" }).click();
   await expect(page.getByText("小节正文已保存。")).toBeVisible();
   const saved = courses.state.bodies.get(courses.sectionId);
+  await preview
+    .locator(".markdown-material-card")
+    .filter({ hasText: "PDF" })
+    .scrollIntoViewIfNeeded();
   await expect(preview.locator("iframe.markdown-material-pdf")).toBeVisible();
   expect(saved.bodyMarkdown).toBe(sourceValue);
   expect(saved.references).toHaveLength(2);
@@ -121,6 +125,7 @@ test("草稿图片与 PDF 被拒绝时只显示中文提示，恢复后可重新
   for (const mode of ["所见即所得", "预览"]) {
     await page.getByRole("button", { name: mode, exact: true }).click();
     const cards = page.locator(".markdown-material-card");
+    await cards.filter({ hasText: "PDF" }).scrollIntoViewIfNeeded();
     await expect(cards.getByRole("alert")).toHaveText([/无法预览此资料/u, /无法预览此资料/u]);
     await expect(cards.locator("iframe, a")).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText(/MATERIAL_NOT_MAINTAINED|private-id/u);
@@ -128,38 +133,52 @@ test("草稿图片与 PDF 被拒绝时只显示中文提示，恢复后可重新
   await page.unroute(routePattern);
   await page.getByRole("button", { name: "所见即所得" }).click();
   await expect(editor.locator(".markdown-material-image")).toBeVisible();
+  await editor
+    .locator(".markdown-material-card")
+    .filter({ hasText: "PDF" })
+    .scrollIntoViewIfNeeded();
   await expect(editor.locator("iframe")).toHaveAttribute("src", /[/]preview[?]/u);
-  await expect(editor.getByRole("link", { name: "在新窗口打开 PDF" })).toHaveAttribute(
-    "href",
-    /[/]preview[?]/u,
-  );
+  await expect(editor.getByRole("button", { name: "在新窗口打开 PDF" })).toBeEnabled();
 });
 
-test("屏外 PDF 延迟到滚动后探测文件头，浏览器直接读取签名地址", async ({ page }) => {
+test("屏外 PDF 按需读取，新窗口在旧签名过期后重新鉴权并处理撤权", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 600 });
   const { courses } = await openEditor(page);
   const body = courses.state.bodies.get(courses.sectionId);
   body.bodyMarkdown = "正文段落。\n\n".repeat(50) + '::material{ref="r1"}\n';
   body.references[0].displayMode = "PDF";
   body.references[0].logicalFileId = courses.materials[1].logicalFileId;
+  let expired = false;
+  let denied = false;
+  let grants = 0;
   const ranges = [];
+  const documents = [];
   const storage = createServer((request, response) => {
     response.setHeader("Access-Control-Allow-Origin", "*");
+    if (expired && request.url === "/lecture.pdf") {
+      response.writeHead(403);
+      response.end("Expired");
+      return;
+    }
     response.setHeader("Content-Type", "application/pdf");
     if (request.headers["sec-fetch-dest"] === "empty") {
       ranges.push(request.headers.range);
       response.writeHead(206, { "Content-Length": 5, "Content-Range": "bytes 0-4/104857600" });
       response.end("%PDF-");
     } else {
+      documents.push(request.url);
       response.end("%PDF-1.4\n%%EOF");
     }
   });
   await new Promise((resolve) => storage.listen(0, "127.0.0.1", resolve));
   try {
     const target = `http://127.0.0.1:${storage.address().port}/lecture.pdf`;
-    await page.route("**/references/*/preview?*", (route) =>
-      route.fulfill({ status: 302, headers: { location: target } }),
-    );
+    const fresh = target + "?grant=2";
+    await page.route("**/references/*/preview?*", (route) => {
+      grants++;
+      if (denied) return route.fulfill({ status: 403, json: { code: "FORBIDDEN" } });
+      return route.fulfill({ status: 302, headers: { location: expired ? fresh : target } });
+    });
     await page.reload();
     const placeholder = page.getByText("正在加载 PDF…");
     await expect(placeholder).toBeAttached();
@@ -168,6 +187,22 @@ test("屏外 PDF 延迟到滚动后探测文件头，浏览器直接读取签名
     await placeholder.scrollIntoViewIfNeeded();
     await expect(page.locator("iframe.markdown-material-pdf")).toHaveAttribute("src", target);
     expect(ranges).toEqual(["bytes=0-4"]);
+    expired = true;
+    const button = page.getByRole("button", { name: "在新窗口打开 PDF" });
+    const popup = page.waitForEvent("popup");
+    await button.click();
+    const tab = await popup;
+    await expect.poll(() => documents).toContain("/lecture.pdf?grant=2");
+    expect(grants).toBe(2);
+    expect(ranges).toEqual(["bytes=0-4", "bytes=0-4"]);
+    await tab.close();
+
+    denied = true;
+    await button.click();
+    await expect(page.getByRole("alert")).toContainText("无法打开 PDF");
+    await expect.poll(() => page.context().pages().length).toBe(1);
+    expect(grants).toBe(3);
+    expect(ranges).toHaveLength(2);
   } finally {
     storage.close();
   }
