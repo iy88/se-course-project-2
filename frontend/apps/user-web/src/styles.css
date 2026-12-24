@@ -864,6 +864,16 @@ a {
   border-top: 1px solid var(--line-strong);
 }
 
+.markdown-material-download.link-button:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+.markdown-material-download.link-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .material-node {
   margin: 0.15rem 0;
 }

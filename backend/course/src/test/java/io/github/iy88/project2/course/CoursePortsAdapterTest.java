@@ -517,6 +517,22 @@ class CoursePortsAdapterTest {
     }
 
     @Test
+    void draftReferenceRejectsNonMaintainersAndStaleRevisionsBeforeReadingFiles() {
+        UUID courseId = id(1);
+        UUID contentId = id(2);
+        Subject viewer = new Subject(TEACHER);
+        DraftAccessContext draft = new DraftAccessContext(courseId, contentId, 3);
+        when(repo.course(courseId, false)).thenReturn(Optional.of(course(courseId, id(99))));
+        assertFailure(() -> adapter().resolveDraftReference(viewer, draft, id(4), id(5)), 403, "FORBIDDEN");
+
+        when(repo.isMaintainer(courseId, TEACHER)).thenReturn(true);
+        when(repo.draftContent(courseId)).thenReturn(Optional.of(content(contentId, courseId, "课程", null)));
+        DraftAccessContext stale = new DraftAccessContext(courseId, contentId, 2);
+        assertFailure(() -> adapter().resolveDraftReference(viewer, stale, id(4), id(5)), 409,
+                "DRAFT_REVISION_CONFLICT");
+    }
+
+    @Test
     void resolveDraftReferenceRejectsMissingDraftReferenceAndBinding() {
         UUID courseId = id(1);
         UUID contentId = id(2);
