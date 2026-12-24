@@ -1,12 +1,12 @@
 # Elasticsearch 检索投影、发布一致性与恢复
 
-D0 草案 0.1.1，2026-12-05。依据 [Issue #33](https://github.com/iy88/se-course-project-2/issues/33)、[Issue #32](https://github.com/iy88/se-course-project-2/issues/32)、[ADR-03](../../decisions/adr/ADR-03-应用内RAG编排与模型服务适配.md) 和现有 [问答与历史](问答与历史.md) 契约。本文只定义生产设计；MVP 已验证的 Elasticsearch、`cross_fields`、kNN 和 RRF 行为作为实现参考，不直接成为生产状态协议。
+依据 [Issue #33](https://github.com/iy88/se-course-project-2/issues/33)、[Issue #32](https://github.com/iy88/se-course-project-2/issues/32)、[ADR-03](../../decisions/adr/ADR-03-应用内RAG编排与模型服务适配.md) 和现有 [问答与历史](问答与历史.md) 契约。本文只定义生产设计；MVP 已验证的 Elasticsearch、`cross_fields`、kNN 和 RRF 行为作为实现参考，不直接成为生产状态协议。
 
 ## 决策边界
 
 - PostgreSQL 是资料版本、提取快照、检索资格、发布指针、任务执行代次和问答历史的唯一事实源。Elasticsearch 是可重建的检索投影，不承担业务资格或活动版本判定。
 - Elasticsearch 同索引承载中文 BM25 与 dense vector kNN，问答、检索和模型模块协作完成召回、资格复核、重排、图文预算和生成。
-- PostgreSQL 的 `qa_index_chunk.embedding` 使用 pgvector 的 `vector` 类型保存文档向量，不建立 HNSW、IVFFlat 或其他 pgvector 向量索引。向量快照用于恢复和重建 Elasticsearch，不参与在线 ANN 查询。
+- PostgreSQL 的 `search_vector_snapshot.embedding` 使用 pgvector 的 `vector` 类型保存文档向量。快照用于恢复和重建 Elasticsearch，语义网络及推荐另通过冻结来源端口复用课程同代向量，在 PostgreSQL 执行离线精确距离计算。
 - PostgreSQL 的 embedding generation 记录实际模型 ID 和维度。列使用无固定维度的 `vector`，应用在写入和查询时校验维度；模型或维度变化创建新全库代和新 Elasticsearch 索引，不混用向量。
 - Redis 继续承担 Session、跨实例协调和短时通知；OSS 继续保存原件和图文派生对象。二者不保存 Elasticsearch 的权威活动指针。
 - 首版部署单个 Elasticsearch 节点，不要求搜索集群。应用实例保持同构多实例，共享 PostgreSQL、RabbitMQ、Redis、Elasticsearch 和 OSS。
@@ -21,85 +21,47 @@ Lucene 本地索引、`IndexWriter`、`SearcherManager`、本地索引卷和 pgv
 
 | 字段 | 类型或配置 | 用途 |
 |---|---|---|
-| `document_kind` | `keyword` | `chunk` 或 `manifest`，召回只匹配 `chunk` |
-| `chunk_id` | `keyword` | 项目稳定切片 ID |
-| `scope_key` | `keyword` | `materialId + publicationEpoch + buildAttempt` 的精确检索范围 |
-| `build_attempt` | `keyword` | 一次不可变写入尝试；重新执行已进入 ES 写入的阶段时必须换新值 |
-| `material_id` | `keyword` | 资格复核和清理 |
-| `material_version_id` | `keyword` | 固定资料版本 |
-| `material_file_id` | `keyword` | 固定文件身份 |
-| `embedding_generation` | `keyword` | 全库 Embedding 代 |
-| `publication_epoch` | `long` | 单资料发布代 |
-| `source_revision` | `long` | 发布时的源修订 |
-| `title`、`section`、`body` | `text`，CJK analyzer | BM25；字段权重由注册的索引配置确定 |
-| `embedding` | `dense_vector`，固定本代维度，cosine | kNN；仅在 Elasticsearch 中建立 ANN 索引 |
-| `chunk_count`、`chunk_digest` | `integer`、`keyword` | manifest 的可见性、条数和摘要校验 |
+| `document_kind` | `keyword` | `COURSE_METADATA`、`COURSE_OUTLINE`、`SECTION_BODY`、`MATERIAL` 或 `manifest`；召回按查询场景限定文档种类 |
+| `chunk_id`, `scope_key`, `build_attempt` | `keyword` | 稳定切片标识、精确投影范围及构建标识 |
+| `model_generation`, `subject_id`, `candidate_id` | `keyword` | 模型代、课程或资料主体及候选 |
+| `course_id`, `content_id`, `chapter_id`, `section_id` | `keyword` | 课程内容定位 |
+| `material_id`, `material_version_id`, `file_id` | `keyword` | 资料、版本及原件定位 |
+| `source_kind`, `source_locator` | `keyword` | 证据来源类型及定位 |
+| `publication_epoch` | `long` | 对象发布代 |
+| `title`、`section`、`body` | `text`，CJK analyzer | BM25 |
+| `embedding` | `dense_vector`，本代维度，cosine | Elasticsearch HNSW kNN |
+| `chunk_count`, `chunk_digest`, `document_digest` | `integer`、`keyword`、`keyword` | manifest 数量和投影摘要核对 |
 
-首版向量检索基线为 `dense_vector` cosine、`index_options.type=hnsw`、`m=16`、`ef_construction=100`；查询目标 `k=8`、初始 `num_candidates=64`，再按有界补召回规则扩大。该参数与 1 primary shard、0 replica 只作为实现和测试起点，正式值必须通过真实向量规模、P95、召回重合和段合并峰值验证。
-
-文档 ID 使用确定性摘要：
-
-```text
-SHA-256(embeddingGeneration + materialId + publicationEpoch + buildAttempt + chunkId)
-```
-
-同一 build attempt 的重放覆盖相同文档，不产生重复；不同 attempt 的文档 ID 和 scope 不同。每个 build attempt 另写一条稳定 manifest，记录有序切片 ID 摘要、条数、提取代、源修订和 attempt ID。合法空目标也必须写 manifest，不能以“没有搜索结果”代替成功发布。
+生产索引设置 1 primary shard、0 replica，HNSW 使用 `m=16`、`ef_construction=100`。运行时召回数与候选窗口由具体调用配置。文档 ID 由精确索引 scope 和稳定切片 ID 确定；每个 scope 另有一个标识同范围的 manifest。合法空目标也写零条 manifest，读取时核对范围、条数和摘要。
 
 ## PostgreSQL 向量快照
 
-`qa_index_chunk` 保存完整切片正文、来源定位、`embedding_model`、generation/epoch 目标及 `embedding vector`。该表不建向量索引。发布和恢复流程从这些快照构建 Elasticsearch，模型未变化时无需重新调用 Embedding。
-
-向量仍属于 PostgreSQL 备份与 PITR 范围。快照摘要与 generation 的模型、维度、切片清单共同构成可重建证明。发布事务只有在 PostgreSQL 快照与 Elasticsearch manifest 的条数、摘要和版本目标一致后才推进活动指针。
+`search_vector_snapshot` 按对象类型、主体、候选、发布代、模型代及切片键唯一保存向量、标题、文本、来源定位及投影文档，记录输入摘要、模型 ID 和维度。PostgreSQL 校验实际维度；快照包含在 PG 备份和恢复范围内。同模型代可从完整冻结快照恢复 ES 投影，模型换代才重新构建目标向量。语义计算通过共享只读端口消费课程向量。
 
 ## 发布协议
 
-批量上传的各个文件形成独立资料；审核生效、发布目标、活动指针、撤下和重试均以单资料为单位。一个版本可产生多条切片和多个派生图像，来源均关联该版本的唯一原件。
+课程和资料各自决定对象的候选、发布修订及业务指针。Search 使用 `search_index_attempt` 记录候选与尝试、输入摘要、模型代、预期与实际文档数、核验摘要和失败/重试信息。`search_active_scope` 登记核验过的活动投影范围，`search_scope_retirement` 和 `search_index_cleanup` 登记按精确范围清理的意图。业务可见性以领域当前指针为准。
 
-代次仍分为全库 `embeddingGeneration` 和单资料 `publicationEpoch`。同一资料的新发布代单调递增，全库换代、资料替换、撤下、修复和空清单沿用既有业务语义。
-
-1. **登记任务。** 审核通过事务登记待发布版本与 `qa_index_job`，记录预期活动版本和源修订，以及目标源修订（预期值加一）。当前活动修订在激活前保持原值；撤下立即推进活动修订并登记清理任务。任务带资料、全库代、发布代、目标版本、提取代、操作、执行代次和当前阶段；业务事务同时写公共 Outbox。重复业务决定沿用原意图，旧 Worker 或旧执行代次不能提交。
-2. **分配不可变 attempt。** MQ 执行准入时为新构建分配不可变 `buildAttempt`。同一有效执行代次可重放确定性批次；进入 ES 写入后再次执行必须换新 attempt，不得复用旧 scope。
-3. **冻结 PG 快照。** Worker 按 KD-03 的 `readBlocksForPublication` 读取待发布候选（重建当前版时使用其已冻结快照），生成切片并由 Model 完成事件交付向量，写入目标 generation/epoch/attempt 的 `qa_index_chunk` 和图文关系。写入后计算有序切片摘要、正文摘要和向量摘要；合法空目标写零条证明。
-4. **写 ES 目标。** 使用包含 attempt 的 deterministic document ID Bulk manifest 和全部 `chunk`。每批检查 HTTP 成功、`errors=false` 和每个 item 的结果；不能只看顶层响应。
-5. **刷新与验证。** 使用 `refresh=wait_for`，超时属于结果未知，按相同 attempt ID 重试后再核验。按该 attempt 的 `scope_key` 和 `document_kind` 查询 manifest、文档数、摘要及关键字段；禁止使用一次全局 `_cat/count` 代替目标级核对。
-6. **条件激活。** PostgreSQL 事务重新锁定任务，比较当前全库代、资料状态、版本、源修订、提取快照、预期活动发布代、attempt 和当前执行代次，业务版本发布时，在同一提交中把已通过待发布的版本置为 AVAILABLE、原版置为 SUPERSEDED，并更新活动源修订和活动指针指向已验证 attempt。撤下、全库换代或其他写入使前提不符时拒绝激活；待发布版本仍有效且仅全库代变化时，基于新活动代重新构建。事务内不执行 Elasticsearch I/O。
-7. **清理。** 只有新 attempt 激活且无在途读取后才按旧 `scope_key` 清理旧投影。清理失败不恢复旧版业务资格；任务可安全重放。
-
-全库换代使用同一协议准备完整候选代。候选 manifest 必须覆盖当时所有可用资料及合法零目标；期间发生生效、撤下或修复时更新候选清单。只有 PG 活动指针切换成功后，新 generation 才成为查询配置。
-
-Bulk 部分失败、连接中断或超时未知时保留当前 attempt 与诊断。重试依赖同一 attempt 内的确定性文档 ID 和目标摘要；验证成功后才能完成。候选构建或核验失败期间旧活动指针仍然有效。冷启动恢复将待发布候选与已激活投影分别对账。已写入但 PG 未激活的 attempt 不进入活动 scope，由后续精确清理处理。
-
-执行代次只能阻止旧 Worker 推进 PG 指针，不能撤销已经发出的网络请求。attempt 隔离因此是必要条件：接管者激活新 attempt 后，旧 Worker 即使迟到 Bulk 成功，也只写入自己的旧 scope，不能修改新活动的 manifest 或切片。查询、验证和清理始终使用 PG 指向的精确 attempt scope。
-
-索引按 PREPARE → EMBEDDING_WAIT → ES_WRITE_VERIFY → ACTIVATE 分段。PREPARE 冻结提取和切片输入并登记 Model 批量向量任务；任务保存阶段版本、目标及所需模型任务 ID 集合。完成事件锁后核对阶段、任务与输入引用，提交最后一批结果时一次性登记 ES 写入。各阶段提交下一意图后 ACK，等待向量不占用索引分片。正常阶段切换可引用本次已冻结的有效快照；若 ES 写入已开始后发生中断，重新执行分配新 build attempt，可复制经核验的 PG 向量快照，旧 Bulk 只影响旧 scope。全库重建按同样阶段为范围内资料分派子任务，检查所有对象与源修订后原子切换全库代。清理以精确旧 scope 为目标，执行时复核活动指针和保留规则。
+1. 审核通过生成候选，登记索引意图和公共 Outbox；课程与资料联合审核同时冻结各自候选。
+2. Worker 收到信号后领取仍有效的尝试，从领域端口取得冻结输入。分批生成切片并复用匹配的 PG 向量，缺失向量按配置调用 Embedding，检查输入摘要与维度后保存。
+3. 生成精确 scope 后通过 Elasticsearch Bulk 写切片和 manifest。请求使用 `refresh=wait_for`，逐 item 核查状态，随后核对指定 scope 的 manifest、文档数与文档摘要。部分失败、未知写入结果、缺清单及验证不一致均不发成功回执。
+4. 落库时复核当前尝试、执行归属和候选资格。课程或资料收到验证结果后，在业务事务中复核候选发布代并切换当前指针；联合发布等待双方最新证明，在同一个提交中激活。失败或迟到的候选留在不可见状态，依赖恢复后由有效重试或代次核对续作。
+5. 撤下、替换和退休即时更新业务资格，再按精确 scope 异步清理。旧执行者已发出的 Bulk 若迟到完成，只能写自己的 scope。清理失败经有界重试修复，旧投影仍无读取资格。
+6. 全库换代构建独立目标索引，逐范围核验与探测可查询性，复核 PostgreSQL 发布集合后切换模型代和索引名；索引版本变化使课程排名缓存重建。恢复同模型快照时先校验还原结果，缺少的投影由 PG 快照重建。
 
 ## 检索与候选一致性
 
-每次提问在 PostgreSQL 一致性快照中取得活动全库代、允许的资料版本及对应 `scope_key`。快照按资料的当前上线课程绑定筛选；上线或最后一个绑定失效通过 PostgreSQL 资格立即体现，无须重建内容投影。该集合是本次检索的唯一资格边界，不缓存为长期结果。
+材料型问答先从 PostgreSQL 取得活动向量代和符合上下文的资料版本与精确索引 scope。绑定是否仍有效由课程和资料模块核对；已上线范围的变化在领域事务提交时生效。无合格范围时返回空召回通道。
 
-查询使用 Elasticsearch `_msearch`：
+BM25 和 kNN 分别请求 Elasticsearch `_search`，禁止部分分片结果。两路均过滤 `MATERIAL`、活动模型代和 scope；BM25 使用 CJK 分词、`cross_fields`、`title^2,section,body`，kNN 使用同代查询向量和 cosine。单路窗口为 `max(limit × 4, 20)`，kNN 候选池为 `max(窗口 × 2, 40)`。ES 返回切片身份与得分，搜索服务依据同一 scope 从 PG 冻结快照读证据正文、定位和媒体关系，每路按稳定证据身份去重后保留请求数。scope 错配、快照缺失和分片异常均按依赖错误处理。正式问答在自己的证据流水线融合通道、重排并复核选中材料。对课程搜索的按窗口补候选及按课程融合见[课程与关联资料混合检索](课程与关联资料混合检索.md)。
 
-- BM25 leg 使用 CJK 分词、`cross_fields` 和注册的字段权重，过滤 `document_kind=chunk`、活动 generation 和 `scope_key` 集合。
-- kNN leg 使用同一过滤条件、固定本代维度、cosine 和配置化的 `k`、`num_candidates`。
-- 两路返回稳定切片 ID，应用按 RRF 融合；常数、候选数和字段权重进入索引/检索配置版本，便于回放和 A/B 对比。
-
-活动 scope 使用 PG 当前指针指向的已验证 attempt，不使用逻辑目标下的“最新 attempt”或未验证 attempt。活动目标集合超过 Elasticsearch `terms` 上限时，按稳定哈希拆成互斥 cohort；每个 cohort 分别产生 BM25 排名和 kNN 排名，再先把同一路的 cohort 结果按原始分数、distance 和稳定 chunkId 合并为该路全局排名，最后才执行 BM25/kNN RRF。
-
-补召回必须有界且按渠道执行：
-
-- **BM25** 使用 `search_after` 继续翻页，页大小、最大扫描条数和总期限由检索配置限制。
-- **kNN** 固定窗口不能靠翻页扩展；按配置阶梯同步增大 `k` 与 `num_candidates`，例如从目标数逐档扩至上限，去重后重新合并。不可只扩大返回数而保持候选池不变。
-- 每次扩大后按 PG 当前活动指针复核候选。达到目标数、所有覆盖范围耗尽或触及上限后停止。
-
-如果所有 cohort 和依赖均成功但合格候选确实不足，返回明确的“可用证据不足”；如果任一 ES 请求失败、超时、结果不完整或 PG 资格复核无法完成，则返回依赖失败或可重试错误。
-
-生成向模型发送前、模型完成后再次复核版本与访问资格。撤下事务提交即失去业务资格，不依赖 Elasticsearch refresh 或物理删除。
+最终向模型发证据前按当前版本和资格复核。撤下事务提交即失去业务资格，无需等待 Elasticsearch refresh 或物理删除。
 
 ## Reranker 与图文证据
 
-所有 Web 问答走 `/api/ask`，成功召回后使用配置的百炼 Reranker 对当前候选重排，再按现有前四条证据预算组装文本和图片。Reranker 模型变更只影响新请求，不重建 Elasticsearch 或 PG 向量。
+正式 Web 问答通过 `POST /api/v1/qa/sessions/{sessionId}/generations` 登记生成，通过 `GET /api/v1/qa/sessions/{sessionId}/events` 读取会话 SSE。在可用候选非空时调用配置的 Reranker；生成模块按配置、媒体限制和上下文预算选取证据并组装文本和图片。Reranker 模型变更只影响新请求，无需重建 Elasticsearch 或 PG 向量。
 
-离线 `/api/recall` 和召回基准直接返回混合召回候选，不调用 Reranker。测试分别记录离线候选的 Hit@k 和 Web 最终回答质量。
+召回基准直接读取混合召回候选，通过 Hit@k 等指标衡量；实验台的 `/api/recall` 和 `/api/ask` 仅供实验。正式 Web 问答分别验证依赖故障、材料资格、重排、图文注入及最终回答。
 
 图片关系保留在 PostgreSQL 冻结提取快照中。Elasticsearch 只携带定位必要字段，不保存图片字节或长期 URL。重排后选图仍复核当前版本、权限、活动发布代和媒体预算。
 
@@ -109,7 +71,7 @@ Bulk 部分失败、连接中断或超时未知时保留当前 attempt 与诊断
 - PostgreSQL、RabbitMQ、Redis、Elasticsearch 和 OSS 都是生产运行依赖。材料型问答在 Elasticsearch 不可用、投影未验证或资格快照不可取得时返回依赖不可用；不得把空结果当作“资料不足”。
 - 非检索功能不被 Elasticsearch 健康状态无条件拖垮。应用 liveness 只检查进程，readiness 区分通用接入能力、异步投递能力和材料型 RAG 能力；发布后验证分别探测 PG、RabbitMQ、Redis、ES、OSS 和模型 API。
 - 共享 MQ 触发索引阶段；channel 关闭后重投未确认阶段，旧执行代次不能推进终态。启动迁移只有一个受控入口。
-- `qa_index_job` 采用 `executionEpoch／executionAttemptId` 条件写回，`buildAttempt`、`publicationEpoch` 与 `searchRecoveryEpoch` 继续作为业务代次。已进入 ES 写入的阶段在重投后换执行代次与 build attempt；旧执行者无法激活旧 scope。公共投递、重试和人工补偿见[异步任务与可靠事件](异步任务与可靠事件.md)。
+- 索引尝试按恢复代次、领取归属、发布代、索引 scope 和候选资格核对后写回。独立 scope 隔离可能迟到的 Elasticsearch 写入。公共投递、重试和人工补偿见[异步任务与可靠事件](异步任务与可靠事件.md)。
 - Elasticsearch 日志不记录正文、问题、完整向量、密码或 Authorization；应用日志仅记录目标键、计数、摘要前缀、状态和请求 ID。
 
 ### 依赖故障与降级矩阵
@@ -130,7 +92,7 @@ Bulk 部分失败、连接中断或超时未知时保留当前 attempt 与诊断
 
 ## 恢复与跨存储一致性
 
-Elasticsearch 备份只用于加速恢复，不能成为版本权威。每次执行器启动、索引恢复、节点替换或回退快照时，在 PostgreSQL 推进单调 `searchRecoveryEpoch`，旧世代的投影验证记录立即失效。
+Elasticsearch 备份用于加速恢复。执行器启动、恢复或节点替换时对照 PostgreSQL 的活动模型代、投影范围及当前恢复闸门检查。需要重建时以恢复代次限制候选写入和激活，旧运行代的任务不能提交恢复结果。
 
 1. 暂停材料型检索和发布。
 2. 从 PostgreSQL 读取活动全库代和全部活动发布目标。

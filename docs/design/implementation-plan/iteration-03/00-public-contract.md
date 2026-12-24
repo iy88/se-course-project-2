@@ -20,9 +20,9 @@
 
 | ID | method/path | owner | 输入 / 成功 |
 |---|---|---|---|
-| QA-14 | GET /qa/capabilities | 01 | 登录后返回当前模型的 generationOptionsCapabilities 和附件限制 attachmentLimits（每问 maxCount、单文件 maxBytes），不创建会话 |
+| QA-14 | GET /qa/capabilities | 01 | 登录后返回 `{configVersion,generationOptionsCapabilities,attachmentLimits:{maxCount,maxBytes}}`。`configVersion` 是生效的生成选项、附件限制和可选秘密引用版本的 SHA-256 摘要，以 64 个小写十六进制字符返回。读取不创建会话 |
 | QA-01 | POST /qa/sessions | 01 | origin + courseId?/sectionId?/materialVersionId?（按入口必填，禁止无关字段）；201 SessionSnapshot；来源服务核验 |
-| QA-02 | POST /qa/sessions/{sessionId}/generations | 01 | GenerationRequest → 202 GenerationAccepted |
+| QA-02 | POST /qa/sessions/{sessionId}/generations | 01 | GenerationRequest → 202 GenerationAccepted。已确认写事务回滚的死锁或序列化冲突最多重试一次；耗尽或等待中断返回 503 `TRANSACTION_RETRY_EXHAUSTED` |
 | QA-03 | GET /qa/sessions/{sessionId}/events | 03 | 可选 `Last-Event-ID` 为非负十进制序号。成功返回 200 text/event-stream，非法序号返回 400，连接超额返回 `429 QA_SSE_CONNECTION_LIMITED` |
 | QA-04 | GET /qa/sessions | 01 | page/size 按公共契约；200 本人非删除且已有提问列表，lastActivityAt/id 降序 |
 | QA-05 | GET /qa/sessions/{sessionId} | 01 | answerVersionId?；200 SessionSnapshot + sibling navigation |
@@ -43,7 +43,7 @@
 | 本人额度（I02 既有） | GET /account/llm-quota | 04 | 200 MyLlmQuotaView，供账号设置与问答工作区复用 |
 | FB-01–09 | 沿现有 feedbacks / feedback-inbox 路径 | 04 | 增 answer/citation target；原 I02 类型不变 |
 | FB-06 改派候选人 | GET /feedbacks/{feedbackId}/assignment-candidates | 04 | 管理员查询当前合格维护人。问答反馈的管理员候选人由 A-13 提供 |
-| ST-05–07 | 沿现有 admin/statistics / admin/llm-calls[/summary] | 04 | 提问事实与真实三种模型操作；provider+model 联合筛选 |
+| ST-05–07 | 沿现有 admin/statistics / admin/llm-calls[/summary] | 04 | 提问事实与真实三种模型操作；按 provider、model、purpose、outcome 筛选。汇总、模型分组和可选日桶均含 `cacheHitInputTokens` 与 `authorizedUnsentCount`；分页和计数规则见 [ST-06/07](../../detailed-design/interfaces/学习统计.md#st-06-llm-调用汇总) |
 
 问答请求由 QA 接口受理，模型与检索在应用内执行。QA-09 为应用内证据读取接口。A-31/A-32 管理员 Session/CSRF，幂等键作用域与 D0 一致。除 A-32 SELECTED 的选中账号不存在/不再适用按 D7 返回 409 ACCOUNT_SELECTION_STALE 外，A-29/A-14 路径对象不存在返回 404。QA-08 沿用 I02 正式打开的 visitId 规则：每次主动打开生成新 ID，同次重试复用，缺省由服务端生成。按账号与 visitId 去重，每次重放重新鉴权，同键异目标 409。拒绝或签发失败不登记；浏览器跟随 Location，不调用 M-20。QA-12 临时附件不计学习资料访问。
 
@@ -55,9 +55,9 @@ GenerationRequest 为判别联合，各操作可独立携带 `options`：
 - ASK {requestId,operation:"ASK",text?,attachmentIds?,base:{tailAnswerVersionId|null,historyRevision}}；文本非空或已确认有效附件至少一项。
 - EDIT {requestId,operation:"EDIT",targetMessageId,text,attachmentIds?}；目标为本人用户版本；省略附件继承原集合，[] 清空；原问题已有依赖仍纳入历史校验。
 - REGENERATE {requestId,operation:"REGENERATE",targetMessageId}；目标为未删终态回答；手动失败重试走此操作。
-- options {queryRewriteEnabled?,thinkingLevel?}。查询改写默认关闭。新请求省略思考强度时，保留 requested.thinkingLevel 为 null，effective.thinkingLevel 为 MEDIUM。可选档位为 OFF、LOW、MEDIUM、HIGH，按 QA-14 公布的能力选择。模型不支持解析后的档位时返回 422 QA_MODEL_OPTION_UNSUPPORTED。选项只影响下一次提问、编辑或重新生成。同键重放使用冻结值，重新生成保留之前回答的选项快照。仅支持当前 v2 格式。
+- options {queryRewriteEnabled?,thinkingLevel?}。查询改写默认关闭。新请求省略思考强度时，保留 requested.thinkingLevel 为 null，effective.thinkingLevel 为 MEDIUM。可选档位为 OFF、LOW、MEDIUM、HIGH，按 QA-14 公布的能力选择。模型不支持解析后的档位时返回 422 QA_MODEL_OPTION_UNSUPPORTED。选项只影响下一次提问、编辑或重新生成。同键重放使用原请求冻结的选项。新 `requestId` 的重新生成按本次 `options` 解析，目标回答保留自己的选项快照。仅支持当前 v2 格式。
 - 202 {questionVersionId,answerVersionId,historyRevision,requestId,sync:"CURRENT"|"REFRESH_REQUIRED",streamUrl,snapshot?}。同会话 requestId + 规范负载 hash 重放返回原 IDs/当前同步视图；异负载 409 REQUEST_ID_REUSED。先去重再判忙；已删除结果不复活（404）。普通 ASK 旧路径/修订仍在服务端当前完整路径后追加并返回 REFRESH_REQUIRED；客户端不得再次发送。引用本人已删 tail 时 409 HISTORY_CHANGED。分支操作返回新路径快照。单活动生成槽覆盖排队、运行和等待重试；冲突 409 GENERATION_IN_PROGRESS。EDIT/REGENERATE 原祖先路径固定；删除只删用户目标及全部后代，不删同级；过期修订 409 HISTORY_CHANGED，助手消息删除 422。
-- 续作前先区分首次新选附件与历史依赖：新选附件未确认、他人/跨会话不可见按 404，过期沿用 410 ATTACHMENT_EXPIRED，规格非法 422 INVALID_REQUEST，存储未知 503；均不修改会话归档状态、不创建版本/任务/预算。历史依赖（完整路径、目标原问题及原回答，包括编辑前的原附件和实际送入但未被正文引用的依据）任一已被替代、撤下、确证缺失或临时附件过期 → 同事务归档、修订/事件推进，409 SESSION_ARCHIVED + snapshot，无新消息/任务/预算；未知故障 503，不归档。读历史/有效原文继续可用；归档禁止生成/编辑/切换写/新问答反馈，删除整会话仍按保留规则。软删除不撤销先绑定的合法反馈证据。已准入请求按 DEC-118 冻结，不在成功终态复核来源。
+- 续作前先区分首次新选附件与历史依赖：新选附件未确认、他人/跨会话不可见按 404，过期返回 410 ATTACHMENT_EXPIRED、确证缺失返回 410 ATTACHMENT_MISSING，规格非法 422 INVALID_REQUEST，存储未知 503；均不修改会话归档状态、不创建版本/任务/预算。历史依赖（完整路径、目标原问题及原回答，包括编辑前的原附件和实际送入但未被正文引用的依据）任一已被替代、撤下、确证缺失或临时附件过期 → 同事务归档、修订/事件推进，409 SESSION_ARCHIVED + snapshot，无新消息/任务/预算；未知故障 503，不归档。读历史/有效原文继续可用；归档禁止生成/编辑/切换写/新问答反馈，删除整会话仍按保留规则。软删除不撤销先绑定的合法反馈证据。已准入请求按 DEC-118 冻结，不在成功终态复核来源。
 - 422 QA_CONTEXT_LIMIT_EXCEEDED（可在受理前确定）；503 QA_CONTEXT_COUNT_UNAVAILABLE；受理后才发现走失败终态。429 MODEL_BUDGET_EXCEEDED（Retry-After 对应耗尽窗）；429 MODEL_BUDGET_CONCURRENCY_LIMITED（非窗口到期承诺）；已受理后走终态失败码。供应商限流与用户额度不可混淆。
 
 ## 共享响应与唯一原文字段

@@ -10,6 +10,8 @@
 4. 问答 UI：history/header/message list/composer/branch/edit/delete/read-only renderer；Fake 02/04 props 及同源 QA v3 fixture；使用 Fetch SSE parser、连接代次、游标/快照、增量、断线重连；解析 `thinking/content` 唯一原文、delta `{channel,textAppend}`、来源增删变化与稀疏 ordinal，思考缺失隐藏而不是造摘要；不把 assistant-ui 当权威历史。共用 Markdown、动态行高、键盘/移动。
 5. 上下文圆环、Token 投影（消费 03），挂载 02/04 组件，不改 shared router/AppShell；03 按共享 props 一次接线。
 
+QA-02 写入事务仅在 PostgreSQL 死锁（`40P01`）或序列化冲突（`40001`）且已确认回滚时重试一次。再次尝试前重新读取计划和探测依赖。重试耗尽或等待中断时返回 503 `TRANSACTION_RETRY_EXHAUSTED`。浏览器重发同一请求复用原 requestId。QA-14 由工作区在创建会话前请求，返回配置摘要、生成选项和附件限制；首次发送或上传才申请会话 ID。
+
 ## 独立验收
 
 真实 PG 两连接：同 requestId 同负载只一条，异负载 409；不同请求竞争单槽；旧路径 ASK 更新提示不重发；EDIT/REGENERATE 同级、父链、失败正文/思考前缀保留但不进下一轮供模；删除/归档与受理/反馈互斥、事务回滚无事件；跨用户/待批教师/管理员本人权限；历史依赖失效/附件过期归档而首次新选失效附件仅拒绝本次输入、未知 503 不归档。前端 fixture 验证新会话、历史分页、版本导航、旧 snapshot 丢弃、delta 缺口重连、双通道、空思考、跨帧 cite、稀疏编号、失败保留、附件忙/额度拒绝/超限/只读、移动端和长历史滚动。提交运行证据；03 真流及 02/04 真端口在 05 复验。

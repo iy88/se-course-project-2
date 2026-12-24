@@ -7,6 +7,20 @@ Version-Datetime: 2026-12-24T16:08:00+08:00
 
 课笺（Kejian）是面向课程学习的智能检索与问答系统。课程搜索将关键词匹配与语义检索结合，帮助用户从课程、章节和关联资料中找到相关内容。智能问答通过检索增强生成（RAG）提供带引用的回答，支持查询改写和上传附件提问。
 
+## 技术栈
+
+| 模块 | 主要技术 | 用途 |
+| --- | --- | --- |
+| 双端前端 | React 19、TypeScript 7、Rsbuild、TanStack Router / Query | 构建业务端和管理端，管理路由与服务端数据 |
+| 内容与交互 | Tiptap、Cytoscape.js、assistant-ui | 编辑 Markdown 正文、展示知识网络、呈现多轮对话 |
+| 后端服务 | Java 27、Spring Boot 4.1、Spring MVC、Spring Data JPA | 提供 REST API，通过 SSE 流式推送问答结果 |
+| 数据持久化 | PostgreSQL、pgvector、Flyway | 存储业务数据与向量快照，管理数据库迁移 |
+| 混合检索 | Elasticsearch、BM25、kNN、RRF | 结合关键词与向量检索，融合多路排名 |
+| 智能问答 | 阿里云百炼（DashScope）、应用内 RAG | 查询改写、文本向量化、证据重排与回答生成 |
+| 异步处理与限流 | RabbitMQ、Redis | 分发后台任务，跨实例共享模型调用配额 |
+| 文件存储 | 阿里云 OSS | 存储课程资料、封面和问答附件，支持签名直传与访问 |
+| 测试与交付 | JUnit、Playwright、GitHub Actions、Jenkins、Nginx | 自动化测试、持续集成、部署与反向代理 |
+
 ## 多路融合搜索
 
 登录后，系统并行检索三类内容。每一路都用 **BM25** 匹配关键词，同时用 **kNN 向量检索**查找语义相近、措辞不同的内容。三路检索共享同一个查询向量。

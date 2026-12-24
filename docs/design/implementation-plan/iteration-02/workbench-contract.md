@@ -10,7 +10,7 @@ OpenAPI 是本节线格式的唯一来源。这里补授权、对象关系及跨
 | 02 供 01 选取 | `GET /courses/{courseId}/draft/material-options` | 先用 `CoursePorts.requireDraftAccess` 校验当前编辑权限及 contentId、draftRevision；再分页返回可绑定的已确认逻辑文件。不返回物理版本或短签；真正保存草稿绑定仍重新验证 |
 | 02 草稿／原件预览 | `GET /material-versions/{versionId}/preview`、`GET /courses/{courseId}/draft/sections/{sectionId}/references/{referenceId}/preview` | 原件预览验证资料维护权限与精确 fileId；课程预览用 `CoursePorts.resolveDraftReference` 验当前引用与 revision，由 02 重新确认可打开原件后签发。两者均为短签 302、私有 no-store、零访问事实，不回退正式入口 |
 | 01／02 人工发布重试 | `POST /admin/course-publications/{contentId}/retry`、`POST /admin/material-publications/{versionId}/retry` | 仅管理员；业务方复核候选仍是有效失败候选，之后调用 03 的 `requestRetry`。同键重放返回同一 attempt；新键不得并起活跃执行，候选变化或作废为 409。202 只表示受理，不能切指针，也不是 M-19 提取重试 |
-| 共用通知 | `GET /notifications`、`GET /notifications/unread-count`、`POST /notifications/{notificationId}/read` | 复用 NT-01～03；FB-08 不设另一套 URL、不建第二份已读状态。标题摘要、reason 兼容与原 transferId 按现有通知契约；只返回业务标识，业务详情重新鉴权 |
+| 共用通知 | `GET /notifications`、`GET /notifications/unread-count`、`POST /notifications/{notificationId}/read` | FB-08 映射 NT-01～03，按本人读取统一收件箱。列表以 `summary` 显示摘要，以 `readAt` 判断未读，通过 `subjectType,subjectId` 定位业务，指定课程移交通知额外返回原 `transferId`。业务详情重新鉴权。 |
 
 ## 联调样例
 

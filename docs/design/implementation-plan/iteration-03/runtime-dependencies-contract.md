@@ -1,6 +1,6 @@
 # I03 运行时与可靠消息
 
-角色重构由 [#111](../09-运行角色隔离.md) 交付，部署验证归 [I03-05](05-release.md#生产发布与发布后验证)。沿用同一应用、现有 Outbox、MessageEnvelope、PG LISTEN/NOTIFY 提交后唤醒、RabbitMQ Spring AMQP、恢复扫描仅兜底。参照 [I02 runtime](../iteration-02/runtime-dependencies-contract.md)、[ADR-05](../../decisions/adr/ADR-05-问答增量持久化与分发.md)、[ADR-06](../../decisions/adr/ADR-06-公共运行时与模块专用执行适配.md)。现有 exchange project2.task Direct、project2.event Topic、project2.dead Direct。任务 queueGroup.shard，事件 eventType.subscriber.shard，按 I02 UUID SHA-256 前四字节取模；登记时固定路由。信封原字段及 payloadRef，载荷由 PG 冻结引用读，不发正文、图片、向量、签名、凭据或收件名单。以下新逻辑路由待共享基线编解码和 .env 拓扑一次注册。
+角色重构见 [#111](../09-运行角色隔离.md)，部署验证见 [I03-05](05-release.md#生产发布与发布后验证)。API 和 Worker 的业务事务登记 Outbox，由 Scheduler 发布，Worker 消费并提交回执。任务走 `project2.task` Direct，业务事件走 `project2.event` Topic，死信走 `project2.dead` Direct。分片依据业务 UUID 的 SHA-256 前四个字节确定，登记时固定路由。信封和 `payloadRef` 只携带标识、版本、派发号、冻结配置或结果引用；问答正文、图像和向量从 PostgreSQL 与已授权的对象读取。相关边界见 [I02 runtime](../iteration-02/runtime-dependencies-contract.md)、[ADR-05](../../decisions/adr/ADR-05-问答增量持久化与分发.md)和[ADR-06](../../decisions/adr/ADR-06-公共运行时与模块专用执行适配.md)。
 
 | 逻辑路由（后接 shard） | 生产→消费 | payloadRef 所指记录/校验 |
 |---|---|---|
@@ -8,13 +8,13 @@
 | qa.deadline | 03 → 03 | generationId,deadline；延迟检查，终态 no-op |
 | model.query-embedding | 03 → 03 | taskId,itemId,dispatchNo；QUERY |
 | model.rerank | 03 → 03 | taskId,itemId,dispatchNo |
-| model.generate | 03 → 03 | taskId,itemId,dispatchNo（规划若用 LLM 同组独立 purpose） |
+| model.generate | 03 → 03 | 规划和流式生成读取 `taskId,itemId,dispatchNo` 与冻结选项；同路由的 `qa_title` 载荷仅为标题任务 ID，分派号由信封携带 |
 | model.completed.qa | 03 → 03 | taskId,businessRef,state,resultRef；当前阶段/任务 |
 | qa.question-accepted.statistics | 01 → 04 | eventId 指向 qa_question_activity；去重 |
 | qa.attachment.cleanup（无分片） | 02 → 02 | payloadRef 为 `attachment:<attachmentId>`／`upload:<uploadId>`／`object:<objectId>`；覆盖票据过期、附件到期后的提取缓存回收、会话撤销与孤儿派生对象清理。已确认附件自然到期时，OSS 生命周期负责删除原件和派生对象，已缺失对象幂等成功 |
 | notification.inbox（已有） | 04 → 现有通知模块 | intent ID；原事件键/接收快照 |
 
-索引及 I02 Embedding 队列不重复创建。每阶段提交业务状态/结果/下一 Outbox/消费回执后 ACK；重复/过时确认不再发调用，失败按既有重投/死信机制；等待下游不占 delivery。生成 QUEUED→RUNNING→COMPLETED/FAILED，stage ACCEPTED→PLAN（必要时）→QUERY_EMBEDDING→RETRIEVAL→RERANK→PREPARE→GENERATE→TERMINAL；无合格证据可走标注通用知识/资料不足分支，依赖故障不能伪装空命中。每阶段 CAS stageRevision+activeModelTaskId，以当前进度截止时间为准，超时复核完成凭证后成功或失败，不复活；后台自动重试仅明确可重试、未提交且能证明未落盘可见输出、供应商受理非未知；同 answer 新 attempt；迟到旧代次丢弃，显式重试新回答。Model 状态沿 D0 QUEUED/RUNNING/RETRY_WAIT/SUCCEEDED/PARTIAL_FAILED/FAILED。
+Worker 提交阶段结果、业务状态、后续 Outbox 和消费回执后 ACK。生成状态为 `QUEUED → RUNNING → COMPLETED / FAILED`。阶段为 `ACCEPTED → PLAN`（开启查询改写）`→ QUERY_EMBEDDING → RERANK → GENERATE → TERMINAL`，关闭改写时从 `ACCEPTED` 直接进入 `QUERY_EMBEDDING`。ES 召回和资格复核在 `RERANK` 中执行，候选非空时调用供应商；候选恢复和供模输入组装在 `GENERATE` 中执行。实际无合格证据时显示通用知识或资料不足，依赖故障交付相应失败码。Worker 按 `stageRevision`、`activeModelTaskId`、分派号和执行代次校验，过期时复核完成凭证再收口。明确可重试、可证明可见输出未落盘且供应商受理结果明确时，原回答可登记新调用尝试；显式重生成创建同级回答。Model 任务状态为 `QUEUED`、`RUNNING`、`RETRY_WAIT`、`SUCCEEDED`、`PARTIAL_FAILED`、`FAILED`。
 
 ## 流与 Redis
 
@@ -23,14 +23,22 @@
 | Redis 资源（P=REDIS_NAMESPACE） | 内容/原子性 | 故障 |
 |---|---|---|
 | P:qa:stream:wake:v1（Pub/Sub channel） | sessionId,throughSeq；无持久 TTL；提交后提示 | 唤醒丢失有界 PG 补查/快照；不靠 Redis 恢复正文 |
-| P:{qa:sse:<accountId>}:connections 及会话/重连租约 | 账号与会话跨实例额度租约：ZSET connectionId→expiry ms，唯一 leaseToken，Lua 原子清理/上限/续租/释放，TTL ≥ 最后有效许可；每连接独立续租账号与会话额度且令牌/未过期必须匹配；实例本地额度与重连频率（窗口计数）在关闭后释放/按退避恢复；初始值由部署验证（测试至少允许 2 页同会话订阅）；具体键名由 K 与消费测试一次锁定，不在本稿猜未验证键 | 续租失败/超时/结果不明或任一租约不匹配即停私有发送、清队列并关闭；不发新许可；旧连接核验失败停止私有数据并关闭；重连按退避，鉴权失败停连 |
-| P:{model:<quotaGroup>}:budget / inflight | 同槽 Hash+ZSET；Redis TIME 请求/token 预算与并发原子准入，按 provider+model 有效共享配额组，许可 ID=callId，sendBefore/expiresAt，沿 I02 continuity guard | 断连、重启、部分键丢失连续性不明停发，完整计数窗+最长许可生命周期恢复；实际调用前再次核验发送期限；不能用本地计数绕过 |
+| `P:{qa:sse:<accountId>}:connections`、`P:{qa:sse:session:<sessionId>}:connections`、`P:{qa:sse:instance:<instanceId>}:connections` | 依次取得账号、会话和实例租约，失败时释放此前已取得的租约。各 Redis 键内以 ZSET 和原子操作清理过期租约、校验限额、续约与释放，连接持续检查三项租约 | 续租失败、超时或任一租约不匹配时停止发送私有数据、清队列并关闭连接；鉴权失败停止重连 |
+| `P:{model:<effectiveGroup>}:budget`、`:inflight`、`:continuity` | 供应商组、provider 和 model 组成有效共享配额组，以 Redis TIME 在同槽执行请求数、Token 预算与并发准入。许可按 callId 标识并包含发送期限与失效时间 | 断连、重启或部分键丢失导致连续性不明时暂停新出站，待完整计数窗和最长许可生命周期后恢复。实际发送前复核期限 |
 
 Embedding 沿现有 P:{embedding:<group>} 键与 #112 修复，同模型共享一个准入组，不为 QA 另造配额。账号 5h/7d 权威 PG，不新增 Redis 账号预算账本。SSE 心跳、授权复核及补查有界，不作为生成轮询；账号退出、停用、删会话或续租失败即断流；慢订阅有界队列/背压关闭，不取消生成。代理 no buffering、no-store，断线 snapshot 恢复。流事件保留及裁剪只移连续前缀，不能回退 seq。
 
-## 配置交接（新增键为设计候选，03 一次同步 dev/prod/example/校验）
+## 生效配置
 
-现有 EMBEDDING_*、APP_LLM_QUOTA_*、REDIS_NAMESPACE、MQ 配置继续。QA_GENERATION_DEADLINE_MS、QA_STREAM_BATCH_MAX_MS/BYTES/ITEMS、QA_STREAM_EVENT_RETENTION_SECONDS、QA_SSE_HEARTBEAT_SECONDS、QA_SSE_LEASE_SECONDS、QA_SSE_MAX_CONNECTIONS_PER_ACCOUNT、QA_SSE_MAX_CONNECTIONS_PER_SESSION（候选）、QA_SSE_RECONNECT_LIMIT_PER_ACCOUNT（候选）、QA_SSE_MAX_PENDING_BYTES、QA_SSE_CATCHUP_LIMIT、QA_ATTACHMENT_UPLOAD_WINDOW_SECONDS、QA_ATTACHMENT_UPLOAD_URL_TTL_SECONDS、QA_ATTACHMENT_READ_URL_TTL_SECONDS、QA_ATTACHMENT_MAX_BYTES/COUNT、QA_MEDIA_MAX_BYTES/COUNT、LLM_MODEL_ID、LLM_CONTEXT_LIMIT_TOKENS、LLM_INPUT_LIMIT_TOKENS、LLM_THINKING_INPUT_LIMIT_TOKENS、LLM_MAX_OUTPUT_TOKENS、RERANK_MODEL_ID、MODEL_QUOTA_GROUP/REQUESTS_PER_MINUTE/TOKENS_PER_MINUTE/MAX_INFLIGHT、MODEL_CALL_TIMEOUT_MS、MODEL_MAX_ATTEMPTS；每种模型可独立配置且共享组一致。模型/限制/容量由最终真实环境与 Q-01 定标，必填生产项不以测试值替代；测试用可控时钟小限额。附件独立 bucket、endpoint、凭证复用现有 adapter 配置命名（核对现有实际 key 再登记，不硬造同义变量）。模型配置、网络 I/O 与业务事务隔离。指标低基数，只输出阶段/结果/耗时/水位/积压，不记录正文、思考、对象键、签名或凭据。**D6**：后续仅集成人可由程序受控加载 `backend/.env.dev` 做最小真实 OSS/百炼验证，隔离合成样例且只清理本次对象；不得把凭据交给代理、CI 或测试替身；本轮无真实外部调用。D7 A-32 选择基线/读视图不新增外部依赖。
+| 能力 | 应用读取的配置与约束 |
+| --- | --- |
+| MQ 与执行 | `QA_MQ_SHARD_COUNT`、`QA_GENERATION_DEADLINE_MS`、`QA_GENERATION_MQ_CONSUMER_CONCURRENCY`、`QA_GENERATION_MQ_CONSUMER_PREFETCH`、`QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS`、`QA_GENERATION_RECOVERY_SCAN_LIMIT`。不同角色按运行配置装配。 |
+| 流写入及 SSE | `QA_STREAM_BATCH_MAX_MS`、`QA_STREAM_BATCH_MAX_BYTES`、`QA_STREAM_BATCH_MAX_ITEMS`、`QA_STREAM_EVENT_RETENTION_SECONDS` 控制批次与事件保留。`QA_SSE_HEARTBEAT_SECONDS`、`QA_SSE_LEASE_SECONDS`、`QA_SSE_MAX_CONNECTIONS_PER_ACCOUNT`、`QA_SSE_MAX_PENDING_BYTES`、`QA_SSE_CATCHUP_LIMIT` 控制订阅。会话连接上限取账号上限，实例取 `max(16, 16 × 账号上限)`，样例为每账号 4、每会话 4、每实例 64。 |
+| 附件与媒体 | `QA_ATTACHMENT_UPLOAD_WINDOW_SECONDS`、`QA_ATTACHMENT_UPLOAD_URL_TTL_SECONDS`、`QA_ATTACHMENT_READ_URL_TTL_SECONDS`、`QA_ATTACHMENT_MAX_BYTES`、`QA_ATTACHMENT_MAX_COUNT` 控制上传、确认和打开。独立 `OSS_QA_BUCKET` 使用 `OSS_QA_REGION` 与 `OSS_QA_ENDPOINT`，后两项同时未配置时采用公共 `OSS_REGION` 与 `OSS_ENDPOINT`。生成供模媒体预算由 `RagPipeline.Budget.defaults()` 提供。 |
+| 模型与计量 | `DASHSCOPE_GENERAL_MODEL`、`DASHSCOPE_RERANKER_MODEL`、`DASHSCOPE_EMBEDDING_MODEL` 选择供应商模型。`LLM_CONTEXT_LIMIT_TOKENS`、`LLM_INPUT_LIMIT_TOKENS`、`LLM_THINKING_INPUT_LIMIT_TOKENS`、`LLM_MAX_OUTPUT_TOKENS` 控制生成上下文；`QA_PLAN_*`、`QA_RERANK_MIN_SCORE`、`QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED`、`QA_HISTORY_VECTOR_WEIGHT` 控制检索规划、重排与历史召回。 |
+| 模型准入 | `MODEL_QUOTA_GROUP`、`MODEL_REQUESTS_PER_MINUTE`、`MODEL_TOKENS_PER_MINUTE`、`MODEL_MAX_INFLIGHT`、`MODEL_CALL_TIMEOUT_MS`、`MODEL_MAX_ATTEMPTS` 和执行租约控制生成／重排端口。Embedding 维持既有 `EMBEDDING_*` 准入，账号额度由 PostgreSQL 策略及 `APP_LLM_QUOTA_*` 初始化和计价配置管理。 |
+
+真实 OSS 与百炼验收按 D6 使用隔离环境和合成样例，操作范围限于本次对象；已执行场景见 [接口验收表](05-api-acceptance.md)。指标只记录阶段、结果、耗时、水位和积压等批准字段。
 
 开发与生产样例以 [qwen3.8-flash 模型规格](https://help.aliyun.com/zh/model-studio/qwen3-8-flash) 为基准。上下文总量为 1,000,000 Token，关闭思考时可输入 991,808 Token，低、中、高档可输入 983,616 Token。旧配置未指定 `LLM_THINKING_INPUT_LIMIT_TOKENS` 时沿用基础输入上限。输出最多 131,072 Token。达到对应输入上限时，关闭档还可请求 8,192 Token，开启档扣除偏差后可请求 16,374 Token。输入按含历史、证据与附件的完整请求保守计量，单条提问仍受检索模型与业务规则约束。
 
