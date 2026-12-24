@@ -1027,6 +1027,11 @@ assertMatches("A-29 detail", schemas.AccountQuotaDetail, fx.accountQuotaDetail);
 assertMatches("A-29 detail exempt unstarted", schemas.AccountQuotaDetail, {
   ...fx.accountQuotaDetail,
   quotaMode: "ADMIN_EXEMPT",
+  exemptUsage: {
+    observedAt: "2026-12-24T10:00:00Z",
+    fiveHour: { knownCost: 0, callCount: 0, missingCostCount: 0 },
+    sevenDay: { knownCost: 4.5, callCount: 3, missingCostCount: 1 },
+  },
   sevenDay: fx.unstartedQuotaWindow,
   fiveHour: fx.unstartedQuotaWindow,
   debtCost: 0,

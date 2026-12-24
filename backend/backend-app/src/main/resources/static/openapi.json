@@ -136,6 +136,71 @@
         "x-iteration": "I02"
       }
     },
+    "/admin/courses": {
+      "get": {
+        "operationId": "listAdminCourses",
+        "summary": "List all courses for administration",
+        "description": "Administrator only. Search draft names across draft, published and offline courses. The latest review decision is independent of publication.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "in": "query",
+            "name": "keyword",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminCoursePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        },
+        "x-iteration": "I02"
+      }
+    },
     "/admin/course-review-requests": {
       "get": {
         "operationId": "listCourseReviewQueue",
@@ -2392,7 +2457,7 @@
     "/admin/statistics": {
       "get": {
         "operationId": "getAdminStatistics",
-        "summary": "Read platform learning totals and daily activity",
+        "summary": "Read platform learning totals and activity trends",
         "security": [
           {
             "session": []
@@ -2406,9 +2471,11 @@
             "schema": {
               "type": "string",
               "enum": [
+                "24h",
                 "7d",
                 "30d"
               ],
+              "description": "Rolling [to - period, to). The daily field holds consecutive hours from the window start for 24h, otherwise clipped Asia/Shanghai days. Sparse intervals have no events.",
               "default": "7d"
             },
             "required": false
@@ -2449,7 +2516,7 @@
     "/admin/statistics/objects": {
       "get": {
         "operationId": "getAdminObjectStatistics",
-        "summary": "Read cumulative reach and daily visits for one course, section or material",
+        "summary": "Read cumulative reach and visit trends for one course, section or material",
         "security": [
           {
             "session": []
@@ -2463,9 +2530,11 @@
             "schema": {
               "type": "string",
               "enum": [
+                "24h",
                 "7d",
                 "30d"
               ],
+              "description": "Rolling [to - period, to). The daily field holds consecutive hours from the window start for 24h, otherwise clipped Asia/Shanghai days. Sparse intervals have no events.",
               "default": "7d"
             },
             "required": false
@@ -2528,7 +2597,7 @@
     "/admin/statistics/feedback": {
       "get": {
         "operationId": "getAdminFeedbackStatistics",
-        "summary": "Read correction metrics and daily submission and reply counts",
+        "summary": "Read correction metrics and bucketed submission and reply counts",
         "security": [
           {
             "session": []
@@ -2542,9 +2611,11 @@
             "schema": {
               "type": "string",
               "enum": [
+                "24h",
                 "7d",
                 "30d"
               ],
+              "description": "Rolling [to - period, to). The daily field holds consecutive hours from the window start for 24h, otherwise clipped Asia/Shanghai days. Sparse intervals have no events.",
               "default": "7d"
             },
             "required": false
@@ -7029,7 +7100,7 @@
       "get": {
         "operationId": "getMyLlmQuota",
         "summary": "Current account LLM quota",
-        "description": "Read-only 7-day and 5-hour rolling cost-point quota for the current student or teacher session account. Uses only the trusted session account, never creates windows or state rows, excludes administrators, and must not be cached across accounts.",
+        "description": "Read-only quota for students and teachers, or recent exempt usage for administrators. The authenticated session determines the account and mode. Never creates quota state.",
         "security": [
           {
             "session": []
@@ -8917,7 +8988,7 @@
               "type": "boolean",
               "default": false
             },
-            "description": "Include Asia/Shanghai daily buckets for the same filter. Only days with matching facts are returned and bucket bounds are clipped to the filter. Maximum interval for this option is 31 days."
+            "description": "Include consecutive hourly buckets anchored at from for an exact 24-hour window, otherwise clipped Asia/Shanghai days. Only intervals with matching facts are returned. Maximum interval for this option is 31 days."
           }
         ],
         "responses": {
@@ -9074,7 +9145,7 @@
                     },
                     "daily": {
                       "type": "array",
-                      "description": "Only days with matching facts; bucket bounds are clipped to the filter.",
+                      "description": "Only intervals with matching facts. Exact 24-hour windows use hourly intervals anchored at from. Other windows use Beijing calendar days clipped to the filter.",
                       "items": {
                         "$ref": "#/components/schemas/AdminModelDailyUsage"
                       }
@@ -11172,6 +11243,85 @@
         ],
         "additionalProperties": false
       },
+      "AdminCourseRow": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "maintainers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContentAccountSummary"
+            }
+          },
+          "publicationState": {
+            "type": "string",
+            "enum": [
+              "DRAFT",
+              "PUBLISHED",
+              "OFFLINE"
+            ]
+          },
+          "reviewStatus": {
+            "type": "string",
+            "enum": [
+              "NOT_SUBMITTED",
+              "OPEN",
+              "APPROVED",
+              "REJECTED",
+              "WITHDRAWN"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "courseId",
+          "name",
+          "maintainers",
+          "publicationState",
+          "reviewStatus",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "AdminCoursePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminCourseRow"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "size"
+        ],
+        "additionalProperties": false
+      },
       "CourseReviewQueuePage": {
         "type": "object",
         "properties": {
@@ -12353,7 +12503,8 @@
           "id",
           "name",
           "status",
-          "directoryRevision"
+          "directoryRevision",
+          "sortOrder"
         ],
         "properties": {
           "id": {
@@ -12370,6 +12521,11 @@
               "ACTIVE",
               "DISABLED"
             ]
+          },
+          "sortOrder": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
           },
           "directoryRevision": {
             "type": "integer",
@@ -12472,7 +12628,8 @@
           },
           "sortOrder": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 2147483647
           }
         },
         "additionalProperties": false
@@ -16493,6 +16650,16 @@
         ]
       },
       "MyLlmQuotaView": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MeteredLlmQuotaView"
+          },
+          {
+            "$ref": "#/components/schemas/AdminExemptUsageView"
+          }
+        ]
+      },
+      "MeteredLlmQuotaView": {
         "type": "object",
         "properties": {
           "accountId": {
@@ -16524,6 +16691,72 @@
           "costUnit",
           "sevenDay",
           "fiveHour"
+        ]
+      },
+      "AdminExemptUsageView": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quotaMode": {
+            "type": "string",
+            "enum": [
+              "ADMIN_EXEMPT"
+            ]
+          },
+          "costUnit": {
+            "type": "string",
+            "enum": [
+              "CREDIT"
+            ]
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Exclusive end of the 5-hour and 168-hour lookbacks. Both lower bounds are inclusive."
+          },
+          "sevenDay": {
+            "$ref": "#/components/schemas/ExemptUsageWindow"
+          },
+          "fiveHour": {
+            "$ref": "#/components/schemas/ExemptUsageWindow"
+          }
+        },
+        "required": [
+          "accountId",
+          "quotaMode",
+          "costUnit",
+          "observedAt",
+          "sevenDay",
+          "fiveHour"
+        ]
+      },
+      "ExemptUsageWindow": {
+        "type": "object",
+        "properties": {
+          "knownCost": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Sum of known actual credits for sent ADMIN_EXEMPT calls of this account. Zero when no costs are known."
+          },
+          "callCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "missingCostCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Sent calls with no actual cost, excluded from knownCost."
+          }
+        },
+        "required": [
+          "knownCost",
+          "callCount",
+          "missingCostCount"
         ]
       },
       "RegisterAccountRequest": {
@@ -19385,7 +19618,10 @@
           },
           "ordinal": {
             "description": "Frozen ordinal of this authorized citation within its answer version.",
-            "type": ["integer", "null"],
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 1
           },
           "citationId": {
@@ -21580,6 +21816,27 @@
           },
           "quotaMode": {
             "$ref": "#/components/schemas/BudgetMode"
+          },
+          "exemptUsage": {
+            "description": "Only for ADMIN_EXEMPT. Actual usage of the target account over the last 5 and 168 hours. The quota ledger windows do not measure exempt calls.",
+            "type": "object",
+            "required": [
+              "observedAt",
+              "sevenDay",
+              "fiveHour"
+            ],
+            "properties": {
+              "observedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "sevenDay": {
+                "$ref": "#/components/schemas/ExemptUsageWindow"
+              },
+              "fiveHour": {
+                "$ref": "#/components/schemas/ExemptUsageWindow"
+              }
+            }
           },
           "policyRevision": {
             "type": "integer",
