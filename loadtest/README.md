@@ -1,11 +1,13 @@
 <!--
-Version: 0.1.2
-Version-Datetime: 2026-12-24T10:23:58+08:00
+Version: 0.1.3
+Version-Datetime: 2026-12-24T10:57:39+08:00
 -->
 
 # Project2 接口与异步链路压测
 
 从仓库根进入 `loadtest/`。Rust 控制器管理环境、进程和清理，独立的 Rust 驱动只拿本轮学生账号，通过 HTTP、Session、CSRF 和 SSE 访问 API。测试专用 Java 入口复用已有的 maintenance 初始化、教学 seed 和 Spring 应用。所有测试类与模型资源都在此目录，生产构建不包含这些文件。
+
+[本机压测结果与 26 档容量数据](capacity-2026-12-24.md)
 
 ## 首次运行
 
