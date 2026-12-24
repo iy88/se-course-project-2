@@ -116,7 +116,6 @@ function WorkspaceQuota({
   return (
     <QuotaIndicator
       view={quotaQuery.data ?? null}
-      admin={identity.accessLevel === "ADMIN"}
       loading={quotaQuery.isFetching}
       failed={quotaQuery.isError}
       onRefresh={() => void quotaQuery.refetch()}

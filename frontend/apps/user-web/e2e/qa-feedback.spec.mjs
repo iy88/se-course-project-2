@@ -1,3 +1,4 @@
+import { exemptQuota } from "./support/fake-account-api.mjs";
 import { expect, test } from "@playwright/test";
 import { createRsbuild } from "@rsbuild/core";
 import { createAppConfig } from "../../../rsbuild.shared.mjs";
@@ -38,6 +39,8 @@ async function mockQuota(page) {
     return route.fulfill({
       json: {
         accountId: "student",
+        quotaMode: "STUDENT_OR_TEACHER",
+        costUnit: "CREDIT",
         fiveHour: { ...window, remainingCost: reads === 2 ? 6 : 0 },
         sevenDay:
           reads === 2
@@ -134,19 +137,16 @@ test("问答组件按版本反馈、幂等重试、原反馈异议、额度刷�
     await expect(dialog).toHaveCount(0);
     await click("归档");
     await expect(page.getByRole("button", { name: "反馈引用问题" })).toBeDisabled();
-    const readsBeforeAdmin = readCount();
-    const adminQuotaRequests = [];
-    page.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/api/v1/account/llm-quota") {
-        adminQuotaRequests.push(request.url());
-      }
-    });
+    const adminUsage = exemptQuota("admin");
+    await page.route("**/account/llm-quota", (route) => route.fulfill({ json: adminUsage }));
     await page.goto(`${server.urls[0]}?admin=1`);
-    await expect(page.getByText("管理员额度豁免")).toBeVisible();
-    await expect(page.getByRole("region", { name: "模型调用额度" })).toHaveCount(0);
-    await page.waitForTimeout(150);
-    expect(adminQuotaRequests).toHaveLength(0);
-    expect(readCount()).toBe(readsBeforeAdmin);
+    const quota = page.getByRole("region", { name: "模型调用额度" });
+    await expect(quota.getByRole("img", { name: "不限额" })).toHaveCount(1);
+    await expect(quota).toContainText("7.25 credits");
+    await expect(quota).not.toContainText(/剩余|重置|%/);
+    adminUsage.fiveHour = { knownCost: 2.5, callCount: 1, missingCostCount: 0 };
+    await click("生成结束");
+    await expect(quota).toContainText("2.5 credits");
   } finally {
     await server.server.close();
   }

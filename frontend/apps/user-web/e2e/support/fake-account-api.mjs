@@ -79,6 +79,17 @@ export const accounts = {
 
 export const csrfToken = "entry-csrf-token";
 
+export function exemptQuota(accountId) {
+  return {
+    accountId,
+    costUnit: "CREDIT",
+    quotaMode: "ADMIN_EXEMPT",
+    observedAt: "2026-12-24T10:00:00Z",
+    fiveHour: { knownCost: 0, callCount: 0, missingCostCount: 0 },
+    sevenDay: { knownCost: 7.25, callCount: 4, missingCostCount: 1 },
+  };
+}
+
 function defaultQuota(accountId) {
   const window = (limit) => ({
     limit,
@@ -120,7 +131,7 @@ async function attachProfileRoutes(page, state) {
       return fail(route, { status: 401, code: "AUTHENTICATION_REQUIRED", message: "需要登录。" });
     }
     if (identity.accessLevel === "ADMIN") {
-      return fail(route, { status: 403, code: "FORBIDDEN", message: "Permission denied." });
+      return route.fulfill({ json: exemptQuota(identity.accountId) });
     }
     return route.fulfill({ json: defaultQuota(identity.accountId) });
   });

@@ -1,3 +1,4 @@
+import { AccountQuotaPanel } from "@project2/account-ui/quota";
 import { useContext } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -8,6 +9,7 @@ import {
   entryContextQuery,
   identityQuery,
   publishIdentityEvent,
+  protectedQueryKey,
 } from "../identity";
 import { SessionContext, sessionIdentity } from "../session";
 
@@ -40,6 +42,11 @@ export function AccountPage() {
           accountApi={api.account}
           onIdentityChanged={onIdentityChanged}
           onReauthenticate={reauthenticate}
+        />
+        <AccountQuotaPanel
+          identity={current}
+          accountApi={api.account}
+          queryKey={protectedQueryKey(current.accountId, current.session.issuedAt, "llm-quota")}
         />
       </div>
     </section>

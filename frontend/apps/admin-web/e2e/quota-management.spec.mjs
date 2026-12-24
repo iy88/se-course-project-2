@@ -546,13 +546,16 @@ test("列表摘要与详情同口径展示已结算、剩余、在途、暂占�
   await expect(detail).toContainText("策略版本 7");
   await expect(detail).toContainText("全局代次 3");
   await expect(detail).toContainText("账号代次 5");
-  const shortWindow = detail.locator("article.budget-summary").filter({ hasText: "5 小时" });
-  const weekWindow = detail.locator("article.budget-summary").filter({ hasText: "7 天" });
-  await expect(shortWindow).toContainText("已结算 4 · 在途 6");
-  await expect(shortWindow).toContainText("剩余 0");
+  const shortWindow = detail.getByRole("article", { name: "5 小时滚动额度" });
+  const weekWindow = detail.getByRole("article", { name: "7 天滚动额度" });
+  await expect(shortWindow.getByRole("progressbar")).toHaveAttribute("value", "0.4");
+  await expect(shortWindow).toContainText("已用 4 credits");
+  await expect(shortWindow).toContainText("在途6 credits");
+  await expect(shortWindow).toContainText("当前可用0 credits");
   await expect(shortWindow).toContainText("额度暂被占用");
-  await expect(weekWindow).toContainText("已结算 80 · 在途 0");
-  await expect(weekWindow).toContainText("已耗尽");
+  await expect(weekWindow.getByRole("progressbar")).toHaveAttribute("value", "1");
+  await expect(weekWindow).toContainText("已用 80 credits");
+  await expect(weekWindow).toContainText("已用完");
   await expect(detail).toContainText("最近使用 —");
 });
 
@@ -670,4 +673,47 @@ test("策略更新的网络重试保持幂等键和原始版本", async ({ page 
   await expect(page.getByText(/已更新策略并重置/)).toBeVisible();
   expect(writes[0]).toEqual(original);
   expect(original.body.expectedRevision).toBe(7);
+});
+
+test("管理端个人页和管理员账号详情按目标账号展示不限额用量", async ({ page }) => {
+  const { server } = await setup(page);
+  const usage = {
+    observedAt: "2026-12-24T10:00:00Z",
+    fiveHour: { knownCost: 0, callCount: 0, missingCostCount: 0 },
+    sevenDay: { knownCost: 5.75, callCount: 4, missingCostCount: 0 },
+  };
+  await page.route("**/account/llm-quota", (route) =>
+    route.fulfill({
+      json: {
+        accountId: server.accountIds.admin,
+        quotaMode: "ADMIN_EXEMPT",
+        costUnit: "CREDIT",
+        ...usage,
+      },
+    }),
+  );
+  await page.goto("/account");
+  const personal = page.locator("#model-quota");
+  await expect(personal.getByRole("img", { name: "不限额" })).toHaveCount(1);
+  await expect(personal).toContainText("5.75 credits");
+  await page.route("**/accounts/*/llm-quota", (route) =>
+    route.fulfill({
+      json: {
+        accountId: server.accountIds.admin,
+        ...exemptSummary(),
+        exemptUsage: usage,
+        rowVersion: 0,
+        rawUsage: { attempts: 0 },
+        usageByStage: [],
+        usageByModel: [],
+        recentResets: [],
+        debtCost: 0,
+      },
+    }),
+  );
+  await page.goto("/accounts/" + server.accountIds.admin);
+  const detail = page.locator(".budget-detail");
+  await expect(detail.getByRole("img", { name: "不限额" })).toHaveCount(1);
+  await expect(detail).toContainText("5.75 credits");
+  await expect(detail).not.toContainText(/剩余|重置|%/);
 });

@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ProfileSettings, SecuritySettings } from "@project2/account-ui";
 import { api } from "../api";
-import { AccountQuotaPanel } from "../features/account/quota";
+import { AccountQuotaPanel } from "@project2/account-ui/quota";
 import { qualificationStatusLabel, Qualifications } from "../features/account/qualification";
 import {
   clearProtectedCaches,
@@ -10,6 +10,7 @@ import {
   identityQuery,
   identityQueryKey,
   publishIdentityEvent,
+  protectedQueryKey,
 } from "../identity";
 import { sessionIdentity, useSessionState } from "../session";
 
@@ -74,7 +75,11 @@ export function AccountPage() {
             )}
           </aside>
         </div>
-        {current.accessLevel !== "ADMIN" ? <AccountQuotaPanel identity={current} /> : null}
+        <AccountQuotaPanel
+          identity={current}
+          accountApi={api.account}
+          queryKey={protectedQueryKey(current, "llm-quota")}
+        />
       </div>
     </section>
   );
