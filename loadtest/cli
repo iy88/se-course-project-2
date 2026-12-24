@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+umask 077
+cd "$(dirname "$0")"
+case "${1:-}" in
+  build|test)
+    (cd ../backend && mvn -B -ntp -pl backend-app,maintenance -am package -Dmaven.test.skip=true)
+    mkdir -p target
+    for app in backend-app maintenance; do
+      archive=$(find "../backend/$app/target" -maxdepth 1 -name "$app-*.jar" -type f)
+      test -f "$archive"
+      dest="target/$app"
+      temp=$(mktemp -d "./target/extract.XXXXXXXX")
+      (cd "$temp" && jar xf "../../$archive" BOOT-INF)
+      mkdir -p "$dest"
+      rm -rf "$dest/BOOT-INF"
+      mv "$temp/BOOT-INF" "$dest/"
+      rmdir "$temp"
+    done
+    ./compile
+    if [ "$1" = test ]; then
+      cargo test --locked
+      cargo test --manifest-path driver/Cargo.toml --locked
+      ./compile test
+    else
+      cargo build --release --locked
+      cargo build --release --manifest-path driver/Cargo.toml --locked
+    fi
+    ;;
+  *)
+    if ! test -x target/release/p2-loadtest; then
+      echo 'Build first: ./cli build' >&2
+      exit 2
+    fi
+    exec ./target/release/p2-loadtest "$@"
+    ;;
+esac
