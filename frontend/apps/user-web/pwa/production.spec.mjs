@@ -70,6 +70,37 @@ async function controlled(page) {
   );
 }
 
+// Context-wide offline emulation can deliver the page's online event before the
+// service worker regains its network. Let the origin drop real requests and
+// control only the page's connectivity signal, in that order on reconnect.
+async function offlineRefresh(page, context, beforeReload) {
+  const cdp = await context.newCDPSession(page);
+  const setOffline = (offline) =>
+    cdp.send("Network.overrideNetworkState", {
+      offline,
+      latency: 0,
+      downloadThroughput: -1,
+      uploadThroughput: -1,
+    });
+  user.online = false;
+  await setOffline(true);
+  await beforeReload?.();
+  const response = await page.reload();
+  expect(response.fromServiceWorker()).toBe(true);
+  await expect(page).toHaveTitle("课笺 · 已离线");
+  await expect(page.getByRole("button", { name: "重新连接" })).toBeVisible();
+  return async () => {
+    const check = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        response.url() === user.origin + "/api/v1/account/session",
+    );
+    user.online = true;
+    await setOffline(false);
+    return (await check).status();
+  };
+}
+
 test("TC-A-33 installation, private request bypass and separate admin origin", async ({
   page,
   context,
@@ -148,20 +179,13 @@ test("TC-A-33 offline deep link hides private data, reconnect checks session aga
   await page.goto(user.origin + "/account");
   await controlled(page);
   await expect(page.getByRole("main").getByText("示例学生")).toBeVisible();
-  user.online = false;
-  await context.setOffline(true);
-  await expect(page.getByText("当前已离线")).toBeVisible();
+  const reconnect = await offlineRefresh(page, context, async () => {
+    await expect(page.getByText("当前已离线")).toBeVisible();
+    await expect(page.getByText("示例学生")).toHaveCount(0);
+  });
   await expect(page.getByText("示例学生")).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByRole("button", { name: "重新连接" })).toBeVisible();
-  await expect(page.getByText("示例学生")).toHaveCount(0);
-  const check = page.waitForRequest("**/api/v1/account/session");
-  await page.route("**/api/v1/account/session", (route) =>
-    route.fulfill({ status: 401, json: {} }),
-  );
-  user.online = true;
-  await context.setOffline(false);
-  await check;
+  account.state.signedInEmail = null;
+  expect(await reconnect()).toBe(401);
   await expect(page.getByLabel("邮箱")).toBeVisible();
   await expect(page.getByText("示例学生")).toHaveCount(0);
 });
@@ -177,15 +201,9 @@ test("TC-A-33 course network deep link recovers from an offline refresh", async 
   await page.goto(url);
   await controlled(page);
   await expect(page).toHaveURL(url);
-  user.online = false;
-  await context.setOffline(true);
-  await page.reload();
-  await expect(page.getByRole("button", { name: "重新连接" })).toBeVisible();
+  const reconnect = await offlineRefresh(page, context);
   await expect(page.locator("strong")).toHaveText("课笺");
-  const check = page.waitForRequest("**/api/v1/account/session");
-  user.online = true;
-  await context.setOffline(false);
-  await check;
+  expect(await reconnect()).toBe(200);
   await expect(page).toHaveURL(url);
   await expect(page.getByText("当前已离线")).toHaveCount(0);
 });
