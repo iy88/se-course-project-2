@@ -327,6 +327,12 @@ test("全部课程沿用教师编辑器，保存与章节跳转后恢复原查�
   await openCourseAdmin(page);
   await courses.attach(page);
   const draft = courses.state.drafts.get(courses.courseIds.draft);
+  const extra = {
+    ...draft.maintainers[0],
+    accountId: crypto.randomUUID(),
+    email: "another.very.long.contact.address@example.test",
+  };
+  draft.maintainers.push(extra);
   await page.route("**/api/v1/admin/courses?*", (route) => {
     const params = new URL(route.request().url()).searchParams;
     const current = Number(params.get("page"));
@@ -346,6 +352,9 @@ test("全部课程沿用教师编辑器，保存与章节跳转后恢复原查�
   await page.getByRole("button", { name: "下一页" }).click();
   await expect(page.locator(".pagination-status")).toContainText("第 2 / 2 页");
   await expect(page.getByRole("cell", { name: "示例教师（teacher@example.test）" })).toBeVisible();
+  const table = page.getByRole("region", { name: "全部课程列表" });
+  await expect(table.getByText(/another\.very\.long/)).toBeVisible();
+  expect(await table.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   await page.getByRole("link", { name: "编辑课程" }).click();
   await expect(page.getByText("维护人：示例教师（teacher@example.test）")).toBeVisible();
   const name = page.getByRole("textbox", { name: "课程名称" });

@@ -1983,12 +1983,14 @@ p {
   flex-wrap: wrap;
   align-items: center;
 }
-.all-courses td:nth-child(2) {
-  min-width: 12rem;
+.all-courses td:nth-child(-n + 2) {
+  min-width: 10rem;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
-.all-courses td:nth-child(n + 3) {
-  white-space: nowrap;
+.all-courses td:nth-child(2) {
+  min-width: 15rem;
+  width: 30%;
 }
 .all-courses .link-button {
   text-decoration: none;
