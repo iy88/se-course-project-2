@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
+import io.github.iy88.project2.qa.InjectionSample;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
@@ -147,7 +148,7 @@ class StreamPersistenceIT {
         UUID citationOne = UUID.randomUUID();
         UUID citationThree = UUID.randomUUID();
         String content = "频谱分解见讲义。\r\n[ci";
-        String contentRest = "te:3]\r\n\r\n```text\n[cite:1]\n```\n\n补充。";
+        String contentRest = "te:3]\r\n\r\n```text\n[cite:1]\n```\n\n补充。\n\n" + InjectionSample.REPLY;
         transactions.executeWithoutResult(status -> {
             fixtureSession(session, question, answer);
             fixtureMaterial(material, version, file);

@@ -15460,6 +15460,17 @@
           "affectedCourses"
         ],
         "properties": {
+          "recoveryOperationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recoveryConfirmation": {
+            "type": "string",
+            "enum": [
+              "CONFIRMED",
+              "PENDING"
+            ]
+          },
           "requestId": {
             "type": "string",
             "format": "uuid"
@@ -16311,6 +16322,17 @@
       "AdminAccountView": {
         "type": "object",
         "properties": {
+          "recoveryOperationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "recoveryConfirmation": {
+            "type": "string",
+            "enum": [
+              "CONFIRMED",
+              "PENDING"
+            ]
+          },
           "accountId": {
             "type": "string",
             "format": "uuid"
@@ -20389,10 +20411,16 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "configVersion",
           "generationOptionsCapabilities",
           "attachmentLimits"
         ],
         "properties": {
+          "configVersion": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "Digest of effective composer settings and secret reference revision."
+          },
           "generationOptionsCapabilities": {
             "$ref": "#/components/schemas/QaGenerationCapabilities"
           },

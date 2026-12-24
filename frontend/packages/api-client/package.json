@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./write-activity": "./src/write-activity.ts",
     "./material": "./src/material.ts",
     "./object-upload": "./src/object-upload.ts",
     "./notifications": "./src/notifications.ts",

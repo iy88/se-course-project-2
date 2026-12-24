@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.7
-Version-Datetime: 2026-12-05T21:35:00+08:00
+Version: 0.1.9
+Version-Datetime: 2026-12-24T10:46:57+08:00
 -->
 
 # TASK-001 问答与技术验证及发布存储
@@ -10,13 +10,13 @@ Version-Datetime: 2026-12-05T21:35:00+08:00
 | 负责人／决定权 | 袁尚峰负责问答与历史、LLM／RAG 验证、OSS 对象层与 CI/CD 的全部设计决定。 |
 | 阶段与追踪 | D0，FR-04—06，工程交付及文件存储约束见 ADR-01。交付类型为详细设计。实验依据见 [Q-01](../decisions/questions/Q-01-LLM与RAG选型.md)。 |
 | 目标 | 形成可供资料、反馈和前端对接的问答契约，登记 Q-01 选型结论与剩余验证，交付 OSS 与 CI/CD 设计。 |
-| 输入基线 | [RB-01](../../requirements/08-基线与人机协作.md)、[架构讨论稿](../../软件架构设计方案_讨论稿.md)及[公共契约清单](../detailed-design/03-公共契约交付清单.md)。实际版本与起点提交随任务登记。 |
+| 输入基线 | [RB-01](../../requirements/08-基线与人机协作.md)、[架构讨论稿](../../软件架构设计方案_讨论稿.md)及[公共契约清单](../detailed-design/03-公共契约交付清单.md)。合并版本见本表的分支与 PR 记录。 |
 | 独立设计输入 | 使用公共清单里的资料状态、身份及构建入口样例。用自建课程资料验证 Q-01，流水线可引用逻辑入口，OSS 用假回执描述边界。 |
 | 交界归属 | 负责切片及关联图像索引、RAG、会话附件、问答产生的学习活动和 LLM 原始调用记录。资料提取和检索资格由张新悦定义，袁尚峰负责问答侧消费。 |
 | 事务、权限与幂等 | 同一会话生成中拒绝并行提交；整会话软删拒绝活动生成，消息软删不得影响其锁定上下文；自动重试仅新增调用记录，手动重试沿用重新生成；资料当前可用性与历史引用分别判断。OSS 对象关联须反映实际上传结果。覆盖率缺报告或任一门槛未达时应阻止合并。 |
 | 变更评审触发条件 | SSE、版本关联、模型或索引选型、OSS 对象契约、门禁口径或发布迁移顺序变化。 |
-| 分支与 PR | 按 D0 任务模板，从约定的 `design` 起点拆批开分支并提交 Draft PR。起点提交、分支及批次待分派时登记。 |
-| 协作入口与状态 | [Issue #11](https://github.com/iy88/se-course-project-2/issues/11)、[Issue #33](https://github.com/iy88/se-course-project-2/issues/33)。既有设计草案以 `08ec936` 为初始输入；Elasticsearch 统一检索调整见 [ADR-03](../decisions/adr/ADR-03-Spring-AI自实现RAG.md) 和 [Elasticsearch 检索投影与恢复](../detailed-design/key-designs/Elasticsearch检索投影与恢复.md)。 |
+| 分支与 PR | `docs/task-001-detailed-design` 经 [PR #16](https://github.com/iy88/se-course-project-2/pull/16) 合入主线，合并提交 `dc80648e`。 |
+| 协作入口与状态 | [Issue #11](https://github.com/iy88/se-course-project-2/issues/11)、[Issue #33](https://github.com/iy88/se-course-project-2/issues/33)。既有设计草案以 `08ec936` 为初始输入；Elasticsearch 统一检索调整见 [ADR-03](../decisions/adr/ADR-03-应用内RAG编排与模型服务适配.md) 和 [Elasticsearch 检索投影与恢复](../detailed-design/key-designs/Elasticsearch检索投影与恢复.md)。 |
 
 ## 交付范围
 
@@ -26,8 +26,8 @@ Version-Datetime: 2026-12-05T21:35:00+08:00
 
 | 批次内容 | 交付及范围 |
 |---|---|
-| 问答与历史 | 在关键设计与接口目录交付检索、SSE、上下文、问题／回答版本、引用、失败重试、历史访问和有限保留设计。覆盖后台生成、快照恢复、多标签页同步、消息版本校验、唯一原文 `thinking:string|null`/`content:string`、模型思考折叠与 Markdown 交互。按 D2，不再以“思考摘要”或分段作为另一套持久化原文；模型回答正文和模型思考各只保留供应商明确返回的一份原文，缺失为 null，不造摘要；对应 I03 公共契约 v3 与 Q-01 验证。 |
-| LLM／RAG | 采用 Spring AI 自实现 RAG，Elasticsearch 统一 BM25/kNN；PostgreSQL 保存业务权威状态和 `vector` 类型向量快照，不建 pgvector ANN 索引。百炼提供多模态 LLM、Embedding 和 Reranker。切片关联资料图片作为回答依据；Q-01 登记实验，实际 ES 版本、发布恢复、召回质量和参数在实现阶段验证。 |
+| 问答与历史 | 在关键设计与接口目录交付检索、SSE、上下文、问题／回答版本、引用、失败重试、历史访问和有限保留设计。覆盖后台生成、快照恢复、多标签页同步、消息版本校验、唯一原文 `thinking:string\|null`/`content:string`、模型思考折叠与 Markdown 交互。按 I03 公共契约 D2 保存供应商返回的正文和思考原文。模型未返回思考内容时，`thinking` 为 null。验证依据见 Q-01。 |
+| LLM／RAG | 由问答、检索和模型模块编排 RAG，Elasticsearch 统一 BM25/kNN；PostgreSQL 保存业务权威状态和 `vector` 类型向量快照，不建 pgvector ANN 索引。百炼提供多模态 LLM、Embedding 和 Reranker。切片关联资料图片作为回答依据；Q-01 登记实验，实际 ES 版本、发布恢复、召回质量和参数在实现阶段验证。 |
 | OSS 存储 | 交 OSS SDK V2 集成方案和应用存储接口文档，细化对象标识、后端签名与前端直传、服务端确认、读取授权衔接、失败补偿和清理接口。问答图片和文档使用独立私有 Bucket，附件到期后历史文本仍可查看，续作校验发现依赖失效则归档。资料业务规则采用 RB-01 和公共契约清单中的资料样例。 |
 | CI/CD | 交 GitHub Actions 与 Jenkins 流水线方案文档，明确前后端测试、Playwright、后端行覆盖率 85%／分支覆盖率 65% 门禁、Flyway 发布顺序、产物追溯与回退。 |
 

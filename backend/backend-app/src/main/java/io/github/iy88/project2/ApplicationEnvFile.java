@@ -49,7 +49,30 @@ final class ApplicationEnvFile {
                 throw new IllegalArgumentException(key + " belongs in the maintenance environment file");
             }
         }
+        configureRecovery(args, settings, mode);
         return new ApplicationEnvFile(settings, mode);
+    }
+
+    private static void configureRecovery(String[] args, Properties settings, String mode) throws IOException {
+        var options = new DefaultApplicationArguments(args);
+        var owners = options.getOptionValues("recovery-owner-file");
+        if (owners != null || options.containsOption("recovery")) {
+            if (owners == null || owners.size() != 1 || !options.containsOption("recovery")) {
+                throw new IllegalArgumentException("Recovery requires both command and maintenance file");
+            }
+            var maintenance = new Properties();
+            try (var reader = Files.newBufferedReader(Path.of(owners.getFirst()))) {
+                maintenance.load(reader);
+            }
+            if (!mode.equals(maintenance.getProperty("APP_ENV"))
+                    || !maintenance.getProperty("DATABASE_URL", "").equals(settings.getProperty("DATABASE_URL"))
+                    || maintenance.getProperty("DATABASE_OWNER_USERNAME", "").isBlank()
+                    || maintenance.getProperty("DATABASE_OWNER_PASSWORD", "").isBlank()) {
+                throw new IllegalArgumentException("Recovery database or maintenance login mismatch");
+            }
+            settings.setProperty("DATABASE_USERNAME", maintenance.getProperty("DATABASE_OWNER_USERNAME"));
+            settings.setProperty("DATABASE_PASSWORD", maintenance.getProperty("DATABASE_OWNER_PASSWORD"));
+        }
     }
 
     String mode() {

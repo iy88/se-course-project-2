@@ -272,6 +272,7 @@ class QaFakeServer {
         defaultThinkingLevel: "MEDIUM",
         optionsVersion: "qa-generation-options-v2",
       },
+      configVersion: "a".repeat(64),
       attachmentLimits: { maxCount: 20, maxBytes: 104857600 },
     });
   }

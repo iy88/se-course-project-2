@@ -1,3 +1,4 @@
+import { beginWrite } from "@project2/api-client/write-activity";
 import axios, { AxiosHeaders, type AxiosError } from "axios";
 import type { components } from "@project2/contracts";
 import { notificationMethods } from "@project2/api-client/notifications";
@@ -157,6 +158,7 @@ export function createApiClient(onUnauthorized?: () => void) {
     const method = options.method ?? "GET";
     const write = !["GET", "HEAD", "OPTIONS"].includes(method);
     const entry = write && typeof options.csrf === "object" ? options.csrf.entryToken : undefined;
+    const finish = write ? beginWrite() : undefined;
     try {
       const response = await http.request<T>({
         url: path,
@@ -170,13 +172,13 @@ export function createApiClient(onUnauthorized?: () => void) {
       });
       return response.data;
     } catch (error) {
-      if (!axios.isAxiosError<unknown>(error) || axios.isCancel(error)) {
-        throw error;
-      }
+      if (!axios.isAxiosError<unknown>(error) || axios.isCancel(error)) throw error;
       if (error.response?.status === 401 && options.handleUnauthorized !== false) {
         onUnauthorized?.();
       }
       throw apiError(error);
+    } finally {
+      finish?.();
     }
   }
 

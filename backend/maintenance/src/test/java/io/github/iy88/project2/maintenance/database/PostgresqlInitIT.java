@@ -62,6 +62,10 @@ class PostgresqlInitIT {
                     """, Boolean.class));
             assertTrue(jdbc.queryForObject(
                     "SELECT to_regclass('public.async_runtime_state') IS NOT NULL", Boolean.class));
+            assertEquals(admin.queryForObject("SELECT system_identifier::text FROM pg_control_system()", String.class),
+                    jdbc.queryForObject("SELECT public.recovery_system_id()", String.class));
+            assertTrue(jdbc.queryForObject("SELECT pg_walfile_name(pg_current_wal_flush_lsn()) IS NOT NULL",
+                    Boolean.class));
             assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.account", Integer.class));
             assertEquals(List.of("account_status", "teacher_qualification_status"), jdbc.queryForList("""
                     SELECT column_name
@@ -69,6 +73,7 @@ class PostgresqlInitIT {
                     WHERE table_schema = 'public' AND table_name = 'account' AND column_name LIKE '%status'
                     ORDER BY column_name
                     """, String.class));
+            checkTimelinePermissions(new JdbcTemplate(freshSettings.ownerDataSource()), app);
             UUID epoch = jdbc.queryForObject("SELECT recovery_epoch FROM public.async_runtime_state", UUID.class);
             assertEquals(4, epoch.version());
             assertEquals("OPEN", jdbc.queryForObject("SELECT gate_state FROM public.async_runtime_state", String.class));
@@ -149,6 +154,9 @@ class PostgresqlInitIT {
             values.store(writer, null);
         }
 
+        application.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
+        RedriveChecks.verify(file, application, owner);
+        application.update("UPDATE public.async_runtime_state SET gate_state = 'FENCED'");
         owner.update("UPDATE public.flyway_schema_history SET checksum = checksum + 1 WHERE checksum IS NOT NULL");
         try {
             assertEquals("Database already initialized; skipped initialization and migrations",
@@ -173,5 +181,13 @@ class PostgresqlInitIT {
     private static boolean canConnect(JdbcTemplate admin, String user, String database) {
         return Boolean.TRUE.equals(admin.queryForObject(
                 "SELECT has_database_privilege(?, ?, 'CONNECT')", Boolean.class, user, database));
+    }
+
+    private static void checkTimelinePermissions(JdbcTemplate ownerJdbc, String app) {
+        assertTrue(ownerJdbc.queryForObject("""
+                SELECT has_function_privilege(current_user, 'project2_maintenance.timeline_history()', 'EXECUTE')
+                AND NOT has_function_privilege(?, 'project2_maintenance.timeline_history()', 'EXECUTE')
+                AND NOT pg_has_role(current_user, 'pg_read_server_files', 'MEMBER')
+                """, Boolean.class, app));
     }
 }

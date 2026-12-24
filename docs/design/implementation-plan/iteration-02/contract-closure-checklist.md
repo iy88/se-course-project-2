@@ -95,8 +95,7 @@
 - C-18 list course maintenance history：`GET /maintenance-items/{itemId}/history`
 - C-13 list historical course snapshots：`GET /courses/{courseId}/snapshots`
 - C-14 read immutable course snapshot：`GET /courses/{courseId}/snapshots/{snapshotId}`
-- C-16 read authorized assignee avatar：`GET /maintenance-items/{itemId}/assignee/avatar`
-- FB-03 read authorized feedback-handler avatar：`GET /feedbacks/{feedbackId}/assignee/avatar`
+
 - Read draft bindings and taxonomy proposals：`GET /courses/{courseId}/draft/taxonomy`
 - Save taxonomy bindings and name proposals atomically：`PUT /courses/{courseId}/draft/taxonomy`
 - List active directory choices for authoring：`GET /course-taxonomy`

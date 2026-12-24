@@ -1,5 +1,7 @@
 # QA 多轮检索与重排离线实验
 
+[实验记录与结果](result.md) · [复验记录模板](result-template.md)
+
 本目录提供**无外部调用**的可复现实验工具，用于消费经授权的真实执行 trace 与人工标签，比较检索规划（rewrite）、BM25/kNN、RRF、真实 Rerank 与证据选择的收益，并扫描重排阈值/历史权重。脚本不会读取 `.env`、不会调用模型、OSS、GitLab/SSH/SFTP 或 Docker，也不会自动选择生产阈值。
 
 此对照工具目录未附带 Rewrite ON/OFF 的真实端到端轨迹。独立的固定候选集真实重排结果见[重排预选实验](../qa-rerank-pilot/README.md)。`fixtures/synthetic-smoke-*` 仅用于验证输入输出格式，全部标记 `execution_evidence: "synthetic"`，不能作为质量证据或上线依据。结果模板见 `result-template.md`。

@@ -21,6 +21,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -61,6 +63,66 @@ class QaFlowIT {
         if (adminJdbc != null && database != null) {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"40P01", "40001"})
+    void retriesRolledBackAcceptanceInFreshTransaction(String sqlState) {
+        var session = createDirect(fixture.service);
+        failQuestionInsert(sqlState, 1);
+        var accepted = ask(session.sessionId(), "冲突后重试", null, "0");
+        assertThat(insertAttempts()).isEqualTo(2);
+        assertThat(fixture.jdbc.queryForObject("select count(*) from qa_question_version", Integer.class))
+                .isEqualTo(1);
+        assertThat(fixture.intake.createdFor(session.sessionId())).hasSize(1);
+        assertThat(fixture.service.getSession(OWNER, session.sessionId(), null).tailAnswerVersionId())
+                .isEqualTo(accepted.answerVersionId());
+    }
+
+    @Test
+    void returnsStableFailureWhenSecondAttemptAlsoRollsBack() {
+        var session = createDirect(fixture.service);
+        failQuestionInsert("40001", 3);
+        assertThatThrownBy(() -> ask(session.sessionId(), "持续冲突", null, "0"))
+                .isInstanceOfSatisfying(QaFailure.class, failure -> {
+                    assertThat(failure.status()).isEqualTo(503);
+                    assertThat(failure.code()).isEqualTo("TRANSACTION_RETRY_EXHAUSTED");
+                });
+        assertThat(insertAttempts()).isEqualTo(2);
+        assertThat(fixture.service.getSession(OWNER, session.sessionId(), null).messages()).isEmpty();
+        assertThat(fixture.intake.createdFor(session.sessionId())).isEmpty();
+    }
+
+    @Test
+    void lockTimeoutDoesNotRetry() {
+        var session = createDirect(fixture.service);
+        failQuestionInsert("55P03", 1);
+        assertThatThrownBy(() -> ask(session.sessionId(), "锁超时", null, "0"))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(insertAttempts()).isEqualTo(1);
+        assertThat(fixture.service.getSession(OWNER, session.sessionId(), null).messages()).isEmpty();
+    }
+
+    private void failQuestionInsert(String sqlState, int failures) {
+        // Sequence increments survive rollback, so a second insert proves a fresh transaction ran.
+        fixture.jdbc.execute("create sequence insert_attempt");
+        fixture.jdbc.execute("""
+                create function fail_insert() returns trigger language plpgsql as $$
+                begin
+                    if nextval('insert_attempt') <= %d then
+                        raise exception 'injected conflict' using errcode = '%s';
+                    end if;
+                    return new;
+                end; $$
+                """.formatted(failures, sqlState));
+        fixture.jdbc.execute("""
+                create trigger question_conflict before insert on qa_question_version
+                for each row execute function fail_insert()
+                """);
+    }
+
+    private long insertAttempts() {
+        return fixture.jdbc.queryForObject("select last_value from insert_attempt", Long.class);
     }
 
     @Test

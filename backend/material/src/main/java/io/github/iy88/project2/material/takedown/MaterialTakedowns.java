@@ -1,5 +1,9 @@
 package io.github.iy88.project2.material.takedown;
 
+import io.github.iy88.project2.core.recovery.RecoveryChange;
+import io.github.iy88.project2.core.recovery.RecoveryChange.Action;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.ApplicationEventPublisherAware;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.material.audit.MaterialChangeLogEntity;
@@ -33,7 +37,20 @@ import org.springframework.transaction.annotation.Transactional;
  * course slice recheck and lock its own courses inside the same transaction.
  */
 @Service
-public class MaterialTakedowns {
+public class MaterialTakedowns implements ApplicationEventPublisherAware {
+    private ApplicationEventPublisher changesPublisher;
+
+    @Override
+    public void setApplicationEventPublisher(ApplicationEventPublisher publisher) {
+        changesPublisher = publisher;
+    }
+
+    private void registerChange(RecoveryChange change) {
+        if (changesPublisher != null) {
+            changesPublisher.publishEvent(change);
+        }
+    }
+
     private final MaterialRepository materials;
     private final MaterialVersionRepository versions;
     private final MaterialTakedownRepository takedowns;
@@ -162,14 +179,24 @@ public class MaterialTakedowns {
         if (request.impactFingerprint() == null || !request.impactFingerprint().equals(fingerprint)) {
             throw MaterialFailure.conflict("IMPACT_CHANGED", "The takedown impact changed.");
         }
-        List<MaterialViews.AffectedCourse> affected = updateCourses(courses, material.id(), target.id(),
-                request.impactFingerprint());
+        return applyDecision(request, material, target, reviewerId, reviewerRole, reason, fingerprint, now);
+    }
+
+    private List<MaterialViews.AffectedCourse> applyDecision(MaterialTakedownEntity request, MaterialEntity material,
+            MaterialVersionEntity target, UUID reviewerId, String reviewerRole, String reason, String fingerprint,
+            Instant now) {
+        List<MaterialViews.AffectedCourse> affected = updateCourses(courses, material.id(), target.id(), fingerprint);
         long publishedEpoch = material.sourceRevision();
         enqueueIndexCleanupIfVerified(publications, material, target, publishedEpoch, now);
         MaterialVersionEntity candidate = versions.candidate(material.id(), true).orElse(null);
         if (candidate != null && candidate.status() == MaterialVersionStatus.APPROVED_PENDING_PUBLICATION) {
             enqueueIndexCleanupIfVerified(publications, material, candidate, publishedEpoch + 1, now);
         }
+        registerChange(new RecoveryChange(UUID.randomUUID(), Action.TAKE_DOWN, reviewerId, material.id(),
+                target.id(), publishedEpoch, now, new RecoveryChange.Decision(request.id(), reviewerRole,
+                        reason, request.impactFingerprint(), candidate == null ? null : candidate.id(),
+                        new RecoveryChange.RequestFacts(request.requestedBy(), request.reason(), request.createdAt(),
+                                request.impactSnapshot(), request.impactConfirmedAt()))));
         target.offShelf(now);
         cleanupVersion(target.id(), now);
         UUID withdrawn = null;
@@ -182,6 +209,72 @@ public class MaterialTakedowns {
         material.advanceSourceRevision();
         publications.visibilityChanged();
         return affected;
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void restoreTakedown(RecoveryChange change) {
+        var material = materials.require(change.target(), true);
+        var decision = java.util.Objects.requireNonNull(change.decision(), "Missing takedown decision");
+        var target = versions.available(material.id(), true).orElseThrow();
+        if (!target.id().equals(change.child()) || material.sourceRevision() != change.revision()
+                || !"ADMIN".equals(decision.reviewerRole()) || decision.fingerprint() == null) {
+            throw new IllegalStateException("Material recovery decision mismatch");
+        }
+        var request = takedowns.find(decision.requestId(), true)
+                .orElseGet(() -> restoreRequest(material, target, decision));
+        if (!request.materialId().equals(material.id()) || !request.targetVersionId().equals(target.id())
+                || request.status() != MaterialTakedownStatus.OPEN) {
+            throw new IllegalStateException("Material recovery request mismatch");
+        }
+        restoreConfirmation(request, target, decision, change.occurredAt());
+        // Preserve the signed-off snapshot, but recheck the bindings actually present at this restore point.
+        var current = courses.takedownImpact(material.id(), target.id());
+        applyDecision(request, material, target, change.actor(), decision.reviewerRole(), decision.reason(),
+                current.fingerprint(), change.occurredAt());
+    }
+
+    private static void restoreConfirmation(MaterialTakedownEntity request, MaterialVersionEntity target,
+            RecoveryChange.Decision decision, Instant approved) {
+        var facts = decision.request();
+        if (facts != null) {
+            requireOriginalRequest(request, facts, approved);
+            var previous = request.impactConfirmedAt();
+            if (previous == null && request.impactConfirmedVersionId() == null) {
+                request.confirm(decision.fingerprint(), facts.snapshot(), facts.confirmed());
+            } else if (previous == null || !target.id().equals(request.impactConfirmedVersionId())
+                    || previous.isAfter(facts.confirmed()) || previous.isBefore(facts.created())) {
+                throw new IllegalStateException("Material recovery confirmation conflict");
+            } else if (previous.isBefore(facts.confirmed())) {
+                request.confirm(decision.fingerprint(), facts.snapshot(), facts.confirmed());
+            }
+        }
+        if (!target.id().equals(request.impactConfirmedVersionId()) || request.impactConfirmedAt() == null
+                || !decision.fingerprint().equals(request.impactFingerprint())) {
+            throw new IllegalStateException("Material recovery confirmation mismatch");
+        }
+    }
+
+    private static void requireOriginalRequest(MaterialTakedownEntity request, RecoveryChange.RequestFacts facts,
+            Instant approved) {
+        if (!request.requestedBy().equals(facts.requester()) || !request.reason().equals(facts.reason())
+                || !request.createdAt().equals(facts.created()) || facts.snapshot() == null
+                || facts.confirmed() == null || facts.confirmed().isBefore(facts.created())
+                || facts.confirmed().isAfter(approved)) {
+            throw new IllegalStateException("Material recovery request facts mismatch");
+        }
+    }
+
+    private MaterialTakedownEntity restoreRequest(MaterialEntity material, MaterialVersionEntity target,
+            RecoveryChange.Decision decision) {
+        var facts = java.util.Objects.requireNonNull(decision.request(), "Missing original request");
+        if (takedowns.open(material.id()).isPresent() || facts.snapshot() == null || facts.created() == null
+                || facts.confirmed() == null || facts.confirmed().isBefore(facts.created())) {
+            throw new IllegalStateException("Conflicting or incomplete takedown request");
+        }
+        var request = new MaterialTakedownEntity(decision.requestId(), material.id(), target.id(),
+                facts.requester(), facts.reason(), facts.created());
+        takedowns.persist(request);
+        return request;
     }
 
     private void enqueueIndexCleanupIfVerified(PublicationPort port, MaterialEntity material,

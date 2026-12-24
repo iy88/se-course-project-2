@@ -116,7 +116,14 @@ class QaKContractMigrationIT {
         migrate();
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM public.flyway_schema_history WHERE success AND version IS NOT NULL",
-                Integer.class)).isEqualTo(11);
+                Integer.class)).isEqualTo(13);
+        assertThat(jdbc.queryForObject("""
+                SELECT to_regclass('public.semantic_corpus') IS NOT NULL
+                    AND to_regclass('public.qa_recovery_tombstone') IS NOT NULL
+                    AND to_regclass('public.qa_recovery_checkpoint') IS NOT NULL
+                    AND to_regclass('project2_maintenance.task_redrive') IS NOT NULL
+                    AND public.recovery_system_id() = (SELECT system_identifier::text FROM pg_control_system())
+                """, Boolean.class)).isTrue();
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM public.flyway_schema_history WHERE success AND version IN ('2','6','10')",
                 Integer.class)).isEqualTo(3);

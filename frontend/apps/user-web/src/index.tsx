@@ -1,3 +1,4 @@
+import { PwaBoundary } from "./PwaBoundary";
 import { StrictMode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
@@ -32,9 +33,11 @@ if (!container) {
 
 createRoot(container).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-      <NotificationHost />
-    </QueryClientProvider>
+    <PwaBoundary>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+        <NotificationHost />
+      </QueryClientProvider>
+    </PwaBoundary>
   </StrictMode>,
 );

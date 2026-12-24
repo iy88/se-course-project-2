@@ -1,17 +1,19 @@
 # I03 公共 HTTP、业务与组件契约
 
-本稿以 [QA-01—13](../../detailed-design/interfaces/问答与历史.md)、[A-29—32](../../detailed-design/interfaces/账号与身份.md#a-29-账户额度详情)、[FB](../../detailed-design/interfaces/反馈处理.md)、[ST](../../detailed-design/interfaces/学习统计.md) 为规范输入，并以 PLAN 第 2 节 D1—D7 与第 6 节为本轮冻结依据。D1—D7 优先于本目录旧段落、旧设计草案和旧夹具。以下命名、可空性、十进制字符串、错误码、流事件字段与样例均为公共契约；下游实现与测试不得各自另起一套格式。公共 JSON 错误、Session、CSRF、同源、分页沿用 I02。所有私有响应 no-store；本人对象不属于调用者/未知统一 404；匿名 401，已登录能力不足 403，依赖无法确认 503。不接收 actor/角色/对象键/成本由客户端自报。ID 为 UUID 字符串，时间 RFC3339，游标与修订以十进制字符串传输；计数非负，未知 null，空集合 []，不得伪造 0。路径以下均相对 /api/v1，OpenAPI 真实 server 前缀沿现状。
+[QA-01—14](../../detailed-design/interfaces/问答与历史.md)、[A-29—32](../../detailed-design/interfaces/账号与身份.md#a-29-账户额度详情)、[反馈](../../detailed-design/interfaces/反馈处理.md)和[学习统计](../../detailed-design/interfaces/学习统计.md)共用 I02 的 JSON 错误格式、Session、CSRF、同源和分页规则。D1—D7 规定 I03 的业务字段和处理顺序。
+
+路径相对 `/api/v1`。私有响应设置 `no-store`。匿名访问返回 401，权限不足返回 403，本人范围外或未知对象返回 404，依赖状态无法确认时返回 503。服务端根据会话与业务记录确定操作者、角色、对象键和成本。ID 使用 UUID 字符串，时间采用 RFC 3339，游标与修订号使用十进制字符串。计数取非负值，未知值记为 `null`，空集合记为 `[]`。
 
 ## D1—D7 替换的旧约定
 
 | 决定 | 被替换的旧约定 | 现行冻结约定 |
 |---|---|---|
 | D1 | “续作可跳过失效附件”“成功终态再复核来源”；把新选失效附件也归档，或让清空/替换附件绕过原依赖 | 保持 BR-48 方案 A。到期或确证缺失使临时附件不可用。只有本次续作所用的**历史依赖**（完整路径、目标原问题及原回答的实际送入依据、原绑定附件，包括编辑前的附件）失效时，整会话同事务归档、保留本人历史并返回 409 SESSION_ARCHIVED；首次新选的失效附件只拒绝本次输入，不单独归档无关历史。临时故障 503，不归档。清空或替换附件、残留解析缓存均不能绕过历史校验。已准入请求按 DEC-118 冻结，成功终态不重新判定来源。 |
-| D2 | 回答正文以 `parts[]`（REASONING_SUMMARY/MATERIAL/GENERAL/NOTICE）分段持久化；SSE delta 使用 `partId/kind/markdownAppend/citationIds`；“思考摘要”另算一套公开文本 | 正文与模型思考各只保留一份原文并绑定回答版本。Assistant 消息固定字段为 `thinking: string|null`（缺失为 null，不造空串摘要）与 `content: string`（始终字符串，可空前缀）；delta 固定为 `{answerVersionId, channel:"THINKING"|"CONTENT", textAppend}`。前端从原文派生 Markdown、引用角标、资料/通用提示、标签与折叠状态，不保存第二套段落/HTML。业务 NOTICE 与模型原文分开，不写入供模历史。 |
+| D2 | 回答正文以 `parts[]`（REASONING_SUMMARY/MATERIAL/GENERAL/NOTICE）分段持久化；SSE delta 使用 `partId/kind/markdownAppend/citationIds`；“思考摘要”另算一套公开文本 | 正文与模型思考各只保留一份原文并绑定回答版本。Assistant 消息固定字段为 `thinking: string\|null`（缺失为 null，不造空串摘要）与 `content: string`（始终字符串，可空前缀）；delta 固定为 `{answerVersionId, channel:"THINKING"\|"CONTENT", textAppend}`。前端从原文派生 Markdown、引用角标、资料/通用提示、标签与折叠状态，不保存第二套段落/HTML。业务 NOTICE 与模型原文分开，不写入供模历史。 |
 | D3 | Query Rewrite 只作可选内部规划，规划/生成调用记录混在同一次生成，失败回退可能虚增调用；重试只记在原调用下 | LLM 回答与实际执行的 Query Rewrite 分开追溯。每次实际调用保留自己的 `callId`（真实 `model_attempt.call_id`）、阶段、有序有效输入消息 ID、输出消息绑定、可用元数据与用量；真实重试是新 attempt，`retryOfCallId` 指向上一次实际调用。关闭改写或本地回退且未发供应商时不得新增调用记录或伪装输出。 |
 | D4 | 调用记录以附件 ID、输入类型、摘要或 SDK 请求快照关联，可能存原始字节/Base64/data URI/签名 | 历史调用记录不保存任何二进制附件（含图片、直传文件、PDF/Office 派生图）。只保存有序对象引用：`objectId` 加来源域、版本/文件/定位与内容位置。允许原件和派生物到期后字节不可还原；引用不延长 TTL、不授予读取权。实际送入模型的文本上下文仍随调用保存，系统模板/应用上下文/规划/用户问题边界分开；禁止持久化请求序列化包、图像 data URI 或 OSS 签名/对象键。 |
 | D5 | Embedding/Reranker 的 `result_payload`（向量、候选、得分）与调用结果长期混存或随业务留存不清理 | Embedding 与 Reranker 长期仅保留调用元数据（费用、Token、模型、来源用途、时间、状态、attempt、失败原因）。必要向量/候选/得分只在执行与故障恢复需要时保存在工作区，终态确认后继消费与恢复不再需要后以受控事务清理。不得误删 I02 `search_vector_snapshot`、已发送依据或问答授权/反馈所需来源记录。 |
-| D6 | 所有环境禁止真实外部调用；配置说明未区分集成验证入口 | 仅集成人可在后续以 `backend/.env.dev` 做最小真实 OSS 与百炼验证，必须由程序受控加载，使用隔离合成样例，只清理本次生成对象；本轮不执行、不向代理输出凭据/配置、不扩大为其他目录/Docker/部署。 |
+| D6 | 外部依赖验证 | CI 使用测试替身。集成人通过程序受控加载隔离配置，以合成样例验证 OSS 和百炼，按本次对象清单清理并留存脱敏结果。 |
 | D7 | A-32 SELECTED 仅传 `accountIds[]`，不能识别期间账号或全局 reset，以通用 rowVersion 猜测冲突 | A-32 SELECTED 改为带基线的 `selectedAccounts[{accountId, expectedAccountResetEpoch}]` + `expectedPolicyRevision` + `expectedGlobalResetEpoch`；管理员列表/详情与 A-29 提供同一读视图的策略 revision、全局 epoch 与有效账号 reset epoch。任一选中账号被重置、全量重置或策略变更使旧选择整批 409 拒绝；正常消费、窗口到期、启停、学生/教师适用角色互转不使选择过期。ALL 与 A-31 原有语义保留。 |
 
 ## HTTP 清单（唯一实现归属）
@@ -21,7 +23,7 @@
 | QA-14 | GET /qa/capabilities | 01 | 登录后返回当前模型的 generationOptionsCapabilities 和附件限制 attachmentLimits（每问 maxCount、单文件 maxBytes），不创建会话 |
 | QA-01 | POST /qa/sessions | 01 | origin + courseId?/sectionId?/materialVersionId?（按入口必填，禁止无关字段）；201 SessionSnapshot；来源服务核验 |
 | QA-02 | POST /qa/sessions/{sessionId}/generations | 01 | GenerationRequest → 202 GenerationAccepted |
-| QA-03 | GET /qa/sessions/{sessionId}/events | 03 | Last-Event-ID 可选；200 text/event-stream |
+| QA-03 | GET /qa/sessions/{sessionId}/events | 03 | 可选 `Last-Event-ID` 为非负十进制序号。成功返回 200 text/event-stream，非法序号返回 400，连接超额返回 `429 QA_SSE_CONNECTION_LIMITED` |
 | QA-04 | GET /qa/sessions | 01 | page/size 按公共契约；200 本人非删除且已有提问列表，lastActivityAt/id 降序 |
 | QA-05 | GET /qa/sessions/{sessionId} | 01 | answerVersionId?；200 SessionSnapshot + sibling navigation |
 | QA-06 | PUT /qa/sessions/{sessionId}/active-answer | 01 | answerVersionId, expectedHistoryRevision；200 snapshot |
@@ -33,15 +35,17 @@
 | QA-12 | GET /qa/sessions/{sessionId}/attachments/{attachmentId}/open | 02 | 302 短签；410 ATTACHMENT_EXPIRED 或 ATTACHMENT_MISSING；存储未知 503；他人 404 |
 | QA-13 | DELETE /qa/sessions/{sessionId}/messages/{messageId} | 01 | expectedHistoryRevision 查询参数；200 snapshot，已删重放不推进修订；恢复字段见快照 |
 | A-13／A-14（扩展） | GET /admin/accounts、GET /admin/accounts/{accountId} | 04 | 保留基础账号字段，增加额度摘要及策略 revision、全局 reset epoch、有效账号 reset epoch；A-13 增额度筛选及稳定排序，复用分页上限 |
+| A-14 头像 | GET /admin/accounts/{accountId}/avatar | 04 | 管理员读取指定账号的当前头像，返回短期地址及失效时间 |
 | A-29 | GET /admin/accounts/{accountId}/llm-quota | 04 | 200 现有 D0 全字段，`accountResetEpoch >= 1` 与 A-13/A-14 同口径 |
 | A-30 | GET /admin/llm-quota-policy | 04 | 200 policy/revision/epoch |
 | A-31 | PUT /admin/llm-quota-policy | 04 | two limits, expectedRevision, reason；Idempotency-Key；200 `{policy,globalResetEpoch,effectiveAt}`；policy 沿用 A-30，两个 globalResetEpoch 均为本次提交后的代次。pricingVersion 只读，请求含未声明字段返回 400 INVALID_REQUEST |
 | A-32 | POST /admin/llm-quota-resets | 04 | SELECTED 按 D7 传 selectedAccounts + expectedPolicyRevision + expectedGlobalResetEpoch + reason；ALL 保留 confirmation=RESET_ALL_USERS + expectedPolicyRevision + reason；Idempotency-Key；200 reset receipt |
 | 本人额度（I02 既有） | GET /account/llm-quota | 04 | 200 MyLlmQuotaView，供账号设置与问答工作区复用 |
 | FB-01–09 | 沿现有 feedbacks / feedback-inbox 路径 | 04 | 增 answer/citation target；原 I02 类型不变 |
+| FB-06 改派候选人 | GET /feedbacks/{feedbackId}/assignment-candidates | 04 | 管理员查询当前合格维护人。问答反馈的管理员候选人由 A-13 提供 |
 | ST-05–07 | 沿现有 admin/statistics / admin/llm-calls[/summary] | 04 | 提问事实与真实三种模型操作；provider+model 联合筛选 |
 
-不增加公开 Model/RAG 执行 API；问答入口为上述 QA API，不把实验 /api/ask、/api/recall 搬到生产。QA-09 非 HTTP。A-31/A-32 管理员 Session/CSRF，幂等键作用域与 D0 一致。除 A-32 SELECTED 的选中账号不存在/不再适用按 D7 返回 409 ACCOUNT_SELECTION_STALE 外，A-29/A-14 路径对象不存在返回 404。QA-08 沿用 I02 正式打开的 visitId 规则：每次主动打开生成新 ID，同次重试复用，缺省由服务端生成。按账号与 visitId 去重，每次重放重新鉴权，同键异目标 409。拒绝或签发失败不登记；浏览器跟随 Location，不调用 M-20。QA-12 临时附件不计学习资料访问。
+问答请求由 QA 接口受理，模型与检索在应用内执行。QA-09 为应用内证据读取接口。A-31/A-32 管理员 Session/CSRF，幂等键作用域与 D0 一致。除 A-32 SELECTED 的选中账号不存在/不再适用按 D7 返回 409 ACCOUNT_SELECTION_STALE 外，A-29/A-14 路径对象不存在返回 404。QA-08 沿用 I02 正式打开的 visitId 规则：每次主动打开生成新 ID，同次重试复用，缺省由服务端生成。按账号与 visitId 去重，每次重放重新鉴权，同键异目标 409。拒绝或签发失败不登记；浏览器跟随 Location，不调用 M-20。QA-12 临时附件不计学习资料访问。
 
 ## 会话与发送
 
@@ -143,7 +147,7 @@ QueryTokenUsage {inputTokens|null,outputTokens|null,cacheHitInputTokens|null,inp
 
 ## SSE（03 服务端，01 客户端）
 
-首次/重连总发 snapshot，id=throughSeq；仅发送更大序号。业务事件 id 连续递增、十进制字符串；data JSON，心跳注释。`path_changed` 为完整快照；`sources {answerVersionId,basisChanged,addedVersionIds[],removedVersionIds[],sourceSummaries[]}` 必须在首个 delta（两通道任一）之前给出一次，`sourceSummaries` 为该回答实际发送证据全量（ordinal 稳定 1-based 可稀疏），`addedVersionIds/removedVersionIds` 相对上一完整选中回答的版本变化（替换=旧 ID 进入 removed + 新 ID 进入 added，不新增字段），`basisChanged = added非空 || removed非空`，无上一完整回答时 removed=[]、added=本轮来源版本；`added/removed` 有序去重；重连/切换分支由快照恢复同一来源视图。
+首次或重连均发送 snapshot，事件 ID 为 `throughSeq`，后续只发送更大的序号。客户端可以携带上一事件序号，服务端校验该头后仍用本次快照恢复。默认每账号 4 条、每会话 4 条、每 API 实例 64 条，超额响应带 `Retry-After: 1`。业务事件 id 连续递增、十进制字符串；data JSON，心跳注释。`path_changed` 为完整快照；`sources {answerVersionId,basisChanged,addedVersionIds[],removedVersionIds[],sourceSummaries[]}` 必须在首个 delta（两通道任一）之前给出一次，`sourceSummaries` 为该回答实际发送证据全量（ordinal 稳定 1-based 可稀疏），`addedVersionIds/removedVersionIds` 相对上一完整选中回答的版本变化（替换=旧 ID 进入 removed + 新 ID 进入 added，不新增字段），`basisChanged = added非空 || removed非空`，无上一完整回答时 removed=[]、added=本轮来源版本；`added/removed` 有序去重；重连/切换分支由快照恢复同一来源视图。
 
 ```text
 id: 41

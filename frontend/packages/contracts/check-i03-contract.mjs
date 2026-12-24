@@ -649,10 +649,16 @@ assertMatches(
   fx.snapshot.generationOptionsCapabilities,
 );
 assertMatches("QA-14 composer settings", schemas.QaCapabilities, {
+  configVersion: "a".repeat(64),
+  generationOptionsCapabilities: fx.snapshot.generationOptionsCapabilities,
+  attachmentLimits: { maxCount: 20, maxBytes: 104857600 },
+});
+assertRejects("QA-14 missing config version", schemas.QaCapabilities, {
   generationOptionsCapabilities: fx.snapshot.generationOptionsCapabilities,
   attachmentLimits: { maxCount: 20, maxBytes: 104857600 },
 });
 assertRejects("QA-14 invalid attachment limits", schemas.QaCapabilities, {
+  configVersion: "a".repeat(64),
   generationOptionsCapabilities: fx.snapshot.generationOptionsCapabilities,
   attachmentLimits: { maxCount: 0, maxBytes: 104857600 },
 });

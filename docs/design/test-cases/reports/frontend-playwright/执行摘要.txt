@@ -1,0 +1,9 @@
+apps/admin-web test:e2e: Running 90 tests using 2 workers
+apps/user-web test:e2e: Running 138 tests using 2 workers
+apps/admin-web test:e2e:   90 passed (22.6s)
+apps/admin-web test:e2e: Done
+apps/user-web test:e2e:   1 skipped
+apps/user-web test:e2e:   137 passed (42.1s)
+apps/user-web test:e2e: Running 31 tests using 2 workers
+apps/user-web test:e2e:   31 passed (13.8s)
+apps/user-web test:e2e: Done

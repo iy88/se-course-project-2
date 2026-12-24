@@ -7,7 +7,7 @@ Version-Datetime: 2026-12-24T11:23:33+08:00
 
 从仓库根进入 `loadtest/`。Rust 控制器管理环境、进程和清理，独立的 Rust 驱动只拿本轮学生账号，通过 HTTP、Session、CSRF 和 SSE 访问 API。测试专用 Java 入口复用已有的 maintenance 初始化、教学 seed 和 Spring 应用。所有测试类与模型资源都在此目录，生产构建不包含这些文件。
 
-[本机压测结果与 26 档容量数据](capacity-2026-12-24.md)
+[本机压测结果与 26 档容量数据](../docs/design/evidence/loadtest/capacity-2026-12-24.md)
 
 ## 首次运行
 
@@ -77,7 +77,7 @@ chmod 600 .env.admin
 
 例如 `./cli run --suite steady --operation section-network --users 4 --duration-secs 30`。图和节点搜索依赖已发布课程，不能与 `--overlap` 同用。回放向量只能用于流程和负载验证，不能据此判断推荐相关性。
 
-2026-12-24 在后端 `21f28e46` 上执行 `./cli run --suite smoke --users 4 --workers 2 --replay-speed 0 --min-samples-per-operation 4`。单 API、双 Worker、单 Scheduler，隔离库发布 43 门课，网络覆盖 43 门，9 份资料可用，52 次核验通过，失败索引为零。4 名学生均完成全部 10 项操作，四个语义接口共 16 次成功，环境已清理。该轮跳过模型回放延时，未要求新用户的榜单已经生成，不能用于估计容量上限。
+[语义接口压测记录](../docs/design/evidence/loadtest/语义接口压测.md)汇总四项读操作的样本、时延和运行环境。
 
 ### 连续问答与连接限流
 

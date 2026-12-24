@@ -3411,6 +3411,10 @@ export interface components {
         };
         MaterialTakedownDecided: {
             /** Format: uuid */
+            recoveryOperationId?: string;
+            /** @enum {string} */
+            recoveryConfirmation?: "CONFIRMED" | "PENDING";
+            /** Format: uuid */
             requestId: string;
             /** Format: uuid */
             materialId: string;
@@ -3635,6 +3639,10 @@ export interface components {
             createdAt: string;
         };
         AdminAccountView: {
+            /** Format: uuid */
+            recoveryOperationId?: string;
+            /** @enum {string} */
+            recoveryConfirmation?: "CONFIRMED" | "PENDING";
             /** Format: uuid */
             accountId: string;
             /** Format: email */
@@ -4622,6 +4630,8 @@ export interface components {
             version: components["schemas"]["QaGenerationOptionsVersion"];
         };
         QaCapabilities: {
+            /** @description Digest of effective composer settings and secret reference revision. */
+            configVersion: string;
             generationOptionsCapabilities: components["schemas"]["QaGenerationCapabilities"];
             attachmentLimits: {
                 maxCount: number;

@@ -10,7 +10,7 @@ import io.github.iy88.project2.maintenance.messaging.MessagingProbe;
 import io.github.iy88.project2.maintenance.messaging.RabbitMqProvisioner;
 import io.github.iy88.project2.maintenance.reset.MaintenanceReset;
 import io.github.iy88.project2.maintenance.search.ElasticsearchProvisioner;
-
+import io.github.iy88.project2.maintenance.search.IndexCleanupRedrive;
 import java.io.Console;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -18,6 +18,7 @@ import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 public final class Maintenance {
 
@@ -28,6 +29,9 @@ public final class Maintenance {
     private static final String INTERACTIVE = "--interactive";
     private static final String INIT_ADMIN = " (--interactive | --admin-user <login>)";
     private static final String USAGE = "Usage: db init --env-file=<path>" + INIT_ADMIN
+            + " | recovery <command> --env-file=<maintenance> --runtime-file=<runtime> --app-jar=<jar>"
+            + " | task redrive --env-file=<path> SEARCH_INDEX_CLEANUP <scope> <failed-attempt> <recovery-epoch>"
+            + " --operator <name> --reason <reason>"
             + " | db migrate --env-file=<path> | db seed --env-file=<path> [--output-dir=<path>]"
             + " | account create-admin --env-file=<path> --email <email>"
             + " | mq init|provision --env-file=<path>" + INIT_ADMIN
@@ -43,6 +47,12 @@ public final class Maintenance {
     }
 
     public static String run(String[] args, Map<String, String> environment) throws IOException, SQLException {
+        if (args.length > 0 && args[0].equals("recovery")) {
+            return recovery(args);
+        }
+        if (args.length > 0 && args[0].equals("task")) {
+            return redrive(args, environment);
+        }
         if (args.length > 0 && args[0].equals("account")) {
             return runAccount(args, environment);
         }
@@ -59,6 +69,47 @@ public final class Maintenance {
             return runSearch(args, environment);
         }
         return runDatabase(args, environment);
+    }
+
+    private static String recovery(String[] args) throws IOException {
+        if (args.length != 5 || !args[1].matches("(checkpoint|reconcile|fence|replay-open):[0-9A-Fa-f:/-]+")
+                || !args[3].startsWith("--runtime-file=") || !args[4].startsWith("--app-jar=")) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        Path owner = envPath(args[2]);
+        Path runtime = Path.of(args[3].substring("--runtime-file=".length()));
+        Path jar = Path.of(args[4].substring("--app-jar=".length()));
+        if (!java.nio.file.Files.isRegularFile(jar) || !java.nio.file.Files.isRegularFile(runtime)
+                || !java.nio.file.Files.isRegularFile(owner)) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        // The matching application artifact owns the domain services. No credentials on the command line.
+        var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-jar", jar.toAbsolutePath().toString(), ENV_FILE + runtime.toAbsolutePath(),
+                "--recovery-owner-file=" + owner.toAbsolutePath(), "--recovery=" + args[1]).inheritIO();
+        process.environment().put("APP_ROLE", "api");
+        var child = process.start();
+        try {
+            if (child.waitFor() != 0) {
+                throw new IllegalStateException("Recovery command failed. Check the gate and proof before retrying.");
+            }
+        } catch (InterruptedException interrupted) {
+            child.destroy();
+            Thread.currentThread().interrupt();
+            throw new IOException("Recovery interrupted", interrupted);
+        }
+        return "Recovery command completed";
+    }
+
+    private static String redrive(String[] args, Map<String, String> environment) throws IOException, SQLException {
+        if (args.length != 11 || !"redrive".equals(args[1]) || !"SEARCH_INDEX_CLEANUP".equals(args[3])
+                || !"--operator".equals(args[7]) || !"--reason".equals(args[9])) {
+            throw new IllegalArgumentException(USAGE);
+        }
+        var settings = DatabaseSettings.load(envPath(args[2]), environment);
+        long next = IndexCleanupRedrive.request(settings, args[4], Long.parseLong(args[5]), UUID.fromString(args[6]),
+                args[8], args[10]);
+        return "Queued SEARCH_INDEX_CLEANUP attempt " + next;
     }
 
     private static String runSearch(String[] args, Map<String, String> environment)

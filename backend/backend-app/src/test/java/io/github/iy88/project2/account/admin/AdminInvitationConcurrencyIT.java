@@ -3,6 +3,7 @@ package io.github.iy88.project2.account.admin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import io.github.iy88.project2.core.recovery.RecoveryChange;
 import io.github.iy88.project2.account.enrollment.AccountEnrollment;
 import io.github.iy88.project2.account.kernel.AccountIdentityEvents;
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
@@ -31,6 +32,29 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @EnabledIfSystemProperty(named = "it.dbInitEnvFile", matches = ".+")
 class AdminInvitationConcurrencyIT {
+    @Test
+    void replayAppliesDisableThenEnableAndRejectsAnOlderRevision() throws Exception {
+        try (var fixture = SessionTestFixture.accountLifecycle()) {
+            var service = administration(fixture);
+            var transactions = new TransactionTemplate(fixture.transactions());
+            var actor = insertAdmin(fixture);
+            var disable = new RecoveryChange(UUID.randomUUID(), RecoveryChange.Action.DISABLE, actor,
+                    fixture.id, null, 1, fixture.clock.instant(),
+                    new RecoveryChange.Decision(null, "ADMIN", "status change", null, null));
+            var enable = new RecoveryChange(UUID.randomUUID(), RecoveryChange.Action.ENABLE, actor,
+                    fixture.id, null, 2, fixture.clock.instant(),
+                    new RecoveryChange.Decision(null, "ADMIN", "status change", null, null));
+            var query = "SELECT account_status FROM account WHERE id = ?";
+            transactions.executeWithoutResult(status -> service.restoreStatus(disable));
+            assertThat(fixture.jdbc().queryForObject(query, String.class, fixture.id)).isEqualTo("DISABLED");
+            transactions.executeWithoutResult(status -> service.restoreStatus(enable));
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    transactions.executeWithoutResult(status -> service.restoreStatus(disable)))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(fixture.jdbc().queryForObject(query, String.class, fixture.id)).isEqualTo("ENABLED");
+        }
+    }
+
     @Test
     void invitationRetentionCancellationAndLockOrdering() throws Exception {
         try (var fixture = SessionTestFixture.accountLifecycle()) {

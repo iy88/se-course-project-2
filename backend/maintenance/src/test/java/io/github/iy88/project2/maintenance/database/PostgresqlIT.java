@@ -76,6 +76,7 @@ class PostgresqlIT {
         assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.async_runtime_state", Integer.class));
         assertAsyncRuntimeInitialization(production, jdbc);
         jdbc.update("UPDATE public.async_runtime_state SET gate_state = 'OPEN'");
+        RedriveChecks.verify(file, jdbc, owner);
         try (var oss = Mockito.mockStatic(OssConnection.class)) {
             var client = demoOssClient();
             oss.when(() -> OssConnection.open("cn-test", "https://oss-cn-test.aliyuncs.com", "test", "test"))

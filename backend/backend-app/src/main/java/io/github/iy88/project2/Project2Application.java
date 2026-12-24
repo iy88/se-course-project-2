@@ -17,11 +17,25 @@ public class Project2Application {
         var envFile = ApplicationEnvFile.load(args);
         application.setAdditionalProfiles(envFile.mode());
         application.addInitializers(context -> envFile.applyTo(context.getEnvironment()));
-        application.run(args);
+        var command = new org.springframework.boot.DefaultApplicationArguments(args).getOptionValues("recovery");
+        if (command == null) {
+            application.run(args);
+            return;
+        }
+        if (command.size() != 1 || !"api".equals(System.getenv("APP_ROLE"))) {
+            throw new IllegalArgumentException("Recovery requires one local command and APP_ROLE=api");
+        }
+        try (var context = application.run(args)) {
+            var operations = context.getBean(io.github.iy88.project2.runtime.ledger.RecoveryCommands.class);
+            System.out.println(operations.execute(command.getFirst()));
+        }
     }
 
     @Bean
     WebServerFactoryCustomizer<ConfigurableWebServerFactory> configuredServerPort(Environment environment) {
+        if (environment.containsProperty("recovery")) {
+            return factory -> factory.setPort(-1);
+        }
         String port = environment.getProperty("server.port");
         if (!StringUtils.hasText(port)) {
             throw new IllegalArgumentException("APP_BACKEND_PORT or server.port must not be blank");

@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.18
-Version-Datetime: 2026-12-18T17:40:00+08:00
+Version: 0.1.19
+Version-Datetime: 2026-12-24T10:35:06+08:00
 -->
 
 # 课程模块接口契约
@@ -64,7 +64,7 @@ C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合�
 | C-06 | `PUT /courses/{courseId}/draft` | 当前维护教师、管理员 | `{name,intro,draftRevision}` | 200 `{draftRevision}` | 401、403、409 `DRAFT_REVISION_CONFLICT` | 乐观锁，基于 `draftRevision` | 更新内容 + `draft_revision+1` | TC-03 |
 | C-07 | `PUT /courses/{courseId}/draft/structure` | 当前维护教师、管理员 | `{chapters[{chapterId?,seq,title,sections[{sectionId?,seq,title}]}],draftRevision}` | 200 `{draftRevision, chapters[...]}` | 401、403、409 | 全量替换，乐观锁 | 同事务更新章／节结构，保留仍存在的节 ID 对应的正文和引用 | TC-03 |
 | C-08 | `PUT /courses/{courseId}/draft/bindings` | 当前维护教师、管理员 | `{bindings[{targetType,targetId?,materialId}],draftRevision}` | 200 `{draftRevision, bindings[...]}` | 401、403、404 `MATERIAL_NOT_FOUND`、409 `BINDING_RESTRICTED`／`DRAFT_REVISION_CONFLICT` | 全量替换；新增绑定逐条校验限制开关 | 同事务替换绑定 | TC-03、TC-05 |
-| C-09 | `POST /courses/{courseId}/review-requests` | 当前维护教师、管理员 | `{type,draftRevision,note?}` | 201 `ReviewRequestView` + `precheck[]` | 401、403、404、409 `REVIEW_REQUEST_EXISTS`／`DRAFT_REVISION_STALE`／`SHARED_MATERIAL_UPDATE_PENDING`／`MATERIAL_CANDIDATE_IN_REVIEW`／`MATERIAL_FILE_NOT_CONFIRMED` | 业务键 `(courseId,type)` 且 `OPEN` 唯一；随附资料版本一起冻结 | 同事务冻结课程候选、`course_review_material` 与资料候选占用 | TC-04、TC-29 |
+| C-09 | `POST /courses/{courseId}/review-requests` | 当前维护教师、管理员 | `{type,draftRevision,note?}` | 201 `ReviewRequestView` + `precheck[]` | 401、403、404、409 `REVIEW_REQUEST_EXISTS`／`DRAFT_REVISION_CONFLICT`／`SHARED_MATERIAL_UPDATE_PENDING`／`MATERIAL_CANDIDATE_IN_REVIEW`／`MATERIAL_FILE_NOT_CONFIRMED` | 同一 `courseId` 至多一条 `OPEN` 申请；随附资料版本一起冻结 | 同事务冻结课程候选、`course_review_material` 与资料候选占用 | TC-04、TC-29 |
 | C-10 | `POST /courses/{courseId}/offline-requests` | 当前维护教师、管理员 | `{reason}` | 201 `ReviewRequestView` | 401、403、404、409 `COURSE_NOT_PUBLISHED`／`REVIEW_REQUEST_EXISTS` | 同上 | 插入申请 | TC-04 |
 | C-11 | `POST /review-requests/{requestId}/decisions` | 仅管理员 | `{decision:"APPROVE"/"REJECT",targetRevision?,reason?,requireModification?,modificationRequirement?}` | 200 `ReviewRequestView`（要求修改时附 `maintenanceItemId`、`handoff`） | 401、403、404、400 `MODIFICATION_REQUIREMENT_REQUIRED`／`INVALID_DECISION`、409 `DRAFT_REVISION_STALE`／`BINDING_MATERIAL_NOT_AVAILABLE`／`REVIEW_REQUEST_CLOSED`／`COURSE_NOT_PUBLISHED`／`EXTRACTION_NOT_READY` | 幂等键 `(requestId,decision,targetRevision)`；重复同结果 200 并返回同一待办；联合决定一个动作同时写课程与随附资料决定 | 见 KD-01 事务表；联合通过按资料→版本的锁序复核提取就绪，与课程决定及发布意图同事务；要求修改时同事务写待办与应发的通知意图 | TC-04、TC-06、TC-17、TC-29 |
 | C-12 | `POST /review-requests/{requestId}/withdraw` | 申请人本人（教师／管理员） | 无 | 200 `ReviewRequestView` | 401、403、409 `REVIEW_REQUEST_CLOSED` | 幂等：已撤回返回 200 | 关闭申请 | TC-06 |
@@ -92,7 +92,7 @@ C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料�
 | 调用者及权限 | 获批教师且为当前维护人，或管理员；待批教师与学生 403 |
 | 请求 | `type` ∈ `FIRST_PUBLISH`／`UPDATE_PUBLISH`／`REPUBLISH`；`draftRevision` 为调用方所见草稿版本；`note` 可选，≤500 字 |
 | 成功响应 | 201 `ReviewRequestView`，另附 `precheck[]`：绑定资料可用性、章／节与绑定的引用完整性等只读检查结果（D-02，提示不阻断） |
-| 失败响应 | 401 `UNAUTHENTICATED`；403 `COURSE_NOT_MAINTAINED`；404 `COURSE_NOT_FOUND`；409 `REVIEW_REQUEST_EXISTS`（返回现有 `requestId`）、`DRAFT_REVISION_STALE`（`draftRevision` 非当前值）、`COURSE_ALREADY_PUBLISHED`（`FIRST_PUBLISH` 且已有上线内容）、`COURSE_NOT_PUBLISHED`（`UPDATE_PUBLISH`／`REPUBLISH` 前提不成立） |
+| 失败响应 | 401 `UNAUTHENTICATED`；403 `COURSE_NOT_MAINTAINED`；404 `COURSE_NOT_FOUND`；409 `REVIEW_REQUEST_EXISTS`（返回现有 `requestId`）、`DRAFT_REVISION_CONFLICT`（`draftRevision` 非当前值）、`REVIEW_TYPE_INVALID`（所选首次上线、更新上线或重新上线与课程实际状态不符） |
 | 前置与后置 | 前置：课程存在、操作者为维护人或管理员、既无 `OPEN` 申请，也无进行中的发布、`type` 与可见性前提一致；后置：新增 `OPEN` 申请，`targetRevision = draftRevision`，学生可见内容不变 |
 | 并发与幂等 | 业务键 `(courseId, type)` 且 `OPEN`；部分唯一索引兜底并发；`draftRevision` 过时即 409 |
 | 事务 | 单事务插入申请；不修改内容与绑定 |
@@ -108,8 +108,8 @@ C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料�
 | 调用者及权限 | 仅管理员；允许审核本人提交的申请，须审计（BR-05） |
 | 请求 | `decision` ∈ `APPROVE`／`REJECT`；`APPROVE` 时 `targetRevision` 必填，表示审核者所见草稿版本；`REJECT` 时 `reason` 必填（≤1000 字），`targetRevision` 记录所审版本（BR-62）；`requireModification` 仅在 `REJECT` 时有效，true 表示明确要求修改（BR-67 触发条件）；此时 `modificationRequirement` 必填（≤2000 字），作为待办的修改要求 |
 | 成功响应 | 200 `ReviewRequestView`；审核通过返回待发布状态，激活后才提供 `publishedContentId` 和 `snapshotId`；驳回时附 `reason`；要求修改时附 `maintenanceItemId` 与 `handoff` |
-| 失败响应 | 401；403 `REVIEW_FORBIDDEN`（非管理员）；404；400 `MODIFICATION_REQUIREMENT_REQUIRED`（要求修改但未填内容）、`INVALID_DECISION`（通过时携带要求修改标记）；409 `REVIEW_REQUEST_CLOSED`、`DRAFT_REVISION_STALE`（通过时版本非最新）、`BINDING_MATERIAL_NOT_AVAILABLE`（附不可用 `materialId` 列表）、`COURSE_NOT_PUBLISHED`（下线时已无上线内容）、`SNAPSHOT_CONFLICT` |
-| 前置与后置 | 申请 `OPEN`；通过需目标草稿仍当前、目录提案无冲突、资料均可用。通过记录决定并冻结待发布输入；激活才替换线上内容。驳回保持旧版，要求修改时按原规则登记待办和[通知意图](../key-designs/统一站内通知.md#来源触发与接收人) |
+| 失败响应 | 401；403 `REVIEW_FORBIDDEN`（非管理员）；404；400 `MODIFICATION_REQUIREMENT_REQUIRED`（要求修改但未填内容）、`INVALID_DECISION`（通过时携带要求修改标记）；409 `REVIEW_REQUEST_CLOSED`、`DRAFT_REVISION_STALE`（通过上线时请求的目标修订与冻结修订不同，或冻结修订已落后于当前草稿）、`BINDING_MATERIAL_NOT_AVAILABLE`（附不可用 `materialId` 列表）、`COURSE_NOT_PUBLISHED`（下线时已无上线内容）、`SNAPSHOT_CONFLICT` |
+| 前置与后置 | 申请 `OPEN`；通过需目标草稿仍当前、目录提案无冲突。已发布的绑定资料须保持可用，联合候选校验冻结文件及提取就绪。通过记录决定并冻结待发布输入；激活才替换线上内容。驳回保持旧版，要求修改时按原规则登记待办和[通知意图](../key-designs/统一站内通知.md#来源触发与接收人) |
 | 并发与幂等 | 通过时按目标草稿绑定资料 `material_id` 升序锁 `material` 及其当前可用版本，再锁课程；驳回锁课程。幂等键 `(requestId, decision, targetRevision)`；重复同结果 200 并返回同一 `maintenanceItemId`；待办唯一键 `source_review_request_id` 防重复 |
 | 事务 | 审核事务记录决定、冻结候选并写 Outbox；Worker 在事务外构建投影，再由发布事务复核并原子生效目录、内容与快照。驳回、待办与通知意图同事务 |
 | 隐私 | 响应仅含课程与申请信息；审核人及角色随申请记录保存 |
@@ -135,7 +135,7 @@ C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料�
 
 仅当调用者可以发起移交（`REQUEST_TRANSFER`）时，详情与 C-17 动作结果的 `transferCandidates` 才列出本课程除本人外的合格维护人（`accountId`、`displayName`、`email`）。列表和其他调用者均收到空数组。界面按邮箱或昵称筛选，选定后提交 `targetAccountId`，服务端重新校验资格。待处理移交的 `targetDisplayName` 用于显示接收人昵称。
 
-详情中有获准展示的当前负责人时返回头像入口 `GET /api/v1/maintenance-items/{itemId}/assignee/avatar`。读取沿用 C-16 对该事项的当前授权，并从事项解析当前负责人。事项或身份不可见，以及无头像，统一返回 404（缺有效会话为 401）；成功返回头像的短期 OSS GET 签名，浏览器直读；签发响应设置 `Cache-Control: no-store`。[业务头像授权](../key-designs/邮箱验证与账号资料.md#业务视图中的头像授权)
+C-16 在维护事项详情中返回当前负责人的身份信息。客户端依据事项返回的 `assignee` 展示负责人。
 
 | 项目 | 内容 |
 |---|---|
@@ -186,7 +186,7 @@ C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料�
 | `SECTION_NOT_FOUND` | 404 | 节不存在或不属于该课程 |
 | `MATERIAL_NOT_FOUND` | 404 | 资料不存在 |
 | `DRAFT_REVISION_CONFLICT` | 409 | 草稿已被并发修改 |
-| `DRAFT_REVISION_STALE` | 409 | 送审或通过时所见版本非最新 |
+| `DRAFT_REVISION_STALE` | 409 | 通过上线时目标修订不一致或草稿已变更；草稿已变更须结束原申请并重新送审 |
 | `REVIEW_REQUEST_EXISTS` | 409 | 已有待批申请 |
 | `REVIEW_REQUEST_CLOSED` | 409 | 申请已结束，不能再次决定或撤回 |
 | `COURSE_ALREADY_PUBLISHED` | 409 | 已有上线内容，不能按首次上线申请 |

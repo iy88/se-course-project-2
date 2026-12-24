@@ -32,8 +32,10 @@ KNOWN_SKIPS = {
     ("backend-app", "material.messaging.MaterialOutboxRabbitIT"): 1,
     ("backend-app", "notification.runtime.NotificationRabbitDeliveryIT"): 3,
     ("backend-app", "qa.attachment.QaAttachmentOssIT"): 1,
-    ("backend-app", "qa.bridge.DashScopeLiveIT"): 5,
+    ("backend-app", "qa.bridge.DashScopeLiveIT"): 6,
     ("backend-app", "qa.messaging.GenerationRabbitDeliveryIT"): 1,
+    # Requires explicit it.recoveryLive and an isolated PostgreSQL, OSS and ES environment.
+    ("backend-app", "runtime.ledger.RecoveryLiveIT"): 1,
 }
 PACKAGE = "io.github.iy88.project2."
 CLASS_NAME = re.compile(r"[\w$]+(?:\.[\w$]+)+", re.ASCII)

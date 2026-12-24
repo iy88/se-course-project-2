@@ -160,6 +160,7 @@ test("未验证模型能力时不展示档位，提交由服务端校验", async
           defaultThinkingLevel: "MEDIUM",
           optionsVersion: "qa-generation-options-v2",
         },
+        configVersion: "a".repeat(64),
         attachmentLimits: { maxCount: 20, maxBytes: 104857600 },
       },
     }),

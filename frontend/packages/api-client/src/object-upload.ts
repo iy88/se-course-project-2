@@ -1,3 +1,4 @@
+import { beginWrite } from "@project2/api-client/write-activity";
 export const UPLOAD_CONFIRM_TIMEOUT_MS = 180_000;
 
 declare const __OBJECT_UPLOAD_IDLE_TIMEOUT_MS__: number;
@@ -68,7 +69,8 @@ export async function putObject(
     request.setRequestHeader(name, value);
   }
 
-  return new Promise((resolve) => {
+  const finishWrite = beginWrite();
+  return new Promise<ObjectUploadResult>((resolve) => {
     let settled = false;
     let lastLoaded = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -111,5 +113,5 @@ export async function putObject(
     } catch {
       finish();
     }
-  });
+  }).finally(finishWrite);
 }

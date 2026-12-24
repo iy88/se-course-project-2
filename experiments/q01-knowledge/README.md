@@ -1,5 +1,7 @@
 # Q-01 百炼 Knowledge 版本实验操作手册
 
+[实验记录与结果](result.md) · [复验记录模板](result-template.md)
+
 ## 已验证的结果
 
 | 场景 | 关键观察 |
