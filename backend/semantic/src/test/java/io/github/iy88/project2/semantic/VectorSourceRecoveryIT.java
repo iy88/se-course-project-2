@@ -105,7 +105,7 @@ class VectorSourceRecoveryIT {
         project(vectors, tx, a);
         project(vectors, tx, b);
         var originalNetwork = UUID.randomUUID();
-        assertThat(commit(tx, networks.prepare(GEN, 2, originalNetwork, null))).isEqualTo(PageResult.complete());
+        assertThat(commit(tx, networks.prepare(GEN, 2, originalNetwork, null, 1))).isEqualTo(PageResult.complete());
         assertThat(similarities(jdbc, originalNetwork)).hasSize(2)
                 .allSatisfy(value -> assertThat(value).isBetween(.79, .81));
 
@@ -153,7 +153,7 @@ class VectorSourceRecoveryIT {
         when(source.currentGeneration()).thenReturn(GEN);
         project(vectors, tx, a);
         var recoveredNetwork = UUID.randomUUID();
-        assertThat(commit(tx, networks.prepare(GEN, 3, recoveredNetwork, null))).isEqualTo(PageResult.complete());
+        assertThat(commit(tx, networks.prepare(GEN, 3, recoveredNetwork, null, 1))).isEqualTo(PageResult.complete());
         assertThat(corpora.findById(GEN).orElseThrow().networkProjectionId).isEqualTo(recoveredNetwork);
         assertThat(similarities(jdbc, recoveredNetwork)).containsExactly(1.0, 1.0);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.model_task", Long.class)).isZero();

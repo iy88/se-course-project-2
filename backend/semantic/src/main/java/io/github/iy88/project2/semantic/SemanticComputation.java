@@ -11,10 +11,10 @@ record SemanticComputation(VectorProjection vectors, NetworkProjection network, 
         LearnerRefresh learners) implements SemanticPageCalculator {
     @Override
     public PreparedPage prepare(SemanticTaskType type, String key, String generation, Long revision,
-            UUID batch, String checkpoint) {
+            UUID batch, String checkpoint, int pageAttempt) {
         return switch (type) {
             case VECTOR -> vectors.prepare(key, checkpoint);
-            case NETWORK -> network.prepare(generation, revision, batch, checkpoint);
+            case NETWORK -> network.prepare(generation, revision, batch, checkpoint, pageAttempt);
             case PERSONAL -> personal.prepare(UUID.fromString(key), checkpoint);
             case CORPUS -> learners.prepare(generation, revision, batch, checkpoint);
         };

@@ -298,7 +298,7 @@ class SemanticProjectionIT {
         var original = run(SemanticTaskType.NETWORK, GEN, 1);
         var small = limited(1);
         var batch = UUID.randomUUID();
-        var work = small.prepare(GEN, 1, batch, null);
+        var work = small.prepare(GEN, 1, batch, null, 1);
         tx.executeWithoutResult(status -> {
             assertThat(work.commit().outcome()).isEqualTo(PageResult.Outcome.NEXT);
             status.setRollbackOnly();
@@ -308,10 +308,10 @@ class SemanticProjectionIT {
         assertThat(first.outcome()).isEqualTo(PageResult.Outcome.NEXT);
         assertThat(edges(batch)).isBetween(1, edges(original) - 1);
         assertThat(corpora.findById(GEN).orElseThrow().networkProjectionId).isEqualTo(original);
-        assertThat(small.prepare(GEN, 2, batch, first.checkpoint()).commit()).isEqualTo(PageResult.discard());
+        assertThat(small.prepare(GEN, 2, batch, first.checkpoint(), 1).commit()).isEqualTo(PageResult.discard());
         var changed = first.checkpoint().replace("\"crossK\":5", "\"crossK\":1");
-        assertThat(small.prepare(GEN, 1, batch, changed).commit()).isEqualTo(PageResult.discard());
-        var next = jobs.network().prepare(GEN, 1, batch, first.checkpoint());
+        assertThat(small.prepare(GEN, 1, batch, changed, 1).commit()).isEqualTo(PageResult.discard());
+        var next = jobs.network().prepare(GEN, 1, batch, first.checkpoint(), 1);
         var finished = tx.execute(ignored -> next.commit());
         assertThat(finished).isEqualTo(PageResult.complete());
         assertSameEdges(original, batch);
@@ -324,6 +324,38 @@ class SemanticProjectionIT {
         assertThat(reusable.vectors()).isEmpty();
         jdbc.update("update semantic_corpus set cross_k=1 where model_generation=?", GEN);
         assertThat(jobs.network().store().load(GEN, 1).orElseThrow().prior()).isEmpty();
+    }
+
+    @Test
+    void retriesResidentNetworkWithSmallerSourcePagesAndFullCandidateScans() {
+        populate(12, 20, 64);
+        var original = run(SemanticTaskType.NETWORK, GEN, 1);
+        var batch = UUID.randomUUID();
+        var network = jobs.network();
+        assertThat(network.store().load(GEN, 1)).isPresent();
+        // The first execution lost its lease before commit. Its redelivery has no checkpoint.
+        var retry = network.prepare(GEN, 1, batch, null, 2);
+        var result = tx.execute(ignored -> retry.commit());
+        assertThat(result.outcome()).isEqualTo(PageResult.Outcome.NEXT);
+        assertThat(edges(batch)).isBetween(1, edges(original) - 1);
+        int cap = json.readValue(result.checkpoint(), NetworkProjection.Progress.class).sourceCap();
+        assertThat(cap).isGreaterThan(1);
+        int pages = 1;
+        while (result.outcome() == PageResult.Outcome.NEXT) {
+            assertThat(corpora.findById(GEN).orElseThrow().networkProjectionId).isEqualTo(original);
+            int attempt = pages == 1 ? 2 : 1;
+            var next = network.prepare(GEN, 1, batch, result.checkpoint(), attempt);
+            result = tx.execute(ignored -> next.commit());
+            if (result.outcome() == PageResult.Outcome.NEXT) {
+                var progress = json.readValue(result.checkpoint(), NetworkProjection.Progress.class);
+                assertThat(progress.sourceCap()).isEqualTo(cap / 2);
+            }
+            assertThat(++pages).isLessThan(20);
+        }
+        assertThat(pages).isGreaterThan(3);
+        assertThat(result).isEqualTo(PageResult.complete());
+        assertThat(corpora.findById(GEN).orElseThrow().networkProjectionId).isEqualTo(batch);
+        assertSameEdges(original, batch);
     }
 
     private NetworkProjection limited(int budget) {
@@ -342,7 +374,7 @@ class SemanticProjectionIT {
         long start = System.nanoTime();
         PageResult page;
         do {
-            var work = network.prepare(GEN, 1, batch, checkpoint);
+            var work = network.prepare(GEN, 1, batch, checkpoint, 1);
             page = tx.execute(ignored -> work.commit());
             checkpoint = page.checkpoint();
             pages++;
@@ -360,7 +392,7 @@ class SemanticProjectionIT {
         project(b, List.of(1f, 0f), List.of(0f, 1f));
         var published = run(SemanticTaskType.NETWORK, GEN);
         var batch = UUID.randomUUID();
-        var prepared = jobs.network().prepare(GEN, 2, batch, null);
+        var prepared = jobs.network().prepare(GEN, 2, batch, null, 1);
         tx.executeWithoutResult(status -> {
             assertThat(prepared.commit()).isEqualTo(PageResult.complete());
             assertThat(edges(batch)).isPositive();
@@ -604,7 +636,7 @@ class SemanticProjectionIT {
         UUID batch = UUID.randomUUID();
         String checkpoint = null;
         for (int page = 0; page < 20; page++) {
-            var work = jobs.prepare(type, key, GEN, revision, batch, checkpoint);
+            var work = jobs.prepare(type, key, GEN, revision, batch, checkpoint, 1);
             var result = tx.execute(ignored -> work.commit());
             if (result.outcome() == PageResult.Outcome.COMPLETE) {
                 return batch;

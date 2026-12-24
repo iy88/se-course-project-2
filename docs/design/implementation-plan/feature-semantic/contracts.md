@@ -68,7 +68,7 @@ LearnerScanRef = {upperAccountId?, scanOpenedAt}，由 statistics 在短事务�
 - 本轮成功：提交结果、processedRevision 推进至 capturedTo（不能直接赋 dirty）、回执、清 active 以及 pending 的唯一到期 Outbox 同事务，再原 channel ACK。pending 原 first/last/hardDue 保留，若已到期 available_at=now，不能重新等完整窗口。重试：本轮保持 active/captured、checkpoint，原窗口及 pending 不变，提交 RETRY_WAIT、dispatchNo+1、retryAt 和 Outbox 后 ACK；接手不清 pending。提交不明关闭 channel，由重投读 PG。
 - 同一输入暂不可读沿用上述重试路径，不为重试创建新批次。仅在源已替换时终止本候选、回执、清 active，将仍未覆盖的范围并入 pending（无 pending 才创建窗口；有 pending 绝不延长其 hardDue），登记下一意图；不发布不完整结果。失败耗尽终态 FAILED+死信，processed 不伪推进；若已有 pending，将未完成范围并入下一次基于完整当前事实的重算并按原 pending 截止派发，否则保留 failed 水位待维护补偿，新的事件可合并未覆盖范围。仅完整成功重算才能覆盖失败范围。正常/异常/恢复均不能丢后续事件；终态或被替换投递幂等 ACK。
 - 分页任务以有界页提交 checkpoint 后在同事务登记下一 dispatch（READY continuation）并 ACK，保留本 batch 捕获水位和 taskDeadlineAt。executionEpoch 每次有效领取递增；attempt_count 是当前未收口页或工作单元的执行尝试数，只有完整提交该页 checkpoint 并安排下一工作单元时重置。任务总期限限制全部页。派发与执行截止不同于 pending 最大等候时间；队列阻塞或活动批次仍未收口时记录逾期，收口后立即派发。
-- 预算内的网络批次一次计算、分组写入。超预算时固定修订号，按源批扫描所有候选批并用 EJML 合并排名。执行令牌校验通过后，源批结果与检查点同事务提交，最后一页才更新活动指针。续算可改变资源预算，不能更换修订号、阈值或 K。
+- 首次领取且预算充足时一次计算、分组写入。超预算或重试时固定修订号，按源批扫描所有候选批并用 EJML 合并排名。执行令牌校验通过后，源批结果、末尾源键和源批上限同事务提交，最后一页才更新活动指针。续算可改变资源预算，不能更换修订号、阈值或 K。
 
 ## 4. HTTP 和共享类型
 

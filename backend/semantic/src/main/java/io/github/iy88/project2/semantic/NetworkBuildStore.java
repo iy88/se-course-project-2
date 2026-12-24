@@ -19,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 class NetworkBuildStore {
     static final String ALGORITHM = "ejml-f32-v1";
+    static final int MAX_PAGE_SIZE = 2048;
     private static final int WRITE_BATCH = 2048;
     private final JdbcTemplate jdbc;
     private final NamedParameterJdbcTemplate sql;
@@ -94,7 +95,7 @@ class NetworkBuildStore {
         long perRow = 32L * dimensions + 4096 + 768 * neighbors;
         // Each in-flight tile has at most min(pageSize, blockSize) rows and blockSize columns.
         perRow += (long) settings.computeThreads * settings.blockSize * Float.BYTES;
-        return (int) Math.clamp(settings.networkMemoryMb * 1024L * 1024 / perRow, 1, 2048);
+        return (int) Math.clamp(settings.networkMemoryMb * 1024L * 1024 / perRow, 1, MAX_PAGE_SIZE);
     }
 
     @Transactional(readOnly = true)

@@ -55,7 +55,7 @@ final class SemanticWorker {
         PreparedPage prepared;
         try {
             prepared = calculator.prepare(attempt.type(), attempt.scopeKey(), attempt.generation(),
-                    attempt.corpusRevision(), attempt.batchId(), attempt.checkpoint());
+                    attempt.corpusRevision(), attempt.batchId(), attempt.checkpoint(), attempt.pageAttempt());
         } catch (GuardedWork.Unavailable lost) {
             throw lost;
         } catch (RuntimeException failure) {

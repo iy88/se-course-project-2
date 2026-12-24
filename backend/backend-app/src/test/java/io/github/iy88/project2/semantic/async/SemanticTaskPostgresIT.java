@@ -162,6 +162,7 @@ class SemanticTaskPostgresIT {
 
         var nextPage = deliveryAt(11);
         var attemptC = claim(nextPage, false).attempt();
+        assertThat(attemptC.pageAttempt()).isOne();
         assertThat(attemptC.checkpoint()).contains("\"page\": 1");
         assertThat(attemptC.capturedTo()).isEqualTo(10);
         assertThat(commit(attemptC, PageResult.complete())).isEqualTo(Settlement.ACK);
@@ -509,8 +510,9 @@ class SemanticTaskPostgresIT {
         var firstReturned = new CountDownLatch(1);
         var releaseFirst = new CompletableFuture<Void>();
         var workerEvents = new SemanticEvents(runtime, receipts, tx, tasks, clock);
-        SemanticPageCalculator calculator = (type, key, generation, revision, batch, checkpoint) -> {
+        SemanticPageCalculator calculator = (type, key, generation, revision, batch, checkpoint, pageAttempt) -> {
             int run = attempts.incrementAndGet();
+            assertThat(pageAttempt).isEqualTo(run == 2 ? 2 : 1);
             if (run == 1) {
                 releaseFirst.join();
                 firstReturned.countDown();
