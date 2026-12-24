@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#account-session": "./src/account-session.ts",
+    "#api-error": "./src/api-error.ts"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./write-activity": "./src/write-activity.ts",

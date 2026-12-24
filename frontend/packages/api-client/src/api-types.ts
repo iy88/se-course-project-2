@@ -17,6 +17,8 @@ export type Options = {
   };
 };
 
+export type AccountRequest = <T>(path: string, options?: Options) => Promise<T>;
+
 export type CourseFilterQuery = { categoryId?: string; tagIds?: readonly string[] };
 export type KeywordCourseSearchQuery = CourseFilterQuery & {
   keyword: string;
