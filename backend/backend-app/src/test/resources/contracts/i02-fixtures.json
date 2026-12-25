@@ -188,6 +188,72 @@
         }
       ]
     },
+    "modelUsageBoundaries": {
+      "empty": {
+        "bucketFrom": "2026-12-05T16:00:00Z",
+        "bucketTo": "2026-12-06T00:00:00Z",
+        "prepared": 0,
+        "calls": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "unknown": 0,
+        "retried": 0,
+        "unknownUsage": 0,
+        "tokensIn": 0,
+        "tokensOut": 0,
+        "totalTokens": 0,
+        "cacheHitInputTokens": 0,
+        "authorizedUnsentCount": 0
+      },
+      "embedding": {
+        "bucketFrom": "2026-12-05T16:00:00Z",
+        "bucketTo": "2026-12-06T00:00:00Z",
+        "prepared": 0,
+        "calls": 1,
+        "succeeded": 1,
+        "failed": 0,
+        "unknown": 0,
+        "retried": 0,
+        "unknownUsage": 0,
+        "tokensIn": 7,
+        "tokensOut": 0,
+        "totalTokens": 7,
+        "cacheHitInputTokens": 0,
+        "authorizedUnsentCount": 0
+      },
+      "partial": {
+        "bucketFrom": "2026-12-05T16:00:00Z",
+        "bucketTo": "2026-12-06T00:00:00Z",
+        "prepared": 0,
+        "calls": 2,
+        "succeeded": 2,
+        "failed": 0,
+        "unknown": 0,
+        "retried": 0,
+        "unknownUsage": 1,
+        "tokensIn": 11,
+        "tokensOut": 0,
+        "totalTokens": 11,
+        "cacheHitInputTokens": 0,
+        "authorizedUnsentCount": 0
+      },
+      "inFlight": {
+        "bucketFrom": "2026-12-05T16:00:00Z",
+        "bucketTo": "2026-12-06T00:00:00Z",
+        "prepared": 1,
+        "calls": 1,
+        "succeeded": 0,
+        "failed": 0,
+        "unknown": 0,
+        "retried": 0,
+        "unknownUsage": 0,
+        "tokensIn": null,
+        "tokensOut": null,
+        "totalTokens": null,
+        "cacheHitInputTokens": null,
+        "authorizedUnsentCount": 0
+      }
+    },
     "adminModelDailyUsage": {
       "bucketFrom": "2026-12-05T16:00:00Z",
       "bucketTo": "2026-12-06T00:00:00Z",

@@ -199,10 +199,14 @@ function filterModelCalls(rows, query) {
 /** Only confirmed dispatches contribute usage; the remaining rows have separate counters. */
 function usageTotals(rows) {
   const sent = rows.filter((row) => row.sentAt != null);
-  const prepared = rows.filter((row) => row.sentAt == null && row.outcome === "PREPARED").length;
+  const prepared = rows.filter((row) => row.outcome === "PREPARED").length;
+  const terminal = sent.filter((row) => row.outcome !== "PREPARED");
   const sumOf = (key) => {
+    const applies = (row) =>
+      (key !== "tokensOut" && key !== "cacheHitInputTokens") || row.operation === "GENERATION";
+    if (!sent.some(applies)) return 0;
     let total = null;
-    for (const row of sent) {
+    for (const row of terminal.filter(applies)) {
       if (row[key] == null) continue;
       total = (total ?? 0) + row[key];
     }
@@ -210,17 +214,18 @@ function usageTotals(rows) {
   };
   return {
     prepared,
-    authorizedUnsentCount: rows.length - sent.length - prepared,
+    authorizedUnsentCount: rows.filter((row) => row.sentAt == null && row.outcome !== "PREPARED")
+      .length,
     calls: sent.length,
     succeeded: sent.filter((row) => row.outcome === "SUCCEEDED").length,
     failed: sent.filter((row) => row.outcome === "FAILED").length,
     unknown: sent.filter((row) => row.outcome === "UNKNOWN").length,
-    retried: rows.filter((row) => row.retryOfCallId !== null).length,
+    retried: sent.filter((row) => row.retryOfCallId !== null).length,
     tokensIn: sumOf("tokensIn"),
     tokensOut: sumOf("tokensOut"),
     cacheHitInputTokens: sumOf("cacheHitInputTokens"),
     totalTokens: sumOf("totalTokens"),
-    unknownUsage: sent.filter(
+    unknownUsage: terminal.filter(
       (row) =>
         row.totalTokens === null ||
         row.tokensIn === null ||
@@ -282,13 +287,18 @@ function businessDayKey(value) {
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-/** One bucket per Asia/Shanghai day that has a call, clipped to the requested half-open window. */
+/** One bucket per rolling hour or Asia/Shanghai day that has a call, clipped to the requested half-open window. */
 function dailyUsage(rows, query) {
   const window = windowOf(query);
   if (!window) return [];
+  const hourly = window.to - window.from === dayMs;
   const byDay = new Map();
   for (const row of rows) {
-    const day = businessDayKey(row.startedAt);
+    const day = hourly
+      ? new Date(
+          window.from + Math.floor((Date.parse(row.startedAt) - window.from) / 3600000) * 3600000,
+        ).toISOString()
+      : businessDayKey(row.startedAt);
     const list = byDay.get(day) ?? [];
     list.push(row);
     byDay.set(day, list);
@@ -296,8 +306,8 @@ function dailyUsage(rows, query) {
   return [...byDay.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([day, list]) => {
-      const start = Date.parse(`${day}T00:00:00+08:00`);
-      const end = start + dayMs;
+      const start = hourly ? Date.parse(day) : Date.parse(`${day}T00:00:00+08:00`);
+      const end = start + (hourly ? 3600000 : dayMs);
       return {
         bucketFrom: new Date(Math.max(window.from, start)).toISOString(),
         bucketTo: new Date(Math.min(window.to, end)).toISOString(),

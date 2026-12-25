@@ -671,7 +671,7 @@ class GenerationWorkerChainIT {
         context.registerBean(QaPorts.DependencyAccess.class, fixture::dependencies);
         context.registerBean(EvidenceSearchPort.class, fixture::search);
         context.registerBean(RagPipeline.class, fixture::ragPipeline);
-        context.registerBean(QaModelCalls.class, () -> tracedCalls(jdbc, fixture.modelCalls()));
+        context.registerBean(QaModelCalls.class, () -> tracedCalls(jdbc, fixture));
         context.registerBean(QaTitleWorker.class, () -> mock(QaTitleWorker.class));
         context.registerBean(GenerationProvider.class, () -> tracedProvider(fixture.provider()));
         context.registerBean(EmbeddingService.class, fixture::embedding);
@@ -691,27 +691,21 @@ class GenerationWorkerChainIT {
     }
 
     /** Records the real attempt fact expected by JpaQaLlmTrace before the gateway traces a call. */
-    private static QaModelCalls tracedCalls(JdbcTemplate jdbc, QaModelCalls delegate) {
+    private static QaModelCalls tracedCalls(JdbcTemplate jdbc, GenerationWorkerChainFixture fixture) {
+        QaModelCalls delegate = fixture.modelCalls();
         return new QaModelCalls() {
             @Override
             public CallResult call(QaCall call, ProviderCallback callback) {
-                Timestamp startedAt = Timestamp.from(Instant.now());
-                jdbc.update("""
-                        INSERT INTO public.model_attempt
-                            (call_id, provider, model, operation, purpose, started_at, outcome,
-                             outbound_state, sent_at, answer_version_id, execution_epoch,
-                             input_count, retry_of_call_id, request_key, pricing_version)
-                        VALUES (?, ?, ?, ?, ?, ?, 'PREPARED', 'SENT', ?, ?, ?, ?, ?, ?, ?)
-                        """, call.callId(), call.provider(), call.model(), call.operation().name(),
-                        call.purpose().name(), startedAt, startedAt, call.answerVersionId(),
-                        call.executionEpoch(), call.inputCount(), call.retryOfCallId(),
-                        call.requestKey(), call.pricingVersion());
+                ChainModelFacts.recordAttempt(jdbc, call, fixture);
                 CallResult result = delegate.call(call, callback);
                 String outcome = result.succeeded() ? "SUCCEEDED"
                         : result.state() == CallState.UNKNOWN ? "UNKNOWN" : "FAILED";
                 jdbc.update("UPDATE public.model_attempt SET outcome = ?, error_code = ?,"
                         + " ended_at = ? WHERE call_id = ?", outcome, result.errorCode(),
                         Timestamp.from(Instant.now()), call.callId());
+                if (result.succeeded() && call.taskId() != null) {
+                    ChainModelFacts.complete(jdbc, call, fixture.latestReceipt());
+                }
                 return result;
             }
 

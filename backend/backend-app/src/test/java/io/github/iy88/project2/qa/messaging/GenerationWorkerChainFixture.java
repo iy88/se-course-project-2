@@ -2,6 +2,7 @@ package io.github.iy88.project2.qa.messaging;
 
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -204,6 +205,15 @@ final class GenerationWorkerChainFixture {
 
     QaGenerationRepository generations(EntityManager entities) {
         if (database == null) {
+            // Generation transitions are in memory, but output acceptance uses the production SQL
+            // inside the terminal transaction, including uncommitted seals.
+            when(generations.hasRecordedOutput(any(), any(), any(), anyBoolean())).thenAnswer(invocation ->
+                    entities.createNativeQuery(QaGenerationRepository.RECORDED_OUTPUT)
+                            .setParameter("generationId", invocation.getArgument(0, UUID.class))
+                            .setParameter("taskId", invocation.getArgument(1, UUID.class))
+                            .setParameter("answerId", invocation.getArgument(2, UUID.class))
+                            .setParameter("sealed", invocation.getArgument(3, Boolean.class))
+                            .getSingleResult());
             return generations;
         }
         var durable = new JpaRepositoryFactory(entities).getRepository(QaGenerationRepository.class);

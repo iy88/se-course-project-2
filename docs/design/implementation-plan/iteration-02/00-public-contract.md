@@ -123,7 +123,7 @@
 | 向量 `EMBEDDING`：`qwen3.7-text-embedding-flash` | `usage.prompt_tokens` | 不适用，null | `usage.total_tokens` |
 | 重排 `RERANK`：`qwen3.7-text-rerank` | `usage.prompt_tokens` | 不适用，null | `usage.total_tokens` |
 
-字段按提供方原样映射，不用字符数、向量长度、返回文档数或 `totalTokens - tokensIn` 反推。多模态输入按供应商提供的输入总量展示，图像等细分字段不重复相加。供应商未给总量时不把输入输出的加和冒充原报总量。每条事实保留 nullable 原值，明细中生成请求的缺失数值显示为「未知」、向量／重排的输出显示为「不适用」，只有供应商实报 0 才逐条显示 0。汇总由 PostgreSQL 对发送记录按实报值累加，缺失值按 0 计（含全未知与空窗，不返回 null）；向量／重排不适用输出按 0，不计未知；`unknownUsage` 按缺原报总量单独计数，不能由 0 推断未知。
+字段按提供方原样映射，不用字符数、向量长度、返回文档数或 `totalTokens - tokensIn` 反推。多模态输入按供应商提供的输入总量展示，图像等细分字段不重复相加。供应商未给总量时不把输入输出的加和冒充原报总量。每条事实保留 nullable 原值，明细中生成请求的缺失数值显示为「未知」、向量／重排的输出显示为「不适用」，只有供应商实报 0 才逐条显示 0。汇总、按模型分组和趋势由 PostgreSQL 逐字段聚合。查询成功且无实际出站调用，或该字段对所有出站调用均不适用时返回 0（向量和重排不要求输出及缓存命中）。有适用调用但没有实报值时返回 null，显示「未报告」。部分缺报只累计已报告值，保留实报 0。已结束的出站调用缺少任何适用字段时计入 `unknownUsage`，每次调用只计一次。在途调用单列，不计缺报。仅在趋势查询成功后将无记录时段补零，查询失败显示错误。
 
 [百炼多模态生成](https://help.aliyun.com/zh/model-studio/qwen-api-via-dashscope) · [文本向量 API](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api) · [重排序 API](https://help.aliyun.com/zh/model-studio/text-rerank-api)。
 

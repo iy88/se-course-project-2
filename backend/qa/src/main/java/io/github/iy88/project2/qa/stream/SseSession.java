@@ -11,7 +11,7 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /**
- * One authenticated, watermarked SSE subscription. A producer thread catches up from PostgreSQL
+ * One authenticated, watermarked SSE subscription. The instance coordinator fans committed events out
  * into a bounded queue; a writer thread rechecks authorization before private handoff.
  */
 public final class SseSession implements AutoCloseable {
@@ -21,28 +21,25 @@ public final class SseSession implements AutoCloseable {
     private final UUID guardRef;
     private final SseTransport transport;
     private final QaPorts.QaReadPort reads;
-    private final StreamReader stream;
+    private final SseReadCoordinator coordinator;
     private final StreamPayloadCodec codec;
     private final SseSettings settings;
     private final Clock clock;
-    private final StreamWakeHub.Subscription wakeSubscription;
     private final Object stateLock = new Object();
     private final Object wakeMonitor = new Object();
     private final Object writerMonitor = new Object();
     private final ArrayDeque<SseFrame> pending = new ArrayDeque<>();
 
     private long pendingBytes;
-    private long cursorSeq;
-    private QaPorts.AccessStamp stamp;
+    private volatile long cursorSeq;
+    private volatile QaPorts.AccessStamp stamp;
     private long lastHeartbeatAt;
-    private long lastCatchupAt;
-    private volatile boolean dirty;
     private volatile boolean closed;
     private boolean resourcesReleased;
     private boolean transportCompleted;
 
     SseSession(UUID actorId, UUID sessionId, UUID guardRef, SseTransport transport,
-            QaPorts.QaReadPort reads, StreamReader stream, StreamWakeHub wakeHub,
+            QaPorts.QaReadPort reads, SseReadCoordinator coordinator,
             StreamPayloadCodec codec, SseSettings settings, Clock clock,
             QaViews.SessionSnapshot snapshot, QaPorts.AccessStamp stamp,
             BooleanSupplier authenticated) {
@@ -52,7 +49,7 @@ public final class SseSession implements AutoCloseable {
         this.guardRef = guardRef;
         this.transport = transport;
         this.reads = reads;
-        this.stream = stream;
+        this.coordinator = coordinator;
         this.codec = codec;
         this.settings = settings;
         this.clock = clock;
@@ -61,18 +58,9 @@ public final class SseSession implements AutoCloseable {
         this.cursorSeq = parseThrough(snapshot.throughSeq());
         this.lastHeartbeatAt = now;
         String snapshotJson = codec.write(snapshot);
-        this.wakeSubscription = wakeHub.subscribe(sessionId, (wokenSession, throughSeq) -> {
-            if (this.sessionId.equals(wokenSession)) {
-                dirty = true;
-                synchronized (wakeMonitor) {
-                    wakeMonitor.notifyAll();
-                }
-            }
-        });
         SseFrame initial = SseFrame.snapshot(cursorSeq, snapshotJson);
         pending.add(initial);
         pendingBytes = initial.byteSize();
-        dirty = true;
     }
 
     public UUID sessionId() {
@@ -89,11 +77,7 @@ public final class SseSession implements AutoCloseable {
         }
     }
 
-    public void signalWake(UUID sessionId, long throughSeq) {
-        if (!this.sessionId.equals(sessionId)) {
-            return;
-        }
-        dirty = true;
+    void wakeProducer() {
         synchronized (wakeMonitor) {
             wakeMonitor.notifyAll();
         }
@@ -101,11 +85,11 @@ public final class SseSession implements AutoCloseable {
 
     public void awaitActivity(Duration timeout) {
         synchronized (wakeMonitor) {
-            if (closed || dirty) {
+            if (closed) {
                 return;
             }
             try {
-                wakeMonitor.wait(Math.max(1, timeout.toMillis()));
+                wakeMonitor.wait(coordinator.waitMillis(sessionId, Math.max(1, timeout.toMillis())));
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             }
@@ -125,44 +109,40 @@ public final class SseSession implements AutoCloseable {
         }
     }
 
-    /** Reads committed events after the cursor into the bounded queue. */
     public void pump() {
+        if (!closed) {
+            coordinator.pump(sessionId);
+        }
+    }
+
+    long cursor() {
+        return cursorSeq;
+    }
+
+    long deleteRevision() {
+        return stamp.deleteRevision();
+    }
+
+    void failClosed() {
+        synchronized (stateLock) {
+            if (!closed) {
+                failClosedLocked();
+            }
+        }
+    }
+
+    void accept(long after, StreamReader.Result result) {
         synchronized (stateLock) {
             if (closed) {
                 return;
             }
             long now = clock.millis();
-            if (!catchupDue(now)) {
-                return;
+            if (result.gap() || gaps(result.events(), after)) {
+                resnapshotLocked(now);
+            } else {
+                appendEventsLocked(result.events(), now);
             }
-            dirty = false;
-            catchUpLocked(now);
         }
-    }
-
-    private boolean catchupDue(long now) {
-        return dirty || now - lastCatchupAt >= settings.fallbackCatchupInterval().toMillis();
-    }
-
-    private void catchUpLocked(long now) {
-        if (!validateAccessLocked()) {
-            failClosedLocked();
-            return;
-        }
-        lastCatchupAt = now;
-        StreamReader.Result result;
-        try {
-            result = stream.readAfter(sessionId, cursorSeq, settings.catchupLimit(),
-                    stamp.deleteRevision());
-        } catch (RuntimeException failure) {
-            failClosedLocked();
-            return;
-        }
-        if (result.gap() || gaps(result.events(), cursorSeq)) {
-            resnapshotLocked(now);
-            return;
-        }
-        appendEventsLocked(result.events(), now);
     }
 
     private void appendEventsLocked(List<StreamEvent> events, long now) {
@@ -182,13 +162,10 @@ public final class SseSession implements AutoCloseable {
     }
 
     private void resnapshotLocked(long now) {
-        if (!authenticated.getAsBoolean()) {
-            failClosedLocked();
-            return;
-        }
         QaPorts.ConsistentSnapshot view;
         try {
-            view = reads.readConsistentSnapshot(actorId, sessionId, null);
+            view = coordinator.read(() -> authenticated.getAsBoolean()
+                    ? reads.readConsistentSnapshot(actorId, sessionId, null) : null);
         } catch (RuntimeException failure) {
             failClosedLocked();
             return;
@@ -219,8 +196,6 @@ public final class SseSession implements AutoCloseable {
         cursorSeq = through;
         stamp = view.access();
         lastHeartbeatAt = now;
-        lastCatchupAt = now;
-        dirty = false;
         notifyWriter();
     }
 
@@ -273,6 +248,10 @@ public final class SseSession implements AutoCloseable {
         }
         long now = clock.millis();
         if (now - lastHeartbeatAt >= settings.heartbeat().toMillis()) {
+            if (!validateAccessLocked()) {
+                failClosedLocked();
+                return pending.poll();
+            }
             lastHeartbeatAt = now;
             return SseFrame.heartbeat();
         }
@@ -370,7 +349,8 @@ public final class SseSession implements AutoCloseable {
         }
         resourcesReleased = true;
         try {
-            wakeSubscription.close();
+            coordinator.leave(this);
+            wakeProducer();
         } catch (RuntimeException ignored) {
             // Subscription cleanup is best effort.
         }
@@ -379,10 +359,8 @@ public final class SseSession implements AutoCloseable {
     private boolean validateAccessLocked() {
         QaPorts.AccessStamp current;
         try {
-            if (!authenticated.getAsBoolean()) {
-                return false;
-            }
-            current = reads.authorizeSubscription(actorId, sessionId, guardRef);
+            current = coordinator.read(() -> authenticated.getAsBoolean()
+                    ? reads.authorizeSubscription(actorId, sessionId, guardRef) : null);
         } catch (RuntimeException failure) {
             return false;
         }

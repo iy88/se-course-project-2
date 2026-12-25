@@ -33,24 +33,23 @@ function ModelUsageDailySection({
       </section>
     );
   }
-  const buckets =
-    daily.data === undefined
-      ? []
-      : completeDailyBuckets(daily.data.daily ?? [], filters.from, filters.to, (window) => ({
-          ...window,
-          prepared: 0,
-          calls: 0,
-          succeeded: 0,
-          failed: 0,
-          unknown: 0,
-          retried: 0,
-          tokensIn: null,
-          tokensOut: null,
-          totalTokens: null,
-          unknownUsage: 0,
-          cacheHitInputTokens: null,
-          authorizedUnsentCount: 0,
-        }));
+  const buckets = !daily.isSuccess
+    ? []
+    : completeDailyBuckets(daily.data.daily ?? [], filters.from, filters.to, (window) => ({
+        ...window,
+        prepared: 0,
+        calls: 0,
+        succeeded: 0,
+        failed: 0,
+        unknown: 0,
+        retried: 0,
+        tokensIn: 0,
+        tokensOut: 0,
+        totalTokens: 0,
+        unknownUsage: 0,
+        cacheHitInputTokens: 0,
+        authorizedUnsentCount: 0,
+      }));
   const series: TrendSeries[] = [
     {
       key: "calls",

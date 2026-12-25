@@ -22,26 +22,33 @@ public class JpaModelCallRepository implements ModelCallRepository {
     private static final String SENT = "(sent_at IS NOT NULL)";
     private static final String TERMINAL_SENT = "(" + SENT + " AND outcome <> 'PREPARED')";
 
-    // Aggregation stays in PostgreSQL so large windows never materialize in the application; JPQL
-    // cannot express the Asia/Shanghai timezone conversion used for daily buckets.
+    private static final String GENERATION = " AND operation = 'GENERATION'";
+
+    // No applicable dispatch is a real zero. A dispatched but unfinished call cannot
+    // supply a measurement or increase the terminal missing-usage counter.
+    private static String usageSum(String field, String applicability) {
+        return "CASE WHEN count(*) FILTER (WHERE " + SENT + applicability + ") = 0 THEN 0::bigint "
+                + "ELSE SUM(" + field + ") FILTER (WHERE " + TERMINAL_SENT + applicability
+                + ")::bigint END AS " + field;
+    }
+
+    // All windows, model groups and trend buckets use the same field applicability.
     private static final String AGGREGATES = """
             count(*) FILTER (WHERE outcome = 'PREPARED') AS prepared_count,
-            count(*) FILTER (WHERE %s) AS sent_count,
-            count(*) FILTER (WHERE %s AND outcome = 'SUCCEEDED') AS succeeded_count,
-            count(*) FILTER (WHERE %s AND outcome = 'FAILED') AS failed_count,
-            count(*) FILTER (WHERE %s AND outcome = 'UNKNOWN') AS unknown_outcome_count,
-            count(*) FILTER (WHERE %s AND retry_of_call_id IS NOT NULL) AS retry_count,
-            SUM(tokens_in) FILTER (WHERE %s)::bigint AS tokens_in,
-            SUM(tokens_out) FILTER (WHERE %s)::bigint AS tokens_out,
-            SUM(total_tokens) FILTER (WHERE %s)::bigint AS total_tokens,
-            count(*) FILTER (WHERE %s AND (total_tokens IS NULL OR tokens_in IS NULL
+            count(*) FILTER (WHERE %1$s) AS sent_count,
+            count(*) FILTER (WHERE %1$s AND outcome = 'SUCCEEDED') AS succeeded_count,
+            count(*) FILTER (WHERE %1$s AND outcome = 'FAILED') AS failed_count,
+            count(*) FILTER (WHERE %1$s AND outcome = 'UNKNOWN') AS unknown_outcome_count,
+            count(*) FILTER (WHERE %1$s AND retry_of_call_id IS NOT NULL) AS retry_count,
+            %3$s, %4$s, %5$s,
+            count(*) FILTER (WHERE %2$s AND (total_tokens IS NULL OR tokens_in IS NULL
                 OR (operation = 'GENERATION' AND (tokens_out IS NULL OR cache_hit_input_tokens IS NULL))))
                 AS unknown_usage_count,
-            SUM(cache_hit_input_tokens) FILTER (WHERE %s)::bigint AS cache_hit_input_tokens,
+            %6$s,
             count(*) FILTER (WHERE (authorized_at IS NOT NULL OR outbound_state = 'AUTHORIZED')
-                AND NOT %s) AS authorized_unsent_count
-            """.formatted(SENT, SENT, SENT, SENT, SENT, TERMINAL_SENT, TERMINAL_SENT, TERMINAL_SENT,
-                    TERMINAL_SENT, TERMINAL_SENT, SENT);
+                AND NOT %1$s) AS authorized_unsent_count
+            """.formatted(SENT, TERMINAL_SENT, usageSum("tokens_in", ""), usageSum("tokens_out", GENERATION),
+                    usageSum("total_tokens", ""), usageSum("cache_hit_input_tokens", GENERATION));
 
     private final EntityManager entities;
 

@@ -4,8 +4,15 @@ import java.time.Duration;
 
 /** Bounded SSE subscription limits; defaults are for local configuration and can be overridden. */
 public record SseSettings(Duration heartbeat, int maxPendingBytes, int catchupLimit,
-        Duration fallbackCatchupInterval) {
+        Duration fallbackCatchupInterval, int maxConcurrentReads) {
+    public SseSettings(Duration heartbeat, int maxPendingBytes, int catchupLimit, Duration fallbackCatchupInterval) {
+        this(heartbeat, maxPendingBytes, catchupLimit, fallbackCatchupInterval, 2);
+    }
+
     public SseSettings {
+        if (maxConcurrentReads < 1) {
+            throw new IllegalArgumentException("maxConcurrentReads must be positive");
+        }
         requirePositive(heartbeat, "heartbeat");
         requirePositive(fallbackCatchupInterval, "fallbackCatchupInterval");
         if (maxPendingBytes < 1) {
@@ -18,7 +25,7 @@ public record SseSettings(Duration heartbeat, int maxPendingBytes, int catchupLi
 
     public static SseSettings defaults() {
         return new SseSettings(Duration.ofSeconds(15), 256 * 1024, 200,
-                Duration.ofSeconds(1));
+                Duration.ofSeconds(15));
     }
 
     private static void requirePositive(Duration value, String name) {

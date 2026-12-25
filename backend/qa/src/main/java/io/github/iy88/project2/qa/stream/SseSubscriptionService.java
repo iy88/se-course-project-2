@@ -13,8 +13,7 @@ import java.util.function.Supplier;
 /** Opens authenticated SSE subscriptions from a consistent, authorized snapshot. */
 public final class SseSubscriptionService {
     private final Supplier<QaPorts.QaReadPort> reads;
-    private final StreamReader stream;
-    private final StreamWakeHub wakeHub;
+    private final SseReadCoordinator coordinator;
     private final StreamPayloadCodec codec;
     private final SseSettings settings;
     private final Clock clock;
@@ -27,11 +26,12 @@ public final class SseSubscriptionService {
     public SseSubscriptionService(Supplier<QaPorts.QaReadPort> reads, StreamReader stream,
             StreamWakeHub wakeHub, SseSettings settings, StreamPayloadCodec codec, Clock clock) {
         this.reads = Objects.requireNonNull(reads, "reads is required");
-        this.stream = Objects.requireNonNull(stream, "stream is required");
-        this.wakeHub = Objects.requireNonNull(wakeHub, "wakeHub is required");
+        Objects.requireNonNull(stream, "stream is required");
+        Objects.requireNonNull(wakeHub, "wakeHub is required");
         this.codec = Objects.requireNonNull(codec, "codec is required");
         this.settings = Objects.requireNonNull(settings, "settings is required");
         this.clock = Objects.requireNonNull(clock, "clock is required");
+        coordinator = new SseReadCoordinator(stream, wakeHub, settings, clock);
     }
 
     public SseSession open(UUID actorId, UUID sessionId, SseTransport transport) {
@@ -48,7 +48,7 @@ public final class SseSubscriptionService {
         UUID guardRef = UUID.randomUUID();
         QaPorts.ConsistentSnapshot view;
         try {
-            view = readPort.readConsistentSnapshot(actorId, sessionId, null);
+            view = coordinator.read(() -> readPort.readConsistentSnapshot(actorId, sessionId, null));
         } catch (RuntimeException failure) {
             if (failure instanceof QaFailure qaFailure
                     && qaFailure.status() == 404 && "QA_NOT_FOUND".equals(qaFailure.code())) {
@@ -63,7 +63,9 @@ public final class SseSubscriptionService {
         }
         QaViews.SessionSnapshot snapshot = view.snapshot();
         QaPorts.AccessStamp stamp = view.access();
-        return new SseSession(actorId, sessionId, guardRef, transport, readPort, stream, wakeHub,
+        var session = new SseSession(actorId, sessionId, guardRef, transport, readPort, coordinator,
                 codec, settings, clock, snapshot, stamp, authenticated);
+        coordinator.join(session);
+        return session;
     }
 }

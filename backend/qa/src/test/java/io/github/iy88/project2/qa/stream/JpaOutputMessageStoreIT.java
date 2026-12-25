@@ -256,8 +256,9 @@ class JpaOutputMessageStoreIT {
 
         UUID noOutput = seedAnswer().answerVersionId();
         seal(noOutput, "FAILED");
-        seal(noOutput, "COMPLETED");
-        transactions.executeWithoutResult(status -> store.sealOutputMessageInTx(noOutput, "COMPLETED"));
+        assertThatThrownBy(() -> seal(noOutput, "COMPLETED"))
+                .isInstanceOfSatisfying(StreamException.class, failure -> assertThat(failure.code())
+                        .isEqualTo(StreamException.Code.TERMINAL_CONFLICT));
         assertThat(messageCount(noOutput)).isZero();
         assertThat(jdbc.queryForObject(
                 "SELECT count(*) FROM public.qa_llm_message WHERE answer_version_id = ?",

@@ -40,7 +40,8 @@ public interface ModelUsagePort {
 
     record AttemptPage(List<Attempt> items, long total, boolean hasNext, Instant asOf) { }
 
-    // Each token sum is null without a reported value. unknownUsageCount counts terminal sent
+    // No applicable sends yield zero. Otherwise sum only reported values, or null if absent.
+    // unknownUsageCount counts terminal sent
     // attempts missing any applicable field once. PREPARED attempts never contribute usage.
     // authorizedUnsentCount counts attempts that passed authorization but never confirmed dispatch;
     // those attempts are excluded from sentCount and keep provider delivery unknown.

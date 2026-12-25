@@ -2006,7 +2006,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** ST-06 admin model usage summary */
+        /**
+         * ST-06 admin model usage summary
+         * @description Per metric across totals, model groups and buckets: zero without applicable dispatches. Only generation has output and cache-hit tokens. Otherwise sum terminal reports including zero, or null if none. Count each terminal sent call missing any applicable field once in unknownUsage. PREPARED is separate and includes in-flight sends. Details stay nullable.
+         */
         get: operations["summarizeModelCalls"];
         put?: never;
         post?: never;
@@ -3152,6 +3155,7 @@ export interface components {
                 replied: number;
             }[];
         };
+        /** @description Per metric across totals, model groups and buckets: zero without applicable dispatches. Only generation has output and cache-hit tokens. Otherwise sum terminal reports including zero, or null if none. Count each terminal sent call missing any applicable field once in unknownUsage. PREPARED is separate and includes in-flight sends. Details stay nullable. Omitted buckets have no calls. Only successful responses may be gap-filled with zero. */
         AdminModelDailyUsage: {
             /** Format: date-time */
             bucketFrom: string;

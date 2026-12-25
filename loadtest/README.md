@@ -52,7 +52,7 @@ chmod 600 .env.admin
 | `resilience` | 默认断开 SSE，携带上次序号重连，核对快照或增量与最终历史。指定预期错误码时改验失败终态。 |
 | `sse` | 每人保持一个空闲流，默认 20 秒内至少收到一次心跳。 |
 | `materials` | 观测教学 seed 触发的资料处理、课程发布与索引核验，不启动 HTTP 发压。数据量由 seed 决定。 |
-| `verify` | 在一套环境内依次短跑 smoke、race、resilience、mixed、capacity、sse。每组使用独立学生，避免上一组断开的连接占用下一组租约。 |
+| `verify` | 在一套环境内依次短跑 smoke、race、resilience、mixed、capacity、sse。每组使用独立学生，隔离各组的会话与模型用量。 |
 
 ```sh
 ./cli run --suite steady --operation browse --users 8 --warmup-secs 5 --duration-secs 30

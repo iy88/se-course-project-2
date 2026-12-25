@@ -78,7 +78,8 @@ public class StreamConfiguration {
                 Duration.ofSeconds(positiveLong(environment, "QA_SSE_HEARTBEAT_SECONDS", 15L)),
                 positiveInt(environment, "QA_SSE_MAX_PENDING_BYTES", 512 * 1024),
                 positiveInt(environment, "QA_SSE_CATCHUP_LIMIT", 100),
-                Duration.ofSeconds(1));
+                Duration.ofSeconds(15),
+                positiveInt(environment, "QA_SSE_MAX_CONCURRENT_READS", 2));
     }
 
     @Bean

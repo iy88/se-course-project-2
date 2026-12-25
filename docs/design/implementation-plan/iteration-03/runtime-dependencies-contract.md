@@ -23,17 +23,16 @@ Worker 提交阶段结果、业务状态、后续 Outbox 和消费回执后 ACK�
 | Redis 资源（P=REDIS_NAMESPACE） | 内容/原子性 | 故障 |
 |---|---|---|
 | P:qa:stream:wake:v1（Pub/Sub channel） | sessionId,throughSeq；无持久 TTL；提交后提示 | 唤醒丢失有界 PG 补查/快照；不靠 Redis 恢复正文 |
-| `P:{qa:sse:<accountId>}:connections`、`P:{qa:sse:session:<sessionId>}:connections`、`P:{qa:sse:instance:<instanceId>}:connections` | 依次取得账号、会话和实例租约，失败时释放此前已取得的租约。各 Redis 键内以 ZSET 和原子操作清理过期租约、校验限额、续约与释放，连接持续检查三项租约 | 续租失败、超时或任一租约不匹配时停止发送私有数据、清队列并关闭连接；鉴权失败停止重连 |
 | `P:{model:<effectiveGroup>}:budget`、`:inflight`、`:continuity` | 供应商组、provider 和 model 组成有效共享配额组，以 Redis TIME 在同槽执行请求数、Token 预算与并发准入。许可按 callId 标识并包含发送期限与失效时间 | 断连、重启或部分键丢失导致连续性不明时暂停新出站，待完整计数窗和最长许可生命周期后恢复。实际发送前复核期限 |
 
-Embedding 沿现有 P:{embedding:<group>} 键与 #112 修复，同模型共享一个准入组，不为 QA 另造配额。账号 5h/7d 权威 PG，不新增 Redis 账号预算账本。SSE 心跳、授权复核及补查有界，不作为生成轮询；账号退出、停用、删会话或续租失败即断流；慢订阅有界队列/背压关闭，不取消生成。代理 no buffering、no-store，断线 snapshot 恢复。流事件保留及裁剪只移连续前缀，不能回退 seq。
+Embedding 沿现有 P:{embedding:<group>} 键与 #112 修复，同模型共享一个准入组，不为 QA 另造配额。账号 5h/7d 权威 PG，不新增 Redis 账号预算账本。不按账号、会话或 API 实例限制 SSE 连接数。模型并发、用户额度与供应商速率限制仅在实际模型请求链路执行。同一 API 实例按会话合并事件读取，提交后通知主动唤醒，带抖动的低频补查用于恢复丢失的通知。各连接独立复核身份、权限与删除水位，独立维护游标和有界发送队列。账号退出、停用或删除会话即断流。慢订阅有界队列/背压关闭，不取消生成。代理 no buffering、no-store，断线 snapshot 恢复。流事件保留及裁剪只移连续前缀，不能回退 seq。
 
 ## 生效配置
 
 | 能力 | 应用读取的配置与约束 |
 | --- | --- |
 | MQ 与执行 | `QA_MQ_SHARD_COUNT`、`QA_GENERATION_DEADLINE_MS`、`QA_GENERATION_MQ_CONSUMER_CONCURRENCY`、`QA_GENERATION_MQ_CONSUMER_PREFETCH`、`QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS`、`QA_GENERATION_RECOVERY_SCAN_LIMIT`。不同角色按运行配置装配。 |
-| 流写入及 SSE | `QA_STREAM_BATCH_MAX_MS`、`QA_STREAM_BATCH_MAX_BYTES`、`QA_STREAM_BATCH_MAX_ITEMS`、`QA_STREAM_EVENT_RETENTION_SECONDS` 控制批次与事件保留。`QA_SSE_HEARTBEAT_SECONDS`、`QA_SSE_MAX_PENDING_BYTES`、`QA_SSE_CATCHUP_LIMIT` 控制订阅。 |
+| 流写入及 SSE | `QA_STREAM_BATCH_MAX_MS`、`QA_STREAM_BATCH_MAX_BYTES`、`QA_STREAM_BATCH_MAX_ITEMS`、`QA_STREAM_EVENT_RETENTION_SECONDS` 控制批次与事件保留。`QA_SSE_HEARTBEAT_SECONDS`、`QA_SSE_MAX_PENDING_BYTES`、`QA_SSE_CATCHUP_LIMIT` 控制心跳、队列和单页读取量。`QA_SSE_MAX_CONCURRENT_READS` 限制每实例同时执行的订阅读取，默认 2，必须为正数。 |
 | 附件与媒体 | `QA_ATTACHMENT_UPLOAD_WINDOW_SECONDS`、`QA_ATTACHMENT_UPLOAD_URL_TTL_SECONDS`、`QA_ATTACHMENT_READ_URL_TTL_SECONDS`、`QA_ATTACHMENT_MAX_BYTES`、`QA_ATTACHMENT_MAX_COUNT` 控制上传、确认和打开。独立 `OSS_QA_BUCKET` 使用 `OSS_QA_REGION` 与 `OSS_QA_ENDPOINT`，后两项同时未配置时采用公共 `OSS_REGION` 与 `OSS_ENDPOINT`。生成供模媒体预算由 `RagPipeline.Budget.defaults()` 提供。 |
 | 模型与计量 | `DASHSCOPE_GENERAL_MODEL`、`DASHSCOPE_RERANKER_MODEL`、`DASHSCOPE_EMBEDDING_MODEL` 选择供应商模型。`LLM_CONTEXT_LIMIT_TOKENS`、`LLM_INPUT_LIMIT_TOKENS`、`LLM_THINKING_INPUT_LIMIT_TOKENS`、`LLM_MAX_OUTPUT_TOKENS` 控制生成上下文；`QA_PLAN_*`、`QA_RERANK_MIN_SCORE`、`QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED`、`QA_HISTORY_VECTOR_WEIGHT` 控制检索规划、重排与历史召回。 |
 | 模型准入 | `MODEL_QUOTA_GROUP`、`MODEL_REQUESTS_PER_MINUTE`、`MODEL_TOKENS_PER_MINUTE`、`MODEL_MAX_INFLIGHT`、`MODEL_CALL_TIMEOUT_MS`、`MODEL_MAX_ATTEMPTS` 和执行租约控制生成／重排端口。Embedding 维持既有 `EMBEDDING_*` 准入，账号额度由 PostgreSQL 策略及 `APP_LLM_QUOTA_*` 初始化和计价配置管理。 |

@@ -63,7 +63,7 @@ test.describe("模型用量汇总与明细", () => {
     const rerankRow = byModel.locator("tbody tr").filter({ hasText: "qwen3.7-text-rerank" });
     await expect(rerankRow.locator("td").nth(5)).toHaveText("1");
     await expect(rerankRow.locator("td").nth(7)).toHaveText("0");
-    await expect(rerankRow.locator("td").nth(8)).toHaveText("未报告");
+    await expect(rerankRow.locator("td").nth(8)).toHaveText("0");
     await expect(rerankRow.locator("td").nth(9)).toHaveText("0");
     await expect(rerankRow.locator("td").nth(11)).toHaveText("1");
 
@@ -153,6 +153,73 @@ test.describe("模型用量明细与筛选", () => {
   test("相同模型 ID 的不同供应商作为独立选项筛选并重置分页", checkSharedModelFilters);
 });
 
+test.describe("模型用量窗口边界", () => {
+  test("无调用返回零，成功趋势仅为空时段补零", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.state.modelCalls = [];
+    server.signInAs("ADMIN");
+    await page.goto(USAGE_BASE);
+    for (const label of [
+      "输入 Token",
+      "输出 Token",
+      "总 Token",
+      "缓存命中 Token",
+      "用量未知条数",
+    ]) {
+      await expect(metric(page, label)).toHaveText("0");
+    }
+    await expect(page.locator('.daily-chart-bar[data-series="calls"][data-value="0"]')).toHaveCount(
+      24,
+    );
+  });
+
+  test("已发送未结束与部分缺报分开，实报零保留", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    const [first, second] = sharedModelCalls();
+    const missing = {
+      tokensIn: null,
+      tokensOut: null,
+      totalTokens: null,
+      cacheHitInputTokens: null,
+    };
+    server.state.modelCalls = [
+      { ...first, tokensOut: 0, cacheHitInputTokens: 0, totalTokens: 11 },
+      { ...second, ...missing, tokensIn: 3 },
+      {
+        ...first,
+        ...missing,
+        callId: "f3000000-0000-4000-8000-000000000007",
+        outcome: "PREPARED",
+        endedAt: null,
+      },
+    ];
+    server.signInAs("ADMIN");
+    await page.goto(USAGE_BASE);
+    await expect(metric(page, "已发送未结束")).toHaveText("1");
+    await expect(metric(page, "未出站")).toHaveText("0");
+    await expect(metric(page, "输入 Token")).toHaveText("14");
+    await expect(metric(page, "输出 Token")).toHaveText("0");
+    await expect(metric(page, "总 Token")).toHaveText("11");
+    await expect(metric(page, "用量未知条数")).toHaveText("1");
+    await expect(page.getByText(/1 次调用存在用量缺失/)).toBeVisible();
+    await expect(page.locator('.daily-chart-bar[data-series="calls"][data-value="3"]')).toHaveCount(
+      1,
+    );
+  });
+
+  test("汇总和趋势请求失败时不补零", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.route("**/admin/llm-calls/summary**", (route) =>
+      route.fulfill({ status: 503, json: { code: "UNAVAILABLE", message: "统计服务不可用" } }),
+    );
+    await page.goto(USAGE_BASE);
+    await expect(page.getByRole("button", { name: "重试", exact: true })).toHaveCount(2);
+    await expect(page.locator(".summary-metric")).toHaveCount(0);
+    await expect(page.locator(".daily-chart-bar")).toHaveCount(0);
+  });
+});
+
 test.describe("模型用量缺报与零值", () => {
   test("成功出站但供应商缺用量时汇总和图表不显示零", async ({ page }) => {
     const server = await mockAdminApi(page);
@@ -205,7 +272,7 @@ test.describe("模型用量缺报与零值", () => {
       await page.getByLabel("用途").selectOption(purpose);
       await page.getByRole("button", { name: "查询" }).click();
       await expect(calls.locator("tbody tr")).toHaveCount(1);
-      await expect(metric(page, "缓存命中 Token")).toHaveText(sent === "已发送" ? "0" : "未报告");
+      await expect(metric(page, "缓存命中 Token")).toHaveText("0");
       await expect(metric(page, "已发送")).toHaveText(sent === "已发送" ? "1" : "0");
       if (sent === "未确认") await expect(metric(page, "已授权未确认")).toHaveText("1");
       await rowByText(calls, label).getByRole("button", { name: "展开" }).click();

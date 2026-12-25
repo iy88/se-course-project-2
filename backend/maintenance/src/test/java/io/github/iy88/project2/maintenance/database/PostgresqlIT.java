@@ -244,7 +244,7 @@ class PostgresqlIT {
         assertQaSeed(jdbc);
         assertSeededTitles(jdbc);
         assertRecordedOutputs(jdbc);
-        assertEquals(87, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
+        assertEquals(88, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
     }
 
     private static void assertRecordedOutputs(JdbcTemplate jdbc) {
@@ -409,7 +409,19 @@ class PostgresqlIT {
         assertEquals(0, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_answer_version WHERE state IN ('QUEUED', 'RUNNING')
                 """, Integer.class));
-        assertEquals(45, jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_message", Integer.class));
+        assertEquals(46, jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_message", Integer.class));
+        assertEquals(List.of("APPLICATION_CONTEXT=12", "ASSISTANT_OUTPUT=8", "EFFECTIVE_INPUT=5",
+                "PLAN_OUTPUT=2", "QUESTION_VERSION=7", "SYSTEM_TEMPLATE=7", "TITLE_OUTPUT=5"),
+                jdbc.queryForList("SELECT source || '=' || count(*) FROM public.qa_llm_message"
+                        + " GROUP BY source ORDER BY source", String.class));
+        assertEquals(8, jdbc.queryForObject("""
+                SELECT count(*) FROM public.model_completion_receipt r
+                JOIN public.model_attempt a ON a.task_id = r.task_id AND a.purpose = 'QA_GENERATION'
+                JOIN public.qa_generation g ON g.id = r.generation_id AND g.answer_version_id = a.answer_version_id
+                WHERE g.stream_attempt_id = r.attempt_id AND g.committed_batch_no = r.final_batch_no
+                  AND g.stream_producer_execution_epoch = r.producer_execution_epoch
+                  AND a.tokens_in IS NOT NULL AND a.tokens_out IS NOT NULL AND a.outcome = 'SUCCEEDED'
+                """, Integer.class));
         assertEquals(8, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_llm_message message
                 JOIN public.qa_answer_version answer ON answer.id = message.answer_version_id
@@ -488,8 +500,8 @@ class PostgresqlIT {
     }
 
     private void assertCitationsAndAttachments(JdbcTemplate jdbc, UUID student) {
-        assertEquals(6, jdbc.queryForObject("SELECT count(*) FROM public.qa_citation", Integer.class));
-        assertEquals(6, jdbc.queryForObject("""
+        assertEquals(8, jdbc.queryForObject("SELECT count(*) FROM public.qa_citation", Integer.class));
+        assertEquals(8, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_citation citation
                 JOIN public.material_file file ON file.id = citation.material_file_id
                 JOIN public.material_version version ON version.id = citation.material_version_id
@@ -498,8 +510,8 @@ class PostgresqlIT {
                   AND citation.ordinal IS NOT NULL
                   AND citation.file_name_snapshot IS NOT NULL
                 """, Integer.class));
-        assertEquals(5, jdbc.queryForObject("SELECT count(*) FROM public.qa_answer_basis", Integer.class));
-        assertEquals(5, jdbc.queryForObject("""
+        assertEquals(6, jdbc.queryForObject("SELECT count(*) FROM public.qa_answer_basis", Integer.class));
+        assertEquals(6, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_llm_message message
                 JOIN public.qa_answer_version answer ON answer.id = message.answer_version_id
                 WHERE answer.state = 'COMPLETED' AND position('[cite:' in message.content) > 0
@@ -615,7 +627,7 @@ class PostgresqlIT {
                 SELECT count(*) FROM public.account_llm_quota_window
                 WHERE window_type = 'FIVE_HOUR' AND window_end - window_start = interval '5 hours'
                 """, Integer.class));
-        assertEquals(33, jdbc.queryForObject("""
+        assertEquals(34, jdbc.queryForObject("""
                 SELECT count(*) FROM public.account_llm_budget_reservation
                 """, Integer.class));
         assertEquals(23, jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_call", Integer.class));
@@ -656,10 +668,10 @@ class PostgresqlIT {
                 WHERE weekly.account_id = account.id AND short_window.account_id = account.id
                   AND weekly.reserved_cost = 0 AND short_window.reserved_cost = 0
                   AND state.last_used_at IS NOT NULL AND consumption.last_consumed_at IS NOT NULL
-                  AND short_window.window_start >= weekly.window_start + interval '5 hours'
+                  AND short_window.window_start = weekly.window_start
                   AND short_window.window_start <= statement_timestamp() AND short_window.window_end < weekly.window_end
                   AND weekly.window_end > statement_timestamp() AND short_window.window_end > statement_timestamp()
-                  AND weekly.settled_cost >= short_window.settled_cost
+                  AND weekly.settled_cost = short_window.settled_cost
                   AND weekly.settled_cost = (SELECT sum(actual_cost) FROM public.model_attempt a
                         WHERE a.account_id = account.id)
                   AND short_window.settled_cost = (SELECT sum(cost_points) FROM public.account_llm_quota_usage u

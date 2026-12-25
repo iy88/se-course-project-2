@@ -147,7 +147,7 @@ QueryTokenUsage {inputTokens|null,outputTokens|null,cacheHitInputTokens|null,inp
 
 ## SSE（03 服务端，01 客户端）
 
-首次或重连均发送 snapshot，事件 ID 为 `throughSeq`，后续只发送更大的序号。客户端可以携带上一事件序号，服务端校验该头后仍用本次快照恢复。默认每账号 4 条、每会话 4 条、每 API 实例 64 条，超额响应带 `Retry-After: 1`。业务事件 id 连续递增、十进制字符串；data JSON，心跳注释。`path_changed` 为完整快照；`sources {answerVersionId,basisChanged,addedVersionIds[],removedVersionIds[],sourceSummaries[]}` 必须在首个 delta（两通道任一）之前给出一次，`sourceSummaries` 为该回答实际发送证据全量（ordinal 稳定 1-based 可稀疏），`addedVersionIds/removedVersionIds` 相对上一完整选中回答的版本变化（替换=旧 ID 进入 removed + 新 ID 进入 added，不新增字段），`basisChanged = added非空 || removed非空`，无上一完整回答时 removed=[]、added=本轮来源版本；`added/removed` 有序去重；重连/切换分支由快照恢复同一来源视图。
+首次或重连均发送 snapshot，事件 ID 为 `throughSeq`，后续只发送更大的序号。客户端可以携带上一事件序号，服务端校验该头后仍用本次快照恢复。不按账号、会话或 API 实例限制 SSE 连接数。模型并发、用户额度与供应商速率限制仅在实际模型请求链路执行。同一 API 实例按会话合并事件读取，提交后通知主动唤醒，带抖动的低频补查用于恢复丢失的通知。各连接独立复核身份、权限与删除水位，独立维护游标和有界发送队列。业务事件 id 连续递增、十进制字符串；data JSON，心跳注释。`path_changed` 为完整快照；`sources {answerVersionId,basisChanged,addedVersionIds[],removedVersionIds[],sourceSummaries[]}` 必须在首个 delta（两通道任一）之前给出一次，`sourceSummaries` 为该回答实际发送证据全量（ordinal 稳定 1-based 可稀疏），`addedVersionIds/removedVersionIds` 相对上一完整选中回答的版本变化（替换=旧 ID 进入 removed + 新 ID 进入 added，不新增字段），`basisChanged = added非空 || removed非空`，无上一完整回答时 removed=[]、added=本轮来源版本；`added/removed` 有序去重；重连/切换分支由快照恢复同一来源视图。
 
 ```text
 id: 41

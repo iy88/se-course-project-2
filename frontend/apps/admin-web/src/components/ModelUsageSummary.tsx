@@ -28,10 +28,16 @@ function metric(label: string, value: string) {
   );
 }
 
+function inFlight(row: Pick<ModelUsageSummary, "calls" | "succeeded" | "failed" | "unknown">) {
+  return row.calls - row.succeeded - row.failed - row.unknown;
+}
+
 function resultRows(summary: ModelUsageSummary): ModelComparisonRow[] {
   return summary.byModel.map((row) => {
     const notes: string[] = [];
-    if (row.prepared > 0) notes.push(`未出站 ${row.prepared}`);
+    const pending = inFlight(row);
+    if (pending > 0) notes.push(`已发送未结束 ${pending}`);
+    if (row.prepared > pending) notes.push(`未出站 ${row.prepared - pending}`);
     if (row.authorizedUnsentCount > 0) notes.push(`已授权未确认 ${row.authorizedUnsentCount}`);
     if (row.retried > 0) notes.push(`重试 ${row.retried}`);
     return {
@@ -78,7 +84,8 @@ function UsageMetrics({ summary }: { summary: ModelUsageSummary }) {
         {metric("失败", String(summary.failed))}
         {metric("结果不明", String(summary.unknown))}
         {metric("重试", String(summary.retried))}
-        {metric("未出站", String(summary.prepared))}
+        {metric("未出站", String(summary.prepared - inFlight(summary)))}
+        {inFlight(summary) > 0 && metric("已发送未结束", String(inFlight(summary)))}
         {summary.authorizedUnsentCount > 0 &&
           metric("已授权未确认", String(summary.authorizedUnsentCount))}
         {metric("输入 Token", statisticsTokenText(summary.tokensIn))}

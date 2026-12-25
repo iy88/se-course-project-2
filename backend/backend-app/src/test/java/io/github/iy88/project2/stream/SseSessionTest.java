@@ -34,6 +34,9 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -173,6 +176,79 @@ class SseSessionTest {
             assertThat(sessions.subList(1, sessions.size())).noneMatch(SseSession::isClosed);
         } finally {
             sessions.forEach(SseSession::close);
+        }
+    }
+
+    @Test
+    void coalescesWakesAndFallbackWhileEachSubscriberRechecksItsOwnLogin() {
+        var other = new RecordingTransport();
+        var valid = new AtomicBoolean(true);
+        try (var first = service.open(actorId, sessionId, transport, valid::get);
+                var second = service.open(actorId, sessionId, other)) {
+            first.pump();
+            second.pump();
+            first.drain();
+            second.drain();
+            clock.advance(Duration.ofMillis(800));
+            first.pump();
+            second.pump();
+            verify(stream).readAfter(sessionId, 5, 10, 2);
+            verify(reads, times(2)).authorizeSubscription(any(), any(), any());
+            clock.advance(Duration.ofMillis(200));
+            first.pump();
+            second.pump();
+            verify(stream, times(2)).readAfter(sessionId, 5, 10, 2);
+
+            var event = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}", clock.instant());
+            when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of(event)));
+            hub.signal(sessionId, 6);
+            hub.signal(sessionId, 6);
+            second.pump();
+            first.pump();
+            valid.set(false);
+            first.drain();
+            second.drain();
+            verify(stream, times(3)).readAfter(sessionId, 5, 10, 2);
+            assertThat(transport.frames).extracting(SseFrame::event)
+                    .containsExactly(StreamEvents.SNAPSHOT, StreamEvents.SUBSCRIPTION_CLOSED);
+            assertThat(other.frames).extracting(SseFrame::event)
+                    .containsExactly(StreamEvents.SNAPSHOT, StreamEvents.DELTA);
+        }
+    }
+
+    @Test
+    void saturatedReadBudgetDefersOtherSessionsAndPreservesWakeDuringRead() throws Exception {
+        var otherId = UUID.randomUUID();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var limited = new SseSettings(Duration.ofSeconds(15), 4096, 10, Duration.ofSeconds(15), 1);
+        var instance = new SseSubscriptionService(reads, stream, hub, limited, codec, clock);
+        when(reads.readConsistentSnapshot(actorId, otherId, null))
+                .thenReturn(consistent(snapshot("5"), stamp(2)));
+        when(stream.readAfter(otherId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of()));
+        when(stream.readAfter(sessionId, 5, 10, 2)).thenAnswer(ignored -> {
+            entered.countDown();
+            assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+            return StreamReader.Result.of(List.of());
+        });
+        try (var first = instance.open(actorId, sessionId, transport);
+                var second = instance.open(actorId, otherId, new RecordingTransport())) {
+            var worker = Thread.ofVirtual().start(first::pump);
+            try {
+                assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
+                hub.signal(sessionId, 6);
+                second.pump();
+                verify(stream, never()).readAfter(otherId, 5, 10, 2);
+                assertThat(second.isClosed()).isFalse();
+            } finally {
+                release.countDown();
+                worker.join();
+            }
+            first.pump();
+            verify(stream, times(2)).readAfter(sessionId, 5, 10, 2);
+            clock.advance(Duration.ofMillis(251));
+            second.pump();
+            verify(stream).readAfter(otherId, 5, 10, 2);
         }
     }
 
