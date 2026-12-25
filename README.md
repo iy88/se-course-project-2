@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.40
-Version-Datetime: 2026-12-24T23:42:43+08:00
+Version: 0.1.42
+Version-Datetime: 2026-12-25T15:47:02+08:00
 -->
 
 # 课笺（Kejian）
@@ -16,7 +16,7 @@ Version-Datetime: 2026-12-24T23:42:43+08:00
 | 后端服务 | Java 27、Spring Boot 4.1、Spring MVC、Spring Data JPA | 提供 REST API，通过 SSE 流式推送问答结果 |
 | 数据持久化 | PostgreSQL、pgvector、Flyway | 存储业务数据与向量快照，管理数据库迁移 |
 | 混合检索 | Elasticsearch、BM25、kNN、RRF | 结合关键词与向量检索，融合多路排名 |
-| 知识图谱 | Worker、EJML、Cytoscape.js | 查找相似课程和小节，展示同课与跨课关联 |
+| 知识图谱 | EJML、Cytoscape.js | 查找相似课程和小节，展示同课与跨课关联 |
 | 智能问答 | 阿里云百炼（DashScope）、应用内 RAG | 查询改写、文本向量化、证据重排与回答生成 |
 | 异步处理与限流 | RabbitMQ、Redis | 分发后台任务，跨实例共享模型调用配额 |
 | 文件存储 | 阿里云 OSS | 存储课程资料、封面和问答附件，支持签名直传与访问 |
@@ -69,39 +69,13 @@ Version-Datetime: 2026-12-24T23:42:43+08:00
 
 ### 应用架构
 
-[![课笺应用架构图，展示双端入口、检索与问答模块及底层服务](docs/design/architecture/diagrams/项目详细架构.png)](docs/design/architecture/diagrams/项目详细架构.png)
+[![课笺应用架构图，展示双端入口、检索与问答模块及底层服务](docs/design/architecture/diagrams/application-architecture.png)](docs/design/architecture/diagrams/application-architecture.svg)
 
 ### 生产部署拓扑
 
 后端使用同一个应用包，按进程角色分别运行 API、Worker 和 Scheduler，负责处理请求、消费异步任务和调度任务。
 
-[![课笺生产部署拓扑图，展示公网入口、反向代理、后端进程与数据服务](docs/design/architecture/diagrams/生产部署架构.png)](docs/design/architecture/diagrams/生产部署架构.png)
-
-## 演示账号
-
-**演示账号的密码在提交作业时单独附上。**
-
-| 入口 | 登录邮箱 | 显示名 |
-| --- | --- | --- |
-| 业务端 | `student@example.test` | 示例学生 |
-| 业务端 | `field0@example.test` | 林知夏 |
-| 管理端 | `review@example.test` | 陈晓舟 |
-| 业务端 | `field1@example.test` | 周砚 |
-| 业务端 | `field2@example.test` | 沈禾 |
-| 业务端 | `guest@example.test` | 郑雨青 |
-| 业务端 | `field3@example.test` | 顾小满 |
-| 业务端 | `field4@example.test` | 许宁 |
-| 业务端 | `field5@example.test` | 韩舟 |
-| 业务端 | `field6@example.test` | 江澄 |
-| 业务端 | `field7@example.test` | 叶芷 |
-| 业务端 | `field8@example.test` | 方言 |
-| 业务端 | `field9@example.test` | 宋晓（已停用） |
-| 管理端 | `admin@example.test` | 示例管理员 |
-| 管理端 | `dean@example.test` | 许明远 |
-
-<a id="用选课系统演示推荐和知识网络"></a>
-
-[问答示例与附件](backend/maintenance/src/main/resources/demo/qa/README.md) · [完整演示说明](docs/开发指南.md#完整课堂演示)
+[![课笺生产部署拓扑图，展示公网入口、反向代理、后端进程与数据服务](docs/design/architecture/diagrams/production-deployment.png)](docs/design/architecture/diagrams/production-deployment.svg)
 
 ## 生产部署
 
@@ -111,7 +85,7 @@ Version-Datetime: 2026-12-24T23:42:43+08:00
 
 ## 本地开发
 
-首次运行请按[环境初始化指南](docs/design/implementation-plan/development-environment/SOP.md)准备 JDK 27、Node.js 26.15.1、pnpm 12.26.0 和依赖服务，参照[配置样例](backend/.env.dev.example)填写 `backend/.env.dev`，按指南完成构建、依赖安装和数据库、消息队列、搜索服务的初始化。需要本地演示账号时，先按[课堂演示说明](docs/开发指南.md#完整课堂演示)导入数据，本地密码由初始化命令随机生成。
+首次运行请按[环境初始化指南](docs/design/implementation-plan/development-environment/SOP.md)准备 JDK 27、Node.js 26.15.1、pnpm 12.26.0 和依赖服务，参照[配置样例](backend/.env.dev.example)填写 `backend/.env.dev`，按指南完成构建、依赖安装和数据库、消息队列、搜索服务的初始化。
 
 环境就绪后，在仓库根目录启动后端和两个前端（macOS）。
 
@@ -128,5 +102,8 @@ Version-Datetime: 2026-12-24T23:42:43+08:00
 
 ## 相关文档
 
+<a id="用选课系统演示推荐和知识网络"></a>
+
+- [完整课堂演示](docs/开发指南.md#完整课堂演示) · [推荐与知识网络演示](docs/开发指南.md#用选课系统演示推荐和知识网络) · [问答示例与附件](backend/maintenance/src/main/resources/demo/qa/README.md)
 - [开发指南与 Windows 启动方式](docs/开发指南.md) · [数据库与示例数据](docs/开发指南.md#本地-postgresqlredis-和示例数据) · [统一重置](docs/开发指南.md#统一重置-postgresqlrabbitmqredisoss-和-elasticsearch)
 - [需求规格说明书](docs/需求规格说明书.md) · [设计基线索引](docs/design/基线索引.md) · [共享 API](docs/开发指南.md#sk-05-共享-api) · [质量门禁](docs/开发指南.md#sk-06-质量门禁) · [生产部署指南](docs/生产部署指南.md)

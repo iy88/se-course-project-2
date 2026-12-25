@@ -1,0 +1,238 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" role="img" aria-labelledby="application-architecture-title application-architecture-desc" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, Source Han Sans CN, sans-serif">
+<title id="application-architecture-title">应用架构</title><desc id="application-architecture-desc">两个 React 入口共享 Spring Boot 模块化单体。七个业务领域复用技术能力，后台通过事务 Outbox、Scheduler、RabbitMQ 与 Worker 完成异步任务。</desc>
+<rect x="0" y="0" width="1920" height="1080" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<g id="heading">
+<rect x="48" y="31" width="7" height="74" rx="3" fill="#1858A2" stroke="none" stroke-width="1.6"/>
+<text x="77" y="67" font-size="43" font-weight="700" text-anchor="start" fill="#102F51">应用架构</text>
+<text x="78" y="103" font-size="21" font-weight="500" text-anchor="start" fill="#415F78">课笺  /  应用架构与业务协作</text>
+<path d="M1126 72L1182 72" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(1182 72) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="1196" y="79" font-size="18" font-weight="500" text-anchor="start" fill="#203F5F">同步请求或读写</text>
+<path d="M1405 72L1461 72" fill="none" stroke="#087F77" stroke-width="3" stroke-linecap="round" stroke-dasharray="11 8"/>
+<path transform="translate(1461 72) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#087F77"/>
+<text x="1475" y="79" font-size="18" font-weight="500" text-anchor="start" fill="#203F5F">异步事件或消息</text>
+<path d="M1684 72L1740 72" fill="none" stroke="#59748D" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 7"/>
+<path transform="translate(1740 72) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#59748D"/>
+<text x="1754" y="79" font-size="18" font-weight="500" text-anchor="start" fill="#203F5F">缓存或辅助依赖</text>
+</g>
+<g id="frontend">
+<rect x="48" y="137" width="898" height="78" rx="11" fill="#F4F8FD" stroke="#BDCEE0" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(72 160) scale(1.16667)" d="M12 6Q8 3 2 4V19Q8 18 12 21Q16 18 22 19V4Q16 3 12 6V21" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="112" y="185" font-size="26" font-weight="700" text-anchor="start" fill="#102F51">学生 / 教师端</text>
+<text x="308" y="184" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">课程学习与维护、搜索、问答、个人推荐</text>
+<path d="M712 156L712 196" fill="none" stroke="#B9CBE2" stroke-width="1.5"/>
+<text x="730" y="183" font-size="19" font-weight="500" text-anchor="start" fill="#1858A2">React + TypeScript</text>
+<rect x="974" y="137" width="898" height="78" rx="11" fill="#F4F8FD" stroke="#BDCEE0" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(998 160) scale(1.16667)" d="M3 3H10V11H3ZM14 3H21V7H14ZM14 11H21V21H14ZM3 15H10V21H3Z" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1038" y="185" font-size="26" font-weight="700" text-anchor="start" fill="#102F51">管理端</text>
+<text x="1234" y="184" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">课程审核、账号管理、反馈处理、统计</text>
+<path d="M1638 156L1638 196" fill="none" stroke="#B9CBE2" stroke-width="1.5"/>
+<text x="1656" y="183" font-size="19" font-weight="500" text-anchor="start" fill="#1858A2">React + TypeScript</text>
+</g>
+<g id="spring-boot">
+<rect x="48" y="254" width="1824" height="579" rx="15" fill="#F4F8FE" stroke="#A7C3E5" stroke-width="1.6"/>
+<rect x="48" y="254" width="1824" height="66" rx="12" fill="#102F51" stroke="none" stroke-width="1.6"/>
+<rect x="48" y="297" width="1824" height="23" rx="0" fill="#102F51" stroke="none" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(72 271) scale(1.20833)" d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21" stroke="#A7D9FF" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="113" y="297" font-size="27" font-weight="700" text-anchor="start" fill="#FFFFFF">Spring Boot</text>
+<text x="339" y="295" font-size="23" font-weight="500" text-anchor="start" fill="#FFFFFF">模块化单体   ·   REST / SSE   ·   认证与授权</text>
+<text x="1843" y="295" font-size="20" font-weight="500" text-anchor="end" fill="#DFEEFF">API 受理问答并推送 SSE，Worker 调用模型生成回答</text>
+<path d="M485 215L485 254" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(485 254) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<path transform="translate(485 215) rotate(-90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="507" y="241" font-size="18" font-weight="500" text-anchor="start" fill="#1858A2">REST 请求与 SSE 响应</text>
+<path d="M1421 215L1421 254" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(1421 254) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<path transform="translate(1421 215) rotate(-90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="1443" y="241" font-size="18" font-weight="500" text-anchor="start" fill="#1858A2">REST 请求与响应</text>
+<g id="domains">
+<g id="accounts">
+<rect x="68" y="340" width="198" height="198" rx="10" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(82 360) scale(0.95833)" d="M15 7A4 4 0 1 1 7 7A4 4 0 1 1 15 7ZM3 21V19Q3 14 11 14Q19 14 19 19V21ZM18 4Q23 7 18 10M20 14Q23 15 23 20" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="117" y="380" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">账号与权限</text>
+<path d="M83 398L251 398" fill="none" stroke="#BCD4EF" stroke-width="1.3"/>
+<text x="83" y="428" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">身份与账号管理</text>
+<text x="83" y="458" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">角色与权限</text>
+<text x="83" y="488" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">会话管理</text>
+<text x="83" y="518" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">个人用量与配额</text>
+</g>
+<g id="courses">
+<rect x="278" y="340" width="263" height="198" rx="10" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(292 360) scale(0.95833)" d="M12 6Q8 3 2 4V19Q8 18 12 21Q16 18 22 19V4Q16 3 12 6V21" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="327" y="380" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">课程与资料</text>
+<path d="M293 398L526 398" fill="none" stroke="#BCD4EF" stroke-width="1.3"/>
+<text x="293" y="428" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">课程、章与节、分类标签</text>
+<text x="293" y="458" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">Markdown 正文</text>
+<text x="293" y="488" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">资料上传与引用</text>
+<text x="293" y="518" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">草稿、版本与审核发布</text>
+</g>
+<g id="retrieval">
+<rect x="553" y="340" width="252" height="198" rx="10" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(567 360) scale(0.95833)" d="M17.5 10A7.5 7.5 0 1 1 2.5 10A7.5 7.5 0 1 1 17.5 10ZM15.5 15.5L22 22M6 11L9 8L11 11L14 8" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="602" y="380" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">搜索与知识检索</text>
+<path d="M568 398L790 398" fill="none" stroke="#BCD4EF" stroke-width="1.3"/>
+<text x="568" y="428" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">BM25 与 kNN 并行召回</text>
+<text x="568" y="458" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">三路检索与两级 RRF 融合</text>
+<text x="568" y="488" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">校验状态、版本和权限</text>
+<text x="568" y="518" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">搜索快照与分页缓存</text>
+</g>
+<g id="qa">
+<rect x="817" y="340" width="270" height="198" rx="10" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(831 360) scale(0.95833)" d="M5 3H19Q22 3 22 6V15Q22 18 19 18H11L5 22V18Q2 18 2 15V6Q2 3 5 3ZM7 8H17M7 13H14" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="866" y="380" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">问答与对话</text>
+<path d="M832 398L1072 398" fill="none" stroke="#BCD4EF" stroke-width="1.3"/>
+<text x="832" y="428" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">对话历史、反馈与回放</text>
+<text x="832" y="458" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">查询改写（可选）</text>
+<text x="832" y="488" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">RAG 召回、融合与重排</text>
+<text x="832" y="518" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">上下文组装、生成与引用</text>
+</g>
+<g id="learning">
+<rect x="1099" y="340" width="260" height="198" rx="10" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1113 360) scale(0.95833)" d="M3 2V21H22M8 17V11M14 17V5M20 17V9" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1148" y="380" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">学习、反馈与统计</text>
+<path d="M1114 398L1344 398" fill="none" stroke="#BCD4EF" stroke-width="1.3"/>
+<text x="1114" y="428" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">学习记录与内容纠错</text>
+<text x="1114" y="458" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">反馈处理与异议跟踪</text>
+<text x="1114" y="488" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">学习统计与管理报表</text>
+<text x="1114" y="518" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">模型调用与用量统计</text>
+</g>
+<g id="recommendations">
+<rect x="1371" y="340" width="263" height="198" rx="10" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1385 360) scale(0.95833)" d="M15 5A3 3 0 1 1 9 5A3 3 0 1 1 15 5ZM8 19A3 3 0 1 1 2 19A3 3 0 1 1 8 19ZM22 19A3 3 0 1 1 16 19A3 3 0 1 1 22 19ZM10.5 8L6 16M13.5 8L18 16M8 19H16" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1420" y="380" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">推荐与知识网络</text>
+<path d="M1386 398L1619 398" fill="none" stroke="#BCD4EF" stroke-width="1.3"/>
+<text x="1386" y="428" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">课程关联与个人推荐</text>
+<text x="1386" y="458" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">同课与跨课小节关联</text>
+<text x="1386" y="488" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">复用向量，节流分批计算</text>
+<text x="1386" y="518" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">读取预计算网络与推荐榜</text>
+</g>
+<g id="notice">
+<rect x="1646" y="340" width="206" height="198" rx="10" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1660 360) scale(0.95833)" d="M5 11A7 7 0 1 1 19 11Q19 15 22 17H2Q5 15 5 11ZM9 20Q12 24 15 20M12 4V2" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1695" y="380" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">站内通知</text>
+<path d="M1661 398L1837 398" fill="none" stroke="#BCD4EF" stroke-width="1.3"/>
+<text x="1661" y="428" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">通知来源与投递</text>
+<text x="1661" y="458" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">已读状态</text>
+<text x="1661" y="488" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">关联对象跳转</text>
+<text x="1661" y="518" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">通知生命周期</text>
+</g>
+</g>
+<g id="event-pipeline">
+<rect x="68" y="561" width="1784" height="133" rx="11" fill="#FFFFFF" stroke="#ACD7CC" stroke-width="1.6"/>
+<text x="88" y="599" font-size="22" font-weight="700" text-anchor="start" fill="#006D67">异步任务</text>
+<text x="235" y="599" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">课程与资料变更触发向量和索引更新，向量变化触发知识网络重算，学习记录变更触发个人推荐刷新。问答生成和通知也经队列投递。</text>
+<path d="M88 615L1832 615" fill="none" stroke="#D3E9E5" stroke-width="1.3"/>
+<text x="89" y="665" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">API × 2</text>
+<text x="315" y="665" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">业务数据 + Outbox</text>
+<text x="683" y="665" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">Scheduler × 1</text>
+<text x="1004" y="665" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">RabbitMQ</text>
+<text x="1300" y="665" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">Worker × 2</text>
+<text x="1635" y="665" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">回答、用量与回执</text>
+<path d="M184 662L300 662" fill="none" stroke="#1858A2" stroke-width="2.5" stroke-linecap="round"/>
+<path transform="translate(300 662) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="242.0" y="648" font-size="16" font-weight="500" text-anchor="middle" fill="#415F78">同一事务写入</text>
+<path d="M531 662L666 662" fill="none" stroke="#203F5F" stroke-width="2.5" stroke-linecap="round"/>
+<path transform="translate(666 662) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#203F5F"/>
+<text x="598.5" y="648" font-size="16" font-weight="500" text-anchor="middle" fill="#415F78">读取待发事件</text>
+<path d="M862 662L989 662" fill="none" stroke="#087F77" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="11 8"/>
+<path transform="translate(989 662) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#087F77"/>
+<text x="925.5" y="648" font-size="16" font-weight="500" text-anchor="middle" fill="#087F77">发布</text>
+<path d="M1136 662L1284 662" fill="none" stroke="#087F77" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="11 8"/>
+<path transform="translate(1284 662) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#087F77"/>
+<text x="1210.0" y="648" font-size="16" font-weight="500" text-anchor="middle" fill="#087F77">按队列交付</text>
+<path d="M1449 662L1618 662" fill="none" stroke="#1858A2" stroke-width="2.5" stroke-linecap="round"/>
+<path transform="translate(1618 662) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="1533.5" y="648" font-size="16" font-weight="500" text-anchor="middle" fill="#415F78">写回 PostgreSQL</text>
+</g>
+<g id="shared-capabilities">
+<text x="72" y="732" font-size="21" font-weight="700" text-anchor="start" fill="#1858A2">公共技术能力</text>
+<path d="M226 725L1849 725" fill="none" stroke="#C8D9EB" stroke-width="1.5"/>
+<g id="persistence-adapter">
+<text x="78" y="775" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">事务与 Outbox</text>
+<text x="78" y="807" font-size="18" font-weight="400" text-anchor="start" fill="#415F78">业务持久化、事件登记与执行回执</text>
+</g>
+<g id="messaging-adapter">
+<path d="M461 754L461 814" fill="none" stroke="#BCD1E7" stroke-width="1.5"/>
+<text x="478" y="775" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">任务投递与消费</text>
+<text x="478" y="807" font-size="18" font-weight="400" text-anchor="start" fill="#415F78">调度、投递、消费与执行</text>
+</g>
+<g id="coordination-adapter">
+<path d="M735 754L735 814" fill="none" stroke="#BCD1E7" stroke-width="1.5"/>
+<text x="752" y="775" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">缓存与跨实例协调</text>
+<text x="752" y="807" font-size="18" font-weight="400" text-anchor="start" fill="#415F78">会话、快照、限流与唤醒</text>
+</g>
+<g id="index-adapter">
+<path d="M1009 754L1009 814" fill="none" stroke="#BCD1E7" stroke-width="1.5"/>
+<text x="1026" y="775" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">检索适配</text>
+<text x="1026" y="807" font-size="18" font-weight="400" text-anchor="start" fill="#415F78">索引更新与混合召回</text>
+</g>
+<g id="storage-adapter">
+<path d="M1310 754L1310 814" fill="none" stroke="#BCD1E7" stroke-width="1.5"/>
+<text x="1327" y="775" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">文件访问控制</text>
+<text x="1327" y="807" font-size="18" font-weight="400" text-anchor="start" fill="#415F78">权限校验与短期签名</text>
+</g>
+<g id="llm-adapter">
+<path d="M1566 754L1566 814" fill="none" stroke="#BCD1E7" stroke-width="1.5"/>
+<text x="1583" y="775" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">模型调用与计量</text>
+<text x="1583" y="807" font-size="18" font-weight="400" text-anchor="start" fill="#415F78">调用配额与用量记录</text>
+</g>
+</g>
+</g>
+<g id="data-services">
+<g id="persistence-service">
+<rect x="68" y="888" width="386" height="151" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(85 911) scale(1.00000)" d="M3 6C3 1 21 1 21 6C21 11 3 11 3 6ZM3 6V18C3 23 21 23 21 18V6M3 12C3 17 21 17 21 12" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="121" y="932" font-size="22" font-weight="700" text-anchor="start" fill="#102F51">PostgreSQL 18 + pgvector</text>
+<text x="85" y="974" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">业务、对话、学习、反馈、通知与用量</text>
+<text x="85" y="1006" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">向量快照、推荐与网络结果、Outbox</text>
+<path d="M261 822L261 888" fill="none" stroke="#1858A2" stroke-width="2.8" stroke-linecap="round"/>
+<path transform="translate(261 888) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+</g>
+<g id="messaging-service">
+<rect x="468" y="888" width="260" height="151" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(485 911) scale(1.00000)" d="M2 4H15V19H2ZM18.5 6V17M22 8V15M2 5L8.5 11L15 5" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="521" y="932" font-size="22" font-weight="700" text-anchor="start" fill="#102F51">RabbitMQ</text>
+<text x="485" y="974" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">异步消息路由</text>
+<text x="485" y="1006" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">队列分发与确认</text>
+<path d="M598 822L598 888" fill="none" stroke="#087F77" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="11 8"/>
+<path transform="translate(598 888) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#087F77"/>
+<path transform="translate(598 822) rotate(-90)" d="M0 0L-12 -6L-12 6Z" fill="#087F77"/>
+</g>
+<g id="coordination-service">
+<rect x="742" y="888" width="260" height="151" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(759 911) scale(1.00000)" d="M12 2L22 7L12 12L2 7ZM2 12L12 17L22 12M2 17L12 22L22 17" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="795" y="932" font-size="22" font-weight="700" text-anchor="start" fill="#102F51">Redis</text>
+<text x="759" y="974" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">搜索快照、分页与配额</text>
+<text x="759" y="1006" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">会话与 SSE 增量唤醒</text>
+<path d="M872 822L872 888" fill="none" stroke="#59748D" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="2 7"/>
+<path transform="translate(872 888) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#59748D"/>
+</g>
+<g id="index-service">
+<rect x="1016" y="888" width="287" height="151" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1033 911) scale(1.00000)" d="M17.5 10A7.5 7.5 0 1 1 2.5 10A7.5 7.5 0 1 1 17.5 10ZM15.5 15.5L22 22M6 11L9 8L11 11L14 8" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1069" y="932" font-size="22" font-weight="700" text-anchor="start" fill="#102F51">Elasticsearch 9.5.7</text>
+<text x="1033" y="974" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">BM25 关键词检索</text>
+<text x="1033" y="1006" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">kNN 向量检索</text>
+<path d="M1159 822L1159 888" fill="none" stroke="#1858A2" stroke-width="2.8" stroke-linecap="round"/>
+<path transform="translate(1159 888) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+</g>
+<g id="storage-service">
+<rect x="1317" y="888" width="242" height="151" rx="11" fill="#FFF1E1" stroke="#F0BE8F" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1334 911) scale(1.00000)" d="M7 19H6A5 5 0 1 1 6 9A7 7 0 0 1 20 10A4.6 4.6 0 0 1 18 19H17M12 22V11M8 15L12 11L16 15" stroke="#AD5019" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1370" y="932" font-size="22" font-weight="700" text-anchor="start" fill="#102F51">阿里云 OSS</text>
+<text x="1334" y="974" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">封面、资料与问答附件</text>
+<text x="1334" y="1006" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">浏览器凭签名直连</text>
+<path d="M1438 822L1438 888" fill="none" stroke="#1858A2" stroke-width="2.8" stroke-linecap="round"/>
+<path transform="translate(1438 888) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+</g>
+<g id="llm-service">
+<rect x="1573" y="888" width="279" height="151" rx="11" fill="#FFF1E1" stroke="#F0BE8F" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1590 911) scale(1.00000)" d="M10 3Q11 12 20 13Q11 14 10 23Q9 14 1 13Q9 12 10 3ZM19 1V8M15.5 4.5H22.5" stroke="#AD5019" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1626" y="932" font-size="22" font-weight="700" text-anchor="start" fill="#102F51">阿里云百炼</text>
+<text x="1590" y="974" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">Embedding、证据重排</text>
+<text x="1590" y="1006" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">查询改写与回答生成</text>
+<path d="M1712 822L1712 888" fill="none" stroke="#1858A2" stroke-width="2.8" stroke-linecap="round"/>
+<path transform="translate(1712 888) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+</g>
+</g>
+</svg>
