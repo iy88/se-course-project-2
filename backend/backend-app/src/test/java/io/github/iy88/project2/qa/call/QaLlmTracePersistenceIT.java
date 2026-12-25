@@ -133,6 +133,16 @@ class QaLlmTracePersistenceIT {
         assertThat(output.messageId()).isNotEqualTo(seeded.currentAnswerId());
     }
 
+    private void promotePartialOutputTwice(UUID callId, UUID answerId) {
+        assertThat(trace.readCall(callId).orElseThrow().outputStatus())
+                .isEqualTo(QaPorts.OutputStatus.PARTIAL);
+        transactions.inTransaction(() -> {
+            trace.promoteGenerationOutputInTx(answerId);
+            trace.promoteGenerationOutputInTx(answerId);
+            return null;
+        });
+    }
+
     @Test
     void orderedReadbackSingleContentCrossVersionAndCleanupReferences() {
         Seeded seeded = seed();
@@ -179,13 +189,7 @@ class QaLlmTracePersistenceIT {
         provider.generationReply = new GenerationProvider.GenerationResult("gen-1", "stop",
                 GenerationProvider.Usage.EMPTY, "最终正文\r\n[cite:1]", "思考\r\n");
         generationGatewayCall(gateway, generation, messages, writer);
-        assertThat(trace.readCall(calls.lastCallId).orElseThrow().outputStatus())
-                .isEqualTo(QaPorts.OutputStatus.PARTIAL);
-        transactions.inTransaction(() -> {
-            trace.promoteGenerationOutputInTx(answerId);
-            trace.promoteGenerationOutputInTx(answerId);
-            return null;
-        });
+        promotePartialOutputTwice(calls.lastCallId, answerId);
 
         var stored = trace.readCall(calls.lastCallId).orElseThrow();
         assertThat(stored.callId()).isEqualTo(calls.lastCallId);

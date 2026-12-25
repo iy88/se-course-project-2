@@ -21,20 +21,15 @@ type RingModel = {
   ariaLabel: string;
 };
 
+function positiveCount(value: number | null): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
 function ringModel(usage: QaContextUsage | null | undefined): RingModel {
   const limit = usage?.contextLimitTokens ?? null;
   const used = usage?.usedInputTokens ?? null;
   const known =
-    usage !== null &&
-    usage !== undefined &&
-    usage.countKind === "EXACT" &&
-    typeof used === "number" &&
-    Number.isSafeInteger(used) &&
-    typeof limit === "number" &&
-    Number.isSafeInteger(limit) &&
-    limit > 0 &&
-    used > 0 &&
-    used <= limit;
+    usage?.countKind === "EXACT" && positiveCount(used) && positiveCount(limit) && used <= limit;
   if (!known) {
     return {
       used: null,

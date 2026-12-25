@@ -150,6 +150,10 @@ test.describe("模型用量明细与筛选", () => {
     await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
   });
 
+  test("相同模型 ID 的不同供应商作为独立选项筛选并重置分页", checkSharedModelFilters);
+});
+
+test.describe("模型用量缺报与零值", () => {
   test("成功出站但供应商缺用量时汇总和图表不显示零", async ({ page }) => {
     const server = await mockAdminApi(page);
     const [first] = sharedModelCalls();
@@ -216,8 +220,6 @@ test.describe("模型用量明细与筛选", () => {
       );
     }
   });
-
-  test("相同模型 ID 的不同供应商作为独立选项筛选并重置分页", checkSharedModelFilters);
 });
 
 function sharedModelCalls() {

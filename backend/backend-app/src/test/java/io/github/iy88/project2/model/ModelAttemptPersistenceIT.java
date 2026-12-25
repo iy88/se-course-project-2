@@ -1,5 +1,6 @@
 package io.github.iy88.project2.model;
 
+import static io.github.iy88.project2.model.ModelAttemptFixtures.SNAPSHOT_RATES;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -9,6 +10,9 @@ import io.github.iy88.project2.account.quota.QuotaPolicySettings;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.model.ModelAttemptFixtures.MutableClock;
+import io.github.iy88.project2.model.ModelAttemptFixtures.RecordingBudget;
+import io.github.iy88.project2.model.ModelAttemptFixtures.RecordingProvider;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.math.BigDecimal;
@@ -17,13 +21,9 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -45,9 +45,6 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 class ModelAttemptPersistenceIT {
     private static final Duration LEASE = Duration.ofSeconds(30);
     private static final Instant BASE = Instant.parse("2026-12-11T01:00:00Z");
-    private static final ModelCosting.Rates SNAPSHOT_RATES = new ModelCosting.Rates(
-            new BigDecimal("2"), new BigDecimal("3"), new BigDecimal("1"));
-
     private static PGSimpleDataSource source;
     private static AnnotationConfigApplicationContext context;
     private static JdbcTemplate jdbc;
@@ -1061,99 +1058,6 @@ class ModelAttemptPersistenceIT {
         @Bean
         TaskModelCalls taskModelCalls(ModelTaskService tasks, QaModelCallService outbound) {
             return new TaskModelCalls(tasks, outbound);
-        }
-    }
-
-    static final class RecordingBudget implements ModelBudgetPort {
-        record ReleaseCall(UUID attemptId, ReleaseBasis basis) { }
-
-        private final Clock clock;
-        private final List<AuthorizationRequest> authorizationRequests = new ArrayList<>();
-        private final List<Settlement> settlements = new ArrayList<>();
-        private final List<ReleaseCall> releases = new ArrayList<>();
-        private volatile boolean failNextRelease;
-
-        RecordingBudget(Clock clock) {
-            this.clock = clock;
-        }
-
-        void reset() {
-            authorizationRequests.clear();
-            settlements.clear();
-            releases.clear();
-            failNextRelease = false;
-        }
-
-        @Override
-        public Decision authorize(AuthorizationRequest request) {
-            authorizationRequests.add(request);
-            Instant now = clock.instant();
-            return new Authorized(new Authorization(request.attemptId(), BudgetMode.STUDENT_OR_TEACHER, false,
-                    request.actor().accountId(), request.pricingVersion(), UUID.randomUUID(), 1L, 1L, 1L,
-                    null, null, request.estimatedCost(), now, request.sendBefore(), SNAPSHOT_RATES));
-        }
-
-        @Override
-        public UsageRecord settle(Settlement settlement) {
-            settlements.add(settlement);
-            return null;
-        }
-
-        @Override
-        public void release(UUID attemptId, ReleaseBasis basis) {
-            if (failNextRelease) {
-                failNextRelease = false;
-                throw new IllegalStateException("release rollback");
-            }
-            releases.add(new ReleaseCall(attemptId, basis));
-        }
-    }
-
-    static final class RecordingProvider implements QaModelCalls.ProviderCallback {
-        private final List<QaModelCalls.ProviderInvocation> invocations = new ArrayList<>();
-        private Function<QaModelCalls.ProviderInvocation, QaModelCalls.ProviderReply> handler =
-                invocation -> QaModelCalls.ProviderReply.success("unexpected", ModelBudgetPort.Usage.EMPTY);
-
-        void reset() {
-            invocations.clear();
-            handler = invocation -> QaModelCalls.ProviderReply.success("unexpected", ModelBudgetPort.Usage.EMPTY);
-        }
-
-        void respond(Function<QaModelCalls.ProviderInvocation, QaModelCalls.ProviderReply> next) {
-            handler = next;
-        }
-
-        @Override
-        public QaModelCalls.ProviderReply invoke(QaModelCalls.ProviderInvocation invocation) {
-            invocations.add(invocation);
-            return handler.apply(invocation);
-        }
-    }
-
-    static final class MutableClock extends Clock {
-        private Instant now;
-
-        MutableClock(Instant now) {
-            this.now = now;
-        }
-
-        void reset(Instant value) {
-            now = value;
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
         }
     }
 }

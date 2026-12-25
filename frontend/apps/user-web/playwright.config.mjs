@@ -8,6 +8,7 @@ if (regression) {
     "**/qa.spec.mjs",
     "**/qa-attachments.spec.mjs",
     "**/qa-options.spec.mjs",
+    "**/qa-usage.spec.mjs",
     "**/qa-screenshots.spec.mjs",
   ];
 }

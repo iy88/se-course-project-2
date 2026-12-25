@@ -99,16 +99,19 @@ public final class PromptHistory {
             if (index >= path.size() - 1 || !input.objectReferences().isEmpty()) {
                 throw invalid();
             }
-            var expected = path.get(index++);
-            boolean placeholder = "USER".equals(expected.role()) && expected.text().isBlank();
-            String text = placeholder ? PromptAssembler.EMPTY_QUESTION_PLACEHOLDER : expected.text();
-            if (!expected.role().equalsIgnoreCase(input.role()) || !text.equals(input.content())
-                    || (!placeholder && !expected.versionId().equals(input.sourceVersionId()))) {
-                throw invalid();
-            }
+            validateMessage(input, path.get(index++));
         }
         if (index != path.size() - 1 || !"USER".equalsIgnoreCase(inputs.getLast().role())
                 || "APPLICATION_CONTEXT".equals(inputs.getLast().source())) {
+            throw invalid();
+        }
+    }
+
+    private static void validateMessage(QaPorts.LlmMessage input, QaPorts.FrozenMessage expected) {
+        boolean placeholder = "USER".equals(expected.role()) && expected.text().isBlank();
+        String text = placeholder ? PromptAssembler.EMPTY_QUESTION_PLACEHOLDER : expected.text();
+        if (!expected.role().equalsIgnoreCase(input.role()) || !text.equals(input.content())
+                || (!placeholder && !expected.versionId().equals(input.sourceVersionId()))) {
             throw invalid();
         }
     }

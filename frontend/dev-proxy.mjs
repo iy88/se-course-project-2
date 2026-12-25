@@ -234,6 +234,16 @@ function createHealthMonitor(targets, host, healthPath, healthTimeoutMs) {
   };
 }
 
+function failProxyResponse(res) {
+  if (res.destroyed) return;
+  if (!res.headersSent) {
+    res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad Gateway\n");
+  } else if (!res.writableEnded) {
+    res.destroy();
+  }
+}
+
 function createRequestHandler(host, targets) {
   let nextIndex = 0;
   function selectCandidates() {
@@ -283,13 +293,7 @@ function createRequestHandler(host, targets) {
       target.healthy = false;
       if (!result.canRetry) break;
     }
-    if (res.destroyed) return;
-    if (!res.headersSent) {
-      res.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Bad Gateway\n");
-    } else if (!res.writableEnded) {
-      res.destroy();
-    }
+    failProxyResponse(res);
   };
 }
 
