@@ -4,7 +4,6 @@ import io.github.iy88.project2.model.AnswerUsageReader;
 import io.github.iy88.project2.model.JpaAnswerUsageReader;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
-import io.github.iy88.project2.qa.rag.QwenWindow;
 import io.github.iy88.project2.qa.call.RetainedAnswer;
 import io.github.iy88.project2.qa.rag.PathContextMeter;
 import io.github.iy88.project2.qa.rag.PathContextReader;
@@ -44,8 +43,7 @@ public class QaProjectionConfiguration {
                         return null;
                     }
                     var answer = RetainedAnswer.read(entities, receipt.callId(), answerId);
-                    return answer == null ? null : QwenWindow.retained(receipt.provider(), receipt.model(),
-                            receipt.input(), answer.thinkingLevel(), answer.text());
+                    return answer == null ? null : receipt.contextTokens(answer.thinkingLevel());
                 });
     }
 

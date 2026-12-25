@@ -25,12 +25,36 @@ class JpaAnswerUsageReaderTest {
         when(entities.createNativeQuery(sql.capture())).thenReturn(query);
         when(query.setParameter("answerVersionId", ANSWER)).thenReturn(query);
         when(query.getResultList()).thenReturn(java.util.List.<Object[]>of(
-                new Object[] {ANSWER, "dashscope", "qwen3.8-flash", 497L})).thenReturn(java.util.List.of());
+                new Object[] {ANSWER, 497L, 79L}))
+                .thenReturn(java.util.List.of())
+                .thenReturn(java.util.List.of(new Object[] {ANSWER, 497L, null}, new Object[] {ANSWER, 1L, 0L}));
         var reader = new JpaAnswerUsageReader(entities);
-        assertThat(reader.generationReceipt(ANSWER).input()).isEqualTo(497L);
+        assertThat(reader.generationReceipt(ANSWER).contextTokens("HIGH")).isEqualTo(418L);
         assertThat(reader.generationReceipt(ANSWER)).isNull();
-        assertThat(sql.getValue()).contains("r.task_id = a.task_id",
+        assertThat(reader.generationReceipt(ANSWER)).isNull();
+        assertThat(sql.getValue()).contains("a.total_tokens, a.reasoning_tokens", "r.task_id = a.task_id",
                 "a.purpose = 'QA_GENERATION'", "a.outcome = 'SUCCEEDED'", "a.sent_at IS NOT NULL");
+    }
+
+    @Test
+    void usesReportedTotalAndOnlyDeductsReportedReasoningForAnEnabledMode() {
+        var missing = new AnswerUsageReader.GenerationReceipt(ANSWER, 497L, null);
+        assertThat(missing.contextTokens("OFF")).isEqualTo(497L);
+        assertThat(missing.contextTokens(null)).isNull();
+        assertThat(missing.contextTokens("UNKNOWN")).isNull();
+        for (String level : java.util.List.of("LOW", "MEDIUM", "HIGH")) {
+            assertThat(missing.contextTokens(level)).isNull();
+            assertThat(new AnswerUsageReader.GenerationReceipt(ANSWER, 497L, 0L).contextTokens(level))
+                    .isEqualTo(497L);
+            for (long invalid : new long[] {-1L, 497L, 498L}) {
+                assertThat(new AnswerUsageReader.GenerationReceipt(ANSWER, 497L, invalid).contextTokens(level))
+                        .isNull();
+            }
+        }
+        for (String level : java.util.List.of("OFF", "MEDIUM")) {
+            assertThat(new AnswerUsageReader.GenerationReceipt(ANSWER, null, 0L).contextTokens(level)).isNull();
+            assertThat(new AnswerUsageReader.GenerationReceipt(ANSWER, 0L, 0L).contextTokens(level)).isNull();
+        }
     }
 
     @Test

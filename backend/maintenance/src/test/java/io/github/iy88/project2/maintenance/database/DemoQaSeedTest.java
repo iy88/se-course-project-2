@@ -30,8 +30,8 @@ class DemoQaSeedTest {
         assertThat(data.required("qa_title_task").size()).isEqualTo(5);
         assertThat(data.required("qa_llm_call").size()).isEqualTo(23);
         assertThat(data.required("model_completion_receipt").size()).isEqualTo(8);
-        assertThat(data.required("account_llm_budget_reservation").size()).isEqualTo(34);
-        assertThat(data.required("model_attempt").size()).isEqualTo(88);
+        assertThat(data.required("account_llm_budget_reservation").size()).isEqualTo(36);
+        assertThat(data.required("model_attempt").size()).isEqualTo(90);
         for (var attempt : data.required("model_attempt")) {
             assertThat(attempt.required("outcome").asString()).isEqualTo("SUCCEEDED");
             assertThat(attempt.required("tokens_in").isNumber()).isTrue();
@@ -61,6 +61,18 @@ class DemoQaSeedTest {
                     .isInstanceOf(IllegalStateException.class).hasMessageContaining("tokens_in");
             row.set("tokens_in", original);
         }
+    }
+
+    @Test
+    void requiresReasoningReceiptsForThinkingAnswersBeforeReplay() throws Exception {
+        var data = tools.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(DemoModelCapture.load().records());
+        var attempt = (tools.jackson.databind.node.ObjectNode) data.required("model_attempt").valueStream()
+                .filter(row -> row.required("reasoning_tokens").isNumber()).findFirst().orElseThrow();
+        attempt.putNull("reasoning_tokens");
+        assertThatThrownBy(() -> DemoModelCapture.validate(data)).hasMessageContaining("reasoning_tokens");
+        attempt.put("reasoning_tokens", attempt.required("tokens_out").asLong() + 1);
+        assertThatThrownBy(() -> DemoModelCapture.validate(data)).hasMessageContaining("reasoning_tokens");
     }
 
     @Test
@@ -107,11 +119,12 @@ class DemoQaSeedTest {
                 inputs += tokens;
                 if ("QA_GENERATION".equals(purpose)) {
                     String id = event.required("answer_version_id").asString();
-                    var answer = matching(data, "qa_llm_message", "message_id", id);
+                    assertThat(matching(data, "qa_llm_message", "message_id", id).required("content").asString())
+                            .isNotBlank();
                     var task = matching(data, "qa_generation", "answer_version_id", id);
-                    retained = io.github.iy88.project2.qa.rag.QwenWindow.retained(
-                            call.required("provider").asString(), call.required("model").asString(), tokens,
-                            task.required("effective_thinking_level").asString(), answer.required("content").asString());
+                    long total = call.required("total_tokens").asLong();
+                    boolean off = "OFF".equals(task.required("effective_thinking_level").asString());
+                    retained = off ? total : total - call.required("reasoning_tokens").asLong();
                 }
                 if ("GENERATION".equals(call.required("operation").asString())) {
                     outputs += call.required("tokens_out").asLong();

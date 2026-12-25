@@ -244,7 +244,7 @@ class PostgresqlIT {
         assertQaSeed(jdbc);
         assertSeededTitles(jdbc);
         assertRecordedOutputs(jdbc);
-        assertEquals(88, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
+        assertEquals(90, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
     }
 
     private static void assertRecordedOutputs(JdbcTemplate jdbc) {
@@ -418,7 +418,11 @@ class PostgresqlIT {
                 SELECT count(*) FROM public.model_completion_receipt r
                 JOIN public.model_attempt a ON a.task_id = r.task_id AND a.purpose = 'QA_GENERATION'
                 JOIN public.qa_generation g ON g.id = r.generation_id AND g.answer_version_id = a.answer_version_id
-                WHERE g.stream_attempt_id = r.attempt_id AND g.committed_batch_no = r.final_batch_no
+                JOIN public.qa_stream_event e ON e.answer_version_id = g.answer_version_id AND e.event_type = 'completed'
+                WHERE (e.payload->'contextUsage'->>'usedInputTokens')::bigint =
+                    CASE WHEN g.effective_thinking_level = 'OFF' THEN a.total_tokens
+                         ELSE a.total_tokens - a.reasoning_tokens END
+                  AND g.stream_attempt_id = r.attempt_id AND g.committed_batch_no = r.final_batch_no
                   AND g.stream_producer_execution_epoch = r.producer_execution_epoch
                   AND a.tokens_in IS NOT NULL AND a.tokens_out IS NOT NULL AND a.outcome = 'SUCCEEDED'
                 """, Integer.class));
@@ -500,8 +504,8 @@ class PostgresqlIT {
     }
 
     private void assertCitationsAndAttachments(JdbcTemplate jdbc, UUID student) {
-        assertEquals(8, jdbc.queryForObject("SELECT count(*) FROM public.qa_citation", Integer.class));
-        assertEquals(8, jdbc.queryForObject("""
+        assertEquals(7, jdbc.queryForObject("SELECT count(*) FROM public.qa_citation", Integer.class));
+        assertEquals(7, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_citation citation
                 JOIN public.material_file file ON file.id = citation.material_file_id
                 JOIN public.material_version version ON version.id = citation.material_version_id
@@ -627,7 +631,7 @@ class PostgresqlIT {
                 SELECT count(*) FROM public.account_llm_quota_window
                 WHERE window_type = 'FIVE_HOUR' AND window_end - window_start = interval '5 hours'
                 """, Integer.class));
-        assertEquals(34, jdbc.queryForObject("""
+        assertEquals(36, jdbc.queryForObject("""
                 SELECT count(*) FROM public.account_llm_budget_reservation
                 """, Integer.class));
         assertEquals(23, jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_call", Integer.class));

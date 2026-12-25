@@ -377,7 +377,9 @@ public final class DashScopeGenerationProvider implements GenerationProvider {
     private static Usage buildUsage(Long input, Long output, Long total, Long cached, Long image,
             Long reasoning) {
         Long cache = cached != null && input != null && cached <= input ? cached : null;
-        return new Usage(input, output, total, cache, image, reasoning);
+        Long validReasoning = reasoning != null && (output == null || reasoning <= output)
+                && (total == null || reasoning <= total) ? reasoning : null;
+        return new Usage(input, output, total, cache, image, validReasoning);
     }
 
     private static CallFailure providerFailure(String operation, Status status, String fallbackRequestId,

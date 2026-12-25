@@ -544,7 +544,7 @@ class ModelAttemptPersistenceIT {
         assertThat(attempts.confirmDispatch(callId, BASE.plusSeconds(1))).isFalse();
         assertThat(attemptRow(callId).get("outbound_state")).isEqualTo("SENT");
 
-        var usage = new ModelBudgetPort.Usage(1000L, 500L, 1500L, null, null, null, 100L);
+        var usage = new ModelBudgetPort.Usage(1000L, 500L, 1500L, null, null, null, 100L, 157L);
         var cost = new BigDecimal("0.003400000000");
         var settlement = new ModelBudgetPort.Settlement(callId, cost, usage,
                 ModelBudgetPort.SettlementState.ACTUAL, "req-direct", ModelUsagePort.Outcome.SUCCEEDED);
@@ -557,6 +557,7 @@ class ModelAttemptPersistenceIT {
         assertThat(finished.get("outcome")).isEqualTo("SUCCEEDED");
         assertThat(finished.get("tokens_in")).isEqualTo(1000L);
         assertThat(finished.get("tokens_out")).isEqualTo(500L);
+        assertThat(finished.get("reasoning_tokens")).isEqualTo(157L);
         assertThat(finished.get("total_tokens")).isEqualTo(1500L);
         assertThat(finished.get("cache_hit_input_tokens")).isEqualTo(100L);
         assertThat((BigDecimal) finished.get("actual_cost")).isEqualByComparingTo("0.003400000000");
@@ -952,7 +953,7 @@ class ModelAttemptPersistenceIT {
         return jdbc.queryForMap("""
                 SELECT task_id, item_id, answer_version_id, execution_epoch, provider, model, operation, purpose,
                        started_at, outcome, outbound_state, sent_at, ended_at, latency_ms, input_count,
-                       tokens_in, tokens_out, total_tokens, cache_hit_input_tokens, provider_request_id,
+                       tokens_in, tokens_out, total_tokens, cache_hit_input_tokens, reasoning_tokens, provider_request_id,
                        error_code, account_id, budget_mode, pricing_version, estimated_cost, actual_cost,
                        budget_reservation_id, authorized_at, send_before, provider_permit_ref,
                        provider_permit_expires_at, input_credit_rate, output_credit_rate, cache_hit_credit_rate

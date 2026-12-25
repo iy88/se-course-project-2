@@ -219,6 +219,7 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
         var usage = terminal.usage();
         boolean updated = finishRow(terminal.attemptId(), terminal.outcome(), endedAt, latencyMs,
                 usage.tokensIn(), usage.tokensOut(), usage.totalTokens(), usage.cacheHitTokens(),
+                usage.reasoningTokens(),
                 terminal.providerRequestId(), errorCode, terminal.costPoints());
         if (!updated) {
             return Optional.empty();
@@ -322,14 +323,15 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
     }
 
     private boolean finishRow(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
+            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens, Long reasoningTokens,
             String providerRequestId, String errorCode, BigDecimal actualCost) {
         Long cache = tokensIn == null ? null : cacheHitInputTokens;
         boolean updated = entities.createNativeQuery("""
                 UPDATE public.model_attempt
                 SET outcome = :outcome, latency_ms = :latency, ended_at = :endedAt,
                     tokens_in = :tokensIn, tokens_out = :tokensOut, total_tokens = :totalTokens,
-                    cache_hit_input_tokens = :cacheHit, provider_request_id = :requestId,
+                    cache_hit_input_tokens = :cacheHit, reasoning_tokens = :reasoningTokens,
+                    provider_request_id = :requestId,
                     error_code = :errorCode, actual_cost = :actualCost
                 WHERE call_id = :callId AND outcome = 'PREPARED' AND ended_at IS NULL
                   AND outbound_state = 'SENT' AND sent_at IS NOT NULL
@@ -341,6 +343,7 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                 .setParameter("tokensOut", tokensOut)
                 .setParameter("totalTokens", totalTokens)
                 .setParameter("cacheHit", cache)
+                .setParameter("reasoningTokens", reasoningTokens)
                 .setParameter("requestId", providerRequestId)
                 .setParameter("errorCode", errorCode)
                 .setParameter("actualCost", ModelCosting.normalizeCost(actualCost))

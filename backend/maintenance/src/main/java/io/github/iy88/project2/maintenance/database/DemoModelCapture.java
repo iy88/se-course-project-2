@@ -117,35 +117,57 @@ record DemoModelCapture(String records, String vectors) {
 
     static void validate(JsonNode data) {
         Map<String, Integer> expected = Map.of("COURSE_INDEX", 43, "MATERIAL_INDEX", 11,
-                "QA_QUERY", 11, "QA_RERANK", 8, "QA_GENERATION", 8, "QA_TITLE", 5, "QA_PLAN", 2);
+                "QA_QUERY", 13, "QA_RERANK", 8, "QA_GENERATION", 8, "QA_TITLE", 5, "QA_PLAN", 2);
         Map<String, Integer> counts = new HashMap<>();
+        Map<JsonNode, String> levels = new HashMap<>();
+        for (var task : data.required("qa_generation")) {
+            levels.put(task.required("answer_version_id"), task.required("effective_thinking_level").asString());
+        }
         for (JsonNode attempt : data.required("model_attempt")) {
             String purpose = attempt.required("purpose").asString();
             counts.merge(purpose, 1, Integer::sum);
-            boolean generation = List.of("QA_GENERATION", "QA_TITLE", "QA_PLAN").contains(purpose);
-            long input = tokens(attempt, "tokens_in");
-            long output = generation ? tokens(attempt, "tokens_out") : 0;
-            if (!"SUCCEEDED".equals(attempt.required("outcome").asString())
-                    || attempt.required("sent_at").isNull() || attempt.required("ended_at").isNull()
-                    || !attempt.required("actual_cost").isNumber()
-                    || generation != "GENERATION".equals(attempt.required("operation").asString())
-                    || generation && tokens(attempt, "cache_hit_input_tokens") > input
-                    || tokens(attempt, "total_tokens") != Math.addExact(input, output)) {
-                throw new IllegalStateException("Invalid demo usage: " + purpose);
-            }
+            validateUsage(attempt, purpose, levels);
         }
         if (!counts.equals(expected)) {
             throw new IllegalStateException("Incomplete demo calls");
         }
         Map.of("qa_llm_call", 23, "qa_llm_call_input", 54, "qa_llm_call_input_object", 2,
-                "qa_title_task", 5, "model_completion_receipt", 8, "account_llm_budget_reservation", 34,
-                "account_llm_quota_usage", 26, "qa_generation_model_stage", 26, "qa_stream_batch", 223,
-                "qa_stream_event", 239).forEach((table, size) -> {
+                "qa_title_task", 5, "model_completion_receipt", 8, "account_llm_budget_reservation", 36,
+                "account_llm_quota_usage", 26, "qa_generation_model_stage", 26, "qa_stream_batch", 248,
+                "qa_stream_event", 264).forEach((table, size) -> {
                     if (data.required(table).size() != size) {
                         throw new IllegalStateException("Incomplete demo capture: " + table);
                     }
                 });
         validateContinuation(data);
+    }
+
+    private static void validateUsage(JsonNode attempt, String purpose, Map<JsonNode, String> levels) {
+        boolean generation = List.of("QA_GENERATION", "QA_TITLE", "QA_PLAN").contains(purpose);
+        long input = tokens(attempt, "tokens_in");
+        long output = generation ? tokens(attempt, "tokens_out") : 0;
+        boolean thinking = "QA_GENERATION".equals(purpose)
+                && thinkingEnabled(levels.get(attempt.required("answer_version_id")));
+        if ((thinking || !attempt.required("reasoning_tokens").isNull())
+                && (!generation || tokens(attempt, "reasoning_tokens") > output)) {
+            throw new IllegalStateException("Invalid demo reasoning_tokens");
+        }
+        if (!"SUCCEEDED".equals(attempt.required("outcome").asString())
+                || attempt.required("sent_at").isNull() || attempt.required("ended_at").isNull()
+                || !attempt.required("actual_cost").isNumber()
+                || generation != "GENERATION".equals(attempt.required("operation").asString())
+                || generation && tokens(attempt, "cache_hit_input_tokens") > input
+                || tokens(attempt, "total_tokens") != Math.addExact(input, output)) {
+            throw new IllegalStateException("Invalid demo usage: " + purpose);
+        }
+    }
+
+    private static boolean thinkingEnabled(String level) {
+        return switch (level) {
+            case "OFF" -> false;
+            case "LOW", "MEDIUM", "HIGH" -> true;
+            case null, default -> throw new IllegalStateException("Missing or invalid demo thinking level");
+        };
     }
 
     private static void validateContinuation(JsonNode data) {
@@ -235,9 +257,11 @@ record DemoModelCapture(String records, String vectors) {
                     AND e.event_type = 'completed'
                 WHERE a.purpose = 'QA_GENERATION'
                     AND e.payload->'contextUsage'->>'countKind' = 'EXACT'
-                    AND (e.payload->'contextUsage'->>'usedInputTokens')::bigint > a.tokens_in
+                    AND (e.payload->'contextUsage'->>'usedInputTokens')::bigint =
+                        CASE WHEN g.effective_thinking_level = 'OFF' THEN a.total_tokens
+                             ELSE a.total_tokens - a.reasoning_tokens END
                 """, Integer.class, attempts);
-        if (!Integer.valueOf(34).equals(recorded) || !Integer.valueOf(8).equals(complete)) {
+        if (!Integer.valueOf(36).equals(recorded) || !Integer.valueOf(8).equals(complete)) {
             throw new IllegalStateException("Incomplete demo model records: " + recorded + "/" + complete);
         }
     }

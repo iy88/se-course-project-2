@@ -181,20 +181,19 @@ final class DemoQaSeed {
 
     private static Conversation conversation(DemoContext ctx, String key) {
         UUID session = ctx.id(key);
-        var citations = ctx.jdbc.query("""
-                SELECT c.citation_id, c.material_id
-                FROM public.qa_session s
-                JOIN public.qa_citation c ON c.answer_version_id = s.active_answer_id
-                WHERE s.id = ? ORDER BY c.ordinal
-                """, (row, index) -> new CitationRow(row.getObject(1, UUID.class),
-                        row.getObject(2, UUID.class)), session);
-        return ctx.jdbc.queryForObject("""
-                SELECT q.id, a.id FROM public.qa_session s
-                JOIN public.qa_answer_version a ON a.id = s.active_answer_id
+        // Feedback targets the original observation, even when a follow-up is active.
+        record Target(UUID question, UUID answer) { }
+        var target = ctx.jdbc.queryForObject("""
+                SELECT q.id, a.id FROM public.qa_answer_version a
                 JOIN public.qa_question_version q ON q.id = a.question_version_id
-                WHERE s.id = ?
-                """, (row, index) -> new Conversation(session, row.getObject(1, UUID.class),
-                        row.getObject(2, UUID.class), citations), session);
+                WHERE q.session_id = ? AND q.parent_answer_id IS NULL
+                """, (row, index) -> new Target(row.getObject(1, UUID.class), row.getObject(2, UUID.class)), session);
+        var citations = ctx.jdbc.query("""
+                SELECT citation_id, material_id FROM public.qa_citation
+                WHERE answer_version_id = ? ORDER BY ordinal
+                """, (row, index) -> new CitationRow(row.getObject(1, UUID.class),
+                        row.getObject(2, UUID.class)), target.answer());
+        return new Conversation(session, target.question(), target.answer(), citations);
     }
 
     private static void insertAttachments(DemoContext ctx, Prepared prepared, UUID ownerId) {

@@ -84,18 +84,17 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
     @Transactional(readOnly = true)
     public GenerationReceipt generationReceipt(UUID answerVersionId) {
         java.util.List<?> results = entities.createNativeQuery("""
-                SELECT a.call_id, a.provider, a.model, a.tokens_in
+                SELECT a.call_id, a.total_tokens, a.reasoning_tokens
                 FROM public.model_attempt a
                 JOIN public.model_completion_receipt r ON r.task_id = a.task_id
                 WHERE a.answer_version_id = :answerVersionId AND a.operation = 'GENERATION'
                   AND a.purpose = 'QA_GENERATION' AND a.outcome = 'SUCCEEDED' AND a.sent_at IS NOT NULL
-                                AND a.tokens_in IS NOT NULL AND a.tokens_out IS NOT NULL
                 """).setParameter("answerVersionId", answerVersionId).getResultList();
         if (results.size() != 1) {
             return null;
         }
         Object[] row = (Object[]) results.getFirst();
-        return new GenerationReceipt((UUID) row[0], (String) row[1], (String) row[2], ((Number) row[3]).longValue());
+        return new GenerationReceipt((UUID) row[0], (Long) row[1], (Long) row[2]);
     }
 
     private static AnswerUsage aggregate(Object[] columns) {

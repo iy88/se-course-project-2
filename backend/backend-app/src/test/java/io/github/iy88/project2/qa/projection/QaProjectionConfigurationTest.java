@@ -99,12 +99,12 @@ class QaProjectionConfigurationTest {
     @Test
     void readsOnlySelectedCompletedAnswerAndNeverFallsBackToEstimates() {
         when(receipts.generationReceipt(ANSWER)).thenReturn(
-                new AnswerUsageReader.GenerationReceipt(ANSWER, "dashscope", "qwen3.8-flash", 357L));
+                new AnswerUsageReader.GenerationReceipt(ANSWER, 423L, 63L));
         var query = mock(jakarta.persistence.Query.class);
         when(entities.createNativeQuery(org.mockito.ArgumentMatchers.anyString())).thenReturn(query);
         when(query.setParameter("call", ANSWER)).thenReturn(query);
         when(query.setParameter("answer", ANSWER)).thenReturn(query);
-        when(query.getResultList()).thenReturn(List.<Object[]>of(new Object[] {"hello", "OFF"}));
+        when(query.getResultList()).thenReturn(List.of("MEDIUM"));
         var meter = configuration.qaContextMeter(environment("4100", "4000", "100"),
                 provider(null), receipts, entities);
         var branch = List.of(QaPorts.MessageRef.user(UUID.randomUUID()), QaPorts.MessageRef.assistant(ANSWER));
@@ -112,6 +112,12 @@ class QaProjectionConfigurationTest {
         assertThat(measured.countKind()).isEqualTo("EXACT");
         assertThat(measured.usedInputTokens()).isEqualTo(360L);
         assertThat(measured.remainingInputTokens()).isEqualTo(3640L);
+        when(query.getResultList()).thenReturn(List.of("OFF"));
+        assertThat(meter.measure(SESSION, branch, null, List.of()).usedInputTokens()).isEqualTo(423L);
+        when(query.getResultList()).thenReturn(List.of("HIGH"));
+        when(receipts.generationReceipt(ANSWER)).thenReturn(
+                new AnswerUsageReader.GenerationReceipt(ANSWER, 423L, null));
+        assertUnavailable(meter.measure(SESSION, branch, null, List.of()));
         assertUnavailable(meter.measure(SESSION, branch, "pending", List.of()));
         assertUnavailable(meter.measure(SESSION, branch.subList(0, 1), null, List.of()));
         UUID missing = UUID.randomUUID();

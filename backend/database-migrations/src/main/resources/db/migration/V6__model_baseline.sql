@@ -71,6 +71,7 @@ CREATE TABLE public.model_attempt (
     tokens_in bigint CHECK (tokens_in >= 0),
     tokens_out bigint CHECK (tokens_out >= 0),
     total_tokens bigint CHECK (total_tokens >= 0),
+    reasoning_tokens bigint,
     provider_request_id text,
     error_code text,
     retry_of_call_id uuid,
@@ -100,6 +101,13 @@ CREATE TABLE public.model_attempt (
     cache_hit_credit_rate numeric(18, 6),
     CHECK (operation <> 'EMBEDDING' OR tokens_out IS NULL),
     CHECK (operation <> 'EMBEDDING' OR retry_of_call_id IS NULL OR retry_of_call_id <> call_id),
+    CONSTRAINT model_attempt_reasoning_tokens_check CHECK (
+        reasoning_tokens IS NULL OR (
+            operation = 'GENERATION' AND reasoning_tokens >= 0
+            AND (tokens_out IS NULL OR reasoning_tokens <= tokens_out)
+            AND (total_tokens IS NULL OR reasoning_tokens <= total_tokens)
+        )
+    ),
     CONSTRAINT model_attempt_cache_hit_check CHECK (
         cache_hit_input_tokens IS NULL
         OR (tokens_in IS NOT NULL AND cache_hit_input_tokens <= tokens_in)),

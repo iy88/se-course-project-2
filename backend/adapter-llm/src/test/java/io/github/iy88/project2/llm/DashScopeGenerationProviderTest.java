@@ -136,7 +136,8 @@ class DashScopeGenerationProviderTest {
             assertEquals("question", user.getContent().get(1).get("text"));
             var history = (MultiModalMessage) param.getMessages().get(2);
             assertEquals("assistant", history.getRole());
-            assertEquals("prior answer", history.getContent().get(0).get("text"));
+            assertEquals(List.of(Map.of("text", "prior answer")), history.getContent());
+            assertNull(history.getReasoningContent());
             var followUp = (MultiModalMessage) param.getMessages().get(3);
             assertEquals("follow up", followUp.getContent().get(0).get("text"));
         }
@@ -771,6 +772,20 @@ class DashScopeGenerationProviderTest {
 
             assertEquals(new Usage(30L, 5L, 35L, 4L, 2L, 3L), result.usage());
             assertEquals("ok", result.content());
+        }
+    }
+
+    @Test
+    void inconsistentReasoningCannotCorruptTheAnswerOrItsReportedTotal() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var last = chunk("req-inconsistent", "answer", null, "stop", usage(30, 5, 35, 4, 2, 6));
+            when(client.streamCall(any(MultiModalConversationParam.class))).thenReturn(Flowable.just(last));
+            var result = provider.stream(request(), ignored -> { });
+            assertEquals("answer", result.content());
+            assertEquals(new Usage(30L, 5L, 35L, 4L, 2L, null), result.usage());
         }
     }
 

@@ -65,7 +65,8 @@ class QaKContractMigrationTest {
 
     @Test
     void titleAndLifecycleBelongToExistingBaselines() throws IOException {
-        assertThat(stripComments(sql("db/migration/" + MODEL))).contains("'QA_TITLE'");
+        assertThat(stripComments(sql("db/migration/" + MODEL)))
+                .contains("'QA_TITLE'", "reasoning_tokens bigint", "model_attempt_reasoning_tokens_check");
         assertThat(stripComments(sql("db/migration/" + QA)))
                 .contains("CREATE TABLE public.qa_title_task", "qa_title_task_due")
                 .contains("generated_title varchar(32)", "qa_session_title_question_fk", "'TITLE_OUTPUT'")
