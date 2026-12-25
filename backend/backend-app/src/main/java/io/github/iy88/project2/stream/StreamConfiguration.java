@@ -1,6 +1,7 @@
 package io.github.iy88.project2.stream;
 
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
+import io.github.iy88.project2.runtime.DatabasePoolSettings;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
@@ -79,7 +80,7 @@ public class StreamConfiguration {
                 positiveInt(environment, "QA_SSE_MAX_PENDING_BYTES", 512 * 1024),
                 positiveInt(environment, "QA_SSE_CATCHUP_LIMIT", 100),
                 Duration.ofSeconds(15),
-                positiveInt(environment, "QA_SSE_MAX_CONCURRENT_READS", 2));
+                DatabasePoolSettings.sseConcurrentReads(environment));
     }
 
     @Bean

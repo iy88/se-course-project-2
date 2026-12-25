@@ -180,6 +180,29 @@ class SseSessionTest {
     }
 
     @Test
+    void joiningAfterAMissedWakeSharesTheReadButOnlyReceivesEventsAfterItsOwnSnapshot() {
+        var late = new RecordingTransport();
+        when(reads.readConsistentSnapshot(actorId, sessionId, null))
+                .thenReturn(consistent(snapshot("5"), stamp(2)), consistent(snapshot("6"), stamp(2)));
+        try (var first = service.open(actorId, sessionId, transport)) {
+            first.pump();
+            first.drain();
+            var sixth = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}", clock.instant());
+            var seventh = new StreamEvent(7, StreamEvents.DELTA, UUID.randomUUID(), "{}", clock.instant());
+            when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of(sixth, seventh)));
+            try (var second = service.open(actorId, sessionId, late)) {
+                second.pump();
+                first.pump();
+                first.drain();
+                second.drain();
+                assertThat(transport.frames).extracting(SseFrame::id).containsExactly("5", "6", "7");
+                assertThat(late.frames).extracting(SseFrame::id).containsExactly("6", "7");
+                verify(stream, times(2)).readAfter(sessionId, 5, 10, 2);
+            }
+        }
+    }
+
+    @Test
     void coalescesWakesAndFallbackWhileEachSubscriberRechecksItsOwnLogin() {
         var other = new RecordingTransport();
         var valid = new AtomicBoolean(true);
@@ -204,7 +227,9 @@ class SseSessionTest {
             hub.signal(sessionId, 6);
             hub.signal(sessionId, 6);
             second.pump();
+            hub.signal(sessionId, 6); // Redis echo after the local read has completed.
             first.pump();
+            verify(stream, never()).readAfter(sessionId, 6, 10, 2);
             valid.set(false);
             first.drain();
             second.drain();

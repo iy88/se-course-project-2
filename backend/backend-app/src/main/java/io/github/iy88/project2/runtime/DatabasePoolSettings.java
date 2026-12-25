@@ -15,6 +15,10 @@ public record DatabasePoolSettings(
     public static final String MAX_LIFETIME_MS_KEY = "DATABASE_POOL_MAX_LIFETIME_MS";
     public static final String LEAK_DETECTION_THRESHOLD_MS_KEY = "DATABASE_POOL_LEAK_DETECTION_THRESHOLD_MS";
 
+    private static final String SSE_READS_KEY = "QA_SSE_MAX_CONCURRENT_READS";
+    // One ordinary HTTP request and one emergency operation must still be able to borrow.
+    private static final int API_RESERVED_CONNECTIONS = 2;
+
     public static final int DEFAULT_MAX_SIZE = 20;
     public static final int DEFAULT_MIN_IDLE = 3;
     public static final long DEFAULT_CONNECTION_TIMEOUT_MS = 10_000L;
@@ -52,13 +56,25 @@ public record DatabasePoolSettings(
         if (("scheduler".equals(role) && maximum < 4) || ("worker".equals(role) && maximum < 2)) {
             throw new IllegalArgumentException("Database pool cannot serve the configured runtime role");
         }
-        return new DatabasePoolSettings(
+        var settings = new DatabasePoolSettings(
                 maximum,
                 integer(environment, MIN_IDLE_KEY, DEFAULT_MIN_IDLE),
                 longValue(environment, CONNECTION_TIMEOUT_MS_KEY, DEFAULT_CONNECTION_TIMEOUT_MS),
                 longValue(environment, MAX_LIFETIME_MS_KEY, DEFAULT_MAX_LIFETIME_MS),
                 longValue(environment, LEAK_DETECTION_THRESHOLD_MS_KEY,
                         "scheduler".equals(role) ? 0 : DEFAULT_LEAK_DETECTION_THRESHOLD_MS));
+        if ("api".equals(role)) {
+            int reads = sseConcurrentReads(environment);
+            if (reads < 1 || reads > maximum - API_RESERVED_CONNECTIONS) {
+                throw new IllegalArgumentException(SSE_READS_KEY
+                        + " must be positive and leave at least two API database connections available");
+            }
+        }
+        return settings;
+    }
+
+    public static int sseConcurrentReads(Environment environment) {
+        return integer(environment, SSE_READS_KEY, 2);
     }
 
     private static int integer(Environment environment, String key, int defaultValue) {

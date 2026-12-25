@@ -272,6 +272,37 @@ class JpaModelCallRepositoryIT {
     }
 
     @Test
+    void nonGeneratingCallsCannotTurnMissingGenerationOutputIntoReportedZero() {
+        withSession(session -> {
+            var repository = new JpaModelCallRepository(session);
+            var usage = new ModelUsageService(repository);
+            var filter = new ModelUsagePort.Filter(FROM, TO, null, null, Purpose.SEARCH_QUERY, null);
+            var at = FROM.plusSeconds(30);
+            for (var operation : List.of(ModelUsagePort.Operation.RERANK, ModelUsagePort.Operation.EMBEDDING)) {
+                sent(repository, "vendor", operation.name(), operation, Purpose.SEARCH_QUERY,
+                        at.toString(), Outcome.SUCCEEDED, 4L, null, 4L, null);
+            }
+            sent(repository, "vendor", "gen", ModelUsagePort.Operation.GENERATION, Purpose.SEARCH_QUERY,
+                    at.toString(), Outcome.SUCCEEDED, 2L, null, 2L, null);
+            var missing = usage.summarizeWithDaily(filter);
+            var before = new ModelUsagePort.UsageTotals(0, 3, 3, 0, 0, 0, 10L, null, 10L, 1, null, 0);
+            assertThat(missing.summary().totals()).isEqualTo(before);
+            assertThat(missing.daily().getFirst().totals()).isEqualTo(before);
+            var zero = new ModelCall(UUID.randomUUID(), "vendor", "gen", ModelUsagePort.Operation.GENERATION,
+                    Purpose.SEARCH_QUERY, at, Outcome.PREPARED, null, 1, null, null, null, null, null,
+                    null, null, null, null, null, null, null);
+            repository.prepare(zero);
+            repository.confirmSent(zero.callId(), at);
+            repository.finish(zero.callId(), Outcome.SUCCEEDED, at, 1L, null,
+                    3L, 0L, 3L, 0L, "reported", null, BigDecimal.ZERO);
+            var known = usage.summarizeWithDaily(filter);
+            var after = new ModelUsagePort.UsageTotals(0, 4, 4, 0, 0, 0, 13L, 0L, 13L, 1, 0L, 0);
+            assertThat(known.summary().totals()).isEqualTo(after);
+            assertThat(known.daily().getFirst().totals()).isEqualTo(after);
+        });
+    }
+
+    @Test
     void aggregatesApplicableFieldsPerDispatchAndKeepsInflightOutOfMissingCount() {
         withSession(session -> {
             var repository = new JpaModelCallRepository(session);

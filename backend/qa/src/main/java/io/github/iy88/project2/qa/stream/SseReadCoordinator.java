@@ -10,6 +10,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 /** Per API instance. Only committed events are shared, never snapshots or authorization results. */
@@ -87,6 +88,8 @@ final class SseReadCoordinator {
 
     private final class Group {
         private final Set<SseSession> members = ConcurrentHashMap.newKeySet();
+        // The local publisher also receives its own Redis notification for the same commit.
+        private final AtomicLong lastHint = new AtomicLong(-1);
         private final AtomicBoolean dirty = new AtomicBoolean(true);
         private final AtomicBoolean reading = new AtomicBoolean();
         private final StreamWakeHub.Subscription subscription;
@@ -95,7 +98,7 @@ final class SseReadCoordinator {
 
         Group(UUID id) {
             subscription = hub.subscribe(id, (session, through) -> {
-                if (session.equals(id)) {
+                if (session.equals(id) && lastHint.getAndSet(through) != through) {
                     dirty.set(true);
                     wakeProducer();
                 }
