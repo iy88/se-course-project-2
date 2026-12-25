@@ -36,4 +36,4 @@
 - 在隔离空库用候选维护 JAR 执行 `db init`，由 Flyway 应用并校验完整 SQL 链。初始化隔离 ES、MQ，核实 OSS 权限与项目专属资源边界。隔离环境可使用演示数据复验本轮交付。
 - 一套候选统一运行后端和双端现行 CI（含 `Quality Gate`）及选定集成测试。隔离环境的真实模型、ES 和 OSS 证据与替身测试分开记录。输出关键结果到日志或 Job Summary。
 - I02-05 以合入 `main` 的 I02 提交和隔离验收证据作为出口。记录各切片状态、合并 SHA、CI、实测与遗留项。I02 的工程交付和隔离验收可供 I03 使用。
-- 生产发布与发布后验证统一移交 [I03-05](../iteration-03/05-release.md#生产发布与发布后验证)。移交范围包括 GitHub → Gitea → Jenkins、生产 Demo seed、目标环境双端及真实依赖验收、配额核对与恢复切流。生产项在 [#76](https://github.com/iy88/se-course-project-2/issues/76) 登记为待 I03 执行。
+- 生产发布与发布后验证统一移交 [I03-05](../iteration-03/05-release.md#生产发布与发布后验证)。移交范围包括候选提交、构建和发布流程、生产 Demo seed、目标环境双端及真实依赖验收、配额核对与恢复切流。生产项在 [#76](https://github.com/iy88/se-course-project-2/issues/76) 登记为待 I03 执行。

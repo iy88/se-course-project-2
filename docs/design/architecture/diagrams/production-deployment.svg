@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" role="img" aria-labelledby="production-deployment-title production-deployment-desc" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, Source Han Sans CN, sans-serif">
-<title id="production-deployment-title">生产部署拓扑</title><desc id="production-deployment-desc">双端经 ESA、ECS 和 FRP 进入内网 Nginx，同一 Spring Boot 应用按三种角色运行，经事务 Outbox 和消息队列执行后台任务。</desc>
+<title id="production-deployment-title">部署架构参考</title><desc id="production-deployment-desc">浏览器经 HTTPS 访问业务端或管理端，由反向代理转发同源 API 请求，同一 Spring Boot 应用按三种角色运行，经事务 Outbox 和消息队列执行后台任务。</desc>
 <rect x="0" y="0" width="1920" height="1080" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
 <g id="heading">
 <rect x="48" y="31" width="7" height="74" rx="3" fill="#1858A2" stroke="none" stroke-width="1.6"/>
-<text x="77" y="67" font-size="43" font-weight="700" text-anchor="start" fill="#102F51">生产部署拓扑</text>
-<text x="78" y="103" font-size="21" font-weight="500" text-anchor="start" fill="#415F78">课笺  /  联合发布运行拓扑</text>
+<text x="77" y="67" font-size="43" font-weight="700" text-anchor="start" fill="#102F51">部署架构参考</text>
+<text x="78" y="103" font-size="21" font-weight="500" text-anchor="start" fill="#415F78">课笺  /  网关职责、应用进程与依赖服务</text>
 <path d="M1126 72L1182 72" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
 <path transform="translate(1182 72) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
 <text x="1196" y="79" font-size="18" font-weight="500" text-anchor="start" fill="#203F5F">同步请求或读写</text>
@@ -21,11 +21,11 @@
 <path d="M1282 137H1858Q1872 137 1872 151V669Q1872 683 1858 683H426Q412 683 412 669V394Q412 380 426 380H1254Q1268 380 1268 366V151Q1268 137 1282 137Z" fill="#F3F8FF" stroke="#A7C3E5" stroke-width="1.8"/>
 <rect x="48" y="425" width="320" height="613" rx="14" fill="#FFFBF6" stroke="#EECDA9" stroke-width="1.6"/>
 <rect x="412" y="737" width="1460" height="301" rx="14" fill="#F5FBFA" stroke="#ACD7CC" stroke-width="1.6"/>
-<text x="69" y="175" font-size="20" font-weight="700" text-anchor="start" fill="#415F78">公网接入</text>
-<text x="422" y="175" font-size="20" font-weight="700" text-anchor="start" fill="#415F78">云端转发</text>
-<text x="1294" y="175" font-size="20" font-weight="700" text-anchor="start" fill="#1858A2">内网应用主机</text>
-<text x="69" y="466" font-size="20" font-weight="700" text-anchor="start" fill="#AD5019">外部云服务</text>
-<text x="508" y="774" font-size="20" font-weight="700" text-anchor="start" fill="#006D67">内网基础设施</text>
+<text x="69" y="175" font-size="20" font-weight="700" text-anchor="start" fill="#415F78">客户端</text>
+<text x="422" y="175" font-size="20" font-weight="700" text-anchor="start" fill="#415F78">站点入口  /  可由同一网关提供</text>
+<text x="1294" y="175" font-size="20" font-weight="700" text-anchor="start" fill="#1858A2">应用服务</text>
+<text x="69" y="466" font-size="20" font-weight="700" text-anchor="start" fill="#AD5019">外部服务</text>
+<text x="508" y="774" font-size="20" font-weight="700" text-anchor="start" fill="#006D67">数据与消息服务</text>
 </g>
 <g id="ingress">
 <g id="client">
@@ -35,32 +35,32 @@
 <text x="88" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">学生 / 教师端、管理端</text>
 <text x="88" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">React + TypeScript 双 SPA</text>
 </g>
-<g id="esa">
+<g id="https">
 <rect x="422" y="196" width="204" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(442 214) scale(1.12500)" d="M12 2L21 5V11Q21 18 12 22Q3 18 3 11V5ZM8 12L11 15L16 9" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="481" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">ESA</text>
-<text x="442" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">HTTPS 接入</text>
-<text x="442" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">TLS 终止</text>
+<text x="481" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">HTTPS</text>
+<text x="442" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">站点证书</text>
+<text x="442" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">TLS 加密</text>
 </g>
-<g id="ecs">
+<g id="site-router">
 <rect x="716" y="196" width="226" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(736 215) scale(1.08333)" d="M3 3H21V10H3ZM3 14H21V21H3ZM6.5 6.5H7M6.5 17.5H7M11 6.5H17M11 17.5H17" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="774" y="238" font-size="24" font-weight="700" text-anchor="start" fill="#102F51">ECS Nginx</text>
-<text x="736" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">回源鉴权</text>
-<text x="736" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">按域名转发</text>
+<text x="774" y="238" font-size="24" font-weight="700" text-anchor="start" fill="#102F51">站点路由</text>
+<text x="736" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">按主机名分流</text>
+<text x="736" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">隔离登录状态</text>
 </g>
-<g id="frp">
+<g id="proxy">
 <rect x="1020" y="196" width="194" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(1040 214) scale(1.12500)" d="M3 8H21L17 4M21 16H3L7 20M3 4V6M21 18V20" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1079" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">FRP</text>
-<text x="1040" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">TCP 隧道</text>
-<text x="1040" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">转发至内网</text>
+<text x="1079" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">请求路由</text>
+<text x="1040" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">静态资源</text>
+<text x="1040" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">同源 API 请求</text>
 </g>
 <g id="origin">
 <rect x="1294" y="196" width="552" height="130" rx="11" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(1314 214) scale(1.12500)" d="M2 9H8V15H2ZM16 2H22V8H16ZM16 16H22V22H16ZM8 12H12V5H16M12 12V19H16" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1353" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">内网 Nginx</text>
-<text x="1314" y="276" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">托管双 SPA 静态文件，反向代理 /api/v1/</text>
+<text x="1353" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">静态站点与反向代理</text>
+<text x="1314" y="276" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">按站点提供前端文件，转发 /api/v1/ 请求</text>
 <text x="1314" y="305" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">透传 SSE 事件流，关闭响应缓冲</text>
 </g>
 <path d="M348 266L422 266" fill="none" stroke="#1858A2" stroke-width="3.5" stroke-linecap="round"/>
@@ -68,13 +68,10 @@
 <text x="385.0" y="251" font-size="16" font-weight="700" text-anchor="middle" fill="#1858A2">HTTPS</text>
 <path d="M626 266L716 266" fill="none" stroke="#1858A2" stroke-width="3.5" stroke-linecap="round"/>
 <path transform="translate(716 266) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
-<text x="671.0" y="251" font-size="16" font-weight="700" text-anchor="middle" fill="#1858A2">HTTP</text>
 <path d="M942 266L1020 266" fill="none" stroke="#1858A2" stroke-width="3.5" stroke-linecap="round"/>
 <path transform="translate(1020 266) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
-<text x="981.0" y="251" font-size="16" font-weight="700" text-anchor="middle" fill="#1858A2">TCP</text>
 <path d="M1214 266L1294 266" fill="none" stroke="#1858A2" stroke-width="3.5" stroke-linecap="round"/>
 <path transform="translate(1294 266) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
-<text x="1254.0" y="251" font-size="16" font-weight="700" text-anchor="middle" fill="#1858A2">HTTP</text>
 </g>
 <g id="spring-boot-processes">
 <text x="440" y="420" font-size="26" font-weight="700" text-anchor="start" fill="#102F51">Spring Boot</text>
@@ -82,7 +79,7 @@
 <g id="worker">
 <rect x="440" y="449" width="431" height="206" rx="11" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(460 465) scale(1.20833)" d="M12 2L21 7V17L12 22L3 17V7ZM3 7L12 12L21 7M12 12V22M7.5 4.5L16.5 9.5" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="501" y="491" font-size="27" font-weight="700" text-anchor="start" fill="#102F51">Worker × 2</text>
+<text x="501" y="491" font-size="27" font-weight="700" text-anchor="start" fill="#102F51">Worker</text>
 <text x="460" y="529" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">消费 RabbitMQ 消息，执行后台任务</text>
 <text x="460" y="563" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">问答检索、证据重排与回答生成</text>
 <text x="460" y="597" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">资料处理、向量化与索引更新</text>
@@ -100,7 +97,7 @@
 <g id="api">
 <rect x="1372" y="449" width="474" height="206" rx="11" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(1392 465) scale(1.20833)" d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1433" y="491" font-size="27" font-weight="700" text-anchor="start" fill="#102F51">API × 2</text>
+<text x="1433" y="491" font-size="27" font-weight="700" text-anchor="start" fill="#102F51">API</text>
 <text x="1392" y="529" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">认证授权、REST 请求与 SSE 流式响应</text>
 <text x="1392" y="563" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">业务数据与 Outbox 在同一事务写入</text>
 <text x="1392" y="597" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">校验文件权限，签发短期 URL</text>

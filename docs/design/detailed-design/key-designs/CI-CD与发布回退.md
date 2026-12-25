@@ -5,7 +5,7 @@ Version-Datetime: 2026-12-24T18:55:47+08:00
 
 # CI/CD 与发布回退
 
-GitHub Actions 验证候选提交。发布负责人将选定的 main 同步到内网 Gitea，Jenkins 构建该分支检出时的提交。验收时核对两边 SHA 和目标主机的活动版本。流水线各自的成功记录只对其实际输入生效。
+GitHub Actions 验证候选提交。发布负责人核对目标分支和提交，构建系统记录实际检出的 SHA。验收时比较 CI、发布包和目标环境的版本。下文以仓库提供的 Jenkins 流水线为例。
 
 ## GitHub Actions 合并门禁
 

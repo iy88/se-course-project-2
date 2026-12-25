@@ -1,17 +1,17 @@
 # Project2 Jenkins 发布
 
-首次部署请从[生产部署指南](../../docs/生产部署指南.md)开始。每次发布前都要[核对两份配置的变化](../../docs/生产部署指南.md#每次升级都要核对配置差异)，发布后按[业务和公网验收清单](../../docs/生产部署指南.md#5-发布和验收)复验。本文详述现有主机和流水线。
+首次部署请从[生产部署指南](../../docs/生产部署指南.md)开始。每次发布前都要[核对两份配置的变化](../../docs/生产部署指南.md#每次升级都要核对配置差异)，发布后按[业务和公网验收清单](../../docs/生产部署指南.md#5-发布和验收)复验。下文以 Jenkins、Linux、systemd 和 Nginx 为例，部署架构仅供参考。
 
-关联 [#57 第二阶段](https://github.com/iy88/se-course-project-2/issues/57)。沿用 [Project1 legacy 的发布方式](https://github.com/iy88/se-course-project-1/blob/legacy/本次生产部署说明.md)：GitHub 用于日常开发和 CI；发布负责人手工把待发布的 main 推到内网 Gitea，再由 Jenkins 从 Gitea 构建并经 SSH 发布到 `ubuntu-pve`。
+部署前先确定构建来源、目标主机、两个站点的 HTTPS Origin 和服务账号。下表列出各环境需要核对的值。真实地址和凭据应保存在受控配置中。
 
-```text
-开发：GitHub → 负责人手工 push Gitea main → Jenkins Linux → SSH → ubuntu-pve
-访问：浏览器 HTTPS → ESA → ECS Nginx（HTTP）→ 本机 FRPS :6363 → ubuntu-pve Nginx :80
-                                                          ├ 业务端 kejian.iy88.site
-                                                          ├ 管理端 admin.kejian.iy88.site
-                                                          └ API 上游 127.0.0.1:18180、18181（默认 2 实例，可调）
-进程：同一 backend-app.jar，按 APP_ROLE 运行 API、Worker、Scheduler
-```
+| 配置对象 | 确认内容 |
+| --- | --- |
+| 源码与制品 | 仓库地址、受保护分支、候选提交、构建工具版本和制品摘要 |
+| 发布目标 | 主机、身份、权限、主机指纹和可用端口 |
+| 业务端和管理端 | 各自的域名、证书、静态文件目录及同源 API 路由 |
+| 应用进程 | API 和 Worker 实例数、Scheduler 单实例、资源限额与健康检查 |
+
+**使用前检查。** 仓库内的流水线、发布器和站点模板包含固定的环境值。使用者须在自己的部署副本中核对仓库、上传目标、探测域名、来源限制和路由。仅替换配置文件中的 Origin 不能同步修改这些值。未确认目标前不要触发部署。
 
 ## 运行角色与端口
 
@@ -30,7 +30,7 @@
 
 ### 单机 20 vCPU、16 GiB 预设
 
-按下表的常驻实例数估算。JVM 参数在 systemd 模板中，连接池和队列参数见 [生产样例](../../backend/.env.prod.example)。已有主机需同步调整应用配置和 unit 模板，重新加载 systemd 配置并重启相应实例后才生效。
+以下为容量估算示例。请按可用资源和实际实例数调整。JVM 参数在 systemd 模板中，连接池和队列参数见 [生产样例](../../backend/.env.prod.example)。已有主机需同步调整应用配置和 unit 模板，重新加载 systemd 配置并重启相应实例后才生效。
 
 | 角色 | 实例数 | 单实例堆上限 | ActiveProcessorCount | 单实例数据库连接上限 |
 | --- | ---: | ---: | ---: | ---: |
@@ -63,40 +63,40 @@
 
 ## Jenkins 与发布输入
 
-- 由负责人核对要发布的提交，然后在本地执行 `git push gitea main`。在 Jenkins 配置 Pipeline script from SCM：Gitea SSH 仓库 `git@192.168.3.223:iy88/se-course-project-2.git`，分支 `*/main`，脚本 `Jenkinsfile`，凭据 `project2-gitea-readonly`。Jenkinsfile 使用相同的内网地址；Job 不需要另设环境变量。GitHub Actions 独立跑开发检查；Jenkins 不读 GitHub、不查 Actions 状态。
-- 使用 Jenkins 当前可用的 Linux 节点，不要求专用标签。复用 Project1 已注册的 Jenkins Tools：`jdk-27`、`maven-3.10.1`、`node-latest`。Agent 须有 Python 3.12+、Bash、GNU coreutils、Git、SSH 和 `frontend/package.json` 指定版本的 pnpm；Node 与 `.node-version` 一致。启用 Pipeline、SSH Agent、Generic Webhook Trigger 插件，预先登记 Gitea 与 `ubuntu-pve` 的 SSH 主机密钥。
-- Jenkins 检出任务开始时的 Gitea `main`，先运行部署工具的单测和 Shell 语法检查，再并行构建前后端、打包并自动部署。应用单测、IT 与 E2E 留在 GitHub CI。后端执行 `mvn -B -ntp --ignore-transitive-repositories -Dmaven.test.skip=true clean package`，忽略依赖 POM 引入的额外仓库，避免向 Flyway 声明的第三方仓库请求前缀元数据。前端执行冻结锁文件安装及生产构建。两端 SPA、应用和维护 JAR 绑定同一个 Gitea SHA，工作区产物随构建结束清理。
+- 在 Jenkins 创建 Pipeline 任务，选择 Pipeline script from SCM。填写本环境的代码仓库、受保护分支和只读检出凭据，脚本路径填 `Jenkinsfile`。核对任务与脚本使用同一仓库和分支。下文以 `main` 为例。
+- 配置 Linux 构建节点。将 Jenkins 工具名与流水线中的 JDK、Maven、Node 配置对齐。安装 Python 3.12+、Bash、GNU coreutils、Git、OpenSSH 及前端锁定的 pnpm。启用 Pipeline 和 SSH Agent 插件，预先验证并登记仓库与目标主机的公钥指纹。按需安装 Generic Webhook Trigger。
+- Jenkins 检出构建开始时的 `main`，先运行部署工具的单测和 Shell 语法检查，再并行构建前后端、打包并自动部署。应用单测、IT 与 E2E 留在 GitHub CI。后端执行 `mvn -B -ntp --ignore-transitive-repositories -Dmaven.test.skip=true clean package`，忽略依赖 POM 引入的额外仓库，避免向 Flyway 声明的第三方仓库请求前缀元数据。前端执行冻结锁文件安装及生产构建。两端 SPA、应用和维护 JAR 绑定同一提交 SHA，工作区产物随构建结束清理。
 - 打包脚本同时核对并放入 `scripts/deploy/release-contract.json`（MQ 协议版本、必要队列和回退前须排空的队列清单）；发布器用它与当前活动发布和数据库状态做发布／回退兼容预检。
-- Jenkins 记录实际检出的 SHA，并用 Jenkinsfile 指定的 `deploy@192.168.3.221`（`ubuntu-pve`）和 Jenkins 凭据 `project2-deploy-ssh` 上传同一 SHA 的发布包。任务与目标机分别串行；多次推送时以每次任务实际检出的 `main` 为准。首次初始化完成后，Job 的 **Build Now** 也走同一条发布路径。
+- 发布凭据与源码只读凭据分开管理。核对上传账号只能写入指定的接收目录并调用授权入口。记录实际检出的 SHA、构建号和制品摘要。并发触发时按环境串行发布，手动构建也执行同样的检查。
 
 ### 配置部署触发
 
-按 [Project1 main 发布配置](https://github.com/iy88/se-course-project-1/blob/main/bits/v2首发与发布配置.md#jenkins) 把触发器设在 Jenkins Job 界面，首次读取 Jenkinsfile 之前即可保存。
+可手动触发，或按下表示例配置支持 JSON 推送事件的代码托管平台。事件字段和签名机制以所用平台为准。
 
 | 位置 | 配置 |
 | --- | --- |
 | Jenkins → Build Triggers | 启用 **Generic Webhook Trigger**。Post content parameter：变量 `webhook_ref`，JSONPath `$.ref`；Optional filter Text 填 `$webhook_ref`，Expression 填 `^refs/heads/main$`。 |
-| Jenkins → Token | 使用 Project2 独立的高熵 token 或对应的 Secret Text 凭据；关闭请求正文与变量输出。限制 webhook 入口只对 Gitea 可达。 |
-| Gitea → Webhooks | 类型 **Gitea**，URL 为 Jenkins 基地址加 `/generic-webhook-trigger/invoke`，JSON、仅 **Push Events**、Branch Filter 填 `main`。Authorization Header 填 `Bearer <Project2 token>`，不把 token 放到 URL。 |
+| Jenkins → Token | 为任务分配独立的 Secret Text 凭据，关闭请求正文与变量输出，限制触发来源。 |
+| 代码仓库 → Webhook | 仅发送 `main` 的推送事件。使用 HTTPS，在 Jenkins 基地址后追加 `/generic-webhook-trigger/invoke`。通过受保护的请求头传递凭据，避免写入 URL。 |
 
-完成下方的首次环境准备和手动 `db init` 后再启用 webhook。保护 Gitea `main`，仅发布负责人可推送；推送即发布，不再逐次填写 SHA 或在目标机审批。验收时用非生产 Job 和独立 token，先核对非 main 推送不触发，再确认 main 推送只触发本项目。
+先完成环境初始化。使用独立测试任务验证其他分支不会触发发布，目标分支只触发一次。确认构建与部署目标正确后再启用正式触发器。
 
-## ESA、ECS 和 FRP
+## 站点与反向代理
 
-1. ESA 为两个域名终止 TLS，通过 HTTP 回源现有 ECS 公网地址，保留公开域名作为回源 Host，API 请求绕过缓存。启用 [ESA 托管真实 IP 请求头](https://www.alibabacloud.com/help/en/edge-security-acceleration/esa/user-guide/managed-conversion) `ali-real-client-ip`，以及[覆盖入站同名头的静态规则](https://www.alibabacloud.com/help/zh/edge-security-acceleration/esa/user-guide/modifying-inbound-request-header)：仅匹配课笺两个域名，添加 `X-Project2-Origin-Verify`，值用 `openssl rand -hex 32` 独立生成。
-2. ECS 公网 Nginx 安装 [ECS 站点模板](nginx/project2-ecs.conf.example)，在课笺虚拟主机引用的 `/etc/nginx/project2/esa-origin-verify.conf` 中用 `if ($http_x_project2_origin_verify != "<同一个密钥>") { return 403; }` 校验。文件归 root、权限 0600，密钥不提交、不写访问日志或响应。校验成功后才将 ESA 的 `ali-real-client-ip` 写入 `X-Project2-Client-IP`，并剥掉回源密钥、原 ESA 头和外部转发头。采用该规则不需要 ESA 回源 IP 列表；同机其他虚拟主机保持现状。静态密钥认证不加密明文回源传输。
-3. FRP 只透传 TCP 字节流。FRPS 转发业务端口须隔离为 ECS 本机可访问（绑定回环，或用防火墙达到同样效果）；复用 Project1 v2 的 FRPC 路由到 `ubuntu-pve` Nginx 的 `80`，无需新建隧道。课笺只新增两个虚拟主机，沿用已有默认站点。
-4. [Ubuntu 站点模板](nginx/project2-sites.conf.example)复用已有 HTTP 80 监听，按 Host 提供两套静态资源并代理至 `project2_api` 上游。课笺虚拟主机只信任 FRPC 最后一跳提供的内部 IP 头；同机用回环，跨主机只加实际 FRPC 的单个地址（当前为 `192.168.3.125/32`），其余来源拒绝。随后再覆盖发往 Spring 的 XFF 与 `X-Real-IP`，并按两个公开 HTTPS 站点设置转发 Host、scheme、port。Spring 只处理同机 Nginx 的转发头，`Secure` Cookie 和 origin 校验仍使用公网 HTTPS。Project1 v2 现场 ECS 配置使用 `ali-real-client-ip` 并保留 Host；课笺也用该 ESA 头，先验证回源密钥，再由 Ubuntu 重建 XFF。
+1. 为两个站点分别配置 DNS、证书和 HTTPS。可使用同一网关按主机名分流，也可以分别设置入口。未匹配的 Host 应拒绝访问。
+2. 选择 TLS 终止位置，保护代理到应用的传输。限制后端监听地址和允许连接的上游。只有经过验证的代理可设置客户端地址头，客户端传入的同名头应覆盖或移除。
+3. 在[站点模板](nginx/project2-sites.conf.example)中逐项核对站点名、监听端口、代理来源和静态资源根目录。按环境替换相应片段。未使用上游代理时，不要信任客户端提交的转发信息。
+4. 两个站点都将 `/api/v1/` 转发给 API 实例。保留浏览器 Origin，向应用传递已验证的 Host、协议、端口和客户端地址。关闭 SSE 缓冲及缓存。验证登录 Cookie 按站点隔离，断线重连后仍能收到事件。
 5. 发布器生成的 `/etc/nginx/project2/active.conf` 包含：`project2_api` 上游的全部 API 实例（默认 `127.0.0.1:18180`、`18181`）、`project2_release_root` 指向当前发布目录、以及维护态开关 `project2_maintenance`。上游启用 keepalive，API 路由片段设置 `proxy_next_upstream` 以便单个 API 实例故障时切换。
 
-课程关键词搜索（`/api/v1/public/courses` 和 `/api/v1/courses` 带 `keyword`）的应用排名期限最多 24 秒，浏览器等待 28 秒。ESA 对这两条路径的关键词请求保留至少 30 秒的回源 HTTP 请求超时，Nginx 两跳模板的 300 秒读超时已覆盖该期限。发布时核对 ESA 是否有更短的匹配规则，并用实际回源链路验证超过 10 秒的同词并发。[ESA 回源规则](https://help.aliyun.com/zh/edge-security-acceleration/esa/user-guide/back-to-source-rule-overview/) · [ESA 回源超时说明](https://help.aliyun.com/zh/edge-security-acceleration/esa/support/http-status-code-description)
+课程关键词搜索（`/api/v1/public/courses` 和 `/api/v1/courses` 带 `keyword`）的应用排名期限最多 24 秒，浏览器等待 28 秒。建议入口和各级代理为请求预留至少 30 秒。沿实际访问路径验证长请求与同词并发，检查是否有更短的超时规则。
 
-## ubuntu-pve 发布准备
+## 应用主机准备
 
-1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。`ubuntu-pve` 可复用可读的 `/opt/project1-v2/java`，不改全局 Java。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd、Nginx、curl、setpriv、pgrep 和 ss。首次建机额外建立同名独立组的非登录系统账号 `project2-probe`，不加入附加组，不授予 sudo 和两份配置的读取权。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755），并把同目录的 `ReleasePreflight.java` 安装到 `/usr/local/sbin/ReleasePreflight.java`（root 所有、0644，发布预检时以 `project2-maintenance` 身份读取执行）；sudoers 只允许部署账号非交互运行固定入口，人工回退也使用同一固定入口。
-2. 创建 root 管理的 `/srv/project2/{releases,slots}`、`/etc/nginx/project2`。沿用 Project1 的 `incoming/` 命名：`/srv/project2/incoming` 归 SSH 发布账号（如 `deploy`）所有，权限 0700；`releases/`、`slots/` 和发布锁由 root 管理。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；应用配置只授权 `project2` 读取，维护配置只授权 `project2-maintenance` 读取。应用配置中补充 `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT`（默认 `2`、`2`），不要写入 `APP_ROLE`。`APP_ROLE` 与每进程 `APP_BACKEND_PORT` 由 systemd unit 注入。检查默认回环端口 `18180`、`18181`、`18182`、`18183`、`18280`、`18281`、`18380`（以及调大实例数时的其余端口）未被其他服务占用；Project1 v2 保留 `18081` 和 `18082`。
+1. 建立 `project2`、`project2-maintenance` 非登录服务账号和独立的 SSH 部署账号。在 `/opt/project2/java` 安装 JDK 27，或由 root 将该目录设为指向已安装 JDK 27 的符号链接。以 `project2` 和 `project2-maintenance` 分别执行 `/opt/project2/java/bin/java -version` 核对。另需 Python 3.12+、systemd、Nginx、curl、setpriv、pgrep 和 ss。首次建机额外建立同名独立组的非登录系统账号 `project2-probe`，不加入附加组，不授予 sudo 和两份配置的读取权。由 root 安装 `activate-release.py` 到 `/usr/local/sbin/project2-release`（0755），并把同目录的 `ReleasePreflight.java` 安装到 `/usr/local/sbin/ReleasePreflight.java`（root 所有、0644，发布预检时以 `project2-maintenance` 身份读取执行）；sudoers 只允许部署账号非交互运行固定入口，人工回退也使用同一固定入口。
+2. 创建 root 管理的 `/srv/project2/{releases,slots}`、`/etc/nginx/project2`。`/srv/project2/incoming` 归 SSH 发布账号（如 `deploy`）所有，权限 0700；`releases/`、`slots/` 和发布锁由 root 管理。在 `/etc/project2` 安装应用配置 `application.env` 和维护配置 `maintenance.env`；应用配置只授权 `project2` 读取，维护配置只授权 `project2-maintenance` 读取。应用配置中补充 `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT`（默认 `2`、`2`），不要写入 `APP_ROLE`。`APP_ROLE` 与每进程 `APP_BACKEND_PORT` 由 systemd unit 注入。检查默认回环端口 `18180`、`18181`、`18182`、`18183`、`18280`、`18281`、`18380`（以及调大实例数时的其余端口）未被其他服务占用。
 3. 将 `systemd/project2-api@.service`、`project2-worker@.service`、`project2-scheduler@.service` 安装到 `/etc/systemd/system/` 并执行 `systemctl daemon-reload`。不需要手工 enable：发布器在每个发布目录就绪后按当前实例数启用目标 unit，并禁用旧 unit。unit 的 `WorkingDirectory` 为 `/srv/project2/slots/<port>`，由发布器原子指向当前发布目录；每个 unit 只设置本角色的 `APP_ROLE` 和 `APP_BACKEND_PORT`，统一使用 `--env-file=/etc/project2/application.env` 和优雅停机。
-4. 配置两台 Nginx 并运行 `nginx -t`。在 Ubuntu 将 `nginx/bootstrap.conf` 分别装到 `/etc/project2/maintenance-nginx.conf` 和 `/etc/nginx/project2/active.conf`（仅首次），再安装 FRP 源站、[维护页面](#源站维护页)、SPA 与 API 片段；之后的 `active.conf` 由发布器原子生成并写入。
+4. 使用 Nginx 时，首次安装将 `nginx/bootstrap.conf` 分别复制到 `/etc/project2/maintenance-nginx.conf` 和 `/etc/nginx/project2/active.conf`。安装适用于本环境的来源限制、[维护页面](#源站维护页)、SPA 与 API 片段，运行 `nginx -t` 后再加载。此后由发布器原子更新 `active.conf`。
 5. 启用 webhook 前，运维配置 MQ、ES、Redis、OSS 和 SMTP 等依赖（见[项目运行说明](../../docs/design/运行与部署说明.md)），在源站用已审阅的维护 JAR 手动建库：
 
    ```sh
@@ -119,7 +119,7 @@
 仅用于原 `7d632c20` 固定入口、旧发布已归档、未有成功激活记录的首次上线窗口。先暂停发布触发，确认两域名公网维护屏障仍生效。管理员在可信工作站审阅并打包 `install-host.py`、`activate-release.py`、`ReleasePreflight.java` 三个文件，独立记录压缩包 SHA-256。手动将压缩包放到目标机登录用户家目录。先复制到 root 私有目录，核对与工作站记录相同的摘要后再解包。若目标状态不匹配，先查明原因，保留所有现场文件。
 
 ```bash
-# Run locally on ubuntu-pve as the operator. Set the reviewed hash first.
+# Run locally on the target host after verifying the package digest.
 : "${EXPECTED_SHA256:?Set the digest from the trusted workstation}"
 sudo /bin/bash -eu -c '
   D=$(mktemp -d /root/project2-host-install.XXXXXXXX)
@@ -137,7 +137,7 @@ sudo /bin/bash -eu -c '
 
 [当前发布合同](release-contract.json)省略 `coexistenceVersion`。即使迁移和队列都没变，固定入口也选择 `Maintenance deployment`。这项选择随包生效，已有支持该合同的主机无需替换固定入口。保留双 API 实例与共享 Nginx。已激活的同一版本、同一配置仍可直接返回。
 
-**首次启用页面时由运维更新源站。** 备份现有站点文件和同名片段，将 [project2-maintenance.conf](nginx/project2-maintenance.conf) 以 root:root、0644 安装到 `/etc/nginx/project2/project2-maintenance.conf`。对照[双站模板](nginx/project2-sites.conf.example)，在两个课笺 server 中将原行 `if ($project2_maintenance) { return 503; }` 替换为下行，保留前面的 FRP 来源校验、现场白名单和其余配置。
+**首次启用页面时由运维更新源站。** 备份现有站点文件和同名片段，将 [project2-maintenance.conf](nginx/project2-maintenance.conf) 以 root:root、0644 安装到 `/etc/nginx/project2/project2-maintenance.conf`。对照[双站模板](nginx/project2-sites.conf.example)，在两个课笺 server 中将原行 `if ($project2_maintenance) { return 503; }` 替换为下行，保留前面的上游来源校验、现场白名单和其余配置。
 
 ```nginx
 include /etc/nginx/project2/project2-maintenance.conf;
@@ -146,7 +146,7 @@ include /etc/nginx/project2/project2-maintenance.conf;
 执行 `sudo nginx -t && sudo systemctl reload nginx`，检查双站仍服务当前版本。失败时恢复备份再检查和重载。不要改写运行中的 `active.conf` 或覆盖维护路由。应用包不安装 Nginx 文件。
 
 - 维护时，源站直接返回含完整中文 HTML 的 HTTP 503，设置 `Cache-Control: no-store` 和 `Retry-After: 30`。页面不请求静态资源，无需前端或后端进程。30 秒是建议重试间隔，实际窗口取决于停机、迁移和启动耗时。进行中的上传、SSE 和 API 请求可能中断，更新后旧页面可能需要重新加载。
-- 发布窗口用 **GET** 分别检查两个域名的首页和 API。在源站以目标 Host 和可信回环探针头访问，再通过公网 ESA 复核状态码、正文中的 `id="project2-maintenance"` 和缓存头。HEAD 按协议无正文。恢复后再次请求，确认新版页面可用、匿名 API 恢复正常鉴权，边缘没有保留维护页。
+- 发布窗口用 **GET** 分别检查两个域名的首页和 API。在源站以目标 Host 和可信回环探针头访问，再通过外部 HTTPS 入口复核状态码、正文中的 `id="project2-maintenance"` 和缓存头。HEAD 按协议无正文。恢复后再次请求，确认新版页面可用、匿名 API 恢复正常鉴权，边缘没有保留维护页。
 - 每次重载最多等待 10 秒，直到新进程接管、旧进程退出或进入关闭状态。无需等待其他站点的长连接关闭。仅历史包显式声明且满足共存条件时才可能执行双组预热及 300 秒连接排空。
 - 若旧版发布曾留下 `/srv/project2/warm-pending`，发布和回退仍会被阻止。先核对 `active.conf`、`recovery.conf`、两组服务的就绪与连接、slots、后台进程和 `release-state.json`。确认恢复方向、旧连接排空和仅一组后台运行后再由管理员收尾，禁止直接删除标记。
 
@@ -158,7 +158,7 @@ include /etc/nginx/project2/project2-maintenance.conf;
 2. **进入维护态**：有旧发布时先把切流前路由以 fsync 原子写入 `/srv/project2/recovery.conf`，再把 `active.conf` 切成 `maintenance-nginx.conf` 并 `nginx -t && reload`。随后停止并禁用旧端口与新端口并集上的 API、Worker、Scheduler unit，逐一确认 systemd `is-active` 为否，避免旧 Worker 或新旧 Scheduler 重叠。
 3. **迁移与启动**：确认所有目标端口在回环可用后，使用维护账号和候选 `maintenance.jar` 执行 **一次** `db migrate`。随后原子更新目标端口的 `/srv/project2/slots/<port>` 链接到候选发布目录，依次启动全部 Worker、Scheduler、API 实例。
 4. **健康检查**：逐个请求每个实例回环 `/readyz`，JSON `status` 必须为 `UP`；API、Worker、Scheduler 都检查，API 端口同时构成 Nginx 上游。
-5. **切流与冒烟**：原子写入包含全部 API 上游的新 `active.conf` 并 reload，随后通过本机 Nginx（带目标 Host 与受控 FRP 客户端头）冒烟：业务端和管理端根路径及深链（`/courses`、`/accounts`）返回各自 `index.html`；未登录业务端 API 返回 401，管理端 API 返回 401／403；若业务端构建含 `sw.js`，核对业务端 200 且管理端不提供该文件。仅对含本项目维护页标记或旧 Nginx 默认 503 标题的 503 响应按每次间隔 250 ms、每个路径最多 5 秒重试。自定义公网维护响应、错误页面和持续 503 仍失败。冒烟通过后启用目标 unit，写入 `previous.conf`、更新 `release-state.json`，最后删除 `recovery.conf`。
+5. **切流与冒烟**：原子写入包含全部 API 上游的新 `active.conf` 并 reload，随后通过本机 Nginx（带目标 Host 与经验证的客户端地址头）冒烟：业务端和管理端根路径及深链（`/courses`、`/accounts`）返回各自 `index.html`；未登录业务端 API 返回 401，管理端 API 返回 401／403；若业务端构建含 `sw.js`，核对业务端 200 且管理端不提供该文件。仅对含本项目维护页标记或旧 Nginx 默认 503 标题的 503 响应按每次间隔 250 ms、每个路径最多 5 秒重试。自定义公网维护响应、错误页面和持续 503 仍失败。冒烟通过后启用目标 unit，写入 `previous.conf`、更新 `release-state.json`，最后删除 `recovery.conf`。
 6. **失败处理**：健康检查、Nginx 加载或冒烟失败时保持或切回维护态，停止并禁用候选 unit，不自动启动旧实例或恢复公网路由；`recovery.conf` 与旧发布包保留，按下方回退或前向修复处理。硬中断后先人工核对 `slots/`、`active.conf` 与 `recovery.conf`，不要直接重跑普通发布。
 
 ## I02 发布前重建与恢复
@@ -166,7 +166,7 @@ include /etc/nginx/project2/project2-maintenance.conf;
 1. 记录候选提交、当前活动发布、迁移版本及 Project2 专属资源的实际标识。数据库按库名和专用角色，RabbitMQ 按 vhost，Redis 按命名空间，ES 按索引前缀，OSS 按桶内项目专属前缀确认边界。共享实例、整桶及其他项目的资源继续独立管理。
 2. 在隔离空库用候选维护 JAR 的 `db init` 应用完整 Flyway 链。迁移 SQL 随 JAR 一次执行和记录，后续 Jenkins 的 `db migrate` 使用同一链校验版本与校验和。记录成功条数及最高版本，并检查应用角色只拥有业务读写权限。I02 的发布路径是空环境重建。
 3. 在非生产目标用候选维护 JAR 执行 `mq init` 和 `es init`，核对项目 vhost、队列、索引前缀和运行账号权限。在启用 #111 角色前，先完成 `mq provision`（或受控 `mq init`），确保新队列 `project2.task.runtime.recover`、`project2.task.statistics.material-open` 以及下表全部队列已存在；发布预检会逐个确认。配置独立 Redis 命名空间及 OSS 专属前缀；确认 Redis 为 `maxmemory-policy noeviction`，运行期不得驱逐或局部删除该命名空间。同组实例共享 `REDIS_NAMESPACE` 与 `EMBEDDING_QUOTA_GROUP`；Redis 重启、切换或键丢失后由应用共享隔离屏障等待一个完整计数窗及最长许可生命周期再恢复准入，禁止手工改键绕过。逐项复验真实 OSS 正式打开的 302、浏览器 GET 和撤下后的拒绝，以及审核经 Embedding、ES 到可检索。
-4. 使用非生产 Jenkins Job 验证分支过滤、构建、迁移、预检、2+2+1 实例健康和槽位切换。记录 GitHub 候选提交、Gitea 提交、Jenkins 运行链接、实际活动发布及业务验收环境。停写并备份上一个发布的数据库、配置、发布包和应保留的对象，再由发布负责人切换。
+4. 使用非生产 Jenkins Job 验证分支过滤、构建、迁移、预检、2+2+1 实例健康和槽位切换。记录已审核的候选提交、实际检出的提交、Jenkins 运行链接、实际活动发布及业务验收环境。停写并备份上一个发布的数据库、配置、发布包和应保留的对象，再由发布负责人切换。
 5. 恢复演练使用隔离目标。先进入维护态，暂停写入和消费者，核对数据库备份、对象版本或备份、配置和发布包来自同一恢复点；失败激活的切流前路由保存在 `/srv/project2/recovery.conf`，维护态普通重试会被拒绝并保留该目标。恢复至独立数据库和 OSS 前缀，按恢复后的业务事实重建 ES 投影和缓存，核对 MQ 未完成任务后恢复投递。使用上一发布包验证健康、双端登录与候选相关业务，再切回路由。记录恢复点、操作结果和仍待处理的任务。涉及删除的操作须单独确认实际目标与授权。
 
 ## 迁移链重写后的首次发布
