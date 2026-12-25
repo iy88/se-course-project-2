@@ -9,7 +9,6 @@ import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
-import io.github.iy88.project2.stream.RedisStreamLeaseStore;
 import io.github.iy88.project2.stream.RedisStreamWakePublisher;
 import io.github.iy88.project2.stream.RedisStreamWakeSubscriber;
 import io.lettuce.core.RedisClient;
@@ -57,13 +56,9 @@ class CrossInstanceStreamIT {
         StreamAnswerFixture.insert(new JdbcTemplate(source), session, actor, answer);
         try (var first = factory(source); var second = factory(source);
                 var a = RedisClient.create(redis); var b = RedisClient.create(redis);
-                var connectionA = a.connect(); var connectionB = b.connect()) {
+                var connectionA = a.connect()) {
             var hubA = new InMemoryStreamWakeHub();
             var hubB = new InMemoryStreamWakeHub();
-            var leaseA = new RedisStreamLeaseStore(connectionA, namespace);
-            var leaseB = new RedisStreamLeaseStore(connectionB, namespace);
-            var instanceA = UUID.randomUUID();
-            var instanceB = UUID.randomUUID();
             var writer = new StreamRepository(SharedEntityManagerCreator.createSharedEntityManager(first));
             var reader = new StreamRepository(SharedEntityManagerCreator.createSharedEntityManager(second));
             var tx = new TransactionTemplate(new JpaTransactionManager(first));
@@ -72,10 +67,8 @@ class CrossInstanceStreamIT {
             try (var subscriber = new RedisStreamWakeSubscriber(b, namespace, hubB);
                     var ignored = hubB.subscribe(session, (id, seq) -> wake.countDown())) {
                 subscriber.ensureStarted();
-                var original = open(writer, hubA, leaseA, instanceA, new Transport());
+                var original = open(writer, hubA, new Transport());
                 original.drain();
-                assertThat(leaseB.acquire(QaPorts.StreamLeaseKind.USER, actor,
-                        Duration.ofSeconds(30), 1)).isEmpty();
                 original.close();
                 tx.executeWithoutResult(status -> {
                     append(events, "first");
@@ -83,7 +76,7 @@ class CrossInstanceStreamIT {
                 });
                 assertThat(wake.await(5, TimeUnit.SECONDS)).isTrue();
                 var transport = new Transport();
-                var resumed = open(reader, hubB, leaseB, instanceB, transport);
+                var resumed = open(reader, hubB, transport);
                 resumed.drain();
                 assertThat(transport.frames.getFirst().event()).isEqualTo("snapshot");
                 assertThat(transport.frames.getFirst().id()).isEqualTo("1");
@@ -130,7 +123,7 @@ class CrossInstanceStreamIT {
     }
 
     private SseSession open(StreamRepository repo, StreamWakeHub hub,
-            QaPorts.StreamLeasePort leases, UUID instanceId, Transport transport) {
+            Transport transport) {
         var reader = new JpaStreamReader(repo, 10);
         var reads = mock(QaPorts.QaReadPort.class);
         when(reads.authorizeSubscription(eq(actor), eq(session), any()))
@@ -139,11 +132,10 @@ class CrossInstanceStreamIT {
                 .thenAnswer(call -> new QaPorts.ConsistentSnapshot(snapshot(repo),
                         new QaPorts.AccessStamp(actor, 0, 1)));
         when(reads.readOwnedSnapshot(actor, session, null)).thenAnswer(call -> snapshot(repo));
-        var settings = new SseSettings(Duration.ofSeconds(15), Duration.ofSeconds(60),
-                1, 65536, 10, Duration.ofSeconds(1));
-        return new SseSubscriptionService(reads, reader, hub, leases, instanceId, settings, codec,
+        var settings = new SseSettings(Duration.ofSeconds(15), 65536, 10, Duration.ofSeconds(1));
+        return new SseSubscriptionService(reads, reader, hub, settings, codec,
                 clock)
-                .open(actor, actor, session, transport, login::get);
+                .open(actor, session, transport, login::get);
     }
 
     private QaViews.SessionSnapshot snapshot(StreamRepository repo) {

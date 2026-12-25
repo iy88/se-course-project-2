@@ -29,7 +29,6 @@ import io.lettuce.core.api.StatefulRedisConnection;
 import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -38,7 +37,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Wiring for QA stream persistence, Redis wake/leases, and QA-03 SSE delivery. */
+/** Wiring for QA stream persistence, Redis wake signals, and QA-03 SSE delivery. */
 @Configuration(proxyBeanMethods = false)
 public class StreamConfiguration {
     @Bean
@@ -77,8 +76,6 @@ public class StreamConfiguration {
     SseSettings sseSettings(Environment environment) {
         return new SseSettings(
                 Duration.ofSeconds(positiveLong(environment, "QA_SSE_HEARTBEAT_SECONDS", 15L)),
-                Duration.ofSeconds(positiveLong(environment, "QA_SSE_LEASE_SECONDS", 60L)),
-                positiveInt(environment, "QA_SSE_MAX_CONNECTIONS_PER_ACCOUNT", 4),
                 positiveInt(environment, "QA_SSE_MAX_PENDING_BYTES", 512 * 1024),
                 positiveInt(environment, "QA_SSE_CATCHUP_LIMIT", 100),
                 Duration.ofSeconds(1));
@@ -95,13 +92,6 @@ public class StreamConfiguration {
     @Bean
     InMemoryStreamWakeHub streamWakeHub() {
         return new InMemoryStreamWakeHub();
-    }
-
-    @Bean
-    @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
-    QaPorts.StreamLeasePort streamLeasePort(StatefulRedisConnection<String, String> connection,
-            Environment environment) {
-        return new RedisStreamLeaseStore(connection, namespace(environment));
     }
 
     @Bean
@@ -167,10 +157,9 @@ public class StreamConfiguration {
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     SseSubscriptionService sseSubscriptionService(ObjectProvider<QaPorts.QaReadPort> reads,
-            StreamReader stream, InMemoryStreamWakeHub hub, QaPorts.StreamLeasePort leases,
+            StreamReader stream, InMemoryStreamWakeHub hub,
             StreamPayloadCodec codec, SseSettings settings) {
-        return new SseSubscriptionService(() -> reads.getObject(), stream, hub, leases,
-                UUID.randomUUID(), settings, codec, Clock.systemUTC());
+        return new SseSubscriptionService(() -> reads.getObject(), stream, hub, settings, codec, Clock.systemUTC());
     }
 
     private static String namespace(Environment environment) {

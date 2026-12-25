@@ -12,7 +12,7 @@ import java.util.function.BooleanSupplier;
 
 /**
  * One authenticated, watermarked SSE subscription. A producer thread catches up from PostgreSQL
- * into a bounded queue; a writer thread rechecks authorization and lease before private handoff.
+ * into a bounded queue; a writer thread rechecks authorization before private handoff.
  */
 public final class SseSession implements AutoCloseable {
     private final BooleanSupplier authenticated;
@@ -22,7 +22,6 @@ public final class SseSession implements AutoCloseable {
     private final SseTransport transport;
     private final QaPorts.QaReadPort reads;
     private final StreamReader stream;
-    private final SseLeaseGroup leases;
     private final StreamPayloadCodec codec;
     private final SseSettings settings;
     private final Clock clock;
@@ -37,7 +36,6 @@ public final class SseSession implements AutoCloseable {
     private QaPorts.AccessStamp stamp;
     private long lastHeartbeatAt;
     private long lastCatchupAt;
-    private long nextLeaseRenewalAt;
     private volatile boolean dirty;
     private volatile boolean closed;
     private boolean resourcesReleased;
@@ -45,7 +43,7 @@ public final class SseSession implements AutoCloseable {
 
     SseSession(UUID actorId, UUID sessionId, UUID guardRef, SseTransport transport,
             QaPorts.QaReadPort reads, StreamReader stream, StreamWakeHub wakeHub,
-            SseLeaseGroup leases, StreamPayloadCodec codec, SseSettings settings, Clock clock,
+            StreamPayloadCodec codec, SseSettings settings, Clock clock,
             QaViews.SessionSnapshot snapshot, QaPorts.AccessStamp stamp,
             BooleanSupplier authenticated) {
         this.authenticated = java.util.Objects.requireNonNull(authenticated, "authenticated is required");
@@ -55,7 +53,6 @@ public final class SseSession implements AutoCloseable {
         this.transport = transport;
         this.reads = reads;
         this.stream = stream;
-        this.leases = leases;
         this.codec = codec;
         this.settings = settings;
         this.clock = clock;
@@ -63,7 +60,7 @@ public final class SseSession implements AutoCloseable {
         long now = clock.millis();
         this.cursorSeq = parseThrough(snapshot.throughSeq());
         this.lastHeartbeatAt = now;
-        this.nextLeaseRenewalAt = now + settings.leaseRenewalInterval().toMillis();
+        String snapshotJson = codec.write(snapshot);
         this.wakeSubscription = wakeHub.subscribe(sessionId, (wokenSession, throughSeq) -> {
             if (this.sessionId.equals(wokenSession)) {
                 dirty = true;
@@ -72,7 +69,6 @@ public final class SseSession implements AutoCloseable {
                 }
             }
         });
-        String snapshotJson = codec.write(snapshot);
         SseFrame initial = SseFrame.snapshot(cursorSeq, snapshotJson);
         pending.add(initial);
         pendingBytes = initial.byteSize();
@@ -136,27 +132,12 @@ public final class SseSession implements AutoCloseable {
                 return;
             }
             long now = clock.millis();
-            if (!renewLeaseIfDueLocked(now)) {
-                failClosedLocked();
-                return;
-            }
             if (!catchupDue(now)) {
                 return;
             }
             dirty = false;
             catchUpLocked(now);
         }
-    }
-
-    private boolean renewLeaseIfDueLocked(long now) {
-        if (now < nextLeaseRenewalAt) {
-            return true;
-        }
-        if (!renewLeaseLocked()) {
-            return false;
-        }
-        nextLeaseRenewalAt = now + settings.leaseRenewalInterval().toMillis();
-        return true;
     }
 
     private boolean catchupDue(long now) {
@@ -255,7 +236,7 @@ public final class SseSession implements AutoCloseable {
         return true;
     }
 
-    /** Sends queued frames, revalidating identity, delete watermark, and lease before private data. */
+    /** Sends queued frames, revalidating identity and delete watermark before private data. */
     public void drain() {
         while (true) {
             SseFrame frame = acquireNextFrame();
@@ -301,11 +282,10 @@ public final class SseSession implements AutoCloseable {
     private SseFrame pollNextFrameLocked() {
         SseFrame head = pending.peek();
         if (head.carriesPrivateData()) {
-            if (!validateAccessLocked() || !renewLeaseLocked()) {
+            if (!validateAccessLocked()) {
                 failClosedLocked();
                 return null;
             }
-            nextLeaseRenewalAt = clock.millis() + settings.leaseRenewalInterval().toMillis();
         }
         SseFrame frame = pending.poll();
         pendingBytes = Math.max(0, pendingBytes - frame.byteSize());
@@ -394,11 +374,6 @@ public final class SseSession implements AutoCloseable {
         } catch (RuntimeException ignored) {
             // Subscription cleanup is best effort.
         }
-        try {
-            leases.release();
-        } catch (RuntimeException ignored) {
-            // The lease TTL bounds orphaned entries.
-        }
     }
 
     private boolean validateAccessLocked() {
@@ -417,14 +392,6 @@ public final class SseSession implements AutoCloseable {
         }
         stamp = current;
         return true;
-    }
-
-    private boolean renewLeaseLocked() {
-        try {
-            return leases.renew();
-        } catch (RuntimeException failure) {
-            return false;
-        }
     }
 
     private void discardPendingLocked() {

@@ -62,7 +62,7 @@ public class QaStreamController {
         ResponseBodySseTransport transport = new ResponseBodySseTransport(emitter);
         SseSession session;
         try {
-            session = service.open(identity.accountId(), identity.accountId(), sessionId, transport,
+            session = service.open(identity.accountId(), sessionId, transport,
                     () -> access.resolve(token).filter(identity::equals).isPresent());
         } catch (StreamException failure) {
             throw failure(failure);
@@ -129,10 +129,7 @@ public class QaStreamController {
 
     private static ApiFailure failure(StreamException failure) {
         return switch (failure.code()) {
-            case CONNECTION_LIMITED -> new ApiFailure(HttpStatus.TOO_MANY_REQUESTS,
-                    "QA_SSE_CONNECTION_LIMITED", "Too many active SSE connections for this account.",
-                    null, 1L);
-            case LEASE_UNAVAILABLE -> new ApiFailure(HttpStatus.SERVICE_UNAVAILABLE,
+            case SUBSCRIPTION_UNAVAILABLE -> new ApiFailure(HttpStatus.SERVICE_UNAVAILABLE,
                     "QA_SSE_UNAVAILABLE", "QA stream is temporarily unavailable.");
             case ACCESS_DENIED -> new ApiFailure(HttpStatus.NOT_FOUND, "NOT_FOUND",
                     "Session not found.");

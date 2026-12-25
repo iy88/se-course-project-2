@@ -3,6 +3,7 @@ package io.github.iy88.project2.qa.generation;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -151,6 +152,23 @@ class GenerationWorkerTest {
         verify(outbox).scheduleDeadlineInTx(entity.id(), NOW.plusSeconds(29));
         assertThat(entity.intakeDeadline()).isEqualTo(deadline);
         assertThat(entity.state()).isEqualTo(GenerationState.RUNNING);
+    }
+
+    @Test
+    void timeoutRecoveryCannotTurnAnOutputWriteFailureIntoSuccess() {
+        Instant deadline = NOW.minusSeconds(1);
+        entity = QaGenerationEntity.queued(entity.id(), sessionId, entity.questionVersionId(), answerId,
+                entity.actorId(), entity.accessLevel(), entity.requestId(), "hash", deadline, NOW.minusSeconds(30),
+                DEFAULT_OPTIONS);
+        when(generations.findById(entity.id())).thenReturn(Optional.of(entity));
+        when(generations.findLocked(entity.id(), sessionId)).thenReturn(Optional.of(entity));
+        when(stream.canCompleteFromReceiptInTx(entity.id(), answerId)).thenReturn(true);
+        doThrow(new IllegalStateException("seal failed")).when(stream)
+                .appendTerminalInTx(sessionId, answerId, "COMPLETED", null, NOW);
+        var deadlineEvent = new GenerationPayloads.Deadline(entity.id(), deadline.toEpochMilli());
+        worker().processDeadline(deadlineEvent);
+        assertThat(entity.state()).isEqualTo(GenerationState.FAILED);
+        verify(mutations).completeInTx(entity.id(), answerId, "FAILED", "QA_OUTPUT_RECORD_FAILED", NOW);
     }
 
     @Test

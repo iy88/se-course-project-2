@@ -41,7 +41,7 @@ class ModelUsageQueriesTest {
 
     @Test
     void summaryDelegatesToAuthoritativePort() {
-        var totals = new ModelUsagePort.UsageTotals(1, 2, 2, 0, 0, 0, 100L, 20L, 120L, 0, 0, 0);
+        var totals = new ModelUsagePort.UsageTotals(1, 2, 2, 0, 0, 0, 100L, 20L, 120L, 0, 0L, 0);
         var summary = new ModelUsagePort.Summary(Instant.now(), totals,
                 List.of(new ModelUsagePort.ModelTotals("dashscope", "qwen3.7-text-embedding-flash", totals)));
         when(port.summarize(filter)).thenReturn(summary);
@@ -51,7 +51,7 @@ class ModelUsageQueriesTest {
 
     @Test
     void dailyAnalyticsIsUsedWhenRequested() {
-        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0, 0);
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0L, 0);
         var summary = new ModelUsagePort.Summary(Instant.now(), totals, List.of());
         var bucket = new ModelUsagePort.DailyBucket(from, from.plusSeconds(86_400), totals);
         when(analytics.summarizeWithDaily(filter))
@@ -68,7 +68,7 @@ class ModelUsageQueriesTest {
         var start = Instant.parse("2026-11-01T00:00:00Z");
         var end = start.plus(Duration.ofDays(31));
         var window = ModelUsageQueries.Window.of(start, end, null, null, null);
-        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0, 0);
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0L, 0);
         var summary = new ModelUsagePort.Summary(Instant.now(), totals, List.of());
         var bucket = new ModelUsagePort.DailyBucket(start, end, totals);
         when(analytics.summarizeWithDaily(window.filter()))
@@ -92,7 +92,7 @@ class ModelUsageQueriesTest {
         var end = start.plus(Duration.ofDays(45));
         var window = ModelUsageQueries.Window.of(start, end, null, null, null);
         var filter = window.filter();
-        var totals = new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0L, 0L, 0L, 0, 0, 0);
+        var totals = new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0L, 0L, 0L, 0, 0L, 0);
         when(port.summarize(filter)).thenReturn(new ModelUsagePort.Summary(Instant.now(), totals, List.of()));
         when(port.read(filter, 1, 20)).thenReturn(new ModelUsagePort.AttemptPage(List.of(), 0, false,
                 Instant.now()));
@@ -206,7 +206,7 @@ class ModelUsageQueriesTest {
                 "search_query", "succeeded").filter();
         assertThat(filtered.provider()).isEqualTo("provider-a");
         assertThat(filtered.model()).isEqualTo("shared-model");
-        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0, 0);
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0L, 0);
         var summary = new ModelUsagePort.Summary(Instant.now(), totals,
                 List.of(new ModelUsagePort.ModelTotals("provider-a", "shared-model", totals)));
         var bucket = new ModelUsagePort.DailyBucket(from, to, totals);

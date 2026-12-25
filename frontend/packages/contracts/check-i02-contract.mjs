@@ -161,16 +161,22 @@ assert.ok(
     named.adminLearningStatistics.activeStudents,
 );
 assert.equal(named.adminModelDailyUsage.unknownUsage, 1);
-assert.equal(named.adminModelDailyUsage.tokensIn, 0);
-assert.equal(named.adminModelDailyUsage.tokensOut, 0);
-assert.equal(named.adminModelDailyUsage.totalTokens, 0);
 for (const path of ["/admin/llm-calls/summary", "/admin/llm-calls"]) {
   const operation = spec.paths[path].get;
   assert.equal(operationParameter(operation, "provider")?.schema.type, "string");
   assert.equal(operationParameter(operation, "model")?.schema.type, "string");
 }
-for (const field of ["tokensIn", "tokensOut", "totalTokens"]) {
-  assert.equal(spec.components.schemas.AdminModelDailyUsage.properties[field].type, "integer");
+for (const field of ["tokensIn", "tokensOut", "totalTokens", "cacheHitInputTokens"]) {
+  const shape = spec.components.schemas.AdminModelDailyUsage.properties[field];
+  assert.deepEqual(
+    shape.anyOf.map((option) => option.type),
+    ["integer", "null"],
+  );
+  assert.equal(named.adminModelDailyUsage[field], null);
+  assert.ok(matches(shape, null));
+  assert.ok(matches(shape, 0));
+  assert.ok(!matches(shape, -1));
+  assert.ok(!matches(shape, "0"));
 }
 for (const path of [
   "/admin/statistics",

@@ -198,10 +198,10 @@
       "unknown": 0,
       "retried": 0,
       "unknownUsage": 1,
-      "tokensIn": 0,
-      "tokensOut": 0,
-      "totalTokens": 0,
-      "cacheHitInputTokens": 0,
+      "tokensIn": null,
+      "tokensOut": null,
+      "totalTokens": null,
+      "cacheHitInputTokens": null,
       "authorizedUnsentCount": 0
     },
     "publicTagRename": {

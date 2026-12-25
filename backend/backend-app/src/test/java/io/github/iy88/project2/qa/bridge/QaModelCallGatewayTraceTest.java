@@ -653,12 +653,11 @@ class QaModelCallGatewayTraceTest {
         var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
         var context = context("empty");
 
-        var result = gateway.generate(context, List.of(RagMessage.user("q", List.of())),
-                10L, DEADLINE, () -> { }, ignored -> { }, ignored -> 0L, calls.taskId, calls.itemId);
-
-        assertThat(result.text()).isEmpty();
+        assertThatThrownBy(() -> gateway.generate(context, List.of(RagMessage.user("q", List.of())),
+                10L, DEADLINE, () -> { }, ignored -> { }, ignored -> 0L, calls.taskId, calls.itemId))
+                .isInstanceOf(GenerationWorkFailure.class).hasMessage("QA_ANSWER_EMPTY");
         var stored = trace.readCall(calls.invocationCallId).orElseThrow();
-        assertThat(stored.status()).isEqualTo(QaPorts.CallStatus.SUCCEEDED);
+        assertThat(stored.status()).isEqualTo(QaPorts.CallStatus.FAILED);
         assertThat(stored.outputMessageId()).isNull();
         assertThat(stored.outputStatus()).isEqualTo(QaPorts.OutputStatus.NONE);
         assertThat(trace.outputs).isEmpty();

@@ -35,6 +35,7 @@ final class QaGenerationCall {
     private final AtomicReference<UUID> actualCallId = new AtomicReference<>();
     private final AtomicBoolean tracePrepared = new AtomicBoolean();
     private final AtomicBoolean sentRecorded = new AtomicBoolean();
+    private final AtomicBoolean contentObserved = new AtomicBoolean();
     private final AtomicBoolean outputObserved = new AtomicBoolean();
 
     QaGenerationCall(GenerationProvider provider, QaModelCallTrace trace,
@@ -152,8 +153,12 @@ final class QaGenerationCall {
             return QaModelCalls.ProviderReply.failure("GENERATION_RESPONSE_INVALID", false);
         }
         ModelCompletionReceipt receipt = seal(invocation, reply);
-        boolean produced = produced(reply);
-        if (trace.enabled() && tracePrepared.get() && produced) {
+        if (!contentObserved.get() && reply.text().isBlank()) {
+            partialOutput();
+            return new QaModelCalls.ProviderReply(false, reply.usage().toBudgetUsage(),
+                    reply.providerRequestId(), "QA_ANSWER_EMPTY", false, false, null);
+        }
+        if (trace.enabled() && tracePrepared.get()) {
             recordCompleteOutput(callId);
         }
         resultRef.set(reply);
@@ -191,6 +196,9 @@ final class QaGenerationCall {
             abortRef.compareAndSet(null, failure);
             throw new QaModelCallAbort(failure);
         }
+        if (delta.kind() == GenerationProvider.DeltaKind.CONTENT && !delta.text().isBlank()) {
+            contentObserved.set(true);
+        }
         outputObserved.set(true);
     }
 
@@ -205,9 +213,5 @@ final class QaGenerationCall {
     private QaModelCallAbort abort(RuntimeException failure) {
         abortRef.compareAndSet(null, failure);
         return new QaModelCallAbort(failure);
-    }
-
-    private boolean produced(GenerationProvider.GenerationResult reply) {
-        return outputObserved.get() || !reply.text().isEmpty() || reply.thinking() != null;
     }
 }

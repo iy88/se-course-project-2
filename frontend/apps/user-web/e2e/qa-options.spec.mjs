@@ -83,7 +83,7 @@ test("鼠标拖动时滑块连续移动，松手后吸附四个等距档位", as
   expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
 });
 
-test("上下文圆环按当前是否关闭思考切换服务端输入上限", async ({ page }) => {
+test("上下文圆环按整个窗口计量，切换思考不改变已用量", async ({ page }) => {
   const { qa } = await setup(page);
   qa.seedSession(
     completedSnapshot({
@@ -98,15 +98,15 @@ test("上下文圆环按当前是否关闭思考切换服务端输入上限", as
   const trigger = page.getByRole("button", { name: /生成选项/ });
   const ring = page.getByRole("button", { name: /上下文用量/ });
   await expect(trigger).toHaveText("思考 · 中");
-  await expect(ring).toHaveAccessibleName("上下文用量 15%，已用 18k / 120k tokens");
+  await expect(ring).toHaveAccessibleName("上下文用量 7%，已用 18K / 256K tokens");
   await trigger.click();
   await page.getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(ring).toHaveAccessibleName("上下文用量 8%，已用 18k / 240k tokens");
+  await expect(ring).toHaveAccessibleName("上下文用量 7%，已用 18K / 256K tokens");
   await ring.click();
-  await expect(page.getByRole("tooltip")).toContainText("18k / 240k tokens");
+  await expect(page.getByRole("tooltip")).toContainText("18K / 256K tokens");
   await trigger.click();
   await page.getByRole("button", { name: "高", exact: true }).click();
-  await expect(ring).toHaveAccessibleName("上下文用量 15%，已用 18k / 120k tokens");
+  await expect(ring).toHaveAccessibleName("上下文用量 7%，已用 18K / 256K tokens");
   expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
 });
 
@@ -206,7 +206,7 @@ test("编辑和重新生成使用当前选项，历史回答可切回", async ({
   await options.click();
   await page.getByRole("button", { name: "关闭", exact: true }).click();
   const ring = page.getByRole("button", { name: /上下文用量/ });
-  await expect(ring).toHaveAccessibleName("上下文用量 15%，已用 18k / 120k tokens");
+  await expect(ring).toHaveAccessibleName("上下文用量 14%，已用 18K / 128K tokens");
   await page.getByRole("switch", { name: "查询改写" }).click();
   expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
   await expect(answer).toBeVisible();

@@ -144,7 +144,7 @@ class LearningHttpTest {
         var to = Instant.parse("2026-12-08T00:00:00Z");
         var expectedFilter = new ModelUsagePort.Filter(from, to, "ProviderA", "shared-model",
                 ModelUsagePort.Purpose.SEARCH_QUERY, ModelUsagePort.Outcome.SUCCEEDED);
-        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 13L, 2L, 15L, 0, 0, 0);
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 13L, 2L, 15L, 0, 0L, 0);
         var summary = new ModelUsagePort.Summary(Instant.parse("2026-12-08T00:00:00Z"), totals,
                 java.util.List.of(new ModelUsagePort.ModelTotals("ProviderA", "shared-model", totals)));
         var bucket = new ModelUsagePort.DailyBucket(from, Instant.parse("2026-12-02T00:00:00Z"), totals);
@@ -206,7 +206,7 @@ class LearningHttpTest {
 
     @Test
     void modelUsageSummaryIsProjectedForAdministrators() throws Exception {
-        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0, 0);
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0L, 0);
         var summary = new ModelUsagePort.Summary(java.time.Instant.parse("2026-12-08T00:00:00Z"), totals,
                 java.util.List.of(new ModelUsagePort.ModelTotals("dashscope", "qwen3.7-text-embedding-flash", totals)));
         ModelUsagePort port = mock(ModelUsagePort.class);
@@ -257,7 +257,7 @@ class LearningHttpTest {
 
     @Test
     void modelUsageSummaryIncludesDailyBucketsWhenRequested() throws Exception {
-        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0, 0);
+        var totals = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0L, 0);
         var summary = new ModelUsagePort.Summary(java.time.Instant.now(), totals, java.util.List.of());
         var bucket = new ModelUsagePort.DailyBucket(java.time.Instant.now(), java.time.Instant.now(), totals);
         var analytics = mock(ModelUsagePort.DailyAnalytics.class);

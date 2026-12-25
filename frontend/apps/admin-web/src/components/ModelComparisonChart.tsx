@@ -11,7 +11,7 @@ export type ModelComparisonRow = {
   provider: string;
   model: string;
   note?: string;
-  values: Readonly<Record<string, number>>;
+  values: Readonly<Record<string, number | null>>;
 };
 
 function peakOf(
@@ -21,8 +21,8 @@ function peakOf(
   let peak = 0;
   for (const row of rows) {
     for (const entry of series) {
-      const value = row.values[entry.key] ?? 0;
-      if (value > peak) peak = value;
+      const value = row.values[entry.key] ?? null;
+      if (value !== null && value > peak) peak = value;
     }
   }
   return peak === 0 ? 1 : peak;
@@ -75,22 +75,26 @@ export function ModelComparisonChart({
             </div>
             <div className="model-comparison-bars">
               {series.map((entry) => {
-                const value = row.values[entry.key] ?? 0;
+                const value = row.values[entry.key] ?? null;
                 return (
                   <div
                     className="model-comparison-bar-row"
                     key={entry.key}
                     data-series={entry.key}
-                    data-value={String(value)}
+                    data-value={value === null ? "" : String(value)}
                   >
                     <span className="model-comparison-bar-label">{entry.label}</span>
                     <span className="model-comparison-track" aria-hidden="true">
-                      <span
-                        className={`model-comparison-fill tone-${entry.tone}`}
-                        style={{ width: widthOf(value, peak) }}
-                      />
+                      {value === null ? null : (
+                        <span
+                          className={`model-comparison-fill tone-${entry.tone}`}
+                          style={{ width: widthOf(value, peak) }}
+                        />
+                      )}
                     </span>
-                    <span className="model-comparison-value">{groupedCountText(value)}</span>
+                    <span className="model-comparison-value">
+                      {value === null ? "未报告" : groupedCountText(value)}
+                    </span>
                   </div>
                 );
               })}

@@ -27,14 +27,12 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 class StreamConfigurationTest {
     @Test
-    void apiOwnsWakeSubscriptionAndSseLeasesAndBothRolesPublishWakeAfterCommit() {
+    void apiOwnsWakeSubscriptionAndBothRolesPublishWakeAfterCommit() {
         var runner = context();
 
         runner.withPropertyValues("APP_ROLE=api").run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(RedisStreamWakeSubscriber.class);
-            assertThat(context).hasSingleBean(QaPorts.StreamLeasePort.class);
-            assertThat(context).hasSingleBean(RedisStreamLeaseStore.class);
             assertThat(context).hasSingleBean(SseSubscriptionService.class);
             assertThat(context).hasSingleBean(SseSettings.class);
             assertThat(context).hasSingleBean(StreamWakePublisher.class);
@@ -55,7 +53,6 @@ class StreamConfigurationTest {
             assertThat(context).hasSingleBean(GenerationStreamCallback.class);
             assertThat(context).hasSingleBean(QaPorts.QaEventPort.class);
             assertThat(context).doesNotHaveBean(RedisStreamWakeSubscriber.class);
-            assertThat(context).doesNotHaveBean(QaPorts.StreamLeasePort.class);
             assertThat(context).doesNotHaveBean(SseSubscriptionService.class);
             assertThat(context).doesNotHaveBean(SseSettings.class);
         });

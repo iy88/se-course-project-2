@@ -25,6 +25,15 @@ public final class QaViews {
 
     public record QueryTokenUsage(Long inputTokens, Long outputTokens, Long cacheHitInputTokens,
             String inputStatus, String outputStatus, String cacheHitStatus) {
+        public QueryTokenUsage terminal() {
+            return new QueryTokenUsage(inputTokens, outputTokens, cacheHitInputTokens,
+                    settled(inputStatus), settled(outputStatus), settled(cacheHitStatus));
+        }
+
+        private static String settled(String status) {
+            return "PENDING".equals(status) ? "UNKNOWN" : status;
+        }
+
         public static QueryTokenUsage unknown() {
             return new QueryTokenUsage(null, null, null, "UNKNOWN", "UNKNOWN", "UNKNOWN");
         }

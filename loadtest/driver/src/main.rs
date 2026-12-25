@@ -753,7 +753,7 @@ mod tests {
   fn closed_loop_backs_off_on_429_and_resets_after_success() {
     let mut delay = Duration::ZERO;
     for seconds in [1, 2, 4, 8, 16, 16] {
-      delay = rate_limit_delay(Some("HTTP_429:QA_SSE_CONNECTION_LIMITED"), delay);
+      delay = rate_limit_delay(Some("HTTP_429:MODEL_BUDGET_CONCURRENCY_LIMITED"), delay);
       assert_eq!(delay, Duration::from_secs(seconds));
     }
     assert_eq!(rate_limit_delay(None, delay), Duration::ZERO);

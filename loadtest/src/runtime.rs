@@ -250,8 +250,7 @@ fn ready(port: u16) -> bool {
 }
 const VERIFY_STAGES: [&str; 6] = ["smoke", "race", "resilience", "mixed", "capacity", "sse"];
 
-// An SSE disconnect is observed on the next write. Reusing accounts across
-// stages would charge earlier streams to the next stage's connection limit.
+// Isolate user history and usage between verification stages.
 pub fn account_count(opts: &Options) -> Result<u32> {
   let total = if opts.suite == "verify" {
     opts.users * VERIFY_STAGES.len() as u32

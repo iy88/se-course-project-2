@@ -20,6 +20,8 @@ import org.springframework.core.env.Environment;
 class QaProjectionConfigurationTest {
     private static final UUID ANSWER = UUID.fromString("30000000-0000-4000-8000-000000000041");
     private static final UUID SESSION = UUID.fromString("30000000-0000-4000-8000-000000000042");
+    private final EntityManager entities = mock(EntityManager.class);
+    private final AnswerUsageReader receipts = mock(AnswerUsageReader.class);
     private final QaProjectionConfiguration configuration = new QaProjectionConfiguration();
 
     @Test
@@ -47,8 +49,8 @@ class QaProjectionConfigurationTest {
                 1L, List.of(new QaPorts.FrozenMessage("USER", UUID.randomUUID(), "hi", List.of())),
                 Set.of(), orderedPath, false, false);
 
-        QaPorts.ContextMeter meter = configuration.qaContextMeter(environment, provider(reader));
-        QaViews.ContextUsage usage = meter.measure(SESSION, List.of(), "q", List.of());
+        QaPorts.ContextMeter meter = configuration.qaContextMeter(environment, provider(reader), receipts, entities);
+        QaViews.ContextUsage usage = meter.preflight(SESSION, List.of(), "q", List.of()).usage();
 
         assertThat(usage.countKind()).isEqualTo("UPPER_BOUND");
         assertThat(usage.usedInputTokens()).isPositive();
@@ -58,13 +60,13 @@ class QaProjectionConfigurationTest {
         assertThat(usage.usedInputTokens()).isLessThan(4000L);
         assertThat(usage.remainingInputTokens()).isEqualTo(4000L - usage.usedInputTokens());
         when(environment.getProperty("LLM_THINKING_INPUT_LIMIT_TOKENS")).thenReturn("800");
-        var dual = configuration.qaContextMeter(environment, provider(reader))
-                .measure(SESSION, List.of(), "q", List.of());
+        var dual = configuration.qaContextMeter(environment, provider(reader), receipts, entities)
+                .preflight(SESSION, List.of(), "q", List.of()).usage();
         assertThat(dual.effectiveInputLimitTokens()).isEqualTo(800L);
         assertThat(dual.nonThinkingInputLimitTokens()).isEqualTo(4000L);
         assertThat(dual.usedInputTokens()).isEqualTo(usage.usedInputTokens());
 
-        var exhausted = meter.measure(SESSION, List.of(), "q".repeat(5000), List.of());
+        var exhausted = meter.preflight(SESSION, List.of(), "q".repeat(5000), List.of()).usage();
         assertThat(exhausted.usedInputTokens()).isGreaterThan(exhausted.effectiveInputLimitTokens());
         assertThat(exhausted.remainingInputTokens()).isZero();
     }
@@ -77,21 +79,45 @@ class QaProjectionConfigurationTest {
                         UUID.randomUUID(), "hi", List.of())), Set.of(), orderedPath, false, false);
 
         QaPorts.ContextMeter missingPath = configuration.qaContextMeter(
-                environment("1000", "900", "100"), provider(null));
+                environment("1000", "900", "100"), provider(null), receipts, entities);
         assertUnavailable(missingPath.measure(SESSION, List.of(), null, List.of()));
 
         QaPorts.ContextMeter missingLimits = configuration.qaContextMeter(
-                mock(Environment.class), provider(reader));
+                mock(Environment.class), provider(reader), receipts, entities);
         assertUnavailable(missingLimits.measure(SESSION, List.of(), null, List.of()));
 
         QaPorts.ContextMeter invalidLimits = configuration.qaContextMeter(
-                environment("100", "90", "200"), provider(reader));
+                environment("100", "90", "200"), provider(reader), receipts, entities);
         assertUnavailable(invalidLimits.measure(SESSION, List.of(), null, List.of()));
 
         QaPorts.ContextMeter withAttachments = configuration.qaContextMeter(
-                environment("1000", "900", "100"), provider(reader));
+                environment("1000", "900", "100"), provider(reader), receipts, entities);
         assertUnavailable(withAttachments.measure(SESSION, List.of(), null,
                 List.of(UUID.randomUUID())));
+    }
+
+    @Test
+    void readsOnlySelectedCompletedAnswerAndNeverFallsBackToEstimates() {
+        when(receipts.generationReceipt(ANSWER)).thenReturn(
+                new AnswerUsageReader.GenerationReceipt(ANSWER, "dashscope", "qwen3.8-flash", 357L));
+        var query = mock(jakarta.persistence.Query.class);
+        when(entities.createNativeQuery(org.mockito.ArgumentMatchers.anyString())).thenReturn(query);
+        when(query.setParameter("call", ANSWER)).thenReturn(query);
+        when(query.setParameter("answer", ANSWER)).thenReturn(query);
+        when(query.getResultList()).thenReturn(List.<Object[]>of(new Object[] {"hello", "OFF"}));
+        var meter = configuration.qaContextMeter(environment("4100", "4000", "100"),
+                provider(null), receipts, entities);
+        var branch = List.of(QaPorts.MessageRef.user(UUID.randomUUID()), QaPorts.MessageRef.assistant(ANSWER));
+        var measured = meter.measure(SESSION, branch, null, List.of());
+        assertThat(measured.countKind()).isEqualTo("EXACT");
+        assertThat(measured.usedInputTokens()).isEqualTo(360L);
+        assertThat(measured.remainingInputTokens()).isEqualTo(3640L);
+        assertUnavailable(meter.measure(SESSION, branch, "pending", List.of()));
+        assertUnavailable(meter.measure(SESSION, branch.subList(0, 1), null, List.of()));
+        UUID missing = UUID.randomUUID();
+        when(receipts.generationReceipt(missing)).thenReturn(null);
+        assertUnavailable(meter.measure(SESSION, List.of(QaPorts.MessageRef.assistant(missing)),
+                null, List.of()));
     }
 
     private static void assertUnavailable(QaViews.ContextUsage usage) {

@@ -58,7 +58,7 @@ class QaStreamControllerTest {
     private final RedisStreamWakeSubscriber wakeSubscriber =
             new RedisStreamWakeSubscriber(redis, "test", new InMemoryStreamWakeHub());
     private final SseSettings settings = new SseSettings(Duration.ofSeconds(15),
-            Duration.ofSeconds(60), 2, 4096, 20, Duration.ofSeconds(1));
+            4096, 20, Duration.ofSeconds(1));
     private final SessionAccess.Identity identity =
             new SessionAccess.Identity(ACCOUNT_ID, AccessLevel.STUDENT);
     private QaStreamController controller;
@@ -106,7 +106,7 @@ class QaStreamControllerTest {
         ArgumentCaptor<SseTransport> transport = ArgumentCaptor.forClass(SseTransport.class);
         ArgumentCaptor<BooleanSupplier> authenticated =
                 ArgumentCaptor.forClass(BooleanSupplier.class);
-        verify(service).open(eq(ACCOUNT_ID), eq(ACCOUNT_ID), eq(SESSION_ID),
+        verify(service).open(eq(ACCOUNT_ID), eq(SESSION_ID),
                 transport.capture(), authenticated.capture());
         assertThat(transport.getValue()).isInstanceOf(ResponseBodySseTransport.class);
         assertThat(authenticated.getValue().getAsBoolean()).isTrue();
@@ -126,7 +126,7 @@ class QaStreamControllerTest {
         controller.events(identity, TOKEN, SESSION_ID, "0");
         controller.events(identity, TOKEN, SESSION_ID, Long.toString(Long.MAX_VALUE));
 
-        verify(service, times(3)).open(eq(ACCOUNT_ID), eq(ACCOUNT_ID), eq(SESSION_ID),
+        verify(service, times(3)).open(eq(ACCOUNT_ID), eq(SESSION_ID),
                 any(SseTransport.class), any(BooleanSupplier.class));
     }
 
@@ -174,15 +174,13 @@ class QaStreamControllerTest {
 
         assertThat(withoutWake.events(identity, TOKEN, SESSION_ID, null).getStatusCode())
                 .isEqualTo(HttpStatus.OK);
-        verify(service).open(eq(ACCOUNT_ID), eq(ACCOUNT_ID), eq(SESSION_ID),
+        verify(service).open(eq(ACCOUNT_ID), eq(SESSION_ID),
                 any(SseTransport.class), any(BooleanSupplier.class));
     }
 
     @Test
     void mapsStreamFailuresToPublishedErrors() {
-        assertMappedFailure(StreamException.Code.CONNECTION_LIMITED,
-                HttpStatus.TOO_MANY_REQUESTS, "QA_SSE_CONNECTION_LIMITED", 1L);
-        assertMappedFailure(StreamException.Code.LEASE_UNAVAILABLE,
+        assertMappedFailure(StreamException.Code.SUBSCRIPTION_UNAVAILABLE,
                 HttpStatus.SERVICE_UNAVAILABLE, "QA_SSE_UNAVAILABLE", null);
         assertMappedFailure(StreamException.Code.ACCESS_DENIED,
                 HttpStatus.NOT_FOUND, "NOT_FOUND", null);
@@ -195,8 +193,7 @@ class QaStreamControllerTest {
 
     @Test
     void propagatesUnexpectedSubscriptionFailure() {
-        doThrow(new IllegalStateException("unexpected")).when(service).open(eq(ACCOUNT_ID),
-                eq(ACCOUNT_ID), eq(SESSION_ID), any(SseTransport.class), any(BooleanSupplier.class));
+        doThrow(new IllegalStateException("unexpected")).when(service).open(eq(ACCOUNT_ID), eq(SESSION_ID), any(SseTransport.class), any(BooleanSupplier.class));
 
         assertThatThrownBy(() -> controller.events(identity, TOKEN, SESSION_ID, null))
                 .isInstanceOf(IllegalStateException.class)
@@ -226,14 +223,14 @@ class QaStreamControllerTest {
     }
 
     private void openReturnsSession() {
-        when(service.open(eq(ACCOUNT_ID), eq(ACCOUNT_ID), eq(SESSION_ID),
+        when(service.open(eq(ACCOUNT_ID), eq(SESSION_ID),
                 any(SseTransport.class), any(BooleanSupplier.class))).thenReturn(session);
     }
 
     private void assertMappedFailure(StreamException.Code code, HttpStatus status,
             String errorCode, Long retryAfterSeconds) {
         doThrow(new StreamException(code, "synthetic failure")).when(service).open(
-                eq(ACCOUNT_ID), eq(ACCOUNT_ID), eq(SESSION_ID), any(SseTransport.class),
+                eq(ACCOUNT_ID), eq(SESSION_ID), any(SseTransport.class),
                 any(BooleanSupplier.class));
 
         assertThatThrownBy(() -> controller.events(identity, TOKEN, SESSION_ID, null))

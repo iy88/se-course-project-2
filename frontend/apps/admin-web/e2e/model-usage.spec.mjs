@@ -49,7 +49,8 @@ test.describe("模型用量汇总与明细", () => {
     await expect(metric(page, "输入 Token")).toHaveText("616");
     await expect(metric(page, "输出 Token")).toHaveText("17");
     await expect(metric(page, "总 Token")).toHaveText("633");
-    await expect(metric(page, "用量未知条数")).toHaveText("3");
+    await expect(metric(page, "用量未知条数")).toHaveText("4");
+    await expect(page.getByText(/4 次调用存在用量缺失/)).toBeVisible();
 
     const byModel = page.getByRole("table", { name: "按模型汇总" });
     await expect(byModel.locator("tbody tr")).toHaveCount(3);
@@ -62,7 +63,7 @@ test.describe("模型用量汇总与明细", () => {
     const rerankRow = byModel.locator("tbody tr").filter({ hasText: "qwen3.7-text-rerank" });
     await expect(rerankRow.locator("td").nth(5)).toHaveText("1");
     await expect(rerankRow.locator("td").nth(7)).toHaveText("0");
-    await expect(rerankRow.locator("td").nth(8)).toHaveText("0");
+    await expect(rerankRow.locator("td").nth(8)).toHaveText("未报告");
     await expect(rerankRow.locator("td").nth(9)).toHaveText("0");
     await expect(rerankRow.locator("td").nth(11)).toHaveText("1");
 
@@ -149,6 +150,30 @@ test.describe("模型用量明细与筛选", () => {
     await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
   });
 
+  test("成功出站但供应商缺用量时汇总和图表不显示零", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    const [first] = sharedModelCalls();
+    server.state.modelCalls.push({
+      ...first,
+      purpose: "QA_GENERATION",
+      tokensIn: null,
+      tokensOut: null,
+      totalTokens: null,
+      cacheHitInputTokens: null,
+    });
+    server.signInAs("ADMIN");
+    await page.goto(USAGE_BASE);
+    await page.getByLabel("用途").selectOption("QA_GENERATION");
+    await page.getByRole("button", { name: "查询" }).click();
+    await expect(metric(page, "用量未知条数")).toHaveText("1");
+    await expect(metric(page, "总 Token")).toHaveText("未报告");
+    await expect(page.locator('[data-chart="tokens"] [data-series="totalTokens"]')).toHaveAttribute(
+      "data-value",
+      "",
+    );
+    await expect(page.locator('[data-chart="tokens"] .model-comparison-fill')).toHaveCount(0);
+  });
+
   test("按问答用途查看实际发送和缓存命中，零与未知分开", async ({ page }) => {
     const server = await mockAdminApi(page);
     await page.setViewportSize({ width: 390, height: 850 });
@@ -176,7 +201,7 @@ test.describe("模型用量明细与筛选", () => {
       await page.getByLabel("用途").selectOption(purpose);
       await page.getByRole("button", { name: "查询" }).click();
       await expect(calls.locator("tbody tr")).toHaveCount(1);
-      await expect(metric(page, "缓存命中 Token")).toHaveText("0");
+      await expect(metric(page, "缓存命中 Token")).toHaveText(sent === "已发送" ? "0" : "未报告");
       await expect(metric(page, "已发送")).toHaveText(sent === "已发送" ? "1" : "0");
       if (sent === "未确认") await expect(metric(page, "已授权未确认")).toHaveText("1");
       await rowByText(calls, label).getByRole("button", { name: "展开" }).click();

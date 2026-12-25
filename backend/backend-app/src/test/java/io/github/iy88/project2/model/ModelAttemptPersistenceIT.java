@@ -232,6 +232,77 @@ class ModelAttemptPersistenceIT {
     }
 
     @Test
+    void successfulProviderResponseWithoutUsagePreservesNullsAndRealCompletion() {
+        var calls = context.getBean(TaskModelCalls.class);
+        var stage = RunningQaStage.insert(jdbc, BASE);
+        UUID id = UUID.randomUUID();
+        var receipt = new ModelCompletionReceipt(stage.generationId(), stage.taskId(), stage.streamAttemptId(),
+                stage.executionEpoch(), 0L);
+        var result = calls.callStreamingTask(stage.request(id, SNAPSHOT_RATES, BASE), invocation -> {
+            invocation.verifySendWindow();
+            return new QaModelCalls.ProviderReply(true, ModelBudgetPort.Usage.EMPTY, "provider-no-usage",
+                    null, false, false, receipt);
+        });
+        assertThat(result.succeeded()).isTrue();
+        assertThat(count("""
+                SELECT count(*) FROM public.model_attempt a
+                JOIN public.model_completion_receipt r ON r.task_id = a.task_id
+                WHERE a.call_id = ? AND a.outcome = 'SUCCEEDED' AND a.tokens_in IS NULL
+                  AND a.tokens_out IS NULL AND a.total_tokens IS NULL AND a.cache_hit_input_tokens IS NULL
+                """, id)).isOne();
+        var usage = new JpaAnswerUsageReader(context.getBean(EntityManager.class)).read(stage.answerId());
+        assertThat(usage).isEqualTo(AnswerUsage.unknown());
+        verifyUnsealedOutput(stage, id);
+    }
+
+    private static void verifyUnsealedOutput(RunningQaStage stage, UUID id) {
+        var named = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);
+        var params = Map.of("generationId", stage.generationId(), "taskId", stage.taskId(),
+                "answerId", stage.answerId(), "sealed", false);
+        String check = io.github.iy88.project2.qa.generation.QaGenerationRepository.RECORDED_OUTPUT;
+        assertThat(named.queryForObject(check, params, Boolean.class)).isFalse();
+        jdbc.update("""
+                INSERT INTO public.qa_llm_message
+                    (message_id, role, message_status, content, source, answer_version_id)
+                VALUES (?, 'ASSISTANT', 'STREAMING', '回答正文', 'ASSISTANT_OUTPUT', ?)
+                """, stage.answerId(), stage.answerId());
+        jdbc.update("""
+                INSERT INTO public.qa_llm_call
+                    (call_id, generation_id, stage, call_status, output_status, output_message_id, output_bound_at)
+                VALUES (?, ?, 'GENERATE', 'SUCCEEDED', 'PARTIAL', ?, clock_timestamp())
+                """, id, stage.generationId(), stage.answerId());
+        assertThat(named.queryForObject(check, params, Boolean.class)).isFalse();
+        UUID input = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO public.qa_llm_message (message_id, role, message_status, content, source, sealed_at)
+                VALUES (?, 'USER', 'COMPLETED', '输入', 'EFFECTIVE_INPUT', clock_timestamp())
+                """, input);
+        jdbc.update("INSERT INTO public.qa_llm_call_input (call_id, ordinal, message_id) VALUES (?, 0, ?)",
+                id, input);
+        assertThat(named.queryForObject(check, params, Boolean.class)).isTrue();
+    }
+
+    @Test
+    void lostItemWriteRollsBackAttemptAndCompletionEvenAfterProviderSuccess() {
+        var calls = context.getBean(TaskModelCalls.class);
+        var stage = RunningQaStage.insert(jdbc, BASE);
+        UUID id = UUID.randomUUID();
+        var receipt = new ModelCompletionReceipt(stage.generationId(), stage.taskId(), stage.streamAttemptId(),
+                stage.executionEpoch(), 0L);
+        var request = stage.request(id, SNAPSHOT_RATES, BASE);
+        assertThatThrownBy(() -> calls.callStreamingTask(request, invocation -> {
+            invocation.verifySendWindow();
+            jdbc.update("UPDATE public.model_task_item SET state = 'FAILED' WHERE id = ?", stage.itemId());
+            return new QaModelCalls.ProviderReply(true, ModelBudgetPort.Usage.EMPTY, "provider-success",
+                    null, false, false, receipt);
+        })).isInstanceOf(IllegalStateException.class).hasMessage("MODEL_TASK_RECORD_FAILED");
+        assertThat(count("SELECT count(*) FROM public.model_completion_receipt WHERE task_id = ?",
+                stage.taskId())).isZero();
+        assertThat(count("SELECT count(*) FROM public.model_attempt WHERE call_id = ? AND outcome = 'SUCCEEDED'",
+                id)).isZero();
+    }
+
+    @Test
     void stagedStreamingCallRegistersTaskAndPersistsItsCompletionAgainstTheQaStream() {
         var outbound = context.getBean(TaskModelCalls.class);
         var attempts = context.getBean(ModelAttemptStore.class);

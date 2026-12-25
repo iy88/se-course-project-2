@@ -306,14 +306,6 @@ export const modelTaskStates = [
   "CANCELLED",
 ];
 
-export const sseConnectionLimit = {
-  status: 429,
-  code: "QA_SSE_CONNECTION_LIMITED",
-  retryAfterSeconds: 5,
-  lastEventId: "41",
-  expect: { hasId: false, privatePayloadExcluded: true },
-};
-
 export const contractErrors = [
   { name: "qa-reused", status: 409, code: "REQUEST_ID_REUSED" },
   { name: "qa-busy", status: 409, code: "GENERATION_IN_PROGRESS" },
@@ -328,7 +320,6 @@ export const contractErrors = [
   { name: "qa-attachment-unknown", status: 503, code: null },
   { name: "qa-citation-source-unavailable", status: 409, code: "SOURCE_UNAVAILABLE" },
   { name: "qa-citation-visit-conflict", status: 409, code: "VISIT_TARGET_CONFLICT" },
-  { name: "qa-sse-connection-limited", status: 429, code: "QA_SSE_CONNECTION_LIMITED" },
   { name: "quota-policy-conflict", status: 409, code: "QUOTA_POLICY_REVISION_CONFLICT" },
   { name: "quota-selection-stale", status: 409, code: "ACCOUNT_SELECTION_STALE" },
   { name: "quota-limit-invalid", status: 422, code: "QUOTA_LIMIT_INVALID" },

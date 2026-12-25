@@ -263,7 +263,7 @@ class GenerationEventChainIT {
         CountDownLatch wake = new CountDownLatch(1);
         try (var ignored = apiOne.hub().subscribe(fixture.sessionId(),
                 (ignoredSession, ignoredSeq) -> wake.countDown());
-                SseSession first = apiOne.service().open(fixture.actorId(), fixture.actorId(),
+                SseSession first = apiOne.service().open(fixture.actorId(),
                         fixture.sessionId(), transport, () -> true)) {
             first.drain();
             assertThat(transport.frames()).isNotEmpty();
@@ -297,7 +297,7 @@ class GenerationEventChainIT {
                 fixture.sessionId(), fixture.answerId());
         try {
             TestTransport transport = new TestTransport();
-            try (SseSession second = apiTwo.service().open(fixture.actorId(), fixture.actorId(),
+            try (SseSession second = apiTwo.service().open(fixture.actorId(),
                     fixture.sessionId(), transport, () -> true)) {
                 second.drain();
                 assertThat(transport.frames())
@@ -421,8 +421,6 @@ class GenerationEventChainIT {
         properties.put("APP_ROLE", "api");
         properties.put("REDIS_NAMESPACE", namespace);
         properties.put("QA_SSE_HEARTBEAT_SECONDS", "15");
-        properties.put("QA_SSE_LEASE_SECONDS", "60");
-        properties.put("QA_SSE_MAX_CONNECTIONS_PER_ACCOUNT", "4");
         properties.put("QA_SSE_MAX_PENDING_BYTES", "524288");
         properties.put("QA_SSE_CATCHUP_LIMIT", "100");
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("qa-role-it", properties));

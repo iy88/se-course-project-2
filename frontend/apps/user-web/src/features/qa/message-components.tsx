@@ -50,24 +50,24 @@ export function QaIconButton({
 }
 
 function usageField(label: string, status: QaQueryTokenUsage["inputStatus"], value: number | null) {
-  if (status === "KNOWN") return `${label} ${value ?? 0}`;
+  if (status === "KNOWN" && value !== null) return `${label} ${value}`;
   if (status === "PARTIAL")
-    return value === null ? `${label} 部分未知` : `${label} ${value}（部分）`;
-  if (status === "PENDING") return `${label} 统计中`;
-  return `${label} 未知`;
-}
-
-function hasUsage(usage: QaQueryTokenUsage): boolean {
-  return (
-    usage.inputStatus !== "UNKNOWN" ||
-    usage.outputStatus !== "UNKNOWN" ||
-    usage.cacheHitStatus !== "UNKNOWN"
-  );
+    return value === null ? `${label} 用量缺失` : `${label} ${value}（部分）`;
+  return `${label} 用量缺失`;
 }
 
 export function TokenUsageToggle({ usage }: { usage: QaQueryTokenUsage }) {
   const [open, setOpen] = useState(false);
-  if (!hasUsage(usage)) return null;
+  const fields = [
+    [usage?.inputStatus, usage?.inputTokens],
+    [usage?.outputStatus, usage?.outputTokens],
+    [usage?.cacheHitStatus, usage?.cacheHitInputTokens],
+  ] as const;
+  if (
+    !fields.some(([status, value]) => (status === "KNOWN" || status === "PARTIAL") && value != null)
+  )
+    return <span className="qa-token-usage">用量缺失</span>;
+  const incomplete = fields.some(([status, value]) => status !== "KNOWN" || value == null);
   const text = [
     usageField("输入", usage.inputStatus, usage.inputTokens),
     usageField("输出", usage.outputStatus, usage.outputTokens),
@@ -83,6 +83,7 @@ export function TokenUsageToggle({ usage }: { usage: QaQueryTokenUsage }) {
       >
         <InfoIcon />
       </QaIconButton>
+      {incomplete ? <span className="qa-token-usage">部分用量缺失</span> : null}
       {open ? <span className="qa-token-usage">{text}</span> : null}
     </span>
   );
@@ -177,6 +178,11 @@ const failureMessages: Record<string, string> = {
   MODEL_FAILURE: "回答生成失败，请稍后重试。",
   MODEL_BUDGET_EXCEEDED: "模型调用额度已用完，请稍后重试。",
   MODEL_BUDGET_CONCURRENCY_LIMITED: "当前问答人数较多，请稍后重试。",
+  QA_CALL_TRACE_FAILED: "回答记录失败，请重新生成。",
+  QA_STREAM_WRITE_FAILED: "回答记录失败，请重新生成。",
+  QA_OUTPUT_RECORD_FAILED: "回答记录失败，请重新生成。",
+  QA_COMPLETION_CREDENTIAL_INVALID: "回答记录不完整，请重新生成。",
+  QA_ANSWER_EMPTY: "模型未返回回答正文，请重新生成。",
   QA_CONTEXT_COUNT_UNAVAILABLE: "暂时无法确认上下文用量，请稍后重试。",
   SOURCE_UNAVAILABLE: "引用的资料当前不可用，请稍后重试。",
 };

@@ -20,6 +20,37 @@ public interface QaGenerationRepository extends JpaRepository<QaGenerationEntity
 
     List<QaGenerationEntity> findByAnswerVersionIdIn(Collection<UUID> answerVersionIds);
 
+    String RECORDED_OUTPUT = """
+            SELECT EXISTS (
+                SELECT 1 FROM public.qa_llm_call_trace c
+                JOIN public.qa_llm_message m ON m.message_id = c.output_message_id
+                JOIN public.model_attempt a ON a.call_id = c.call_id AND a.outcome = 'SUCCEEDED'
+                JOIN public.model_task t ON t.id = a.task_id AND t.state = 'SUCCEEDED'
+                    AND t.result_ref = CAST(a.call_id AS text) AND t.execution_epoch = a.execution_epoch
+                JOIN public.model_task_item item ON item.id = a.item_id AND item.task_id = t.id
+                    AND item.state = 'SUCCEEDED' AND item.result_ref = t.result_ref
+                WHERE c.generation_id = :generationId AND c.task_id = :taskId
+                  AND c.answer_version_id = :answerId AND c.output_message_id = :answerId
+                  AND c.purpose = 'QA_GENERATION' AND c.stage = 'GENERATE'
+                  AND c.status = 'SUCCEEDED' AND c.sent_at IS NOT NULL AND c.ended_at IS NOT NULL
+                  AND m.answer_version_id = :answerId AND m.role = 'ASSISTANT'
+                  AND m.source = 'ASSISTANT_OUTPUT' AND m.content ~ '[^[:space:]]'
+                  AND a.input_count > 0 AND a.input_count = (
+                      SELECT count(*) FROM public.qa_llm_call_input i WHERE i.call_id = c.call_id)
+                  AND EXISTS (SELECT 1 FROM public.qa_generation_model_stage s
+                      WHERE s.task_id = c.task_id AND s.item_id = c.item_id AND s.stage = 'GENERATE'
+                        AND s.generation_id = c.generation_id AND s.execution_epoch = a.execution_epoch
+                        AND s.task_state IN ('RUNNING', 'SUCCEEDED'))
+                  AND ((NOT :sealed AND c.output_status = 'PARTIAL'
+                         AND m.message_status = 'STREAMING' AND m.sealed_at IS NULL)
+                    OR (:sealed AND c.output_status = 'COMPLETE'
+                         AND m.message_status = 'COMPLETED' AND m.sealed_at IS NOT NULL)))
+            """;
+
+    @Query(value = RECORDED_OUTPUT, nativeQuery = true)
+    boolean hasRecordedOutput(@Param("generationId") UUID generationId, @Param("taskId") UUID taskId,
+            @Param("answerId") UUID answerId, @Param("sealed") boolean sealed);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select g from QaGenerationEntity g where g.id = :id and g.sessionId = :sessionId")
     Optional<QaGenerationEntity> findLocked(@Param("id") UUID id, @Param("sessionId") UUID sessionId);

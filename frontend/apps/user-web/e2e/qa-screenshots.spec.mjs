@@ -126,8 +126,8 @@ test("captures the context input limit with thinking off", async ({ page }) => {
   await page.goto(`/qa/${QA_IDS.session}`);
   await page.getByRole("button", { name: "生成选项，思考强度中" }).click();
   await page.getByRole("button", { name: "关闭", exact: true }).click();
-  await page.getByRole("button", { name: /上下文用量 8%/ }).click();
-  await expect(page.getByRole("tooltip")).toContainText("18k / 240k tokens");
+  await page.getByRole("button", { name: /上下文用量 7%/ }).click();
+  await expect(page.getByRole("tooltip")).toContainText("18K / 256K tokens");
   await capture(page, "73-qa-context-limit-thinking-off");
 });
 

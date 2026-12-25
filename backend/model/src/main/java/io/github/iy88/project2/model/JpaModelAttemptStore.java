@@ -353,14 +353,14 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
     }
 
     private void finishTask(UUID callId, Instant endedAt, String terminal) {
-        entities.createNativeQuery("""
+        int tasks = entities.createNativeQuery("""
                 UPDATE public.model_task t SET state = :terminal, ended_at = :endedAt,
                     result_ref = CAST(a.call_id AS text)
                 FROM public.model_attempt a WHERE a.call_id = :callId AND a.task_id = t.id
                     AND t.execution_epoch = a.execution_epoch AND t.state = 'RUNNING'
                 """).setParameter("terminal", terminal).setParameter("endedAt", endedAt)
                 .setParameter("callId", callId).executeUpdate();
-        entities.createNativeQuery("""
+        int items = entities.createNativeQuery("""
                 UPDATE public.model_task_item i SET state = :terminal, attempt_count = attempt_count + 1,
                     result_ref = CAST(a.call_id AS text), failure_code = a.error_code
                 FROM public.model_attempt a JOIN public.model_task t ON t.id = a.task_id
@@ -368,6 +368,18 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                   AND t.execution_epoch = a.execution_epoch
                   AND i.state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT')
                 """).setParameter("terminal", terminal).setParameter("callId", callId).executeUpdate();
+        if ("SUCCEEDED".equals(terminal) && (tasks != 1 || items != 1)) {
+            // Direct calls can omit task/item identities. A bound call must own both transitions.
+            Number valid = (Number) entities.createNativeQuery("""
+                    SELECT count(*) FROM public.model_attempt
+                    WHERE call_id = :callId AND (task_id IS NULL) = (:tasks = 0)
+                      AND (item_id IS NULL) = (:items = 0)
+                    """).setParameter("callId", callId).setParameter("tasks", tasks)
+                    .setParameter("items", items).getSingleResult();
+            if (valid.longValue() != 1) {
+                throw new IllegalStateException("MODEL_TASK_RECORD_FAILED");
+            }
+        }
     }
 
     @Override

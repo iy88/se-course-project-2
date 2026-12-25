@@ -60,9 +60,9 @@ class ModelUsageHttpTest {
 
     @Test
     void summaryAndDailyUseTheSameQaFilterAndEachBucketsOwnDispatchAndCacheTotals() throws Exception {
-        var totals = new ModelUsagePort.UsageTotals(0, 2, 1, 0, 1, 0, 12, 3, 15, 1, 5, 1);
-        var first = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 12, 3, 15, 0, 5, 0);
-        var second = new ModelUsagePort.UsageTotals(0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1);
+        var totals = new ModelUsagePort.UsageTotals(0, 2, 1, 0, 1, 0, 12L, 3L, 15L, 1, 5L, 1);
+        var first = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 12L, 3L, 15L, 0, 5L, 0);
+        var second = new ModelUsagePort.UsageTotals(0, 1, 0, 0, 1, 0, 0L, 0L, 0L, 1, 0L, 1);
         var summary = new ModelUsagePort.Summary(TO, totals,
                 List.of(new ModelUsagePort.ModelTotals("provider-a", "shared-model", totals)));
         Instant midnight = FROM.plusSeconds(86_400);

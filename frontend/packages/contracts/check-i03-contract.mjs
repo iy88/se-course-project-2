@@ -391,8 +391,7 @@ assertMatches(
 const designContext = designCase("QA-CONTEXT");
 assertMatches("design QA-CONTEXT usage", schemas.ContextUsage, designContext.contextUsage);
 assert.equal(
-  (designContext.contextUsage.usedInputTokens /
-    designContext.contextUsage.effectiveInputLimitTokens) *
+  (designContext.contextUsage.usedInputTokens / designContext.contextUsage.contextLimitTokens) *
     100,
   designContext.expect.usedPercent,
 );
@@ -1890,7 +1889,7 @@ assert.deepEqual(deleteSessionResponse.headers["X-Recovery-Confirmation"].schema
   "PENDING",
 ]);
 
-// ---- X10 model task projection and X15 SSE limit ----
+// ---- X10 model task projection and X15 SSE subscription ----
 assert.ok(fx.modelTaskStates.includes(fx.modelTaskStatus.state));
 assert.equal(
   fx.modelTaskStatus.total,
@@ -1903,14 +1902,11 @@ assert.ok(
 );
 const sseOperation = spec.paths["/qa/sessions/{sessionId}/events"].get;
 assert.equal(operationParam(sseOperation, "Last-Event-ID").schema.pattern, "^(0|[1-9][0-9]*)$");
-assert.equal(sseOperation.responses["429"].$ref, "#/components/responses/RateLimited");
-assert.ok(sseOperation.description.includes("QA_SSE_CONNECTION_LIMITED"));
+assert.equal(sseOperation.responses["429"], undefined);
 assert.equal(
   spec.components.responses.RateLimited.headers["Retry-After"].$ref,
   "#/components/headers/RetryAfter",
 );
-assert.equal(fx.sseConnectionLimit.code, "QA_SSE_CONNECTION_LIMITED");
-assert.equal(fx.sseConnectionLimit.expect.hasId, false);
 
 // ---- URI, enum, nullable, decimal string and no-store checks ----
 function resolveHeaderSchema(header) {

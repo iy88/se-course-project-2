@@ -84,7 +84,6 @@ public class QaGenerationConfiguration {
             ObjectProvider<QaPorts.ContentReader> content,
             ObjectProvider<QaPorts.UsageProjection> usage, GenerationCompletionReceipt.Reader receipts,
             ObjectProvider<QaPorts.ContextMeter> contextMeters,
-            ObjectProvider<QaGenerationContextRepository> contexts,
             ObjectProvider<QaPorts.LlmTracePort> traces) {
         StreamWriter writer = require(writers.getIfAvailable(), "StreamWriter");
         QaPorts.QaMutationPort mutationPort =
@@ -92,11 +91,9 @@ public class QaGenerationConfiguration {
         QaPorts.ContentReader contentReader = require(content.getIfAvailable(), "ContentReader");
         QaPorts.UsageProjection usageProjection = require(usage.getIfAvailable(), "UsageProjection");
         QaPorts.ContextMeter contextMeter = require(contextMeters.getIfAvailable(), "ContextMeter");
-        QaGenerationContextRepository contextRepository =
-                require(contexts.getIfAvailable(), "QaGenerationContextRepository");
         return new StreamWriterTerminalAdapter(writer, generations, mutationPort, contentReader,
-                usageProjection, receipts, contextMeter, contextRepository,
-                traces.getIfAvailable());
+                usageProjection, receipts, contextMeter,
+                require(traces.getIfAvailable(), "LlmTracePort"));
     }
 
     @Bean

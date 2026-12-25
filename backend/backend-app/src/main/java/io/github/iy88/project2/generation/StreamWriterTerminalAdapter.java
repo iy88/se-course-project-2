@@ -4,8 +4,6 @@ import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.GenerationStreamPort;
-import io.github.iy88.project2.qa.generation.QaGenerationContextEntity;
-import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationEntity;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository.CommittedStreamTerminal;
@@ -38,23 +36,21 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
     private final QaPorts.ContentReader content;
     private final QaPorts.UsageProjection usage;
     private final QaPorts.ContextMeter contextMeter;
-    private final QaGenerationContextRepository contexts;
     private final QaPorts.LlmTracePort trace;
 
     public StreamWriterTerminalAdapter(StreamWriter writer, QaGenerationRepository generations,
             QaPorts.QaMutationPort mutations, QaPorts.ContentReader content,
             QaPorts.UsageProjection usage, GenerationCompletionReceipt.Reader receipts,
-            QaPorts.ContextMeter contextMeter, QaGenerationContextRepository contexts,
+            QaPorts.ContextMeter contextMeter,
             QaPorts.LlmTracePort trace) {
         this.writer = Objects.requireNonNull(writer, "writer");
         this.receipts = Objects.requireNonNull(receipts);
         this.generations = Objects.requireNonNull(generations, "generations");
         this.mutations = Objects.requireNonNull(mutations, "mutations");
-        this.content = content;
-        this.usage = usage;
-        this.contextMeter = contextMeter;
-        this.contexts = contexts;
-        this.trace = trace;
+        this.content = Objects.requireNonNull(content);
+        this.usage = Objects.requireNonNull(usage);
+        this.contextMeter = Objects.requireNonNull(contextMeter);
+        this.trace = Objects.requireNonNull(trace);
     }
 
     @Override
@@ -68,6 +64,9 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
         QaGenerationEntity generation = locked.generation();
         if (generation.terminal()) {
             requireMatchingTerminal(generation, terminalState);
+            if ("COMPLETED".equals(terminalState)) {
+                resolveReceipt(generation, true);
+            }
             return;
         }
         prepareTerminalState(generation, terminalState);
@@ -127,7 +126,7 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
     private void writeTerminal(QaGenerationEntity generation, QaPorts.LockedQa lockedQa,
             UUID sessionId, UUID answerVersionId, String terminalState, String failureCode) {
         GenerationCompletionReceipt receipt = "COMPLETED".equals(terminalState)
-                ? resolveReceipt(generation) : null;
+                ? resolveReceipt(generation, false) : null;
         int producerExecutionEpoch = generation.streamProducerExecutionEpoch();
         UUID attemptId = generation.streamAttemptId();
         StreamEvents.Terminal terminal = terminal(generation, lockedQa, terminalState, failureCode);
@@ -138,7 +137,7 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
         StreamTerminalCredential finalCredential = finalCredential(generation, answerVersionId,
                 attemptId, producerExecutionEpoch, receipt);
         writer.terminal(credentials, terminal, finalCredential);
-        if ("COMPLETED".equals(terminalState) && trace != null) {
+        if ("COMPLETED".equals(terminalState)) {
             trace.promoteGenerationOutputInTx(answerVersionId);
         }
     }
@@ -173,6 +172,13 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
             return Optional.empty();
         }
         CommittedStreamTerminal value = committed.get();
+        if ("COMPLETED".equals(value.terminalState())) {
+            try {
+                resolveReceipt(generation, true);
+            } catch (MissingCompletionCredentialException missing) {
+                return Optional.of(new CommittedTerminal("FAILED", "QA_OUTPUT_RECORD_FAILED", value.endedAt()));
+            }
+        }
         String code = "FAILED".equals(value.terminalState())
                 ? (value.failureCode() == null || value.failureCode().isBlank()
                         ? DEFAULT_FAILURE_CODE : value.failureCode())
@@ -189,14 +195,14 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
             return false;
         }
         try {
-            resolveReceipt(generation);
+            resolveReceipt(generation, false);
             return true;
         } catch (MissingCompletionCredentialException missing) {
             return false;
         }
     }
 
-    private GenerationCompletionReceipt resolveReceipt(QaGenerationEntity generation) {
+    private GenerationCompletionReceipt resolveReceipt(QaGenerationEntity generation, boolean sealed) {
         Optional<GenerationCompletionReceipt> found = generation.activeModelTaskId() != null
                 ? receipts.findCompletionReceiptByTaskId(generation.activeModelTaskId())
                 : receipts.findLatestCompletionReceipt(generation.id());
@@ -216,63 +222,42 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
             throw new MissingCompletionCredentialException(
                     "immutable model completion receipt does not match the active attempt");
         }
+        if (!generations.hasRecordedOutput(generation.id(), receipt.taskId(),
+                generation.answerVersionId(), sealed)) {
+            throw new MissingCompletionCredentialException("generation output record is incomplete");
+        }
         return receipt;
     }
 
     private StreamEvents.Terminal terminal(QaGenerationEntity generation, QaPorts.LockedQa lockedQa,
             String terminalState, String failureCode) {
         String historyRevision = Long.toString(lockedQa.historyRevision());
-        List<QaViews.CitationView> citations = content == null ? List.of()
-                : content.citationsByAnswer(generation.answerVersionId()).stream()
-                        .map(QaPorts.CitationRecord::view).toList();
-        QaViews.QueryTokenUsage tokenUsage = usage == null ? null
-                : usage.readAnswerUsage(generation.answerVersionId());
-        if (tokenUsage == null) {
-            tokenUsage = QaViews.QueryTokenUsage.unknown();
-        }
+        List<QaViews.CitationView> citations = content.citationsByAnswer(generation.answerVersionId())
+                .stream().map(QaPorts.CitationRecord::view).toList();
+        QaViews.QueryTokenUsage tokenUsage = "QA_OUTPUT_RECORD_FAILED".equals(failureCode)
+                ? QaViews.QueryTokenUsage.unknown() : usage.readAnswerUsage(generation.answerVersionId());
         QaViews.ContextUsage contextUsage = contextUsage(generation, terminalState);
         if ("COMPLETED".equals(terminalState)) {
             return StreamEvents.Terminal.completed(generation.answerVersionId(), historyRevision,
-                    citations, tokenUsage, contextUsage);
+                    citations, tokenUsage.terminal(), contextUsage);
         }
         String code = failureCode == null || failureCode.isBlank() ? DEFAULT_FAILURE_CODE : failureCode;
+        String message = switch (code) {
+            case "QA_CALL_TRACE_FAILED", "QA_OUTPUT_RECORD_FAILED", "QA_STREAM_WRITE_FAILED",
+                    "QA_COMPLETION_CREDENTIAL_INVALID" -> "回答记录失败，请重新生成。";
+            case "QA_ANSWER_EMPTY" -> "模型未返回回答正文，请重新生成。";
+            default -> "生成失败";
+        };
         return StreamEvents.Terminal.failed(generation.answerVersionId(), historyRevision,
-                citations, tokenUsage, contextUsage, code, "生成失败", false);
+                citations, tokenUsage.terminal(), contextUsage, code, message, false);
     }
 
     private QaViews.ContextUsage contextUsage(QaGenerationEntity generation, String terminalState) {
-        if (contextMeter == null || contexts == null) {
+        if (!"COMPLETED".equals(terminalState)) {
             return QaViews.ContextUsage.unavailable();
         }
-        try {
-            List<QaPorts.MessageRef> refs = new java.util.ArrayList<>();
-            List<QaGenerationContextEntity> rows =
-                    contexts.findByIdGenerationIdOrderByIdOrdinalAsc(generation.id());
-            if (rows != null) {
-                for (QaGenerationContextEntity row : rows) {
-                    if (row == null) {
-                        continue;
-                    }
-                    if (row.questionVersionId() != null) {
-                        refs.add(QaPorts.MessageRef.user(row.questionVersionId()));
-                    } else if (row.answerVersionId() != null) {
-                        refs.add(QaPorts.MessageRef.assistant(row.answerVersionId()));
-                    }
-                }
-            }
-            if (refs.isEmpty() && generation.questionVersionId() != null) {
-                refs.add(QaPorts.MessageRef.user(generation.questionVersionId()));
-            }
-            // Only a completed answer enters the default next-turn context; failure fragments do not.
-            if ("COMPLETED".equals(terminalState)) {
-                refs.add(QaPorts.MessageRef.assistant(generation.answerVersionId()));
-            }
-            QaViews.ContextUsage measured = contextMeter.measure(generation.sessionId(),
-                    List.copyOf(refs), null, List.of());
-            return measured == null ? QaViews.ContextUsage.unavailable() : measured;
-        } catch (RuntimeException unavailable) {
-            return QaViews.ContextUsage.unavailable();
-        }
+        return Objects.requireNonNull(contextMeter.measure(generation.sessionId(),
+                List.of(QaPorts.MessageRef.assistant(generation.answerVersionId())), null, List.of()));
     }
 
     private static StreamException stale(String message) {

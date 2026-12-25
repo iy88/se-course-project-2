@@ -31,15 +31,13 @@ public class JpaModelCallRepository implements ModelCallRepository {
             count(*) FILTER (WHERE %s AND outcome = 'FAILED') AS failed_count,
             count(*) FILTER (WHERE %s AND outcome = 'UNKNOWN') AS unknown_outcome_count,
             count(*) FILTER (WHERE %s AND retry_of_call_id IS NOT NULL) AS retry_count,
-            COALESCE(SUM(COALESCE(tokens_in, 0))
-                FILTER (WHERE %s), 0)::bigint AS tokens_in,
-            COALESCE(SUM(COALESCE(tokens_out, 0))
-                FILTER (WHERE %s), 0)::bigint AS tokens_out,
-            COALESCE(SUM(COALESCE(total_tokens, 0))
-                FILTER (WHERE %s), 0)::bigint AS total_tokens,
-            count(*) FILTER (WHERE %s AND total_tokens IS NULL) AS unknown_usage_count,
-            COALESCE(SUM(COALESCE(cache_hit_input_tokens, 0))
-                FILTER (WHERE %s), 0)::bigint AS cache_hit_input_tokens,
+            SUM(tokens_in) FILTER (WHERE %s)::bigint AS tokens_in,
+            SUM(tokens_out) FILTER (WHERE %s)::bigint AS tokens_out,
+            SUM(total_tokens) FILTER (WHERE %s)::bigint AS total_tokens,
+            count(*) FILTER (WHERE %s AND (total_tokens IS NULL OR tokens_in IS NULL
+                OR (operation = 'GENERATION' AND (tokens_out IS NULL OR cache_hit_input_tokens IS NULL))))
+                AS unknown_usage_count,
+            SUM(cache_hit_input_tokens) FILTER (WHERE %s)::bigint AS cache_hit_input_tokens,
             count(*) FILTER (WHERE (authorized_at IS NOT NULL OR outbound_state = 'AUTHORIZED')
                 AND NOT %s) AS authorized_unsent_count
             """.formatted(SENT, SENT, SENT, SENT, SENT, TERMINAL_SENT, TERMINAL_SENT, TERMINAL_SENT,
@@ -160,7 +158,7 @@ public class JpaModelCallRepository implements ModelCallRepository {
                     call.outboundState = 'SENT', call.sentAt = COALESCE(call.sentAt, :endedAt)"""
                 + actualCostClause + """
 
-                WHERE call.callId = :callId AND call.outcome = :prepared
+                WHERE call.callId = :callId AND call.outcome = :prepared AND call.endedAt IS NULL
                 """);
         query.setParameter("outcome", outcome).setParameter("latency", latencyMs)
                 .setParameter("dimensions", dimensions).setParameter("tokensIn", tokensIn)
@@ -171,7 +169,36 @@ public class JpaModelCallRepository implements ModelCallRepository {
         if (updateActualCost) {
             query.setParameter("actualCost", actualCost);
         }
-        return query.executeUpdate() > 0;
+        int updated = query.executeUpdate();
+        if (updated == 1) {
+            return true;
+        }
+        String costCheck = updateActualCost ? " AND c.actualCost IS NOT DISTINCT FROM :actualCost" : "";
+        var replay = entities.createQuery("""
+                SELECT count(c) FROM ModelCallEntity c
+                WHERE c.callId = :callId AND c.outcome = :outcome AND c.endedAt = :endedAt
+                  AND c.sentAt IS NOT NULL AND c.outboundState = 'SENT'
+                  AND c.latencyMs IS NOT DISTINCT FROM :latency
+                  AND c.dimensions IS NOT DISTINCT FROM :dimensions
+                  AND c.tokensIn IS NOT DISTINCT FROM :tokensIn
+                  AND c.tokensOut IS NOT DISTINCT FROM :tokensOut
+                  AND c.totalTokens IS NOT DISTINCT FROM :totalTokens
+                  AND c.cacheHitInputTokens IS NOT DISTINCT FROM :cacheHit
+                  AND c.providerRequestId IS NOT DISTINCT FROM :requestId
+                  AND c.errorCode IS NOT DISTINCT FROM :errorCode
+                """ + costCheck, Long.class);
+        replay.setParameter("callId", callId).setParameter("outcome", outcome).setParameter("endedAt", endedAt)
+                .setParameter("latency", latencyMs).setParameter("dimensions", dimensions)
+                .setParameter("tokensIn", tokensIn).setParameter("tokensOut", tokensOut)
+                .setParameter("totalTokens", totalTokens).setParameter("cacheHit", cacheHit)
+                .setParameter("requestId", providerRequestId).setParameter("errorCode", errorCode);
+        if (updateActualCost) {
+            replay.setParameter("actualCost", actualCost);
+        }
+        if (updated != 0 || replay.getSingleResult() != 1L) {
+            throw new IllegalStateException("MODEL_ATTEMPT_RECORD_FAILED");
+        }
+        return false;
     }
 
     @Override
@@ -253,13 +280,28 @@ public class JpaModelCallRepository implements ModelCallRepository {
                     call.outboundState = CASE WHEN call.outboundState = 'SENT' THEN 'AUTHORIZED'
                         ELSE call.outboundState END,
                     call.sentAt = NULL, """ + endedClause + """
-                WHERE call.callId = :callId AND call.outcome = :prepared
+                WHERE call.callId = :callId AND call.outcome = :prepared AND call.endedAt IS NULL
                 """).setParameter("latency", latencyMs).setParameter("errorCode", errorCode)
                 .setParameter("callId", callId).setParameter("prepared", ModelUsagePort.Outcome.PREPARED);
         if (endedAt != null) {
             query.setParameter("endedAt", endedAt);
         }
-        return query.executeUpdate() > 0;
+        int updated = query.executeUpdate();
+        if (updated == 1) {
+            return true;
+        }
+        Long replay = entities.createQuery("""
+                SELECT count(c) FROM ModelCallEntity c
+                WHERE c.callId = :callId AND c.outcome = :prepared AND c.sentAt IS NULL
+                  AND c.endedAt = COALESCE(:endedAt, c.startedAt)
+                  AND c.latencyMs IS NOT DISTINCT FROM :latency AND c.errorCode IS NOT DISTINCT FROM :code
+                """, Long.class).setParameter("callId", callId).setParameter("prepared", ModelUsagePort.Outcome.PREPARED)
+                .setParameter("endedAt", endedAt).setParameter("latency", latencyMs).setParameter("code", errorCode)
+                .getSingleResult();
+        if (updated != 0 || replay != 1L) {
+            throw new IllegalStateException("MODEL_ATTEMPT_RECORD_FAILED");
+        }
+        return false;
     }
 
     @Override
@@ -319,7 +361,7 @@ public class JpaModelCallRepository implements ModelCallRepository {
                 WITH filtered AS (
                     SELECT
                         %s AS bucket_start,
-                        started_at, outcome, error_code, retry_of_call_id, tokens_in, tokens_out, total_tokens,
+                        started_at, operation, outcome, error_code, retry_of_call_id, tokens_in, tokens_out, total_tokens,
                         cache_hit_input_tokens, authorized_at, sent_at, outbound_state
                     FROM public.model_attempt
                     WHERE %s
@@ -427,9 +469,13 @@ public class JpaModelCallRepository implements ModelCallRepository {
     private static ModelUsagePort.UsageTotals usageTotals(Object[] columns, int offset) {
         return new ModelUsagePort.UsageTotals(number(columns[offset]), number(columns[offset + 1]),
                 number(columns[offset + 2]), number(columns[offset + 3]), number(columns[offset + 4]),
-                number(columns[offset + 5]), number(columns[offset + 6]), number(columns[offset + 7]),
-                number(columns[offset + 8]), number(columns[offset + 9]), number(columns[offset + 10]),
+                number(columns[offset + 5]), nullableNumber(columns[offset + 6]), nullableNumber(columns[offset + 7]),
+                nullableNumber(columns[offset + 8]), number(columns[offset + 9]), nullableNumber(columns[offset + 10]),
                 number(columns[offset + 11]));
+    }
+
+    private static Long nullableNumber(Object value) {
+        return value == null ? null : number(value);
     }
 
     private static long number(Object value) {

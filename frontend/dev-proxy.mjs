@@ -95,9 +95,13 @@ function proxyAttempt(host, req, res, target, body, buffered) {
     };
     const onAborted = () => {
       upstreamRequest?.destroy();
-      if (!responded) settle({ outcome: "error", canRetry: false });
+      if (!responded) settle({ outcome: "cancelled" });
     };
     req.once("aborted", onAborted);
+    // A GET can be fully received while the client is still waiting for the first SSE frame.
+    res.once("close", () => {
+      if (!res.writableFinished) onAborted();
+    });
 
     upstreamRequest = httpRequest(
       {
@@ -121,16 +125,13 @@ function proxyAttempt(host, req, res, target, body, buffered) {
           return;
         }
         if (res.destroyed) {
-          response.resume();
-          settle({ outcome: "error", canRetry: false });
+          response.destroy();
+          settle({ outcome: "cancelled" });
           return;
         }
         res.writeHead(response.statusCode ?? 502, responseHeaders(response));
         response.pipe(res);
         response.on("error", () => res.destroy());
-        res.once("close", () => {
-          if (!response.complete) response.destroy();
-        });
         settle({ outcome: "response" });
       },
     );
@@ -273,6 +274,7 @@ function createRequestHandler(host, targets) {
       if (res.headersSent || res.destroyed) return;
       nextIndex = (target.index + 1) % targets.length;
       const result = await proxyAttempt(host, req, res, target, body, buffered);
+      if (result.outcome === "cancelled") return;
       if (result.outcome === "response") {
         target.healthy = true;
         nextIndex = (target.index + 1) % targets.length;

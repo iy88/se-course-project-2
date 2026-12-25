@@ -136,6 +136,12 @@ public final class ModelTaskService {
         return store.complete(taskId, executionEpoch, terminalState, resultRef, clock.instant());
     }
 
+    boolean cancelledByAttempt(ModelTask claimed, UUID callId) {
+        return store.find(claimed.id()).filter(task -> task.executionEpoch() == claimed.executionEpoch()
+                && task.state() == ModelTask.State.FAILED && callId.toString().equals(task.resultRef()))
+                .isPresent();
+    }
+
     /** Schedules a bounded retry wait at the provider-directed or locally computed instant. */
     public boolean markRetryWait(UUID taskId, long executionEpoch, Instant nextAttemptAt) {
         if (nextAttemptAt == null) {

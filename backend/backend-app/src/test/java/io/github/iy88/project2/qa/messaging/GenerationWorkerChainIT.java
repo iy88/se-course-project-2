@@ -280,7 +280,7 @@ class GenerationWorkerChainIT {
                 fixture.sessionId(), fixture.answerId());
         try {
             RecordingSseTransport transport = new RecordingSseTransport();
-            try (SseSession first = apiOne.service().open(fixture.actorId(), fixture.actorId(),
+            try (SseSession first = apiOne.service().open(fixture.actorId(),
                     fixture.sessionId(), transport, () -> true)) {
                 first.drain();
                 assertThat(transport.frames()).extracting(SseFrame::event)
@@ -330,7 +330,7 @@ class GenerationWorkerChainIT {
                 fixture.sessionId(), fixture.answerId());
         try {
             RecordingSseTransport transport = new RecordingSseTransport();
-            try (SseSession second = apiTwo.service().open(fixture.actorId(), fixture.actorId(),
+            try (SseSession second = apiTwo.service().open(fixture.actorId(),
                     fixture.sessionId(), transport, () -> true)) {
                 second.drain();
                 List<SseFrame> initial = transport.frames();
@@ -780,8 +780,6 @@ class GenerationWorkerChainIT {
         properties.put("APP_ROLE", "api");
         properties.put("REDIS_NAMESPACE", namespace);
         properties.put("QA_SSE_HEARTBEAT_SECONDS", "15");
-        properties.put("QA_SSE_LEASE_SECONDS", "60");
-        properties.put("QA_SSE_MAX_CONNECTIONS_PER_ACCOUNT", "4");
         properties.put("QA_SSE_MAX_PENDING_BYTES", "524288");
         properties.put("QA_SSE_CATCHUP_LIMIT", "100");
         context.getEnvironment().getPropertySources()

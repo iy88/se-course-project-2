@@ -185,7 +185,7 @@ class IndexExecutorBatchRetryTest {
 
         @Override
         public ModelUsagePort.UsageTotals totals(ModelUsagePort.Filter filter) {
-            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L);
+            return new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0L, 0L, 0L, 0, 0L, 0L);
         }
 
         @Override

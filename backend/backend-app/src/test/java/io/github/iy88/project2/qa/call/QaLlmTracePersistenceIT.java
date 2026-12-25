@@ -183,6 +183,7 @@ class QaLlmTracePersistenceIT {
                 .isEqualTo(QaPorts.OutputStatus.PARTIAL);
         transactions.inTransaction(() -> {
             trace.promoteGenerationOutputInTx(answerId);
+            trace.promoteGenerationOutputInTx(answerId);
             return null;
         });
 

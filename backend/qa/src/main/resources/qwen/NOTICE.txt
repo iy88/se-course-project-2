@@ -1,0 +1,7 @@
+Qwen byte-pair merge rules, Qwen Team, Apache License 2.0 (see LICENSE.txt).
+Source https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/2fc06364715b967f1860aea9cf38778875588b17/tokenizer.json
+SHA-256 5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42
+The model vocabulary, ordered merges, NFC and pre-tokenizer match Qwen3.8-Flash-Next.
+Modified for offline counting. merges.bin.gz contains 256 big-endian int32 byte IDs,
+a rule count, then (left ID, right ID, merged ID) int32 triples in merge order.
+No weights, remote code or inference service are required.

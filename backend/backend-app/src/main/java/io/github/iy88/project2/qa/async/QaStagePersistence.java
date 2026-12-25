@@ -8,6 +8,7 @@ import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationState;
 import io.github.iy88.project2.qa.generation.GenerationStreamPort;
 import io.github.iy88.project2.qa.generation.GenerationTerminalFinalizer;
+import io.github.iy88.project2.qa.generation.GenerationTerminalTransaction;
 import io.github.iy88.project2.qa.generation.QaGenerationContextEntity;
 import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationEntity;
@@ -216,13 +217,14 @@ final class QaStagePersistence {
     }
 
     void applyCompletion(GenerationPayloads.ModelCompleted completed) {
-        transactions.inTransaction(() -> {
-            applyCompletionInTx(completed);
+        GenerationTerminalTransaction.run(transactions, attempt -> {
+            applyCompletionInTx(completed, attempt);
             return null;
         });
     }
 
-    private void applyCompletionInTx(GenerationPayloads.ModelCompleted completed) {
+    private void applyCompletionInTx(GenerationPayloads.ModelCompleted completed,
+            GenerationTerminalTransaction attempt) {
         QaGenerationModelStageEntity probe = stageStore.findById(completed.taskId()).orElse(null);
         if (probe == null || !probe.generationId().equals(completed.businessRef())) {
             return;
@@ -242,7 +244,12 @@ final class QaStagePersistence {
         if (!completionMatches(generation, stage, completed)) {
             return;
         }
-        applyLockedCompletion(generation, stage, clock.instant());
+        if (attempt.failed()) {
+            completeTerminal(generation, stage, GenerationState.FAILED,
+                    GenerationTerminalTransaction.RECORD_FAILED, clock.instant());
+        } else {
+            applyLockedCompletion(generation, stage, clock.instant(), attempt);
+        }
     }
 
     private static boolean completionMatches(QaGenerationEntity generation,
@@ -269,8 +276,15 @@ final class QaStagePersistence {
     }
 
     private void applyLockedCompletion(QaGenerationEntity generation, QaGenerationModelStageEntity stage,
-            Instant now) {
+            Instant now, GenerationTerminalTransaction attempt) {
+        if (stage.taskState() == TaskState.FAILED) {
+            String code = stage.failureCode() == null ? QaModelStageWorker.GENERATION_FAILED
+                    : stage.failureCode();
+            completeTerminal(generation, stage, GenerationState.FAILED, code, now);
+            return;
+        }
         if (!now.isBefore(generation.generationDeadline())) {
+            attempt.beginSuccess();
             if (stream.canCompleteFromReceiptInTx(generation.id(), generation.answerVersionId())) {
                 completeTerminal(generation, stage, GenerationState.COMPLETED, null, now);
             } else {
@@ -279,13 +293,8 @@ final class QaStagePersistence {
             }
             return;
         }
-        if (stage.taskState() == TaskState.FAILED) {
-            String code = stage.failureCode() == null ? QaModelStageWorker.GENERATION_FAILED
-                    : stage.failureCode();
-            completeTerminal(generation, stage, GenerationState.FAILED, code, now);
-            return;
-        }
         if (stage.stage() == GenerationStage.GENERATE) {
+            attempt.beginSuccess();
             completeTerminal(generation, stage, GenerationState.COMPLETED, null, now);
             return;
         }
@@ -294,11 +303,12 @@ final class QaStagePersistence {
 
     private void completeTerminal(QaGenerationEntity generation, QaGenerationModelStageEntity stage,
             GenerationState state, String code, Instant now) {
-        if (stage.markCompletionApplied(now)) {
-            GenerationTerminalFinalizer.completeInTx(generation, state, code, now, stream, mutations);
-            stageStore.saveAndFlush(stage);
-            stageStore.clearResultPayloads(generation.id(), now);
+        GenerationTerminalFinalizer.completeInTx(generation, state, code, now, stream, mutations);
+        if (!stage.markCompletionApplied(now)) {
+            throw new IllegalStateException("Generation completion was already applied");
         }
+        stageStore.saveAndFlush(stage);
+        stageStore.clearResultPayloads(generation.id(), now);
     }
 
     private void advanceStage(QaGenerationEntity generation, QaGenerationModelStageEntity stage,

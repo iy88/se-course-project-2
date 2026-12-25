@@ -44,10 +44,12 @@ function ModelUsageDailySection({
           failed: 0,
           unknown: 0,
           retried: 0,
-          tokensIn: 0,
-          tokensOut: 0,
-          totalTokens: 0,
+          tokensIn: null,
+          tokensOut: null,
+          totalTokens: null,
           unknownUsage: 0,
+          cacheHitInputTokens: null,
+          authorizedUnsentCount: 0,
         }));
   const series: TrendSeries[] = [
     {

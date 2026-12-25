@@ -80,6 +80,24 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
         return aggregate(columns);
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public GenerationReceipt generationReceipt(UUID answerVersionId) {
+        java.util.List<?> results = entities.createNativeQuery("""
+                SELECT a.call_id, a.provider, a.model, a.tokens_in
+                FROM public.model_attempt a
+                JOIN public.model_completion_receipt r ON r.task_id = a.task_id
+                WHERE a.answer_version_id = :answerVersionId AND a.operation = 'GENERATION'
+                  AND a.purpose = 'QA_GENERATION' AND a.outcome = 'SUCCEEDED' AND a.sent_at IS NOT NULL
+                                AND a.tokens_in IS NOT NULL AND a.tokens_out IS NOT NULL
+                """).setParameter("answerVersionId", answerVersionId).getResultList();
+        if (results.size() != 1) {
+            return null;
+        }
+        Object[] row = (Object[]) results.getFirst();
+        return new GenerationReceipt((UUID) row[0], (String) row[1], (String) row[2], ((Number) row[3]).longValue());
+    }
+
     private static AnswerUsage aggregate(Object[] columns) {
         long inflightAll = count(columns[0]);
         long inflightGeneration = count(columns[1]);
@@ -111,10 +129,8 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
                     uncertainUnsent);
         } else if (inflightGeneration > 0 || inflightAll > 0) {
             outputStatus = AnswerUsage.FieldStatus.PENDING;
-        } else if (uncertainUnsent > 0) {
+        } else if (uncertainUnsent > 0 || measuredAll > 0 || noSendTerminal > 0) {
             outputStatus = AnswerUsage.FieldStatus.UNKNOWN;
-        } else if (measuredAll > 0 || noSendTerminal > 0) {
-            outputStatus = AnswerUsage.FieldStatus.KNOWN;
         } else {
             outputStatus = AnswerUsage.FieldStatus.PENDING;
         }
@@ -134,11 +150,8 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
         if (inflight > 0) {
             return AnswerUsage.FieldStatus.PENDING;
         }
-        if (uncertainUnsent > 0) {
+        if (uncertainUnsent > 0 || noSendTerminal > 0) {
             return AnswerUsage.FieldStatus.UNKNOWN;
-        }
-        if (noSendTerminal > 0) {
-            return AnswerUsage.FieldStatus.KNOWN;
         }
         return AnswerUsage.FieldStatus.PENDING;
     }

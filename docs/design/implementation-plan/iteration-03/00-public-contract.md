@@ -23,7 +23,7 @@
 | QA-14 | GET /qa/capabilities | 01 | 登录后返回 `{configVersion,generationOptionsCapabilities,attachmentLimits:{maxCount,maxBytes}}`。`configVersion` 是生效的生成选项、附件限制和可选秘密引用版本的 SHA-256 摘要，以 64 个小写十六进制字符返回。读取不创建会话 |
 | QA-01 | POST /qa/sessions | 01 | origin + courseId?/sectionId?/materialVersionId?（按入口必填，禁止无关字段）；201 SessionSnapshot；来源服务核验 |
 | QA-02 | POST /qa/sessions/{sessionId}/generations | 01 | GenerationRequest → 202 GenerationAccepted。已确认写事务回滚的死锁或序列化冲突最多重试一次；耗尽或等待中断返回 503 `TRANSACTION_RETRY_EXHAUSTED` |
-| QA-03 | GET /qa/sessions/{sessionId}/events | 03 | 可选 `Last-Event-ID` 为非负十进制序号。成功返回 200 text/event-stream，非法序号返回 400，连接超额返回 `429 QA_SSE_CONNECTION_LIMITED` |
+| QA-03 | GET /qa/sessions/{sessionId}/events | 03 | 可选 `Last-Event-ID` 为非负十进制序号。成功返回 200 text/event-stream，非法序号返回 400 |
 | QA-04 | GET /qa/sessions | 01 | page/size 按公共契约；200 本人非删除且已有提问列表，lastActivityAt/id 降序 |
 | QA-05 | GET /qa/sessions/{sessionId} | 01 | answerVersionId?；200 SessionSnapshot + sibling navigation |
 | QA-06 | PUT /qa/sessions/{sessionId}/active-answer | 01 | answerVersionId, expectedHistoryRevision；200 snapshot |

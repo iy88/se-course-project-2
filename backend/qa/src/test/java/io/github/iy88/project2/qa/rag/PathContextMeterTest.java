@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.rag;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
@@ -32,7 +33,7 @@ class PathContextMeterTest {
         };
         PathContextMeter meter = new PathContextMeter(reader, new ExactCounter(), "sys", LIMITS);
 
-        QaViews.ContextUsage usage = meter.measure(SESSION, refs, "q", List.of());
+        QaViews.ContextUsage usage = meter.preflight(SESSION, refs, "q", List.of()).usage();
 
         assertThat(requested).containsExactly(refs);
         // 8 request + 4 * (8 message + 4 part) + text tokens (sys=3, hi=2, ok=2, q=1).
@@ -43,6 +44,18 @@ class PathContextMeterTest {
         assertThat(usage.maxOutputTokens()).isEqualTo(100L);
         assertThat(usage.countKind()).isEqualTo("EXACT");
         assertThat(usage.nonThinkingInputLimitTokens()).isNull();
+    }
+
+    @Test
+    void distinguishesMissingProviderUsageFromAStoreException() {
+        var path = List.of(QaPorts.MessageRef.assistant(UUID.randomUUID()));
+        var missing = new PathContextMeter(null, "sys", LIMITS, null, id -> null);
+        assertUnavailable(missing.measure(SESSION, path, null, List.of()));
+        var broken = new PathContextMeter(null, "sys", LIMITS, null, id -> {
+            throw new IllegalStateException("receipt read failed");
+        });
+        assertThatThrownBy(() -> broken.measure(SESSION, path, null, List.of()))
+                .isInstanceOf(IllegalStateException.class).hasMessage("receipt read failed");
     }
 
     @Test
@@ -66,14 +79,14 @@ class PathContextMeterTest {
     }
 
     @Test
-    void snapshotMeasurementExcludesBlankPendingQuestion() {
+    void preflightExcludesBlankPendingQuestion() {
         List<QaPorts.MessageRef> refs = List.of(QaPorts.MessageRef.user(UUID.randomUUID()));
         PathContextReader reader = (sessionId, orderedPath) -> path(List.of(
                 new QaPorts.FrozenMessage("USER", UUID.randomUUID(), "hi", List.of()),
                 new QaPorts.FrozenMessage("ASSISTANT", UUID.randomUUID(), "ok", List.of())));
         PathContextMeter meter = new PathContextMeter(reader, new ExactCounter(), "sys", LIMITS);
 
-        QaViews.ContextUsage usage = meter.measure(SESSION, refs, null, List.of());
+        QaViews.ContextUsage usage = meter.preflight(SESSION, refs, null, List.of()).usage();
 
         // 8 request + 3 * (8 message + 4 part) + text tokens (sys=3, hi=2, ok=2).
         assertThat(usage.usedInputTokens()).isEqualTo(51L);
@@ -83,14 +96,14 @@ class PathContextMeterTest {
     void failsClosedWhenPathAttachmentsOrCountingAreUnavailable() {
         List<QaPorts.MessageRef> refs = List.of(QaPorts.MessageRef.user(UUID.randomUUID()));
         assertUnavailable(new PathContextMeter(null, new ExactCounter(), "sys", LIMITS)
-                .measure(SESSION, refs, null, List.of()));
+                .preflight(SESSION, refs, null, List.of()).usage());
 
         PathContextReader nullPath = (sessionId, orderedPath) -> null;
         assertUnavailable(new PathContextMeter(nullPath, new ExactCounter(), "sys", LIMITS)
-                .measure(SESSION, refs, null, List.of()));
+                .preflight(SESSION, refs, null, List.of()).usage());
 
         PathContextMeter noLimits = new PathContextMeter((sessionId, orderedPath) -> path(List.of()), new ExactCounter(), "sys", null);
-        assertUnavailable(noLimits.measure(SESSION, refs, null, List.of()));
+        assertUnavailable(noLimits.preflight(SESSION, refs, null, List.of()).usage());
 
         AtomicBoolean called = new AtomicBoolean();
         PathContextReader reader = (sessionId, orderedPath) -> {
@@ -106,7 +119,7 @@ class PathContextMeterTest {
             throw new IllegalStateException("session store unavailable");
         };
         assertUnavailable(new PathContextMeter(failing, new ExactCounter(), "sys", LIMITS)
-                .measure(SESSION, refs, null, List.of()));
+                .preflight(SESSION, refs, null, List.of()).usage());
 
         TokenCounter failingCounter = new TokenCounter() {
             @Override
@@ -120,7 +133,7 @@ class PathContextMeterTest {
             }
         };
         PathContextMeter failingMeter = new PathContextMeter((sessionId, orderedPath) -> path(List.of()), failingCounter, "sys", LIMITS);
-        assertUnavailable(failingMeter.measure(SESSION, refs, null, List.of()));
+        assertUnavailable(failingMeter.preflight(SESSION, refs, null, List.of()).usage());
     }
 
     private static void assertUnavailable(QaViews.ContextUsage usage) {

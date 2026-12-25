@@ -292,7 +292,14 @@ function terminal(current: QaConversationState, event: QaStreamEvent, watermark:
     ...message,
     status: data.state,
     endedAt: new Date().toISOString(),
-    ...(data.queryTokenUsage ? { queryTokenUsage: data.queryTokenUsage } : {}),
+    queryTokenUsage: data.queryTokenUsage ?? {
+      inputStatus: "UNKNOWN",
+      outputStatus: "UNKNOWN",
+      cacheHitStatus: "UNKNOWN",
+      inputTokens: null,
+      outputTokens: null,
+      cacheHitInputTokens: null,
+    },
     ...(data.state === "FAILED" && data.code ? { failureCode: data.code } : {}),
     ...(data.state === "COMPLETED" ? { failureCode: undefined } : {}),
   }));
@@ -307,7 +314,19 @@ function terminal(current: QaConversationState, event: QaStreamEvent, watermark:
     historyRevision: data.historyRevision
       ? normalizeSeq(data.historyRevision)
       : current.snapshot.historyRevision,
-    contextUsage: data.contextUsage ?? current.snapshot.contextUsage,
+    contextUsage:
+      current.snapshot.tailAnswerVersionId !== data.answerVersionId
+        ? current.snapshot.contextUsage
+        : data.state === "COMPLETED" && data.contextUsage?.countKind === "EXACT"
+          ? data.contextUsage
+          : {
+              countKind: "UNAVAILABLE",
+              usedInputTokens: null,
+              contextLimitTokens: null,
+              effectiveInputLimitTokens: null,
+              remainingInputTokens: null,
+              maxOutputTokens: null,
+            },
     activeGeneration:
       current.snapshot.activeGeneration?.answerVersionId === data.answerVersionId
         ? null

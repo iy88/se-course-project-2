@@ -1,6 +1,7 @@
 package io.github.iy88.project2.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
@@ -115,6 +116,32 @@ class TaskModelCallsTest {
     }
 
     @Test
+    void taskUpdateFailureCannotReturnProviderSuccess() {
+        store.rejectCompletion = true;
+        TaskModelCalls calls = new TaskModelCalls(tasks, recording(new AtomicReference<>()));
+        var request = request("qa:task:rejected");
+        assertThatThrownBy(() -> calls.call(request, invocation ->
+                QaModelCalls.ProviderReply.success("response", ModelBudgetPort.Usage.EMPTY)))
+                .isInstanceOf(IllegalStateException.class).hasMessage("MODEL_TASK_RECORD_FAILED");
+    }
+
+    @Test
+    void titleRecoveryAndProviderUseTheSamePersistedCallId() {
+        AtomicReference<QaModelCalls.QaCall> seen = new AtomicReference<>();
+        TaskModelCalls calls = new TaskModelCalls(tasks, recording(seen));
+        var plan = request("qa:title:session");
+        var title = new QaModelCalls.QaCall(null, null, plan.callId(), null, 1, plan.answerVersionId(),
+                plan.requestId(), plan.caller(), plan.businessRef(), "TITLE", plan.provider(), plan.model(),
+                plan.operation(), ModelUsagePort.Purpose.QA_TITLE, plan.actor(), plan.pricingVersion(),
+                plan.rates(), plan.estimatedTokens(), plan.deadline(), plan.requestKey(), 2, null);
+        var result = calls.call(title, invocation -> QaModelCalls.ProviderReply.success(
+                "provider-request", ModelBudgetPort.Usage.EMPTY));
+        assertThat(seen.get().callId()).isEqualTo(title.callId());
+        assertThat(result.callId()).isEqualTo(title.callId());
+        assertThat(store.tasks.get(seen.get().taskId()).resultRef()).isEqualTo(title.callId().toString());
+    }
+
+    @Test
     void forwardedCallBoundsDeadlineByClaimedExecutionLease() {
         AtomicReference<QaModelCalls.QaCall> seen = new AtomicReference<>();
         TaskModelCalls calls = new TaskModelCalls(tasks, recording(seen));
@@ -176,6 +203,7 @@ class TaskModelCallsTest {
     }
 
     private static final class MemoryTaskStore implements ModelTaskStore {
+        private boolean rejectCompletion;
         private final Map<UUID, ModelTask> tasks = new HashMap<>();
 
         @Override
@@ -224,6 +252,9 @@ class TaskModelCallsTest {
         @Override
         public boolean complete(UUID taskId, long executionEpoch, ModelTask.State state, String resultRef,
                 Instant endedAt) {
+            if (rejectCompletion) {
+                return false;
+            }
             ModelTask task = tasks.get(taskId);
             if (task == null) {
                 return false;

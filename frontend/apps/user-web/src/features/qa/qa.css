@@ -1142,6 +1142,7 @@
 /* ---------- context ring ---------- */
 
 .qa-context-ring-wrap {
+  position: relative;
   margin-inline-start: 2.25rem;
   display: inline-flex;
   align-items: center;
@@ -1183,20 +1184,24 @@
 
 .qa-context-tooltip {
   position: absolute;
-  right: min(10rem, max(0px, 100% - 260px));
+  left: 50%;
+  transform: translateX(-50%);
   bottom: calc(100% + 0.5rem);
   z-index: 40;
   display: none;
   width: max-content;
-  max-width: 260px;
-  padding: 0.55rem 0.7rem;
+  max-width: min(260px, calc(100vw - 2rem));
+  padding: 0.55rem 0.85rem;
+  border-radius: 0.8rem;
   border: 1px solid var(--line);
-  border-radius: 10px;
   background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--menu-shadow);
-  font-size: 0.76rem;
+  box-shadow: 0 3px 12px #10203a1a;
+  font-size: 0.78rem;
   line-height: 1.5;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 .qa-context-tooltip p {

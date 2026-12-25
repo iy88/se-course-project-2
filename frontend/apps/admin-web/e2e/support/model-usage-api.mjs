@@ -201,10 +201,10 @@ function usageTotals(rows) {
   const sent = rows.filter((row) => row.sentAt != null);
   const prepared = rows.filter((row) => row.sentAt == null && row.outcome === "PREPARED").length;
   const sumOf = (key) => {
-    let total = 0;
+    let total = null;
     for (const row of sent) {
-      if (row[key] === null) continue;
-      total += row[key];
+      if (row[key] == null) continue;
+      total = (total ?? 0) + row[key];
     }
     return total;
   };
@@ -220,7 +220,13 @@ function usageTotals(rows) {
     tokensOut: sumOf("tokensOut"),
     cacheHitInputTokens: sumOf("cacheHitInputTokens"),
     totalTokens: sumOf("totalTokens"),
-    unknownUsage: sent.filter((row) => row.totalTokens === null).length,
+    unknownUsage: sent.filter(
+      (row) =>
+        row.totalTokens === null ||
+        row.tokensIn === null ||
+        (row.operation === "GENERATION" &&
+          (row.tokensOut === null || row.cacheHitInputTokens === null)),
+    ).length,
   };
 }
 

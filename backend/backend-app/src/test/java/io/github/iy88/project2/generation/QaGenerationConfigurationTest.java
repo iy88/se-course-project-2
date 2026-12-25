@@ -52,7 +52,6 @@ class QaGenerationConfigurationTest {
                 beans.getBeanProvider(QaPorts.UsageProjection.class),
                 mock(GenerationCompletionReceipt.Reader.class),
                 beans.getBeanProvider(QaPorts.ContextMeter.class),
-                beans.getBeanProvider(QaGenerationContextRepository.class),
                 beans.getBeanProvider(QaPorts.LlmTracePort.class)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("StreamWriter");
@@ -80,9 +79,9 @@ class QaGenerationConfigurationTest {
         beans.addBean("transactions", transactions);
         beans.addBean("clock", clock);
         beans.addBean("content", mock(QaPorts.ContentReader.class));
+        beans.addBean("trace", mock(QaPorts.LlmTracePort.class));
         beans.addBean("usage", mock(QaPorts.UsageProjection.class));
         beans.addBean("contextMeter", mock(QaPorts.ContextMeter.class));
-        beans.addBean("contexts", contexts);
         GenerationStreamPort adapter = configuration.generationStreamPort(
                 beans.getBeanProvider(StreamWriter.class), generations,
                 beans.getBeanProvider(QaPorts.QaMutationPort.class),
@@ -90,7 +89,6 @@ class QaGenerationConfigurationTest {
                 beans.getBeanProvider(QaPorts.UsageProjection.class),
                 mock(GenerationCompletionReceipt.Reader.class),
                 beans.getBeanProvider(QaPorts.ContextMeter.class),
-                beans.getBeanProvider(QaGenerationContextRepository.class),
                 beans.getBeanProvider(QaPorts.LlmTracePort.class));
         assertThat(adapter).isNotNull();
         beans.addBean("streamPort", adapter);
@@ -136,6 +134,7 @@ class QaGenerationConfigurationTest {
                 .withBean(StreamWriter.class, () -> mock(StreamWriter.class))
                 .withBean(QaPorts.QaMutationPort.class, () -> mock(QaPorts.QaMutationPort.class))
                 .withBean(QaPorts.ContentReader.class, () -> mock(QaPorts.ContentReader.class))
+                .withBean(QaPorts.LlmTracePort.class, () -> mock(QaPorts.LlmTracePort.class))
                 .withBean(QaPorts.UsageProjection.class, () -> mock(QaPorts.UsageProjection.class))
                 .withBean(QaPorts.ContextMeter.class, () -> mock(QaPorts.ContextMeter.class))
                 .withBean(TransactionRunner.class, () -> mock(TransactionRunner.class))

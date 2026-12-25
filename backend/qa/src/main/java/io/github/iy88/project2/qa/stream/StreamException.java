@@ -8,8 +8,7 @@ public final class StreamException extends RuntimeException {
         BATCH_CONFLICT,
         BATCH_GAP,
         TERMINAL_CONFLICT,
-        CONNECTION_LIMITED,
-        LEASE_UNAVAILABLE,
+        SUBSCRIPTION_UNAVAILABLE,
         ACCESS_DENIED
     }
 

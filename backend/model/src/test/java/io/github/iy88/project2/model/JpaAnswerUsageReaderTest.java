@@ -18,6 +18,22 @@ class JpaAnswerUsageReaderTest {
     private static final UUID ANSWER = UUID.fromString("30000000-0000-4000-8000-000000000011");
 
     @Test
+    void contextRequiresOneSuccessfulGenerationWithACompletionReceipt() {
+        EntityManager entities = mock(EntityManager.class);
+        Query query = mock(Query.class);
+        var sql = ArgumentCaptor.forClass(String.class);
+        when(entities.createNativeQuery(sql.capture())).thenReturn(query);
+        when(query.setParameter("answerVersionId", ANSWER)).thenReturn(query);
+        when(query.getResultList()).thenReturn(java.util.List.<Object[]>of(
+                new Object[] {ANSWER, "dashscope", "qwen3.8-flash", 497L})).thenReturn(java.util.List.of());
+        var reader = new JpaAnswerUsageReader(entities);
+        assertThat(reader.generationReceipt(ANSWER).input()).isEqualTo(497L);
+        assertThat(reader.generationReceipt(ANSWER)).isNull();
+        assertThat(sql.getValue()).contains("r.task_id = a.task_id",
+                "a.purpose = 'QA_GENERATION'", "a.outcome = 'SUCCEEDED'", "a.sent_at IS NOT NULL");
+    }
+
+    @Test
     void aggregatesKnownGenerationCacheHitsWithAllAnswerInputs() {
         AnswerUsage usage = read(row(0, 0, 3, 3, 1500, 1, 1, 200, 1, 300, 0));
 
@@ -80,17 +96,17 @@ class JpaAnswerUsageReaderTest {
     @Test
     void distinguishesNoSendFromInputOnlyAttempts() {
         AnswerUsage noSend = read(row(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2));
-        assertThat(noSend.inputTokens()).isZero();
-        assertThat(noSend.outputTokens()).isZero();
-        assertThat(noSend.cacheHitInputTokens()).isZero();
-        assertThat(noSend.inputStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
-        assertThat(noSend.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
-        assertThat(noSend.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
+        assertThat(noSend.inputTokens()).isNull();
+        assertThat(noSend.outputTokens()).isNull();
+        assertThat(noSend.cacheHitInputTokens()).isNull();
+        assertThat(noSend.inputStatus()).isEqualTo(AnswerUsage.FieldStatus.UNKNOWN);
+        assertThat(noSend.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.UNKNOWN);
+        assertThat(noSend.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.UNKNOWN);
 
         AnswerUsage inputOnly = read(row(0, 0, 2, 2, 50, 0, 0, 0, 0, 0, 0));
         assertThat(inputOnly.inputTokens()).isEqualTo(50L);
-        assertThat(inputOnly.outputTokens()).isZero();
-        assertThat(inputOnly.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
+        assertThat(inputOnly.outputTokens()).isNull();
+        assertThat(inputOnly.outputStatus()).isEqualTo(AnswerUsage.FieldStatus.UNKNOWN);
         assertThat(inputOnly.cacheHitInputTokens()).isNull();
         assertThat(inputOnly.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.UNKNOWN);
 
@@ -99,8 +115,8 @@ class JpaAnswerUsageReaderTest {
         assertThat(pendingRetrieval.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.PENDING);
 
         AnswerUsage generationNoSend = read(row(0, 0, 1, 1, 25, 0, 0, 0, 0, 0, 1, 0, 1, 0));
-        assertThat(generationNoSend.cacheHitInputTokens()).isZero();
-        assertThat(generationNoSend.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
+        assertThat(generationNoSend.cacheHitInputTokens()).isNull();
+        assertThat(generationNoSend.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.UNKNOWN);
     }
 
     @Test
@@ -138,8 +154,8 @@ class JpaAnswerUsageReaderTest {
         assertThat(sentAndUncertain.cacheHitStatus()).isEqualTo(AnswerUsage.FieldStatus.PARTIAL);
 
         AnswerUsage confirmedNoSend = read(row(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1));
-        assertThat(confirmedNoSend.inputTokens()).isZero();
-        assertThat(confirmedNoSend.inputStatus()).isEqualTo(AnswerUsage.FieldStatus.KNOWN);
+        assertThat(confirmedNoSend.inputTokens()).isNull();
+        assertThat(confirmedNoSend.inputStatus()).isEqualTo(AnswerUsage.FieldStatus.UNKNOWN);
     }
 
     @Test

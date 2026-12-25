@@ -23,12 +23,12 @@ class JpaModelCallRepositoryAggregationTest {
         Query query = mock(Query.class);
         when(entities.createNativeQuery(anyString())).thenReturn(query);
         when(query.setParameter(anyString(), any())).thenReturn(query);
-        when(query.getSingleResult()).thenReturn(new Object[] {0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L});
+        when(query.getSingleResult()).thenReturn(new Object[] {0L, 0L, 0L, 0L, 0L, 0L, null, null, null, 0L, null, 0L});
         var repository = new JpaModelCallRepository(entities);
         var filter = new ModelUsagePort.Filter(Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-08T00:00:00Z"), null, null, null, null);
 
         assertThat(repository.totals(filter))
-                .isEqualTo(new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+                .isEqualTo(new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, null, null, null, 0, null, 0));
 
         var sql = ArgumentCaptor.forClass(String.class);
         verify(entities).createNativeQuery(sql.capture());

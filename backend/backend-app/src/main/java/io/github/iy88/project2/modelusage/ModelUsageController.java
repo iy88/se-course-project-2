@@ -62,14 +62,14 @@ public class ModelUsageController {
     }
 
     record SummaryView(long prepared, long calls, long succeeded, long failed, long unknown, long retried,
-            long tokensIn, long tokensOut, long totalTokens, long unknownUsage, long cacheHitInputTokens,
+            Long tokensIn, Long tokensOut, Long totalTokens, long unknownUsage, Long cacheHitInputTokens,
             long authorizedUnsentCount, List<ModelUsageView> byModel, Instant asOf,
             @JsonInclude(JsonInclude.Include.NON_EMPTY) List<DailyUsageView> daily) {
     }
 
     record DailyUsageView(Instant bucketFrom, Instant bucketTo, long prepared, long calls, long succeeded,
-            long failed, long unknown, long retried, long tokensIn, long tokensOut, long totalTokens,
-            long unknownUsage, long cacheHitInputTokens, long authorizedUnsentCount) {
+            long failed, long unknown, long retried, Long tokensIn, Long tokensOut, Long totalTokens,
+            long unknownUsage, Long cacheHitInputTokens, long authorizedUnsentCount) {
         static DailyUsageView of(ModelUsagePort.DailyBucket bucket) {
             ModelUsagePort.UsageTotals usage = bucket.totals();
             return new DailyUsageView(bucket.bucketFrom(), bucket.bucketTo(), usage.preparedCount(),
@@ -80,8 +80,8 @@ public class ModelUsageController {
     }
 
     record ModelUsageView(String provider, String model, long prepared, long calls, long succeeded, long failed,
-            long unknown, long retried, long tokensIn, long tokensOut, long totalTokens, long unknownUsage,
-            long cacheHitInputTokens, long authorizedUnsentCount) {
+            long unknown, long retried, Long tokensIn, Long tokensOut, Long totalTokens, long unknownUsage,
+            Long cacheHitInputTokens, long authorizedUnsentCount) {
         static ModelUsageView of(ModelUsagePort.ModelTotals totals) {
             ModelUsagePort.UsageTotals usage = totals.totals();
             return new ModelUsageView(totals.provider(), totals.model(), usage.preparedCount(), usage.sentCount(),

@@ -111,7 +111,7 @@ async function runConnection(context: StreamContext) {
   context.controller?.abort();
   const controller = new AbortController();
   context.controller = controller;
-  context.handlers.onStatus?.(context.attempt === 0 ? "connecting" : "reconnecting");
+  if (context.attempt === 0) context.handlers.onStatus?.("connecting");
   try {
     await openStream(context, controller, generation);
   } catch (failure) {
@@ -145,8 +145,11 @@ async function openStream(context: StreamContext, controller: AbortController, g
     },
   );
   if (context.closed || generation !== context.generation) return;
-  const action = await handleResponse(context, response);
-  if (action !== "read" || response.body === null) return;
+  const action = handleResponse(context, response);
+  if (action !== "read" || response.body === null) {
+    await response.body?.cancel().catch(() => undefined);
+    return;
+  }
   context.attempt = 0;
   context.handlers.onStatus?.("open");
   await readResponse(context, response.body, generation);
@@ -155,10 +158,7 @@ async function openStream(context: StreamContext, controller: AbortController, g
   context.attempt = Math.min(context.attempt + 1, 5);
 }
 
-async function handleResponse(
-  context: StreamContext,
-  response: Response,
-): Promise<"read" | "retry" | "stop"> {
+function handleResponse(context: StreamContext, response: Response): "read" | "retry" | "stop" {
   const status = response.status;
   if (status === 401) {
     context.closed = true;
@@ -173,8 +173,10 @@ async function handleResponse(
     return "stop";
   }
   if (status === 429) {
-    const waitMs =
-      parseRetryAfter(response.headers.get("Retry-After")) ?? retryDelay(context.attempt);
+    const waitMs = Math.max(
+      parseRetryAfter(response.headers.get("Retry-After")) ?? 0,
+      retryDelay(context.attempt),
+    );
     context.attempt = Math.min(context.attempt + 1, 5);
     scheduleReconnect(context, waitMs);
     return "retry";

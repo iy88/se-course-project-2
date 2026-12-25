@@ -1,29 +1,16 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
-import type { QaThinkingLevel } from "@project2/api-client";
 import type { QaContextUsage } from "./types";
 
 function compactTokens(value: number): string {
-  if (!Number.isFinite(value) || value < 0) return "未知";
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}m`;
-  if (value >= 1000) {
-    const thousands = value / 1000;
-    return `${Number.isInteger(thousands) ? thousands : thousands.toFixed(1)}k`;
-  }
-  return String(Math.round(value));
+  if (value >= 1_000_000 && value % 1_000_000 === 0) return `${value / 1_000_000}M`;
+  if (value >= 1000 && value % 1000 === 0) return `${value / 1000}K`;
+  return String(value);
 }
 
-export function effectiveInputLimit(
-  usage: QaContextUsage,
-  thinkingLevel: QaThinkingLevel | null = null,
-): number | null {
-  if (thinkingLevel === "OFF" && typeof usage.nonThinkingInputLimitTokens === "number") {
-    return usage.nonThinkingInputLimitTokens;
-  }
-  if (typeof usage.effectiveInputLimitTokens === "number") return usage.effectiveInputLimitTokens;
-  if (typeof usage.contextLimitTokens !== "number") return null;
-  return typeof usage.maxOutputTokens === "number"
-    ? Math.max(0, usage.contextLimitTokens - usage.maxOutputTokens)
-    : usage.contextLimitTokens;
+function percentLabel(value: number): string {
+  if (value > 0 && value < 1) return "<1%";
+  if (value > 99 && value < 100) return ">99%";
+  return `${Math.round(value)}%`;
 }
 
 type RingModel = {
@@ -34,37 +21,38 @@ type RingModel = {
   ariaLabel: string;
 };
 
-function ringModel(
-  usage: QaContextUsage | null | undefined,
-  thinkingLevel: QaThinkingLevel | null,
-): RingModel {
-  const limit = usage ? effectiveInputLimit(usage, thinkingLevel) : null;
+function ringModel(usage: QaContextUsage | null | undefined): RingModel {
+  const limit = usage?.contextLimitTokens ?? null;
   const used = usage?.usedInputTokens ?? null;
   const known =
     usage !== null &&
     usage !== undefined &&
-    usage.countKind !== "UNAVAILABLE" &&
+    usage.countKind === "EXACT" &&
     typeof used === "number" &&
+    Number.isSafeInteger(used) &&
     typeof limit === "number" &&
-    limit > 0;
+    Number.isSafeInteger(limit) &&
+    limit > 0 &&
+    used > 0 &&
+    used <= limit;
   if (!known) {
     return {
       used: null,
       limit: null,
       percent: null,
       tone: "unknown",
-      ariaLabel: "上下文用量未能计量",
+      ariaLabel: "上下文用量缺失",
     };
   }
-  const percent = Math.max(0, Math.min(100, (used / limit) * 100));
-  const rounded = Math.round(percent);
-  const tone = rounded >= 100 ? "danger" : rounded >= 90 ? "warn" : "neutral";
+  const raw = (used / limit) * 100;
+  const percent = raw >= 1 && raw <= 99 ? Math.round(raw) : raw;
+  const tone = percent >= 100 ? "danger" : percent >= 90 ? "warn" : "neutral";
   return {
     used,
     limit,
     percent,
     tone,
-    ariaLabel: `上下文用量 ${rounded}%，已用 ${compactTokens(used)} / ${compactTokens(limit)} tokens`,
+    ariaLabel: `上下文用量 ${percentLabel(percent)}，已用 ${compactTokens(used)} / ${compactTokens(limit)} tokens`,
   };
 }
 
@@ -73,17 +61,15 @@ function RingTooltip({ model, id, open }: { model: RingModel; id: string; open: 
     return (
       <div id={id} role="tooltip" className={`qa-context-tooltip${open ? " is-open" : ""}`}>
         <p>上下文窗口</p>
-        <p>未能计量</p>
-        <p>—</p>
+        <p>用量缺失</p>
       </div>
     );
   }
-  const rounded = Math.round(model.percent);
   return (
     <div id={id} role="tooltip" className={`qa-context-tooltip${open ? " is-open" : ""}`}>
       <p>上下文窗口</p>
       <p>
-        已用 {rounded}%（剩余 {Math.max(0, 100 - rounded)}%）
+        已用 {percentLabel(model.percent)}（剩余 {percentLabel(100 - model.percent)}）
       </p>
       <p>
         {compactTokens(model.used)} / {compactTokens(model.limit)} tokens
@@ -114,18 +100,12 @@ function useDismissOnOutside(
   }, [open, setOpen, container]);
 }
 
-export function ContextRing({
-  usage,
-  thinkingLevel,
-}: {
-  usage: QaContextUsage | null | undefined;
-  thinkingLevel: QaThinkingLevel | null;
-}) {
+export function ContextRing({ usage }: { usage: QaContextUsage | null | undefined }) {
   const tooltipId = useId();
   const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   useDismissOnOutside(open, setOpen, container);
-  const model = ringModel(usage, thinkingLevel);
+  const model = ringModel(usage);
   const radius = 9;
   const circumference = 2 * Math.PI * radius;
   const dashOffset =
