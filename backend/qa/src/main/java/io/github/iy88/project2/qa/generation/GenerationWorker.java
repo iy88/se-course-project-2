@@ -66,10 +66,11 @@ public final class GenerationWorker {
 
     public ProcessingOutcome processTask(GenerationPayloads.GenerationTask task) {
         Objects.requireNonNull(task, "task");
-        return transactions.inTransaction(() -> claimAndDispatch(task));
+        return GenerationTerminalTransaction.run(transactions, attempt -> claimAndDispatch(task, attempt));
     }
 
-    private ProcessingOutcome claimAndDispatch(GenerationPayloads.GenerationTask task) {
+    private ProcessingOutcome claimAndDispatch(GenerationPayloads.GenerationTask task,
+            GenerationTerminalTransaction attempt) {
         QaGenerationEntity probe = generations.findById(task.generationId()).orElse(null);
         if (probe == null) {
             return ProcessingOutcome.SKIPPED;
@@ -93,7 +94,7 @@ public final class GenerationWorker {
         }
         Instant now = clock.instant();
         if (!now.isBefore(generation.generationDeadline())) {
-            failTimeoutInTx(generation, now);
+            failTimeoutInTx(generation, now, attempt);
             return ProcessingOutcome.TIMED_OUT;
         }
         Instant executionDeadline = now.plus(executionWindow);
@@ -164,7 +165,7 @@ public final class GenerationWorker {
         if (probe == null) {
             return ProcessingOutcome.SKIPPED;
         }
-        return transactions.inTransaction(() -> {
+        return GenerationTerminalTransaction.run(transactions, attempt -> {
             QaPorts.LockedQa locked = mutations.lockForGeneration(probe.sessionId(), probe.id(),
                     probe.answerVersionId());
             QaGenerationEntity generation = generations.findLocked(probe.id(), probe.sessionId()).orElse(null);
@@ -186,7 +187,7 @@ public final class GenerationWorker {
                 outbox.scheduleDeadlineInTx(generation.id(), generation.generationDeadline());
                 return ProcessingOutcome.PROCESSED;
             }
-            failTimeoutInTx(generation, now);
+            failTimeoutInTx(generation, now, attempt);
             return ProcessingOutcome.TIMED_OUT;
         });
     }
@@ -204,7 +205,8 @@ public final class GenerationWorker {
             if (probe == null) {
                 continue;
             }
-            Boolean changed = transactions.inTransaction(() -> expireOne(probe, now));
+            Boolean changed = GenerationTerminalTransaction.run(transactions,
+                    attempt -> expireOne(probe, now, attempt));
             if (Boolean.TRUE.equals(changed)) {
                 handled++;
             }
@@ -212,7 +214,7 @@ public final class GenerationWorker {
         return handled;
     }
 
-    private boolean expireOne(QaGenerationEntity probe, Instant now) {
+    private boolean expireOne(QaGenerationEntity probe, Instant now, GenerationTerminalTransaction attempt) {
         QaPorts.LockedQa locked = mutations.lockForGeneration(probe.sessionId(), probe.id(),
                 probe.answerVersionId());
         QaGenerationEntity generation = generations.findLocked(probe.id(), probe.sessionId()).orElse(null);
@@ -220,11 +222,11 @@ public final class GenerationWorker {
                 || now.isBefore(generation.generationDeadline())) {
             return false;
         }
-        failTimeoutInTx(generation, now);
+        failTimeoutInTx(generation, now, attempt);
         return true;
     }
 
-    private void failTimeoutInTx(QaGenerationEntity generation, Instant now) {
+    private void failTimeoutInTx(QaGenerationEntity generation, Instant now, GenerationTerminalTransaction attempt) {
         Optional<GenerationStreamPort.CommittedTerminal> committed =
                 stream.committedTerminalInTx(generation.id(), generation.answerVersionId());
         if (committed.isPresent()) {
@@ -239,6 +241,13 @@ public final class GenerationWorker {
             modelStages.clearResultPayloads(generation.id(), now);
             return;
         }
+        if (attempt.failed()) {
+            GenerationTerminalFinalizer.completeInTx(generation, GenerationState.FAILED,
+                    GenerationTerminalTransaction.RECORD_FAILED, now, stream, mutations);
+            modelStages.clearResultPayloads(generation.id(), now);
+            return;
+        }
+        attempt.beginSuccess();
         if (stream.canCompleteFromReceiptInTx(generation.id(), generation.answerVersionId())) {
             GenerationTerminalFinalizer.completeInTx(generation, GenerationState.COMPLETED, null, now,
                     stream, mutations);

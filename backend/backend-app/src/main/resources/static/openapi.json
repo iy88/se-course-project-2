@@ -8928,6 +8928,7 @@
       "get": {
         "operationId": "summarizeModelCalls",
         "summary": "ST-06 admin model usage summary",
+        "description": "Per metric across totals, model groups and buckets: zero without applicable dispatches. Only generation has output and cache-hit tokens. Otherwise sum terminal reports including zero, or null if none. Count each terminal sent call missing any applicable field once in unknownUsage. PREPARED is separate and includes in-flight sends. Details stay nullable.",
         "security": [
           {
             "session": []
@@ -9045,16 +9046,37 @@
                       "minimum": 0
                     },
                     "tokensIn": {
-                      "type": "integer",
-                      "minimum": 0
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "tokensOut": {
-                      "type": "integer",
-                      "minimum": 0
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "totalTokens": {
-                      "type": "integer",
-                      "minimum": 0
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "unknownUsage": {
                       "type": "integer",
@@ -9112,24 +9134,52 @@
                             "minimum": 0
                           },
                           "tokensIn": {
-                            "type": "integer",
-                            "minimum": 0
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "tokensOut": {
-                            "type": "integer",
-                            "minimum": 0
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "totalTokens": {
-                            "type": "integer",
-                            "minimum": 0
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "unknownUsage": {
                             "type": "integer",
                             "minimum": 0
                           },
                           "cacheHitInputTokens": {
-                            "type": "integer",
-                            "minimum": 0
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "authorizedUnsentCount": {
                             "type": "integer",
@@ -9151,8 +9201,15 @@
                       }
                     },
                     "cacheHitInputTokens": {
-                      "type": "integer",
-                      "minimum": 0
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "authorizedUnsentCount": {
                       "type": "integer",
@@ -9732,7 +9789,7 @@
       "get": {
         "operationId": "streamQaSessionEvents",
         "summary": "QA-03 subscribe QA session SSE",
-        "description": "On initial connection and reconnect, send the current cumulative snapshot first. Validate Last-Event-ID when supplied. Resume after the snapshot sequence regardless of the client cursor. Recheck ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. 429 QA_SSE_CONNECTION_LIMITED uses Retry-After. Closing the connection does not cancel generation.",
+        "description": "On initial connection and reconnect, send the current cumulative snapshot first. Validate Last-Event-ID when supplied. Resume after the snapshot sequence regardless of the client cursor. Recheck ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. Closing the connection does not cancel generation.",
         "security": [
           {
             "session": []
@@ -9797,9 +9854,6 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimited"
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
@@ -14296,6 +14350,7 @@
         "additionalProperties": false
       },
       "AdminModelDailyUsage": {
+        "description": "Per metric across totals, model groups and buckets: zero without applicable dispatches. Only generation has output and cache-hit tokens. Otherwise sum terminal reports including zero, or null if none. Count each terminal sent call missing any applicable field once in unknownUsage. PREPARED is separate and includes in-flight sends. Details stay nullable. Omitted buckets have no calls. Only successful responses may be gap-filled with zero.",
         "type": "object",
         "properties": {
           "bucketFrom": {
@@ -14331,24 +14386,52 @@
             "minimum": 0
           },
           "tokensIn": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tokensOut": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "totalTokens": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "unknownUsage": {
             "type": "integer",
             "minimum": 0
           },
           "cacheHitInputTokens": {
-            "type": "integer",
-            "minimum": 0
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "authorizedUnsentCount": {
             "type": "integer",

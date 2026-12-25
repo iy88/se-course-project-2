@@ -31,6 +31,7 @@ public final class RagPipeline {
     private final ContextBuilder contextBuilder = new ContextBuilder();
     private final PromptAssembler promptAssembler = new PromptAssembler();
     private final Clock clock;
+    private final PromptHistory prompts;
 
     public RagPipeline(EvidenceSearchPort evidenceSearch, QaMediaPort mediaPort,
             TokenCounter tokenCounter) {
@@ -39,6 +40,12 @@ public final class RagPipeline {
 
     public RagPipeline(EvidenceSearchPort evidenceSearch, QaMediaPort mediaPort,
             TokenCounter tokenCounter, Clock clock) {
+        this(evidenceSearch, mediaPort, tokenCounter, clock, null);
+    }
+
+    public RagPipeline(EvidenceSearchPort evidenceSearch, QaMediaPort mediaPort,
+            TokenCounter tokenCounter, Clock clock, PromptHistory.Reader history) {
+        this.prompts = history == null ? null : new PromptHistory(history, mediaPort);
         this.evidenceSearch = Objects.requireNonNull(evidenceSearch, "evidenceSearch");
         this.mediaPort = Objects.requireNonNull(mediaPort, "mediaPort");
         this.tokenCounter = Objects.requireNonNull(tokenCounter, "tokenCounter");
@@ -325,23 +332,29 @@ public final class RagPipeline {
             Map<String, List<EvidenceSource>> sources) {
         List<RagEvidence> selected = selectEvidence(ranked.evidence(), sources, plan,
                 request.budget(), question);
-        AttachmentCollection attachments = collectAttachments(split);
-        MediaResult media = prepareMedia(path, request, selected, attachments);
+        var prefix = prompts == null ? new PromptHistory.Prefix(List.of(), List.of(), split.history())
+                : prompts.restore(path.ownerId(), request.sessionId(), split.history(), request.budget(), clock.instant());
+        var suffix = new SplitPath(split.current(), prefix.suffix());
+        AttachmentCollection attachments = collectAttachments(suffix);
+        MediaResult media = prepareMedia(path, request, selected, attachments, prefix.images());
         RagMediaBinding.Binding binding = RagMediaBinding.bind(selected, media.images(), media.missing());
         List<RagEvidence> sentEvidence = binding.evidence();
         List<QaMediaPort.MissingMedia> missing = new ArrayList<>(media.missing());
         missing.addAll(binding.addedMissing());
         PromptMedia promptMedia = new PromptMedia(attachments.owners(), attachments.valid(),
                 media.images(), media.textSegments(), missing);
-        List<QaMediaPort.InlineMedia> images = promptMedia.images();
+        List<QaMediaPort.InlineMedia> images = new ArrayList<>(prefix.images());
+        images.addAll(promptMedia.images());
         OriginContext origin = contextBuilder.origin(path.origin());
-        RagContext rag = contextBuilder.rag(sentEvidence, RagMediaBinding.evidenceImageNumbers(sentEvidence, images));
+        RagContext rag = contextBuilder.rag(sentEvidence, RagMediaBinding.evidenceImageNumbers(
+                sentEvidence, promptMedia.images(), prefix.images().size()));
         EvidenceStatus status = sentEvidence.isEmpty()
                 ? (ranked.weakExcluded() > 0 ? EvidenceStatus.WEAK_RELEVANCE : EvidenceStatus.EMPTY)
                 : EvidenceStatus.STRONG;
         List<String> uncoveredFacts = EvidenceSelector.missingFacts(sentEvidence, plan);
-        List<RagMessage> messages = promptAssembler.assemble(split.history(), question, origin,
-                promptMedia.attachments(contextBuilder, attachments.filenames()), rag, status,
+        List<RagMessage> messages = promptAssembler.append(prefix.messages(), prefix.suffix(),
+                question, origin,
+                promptMedia.attachments(contextBuilder, attachments.filenames(), prefix.images().size()), rag, status,
                 uncoveredFacts, promptMedia.evidence(contextBuilder));
         QaViews.ContextUsage usage = meter.enforce(messages, request.limits());
         return new Outcome(List.copyOf(messages), sentEvidence, images, List.copyOf(missing),
@@ -608,10 +621,11 @@ public final class RagPipeline {
     }
 
     private MediaResult prepareMedia(QaPorts.FrozenPath path, Request request,
-            List<RagEvidence> selected, AttachmentCollection attachments) {
+            List<RagEvidence> selected, AttachmentCollection attachments, List<QaMediaPort.InlineMedia> prior) {
         Budget budget = request.budget();
-        QaMediaPort.MediaBudget fullBudget = new QaMediaPort.MediaBudget(budget.maxMediaItems(),
-                budget.maxMediaItemBytes(), budget.maxMediaTotalBytes());
+        long priorBytes = prior.stream().mapToLong(image -> image.content().length).sum();
+        QaMediaPort.MediaBudget fullBudget = new QaMediaPort.MediaBudget(budget.maxMediaItems() - prior.size(),
+                budget.maxMediaItemBytes(), budget.maxMediaTotalBytes() - priorBytes);
         MediaResult result = new MediaResult(List.of(), List.of(), attachments.missing());
         if (!attachments.valid().isEmpty()) {
             List<QaPorts.AttachmentRef> refs = attachments.budgetOrder().stream()
@@ -627,8 +641,8 @@ public final class RagPipeline {
         }
         int usedCount = result.images().size();
         long usedBytes = result.images().stream().mapToLong(image -> image.content().length).sum();
-        int remainingItems = budget.maxMediaItems() - usedCount;
-        long remainingBytes = budget.maxMediaTotalBytes() - usedBytes;
+        int remainingItems = fullBudget.maxItems() - usedCount;
+        long remainingBytes = fullBudget.maxTotalBytes() - usedBytes;
         if (remainingItems <= 0 || remainingBytes <= 0) {
             List<QaMediaPort.MissingMedia> missing = new ArrayList<>(result.missing());
             for (RagEvidence evidence : selected) {

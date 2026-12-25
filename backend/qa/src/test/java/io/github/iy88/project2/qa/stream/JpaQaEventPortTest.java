@@ -88,7 +88,7 @@ class JpaQaEventPortTest {
                 materialId, versionId, fileId, "资料", "file.pdf", null,
                 "[{\"unitRef\":\"p=1\",\"start\":0,\"end\":4}]", 0 });
         when(rawQuery.setParameter(anyInt(), any())).thenReturn(rawQuery);
-        when(rawQuery.getResultList()).thenReturn(List.<Object[]>of(new Object[] { content, thinking, "COMPLETED" }));
+        when(rawQuery.getResultList()).thenReturn(List.<Object[]>of(new Object[] { content, thinking, "COMPLETED", "COMPLETED", "sealed", answerId }));
         when(countQuery.getSingleResult()).thenReturn(1L);
         when(sentQuery.setParameter(anyInt(), any())).thenReturn(sentQuery);
         when(sentQuery.getResultList()).thenReturn(citationRows);

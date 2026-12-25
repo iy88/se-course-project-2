@@ -131,7 +131,13 @@ public interface ModelBudgetPort {
     }
 
     record Usage(Long tokensIn, Long tokensOut, Long totalTokens, Long imageInputTokens,
-            Long rerankQueryUnits, Long rerankDocumentUnits, Long cacheHitTokens) {
+            Long rerankQueryUnits, Long rerankDocumentUnits, Long cacheHitTokens, Long reasoningTokens) {
+        public Usage(Long tokensIn, Long tokensOut, Long totalTokens, Long imageInputTokens,
+                Long rerankQueryUnits, Long rerankDocumentUnits, Long cacheHitTokens) {
+            this(tokensIn, tokensOut, totalTokens, imageInputTokens, rerankQueryUnits, rerankDocumentUnits,
+                    cacheHitTokens, null);
+        }
+
         public Usage(Long tokensIn, Long tokensOut, Long totalTokens, Long imageInputTokens,
                 Long rerankQueryUnits, Long rerankDocumentUnits) {
             this(tokensIn, tokensOut, totalTokens, imageInputTokens, rerankQueryUnits, rerankDocumentUnits, null);
@@ -140,6 +146,7 @@ public interface ModelBudgetPort {
         public static final Usage EMPTY = new Usage(null, null, null, null, null, null);
 
         public Usage {
+            requireNonNegative(reasoningTokens, "reasoningTokens");
             requireNonNegative(cacheHitTokens, "cacheHitTokens");
             if (cacheHitTokens != null && cacheHitTokens > (tokensIn == null ? 0L : tokensIn)) {
                 throw new IllegalArgumentException("Cache-hit tokens must be included in input tokens");

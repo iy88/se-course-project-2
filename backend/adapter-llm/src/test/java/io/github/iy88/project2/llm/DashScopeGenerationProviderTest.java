@@ -136,9 +136,48 @@ class DashScopeGenerationProviderTest {
             assertEquals("question", user.getContent().get(1).get("text"));
             var history = (MultiModalMessage) param.getMessages().get(2);
             assertEquals("assistant", history.getRole());
-            assertEquals("prior answer", history.getContent().get(0).get("text"));
+            assertEquals(List.of(Map.of("text", "prior answer")), history.getContent());
+            assertNull(history.getReasoningContent());
             var followUp = (MultiModalMessage) param.getMessages().get(3);
             assertEquals("follow up", followUp.getContent().get(0).get("text"));
+        }
+    }
+
+    @Test
+    void threeTurnsKeepTheExactSdkMessagePrefixForNativeAndMergedUsers() throws Exception {
+        for (String model : List.of("qwen3.8-flash", "qwen-vl-max")) {
+            try (var conversations = mockConstruction(MultiModalConversation.class);
+                    var rerankers = mockConstruction(TextReRank.class)) {
+                var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+                var client = conversations.constructed().getFirst();
+                assertEquals(1, rerankers.constructed().size());
+                var output = chunk("req-prefix", "ok", null, "stop", null);
+                when(client.streamCall(any(MultiModalConversationParam.class))).thenReturn(Flowable.just(output));
+                var messages = new ArrayList<>(List.of(Message.system("system"),
+                        Message.user("origin"), Message.user("attachment"),
+                        Message.user("evidence one", List.of(new Image("image/png", new byte[] {1}))),
+                        Message.user("first")));
+                for (int turn = 1; turn <= 3; turn++) {
+                    provider.stream(new GenerationRequest(List.copyOf(messages), model, 512), ignored -> { });
+                    messages.add(Message.assistant("answer " + turn));
+                    if (turn == 1) {
+                        messages.add(Message.user("weakly relevant"));
+                    }
+                    messages.add(Message.user("next " + turn));
+                }
+                var captor = ArgumentCaptor.forClass(MultiModalConversationParam.class);
+                verify(client, org.mockito.Mockito.times(3)).streamCall(captor.capture());
+                List<?> previous = List.of();
+                for (var request : captor.getAllValues()) {
+                    var current = request.getMessages().stream().map(MultiModalMessage.class::cast)
+                            .map(m -> List.of(m.getRole(), m.getContent())).toList();
+                    assertEquals(previous, current.subList(0, previous.size()));
+                    if (!previous.isEmpty()) {
+                        assertEquals("assistant", current.get(previous.size()).getFirst());
+                    }
+                    previous = current;
+                }
+            }
         }
     }
 
@@ -733,6 +772,20 @@ class DashScopeGenerationProviderTest {
 
             assertEquals(new Usage(30L, 5L, 35L, 4L, 2L, 3L), result.usage());
             assertEquals("ok", result.content());
+        }
+    }
+
+    @Test
+    void inconsistentReasoningCannotCorruptTheAnswerOrItsReportedTotal() throws Exception {
+        try (var conversations = mockConstruction(MultiModalConversation.class);
+                var _ = mockConstruction(TextReRank.class)) {
+            var provider = new DashScopeGenerationProvider(ENDPOINT, "fixture", 5000);
+            var client = conversations.constructed().getFirst();
+            var last = chunk("req-inconsistent", "answer", null, "stop", usage(30, 5, 35, 4, 2, 6));
+            when(client.streamCall(any(MultiModalConversationParam.class))).thenReturn(Flowable.just(last));
+            var result = provider.stream(request(), ignored -> { });
+            assertEquals("answer", result.content());
+            assertEquals(new Usage(30L, 5L, 35L, 4L, 2L, null), result.usage());
         }
     }
 

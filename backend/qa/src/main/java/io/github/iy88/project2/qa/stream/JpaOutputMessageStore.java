@@ -123,23 +123,29 @@ public final class JpaOutputMessageStore implements QaPorts.OutputMessageStore {
                 WHERE message_id = ? AND sealed_at IS NULL
                   AND message_status IN ('PREPARING', 'STREAMING')
                   AND role = 'ASSISTANT' AND source = 'ASSISTANT_OUTPUT'
-                  AND answer_version_id IS NOT NULL
-                """).setParameter(1, status).setParameter(2, messageId).executeUpdate();
+                  AND answer_version_id = message_id
+                  AND (? <> 'COMPLETED' OR content ~ '[^[:space:]]')
+                """).setParameter(1, status).setParameter(2, messageId).setParameter(3, status)
+                .executeUpdate();
         if (updated == 1) {
             return;
         }
         List<?> rows = em.createNativeQuery("""
-                SELECT message_status, role, source, answer_version_id
+                SELECT message_status, role, source, answer_version_id, content, sealed_at
                 FROM public.qa_llm_message WHERE message_id = ?
                 """).setParameter(1, messageId).getResultList();
         if (rows.isEmpty()) {
-            return;
+            if ("FAILED".equals(status)) {
+                return;
+            }
+            throw new StreamException(StreamException.Code.TERMINAL_CONFLICT, "missing answer output");
         }
         Object[] row = (Object[]) rows.getFirst();
         if (!status.equals(text(row[0]))
                 || !ROLE_ASSISTANT.equals(text(row[1]))
                 || !SOURCE_ASSISTANT_OUTPUT.equals(text(row[2]))
-                || uuid(row[3]) == null) {
+                || !messageId.equals(uuid(row[3])) || row[5] == null
+                || ("COMPLETED".equals(status) && (row[4] == null || text(row[4]).isBlank()))) {
             throw new StreamException(StreamException.Code.TERMINAL_CONFLICT,
                     "output message already sealed with a different terminal state");
         }

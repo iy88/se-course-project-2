@@ -10,6 +10,30 @@ import org.springframework.mock.env.MockEnvironment;
 
 class DatabasePoolSettingsTest {
 
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-1", "3", "4", "2147483647", "bad"})
+    void apiRejectsInvalidReadBudgetsAgainstTheEffectivePoolOnly(String value) {
+        var env = new MockEnvironment().withProperty("APP_ROLE", "api")
+                .withProperty("DATABASE_POOL_MAX_SIZE", "16")
+                .withProperty("API_DATABASE_POOL_MAX_SIZE", "4")
+                .withProperty("QA_SSE_MAX_CONCURRENT_READS", value);
+        assertThatThrownBy(() -> DatabasePoolSettings.from(env))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("QA_SSE_MAX_CONCURRENT_READS");
+        env.setProperty("APP_ROLE", "worker");
+        assertThat(DatabasePoolSettings.from(env).maxSize()).isEqualTo(16);
+    }
+
+    @Test
+    void apiAllowsTheBoundaryAndValidatesTheDefaultBudgetAgainstSharedPool() {
+        var env = new MockEnvironment().withProperty("DATABASE_POOL_MAX_SIZE", "3");
+        assertThatThrownBy(() -> DatabasePoolSettings.from(env))
+                .hasMessageContaining("QA_SSE_MAX_CONCURRENT_READS");
+        env.setProperty("QA_SSE_MAX_CONCURRENT_READS", "1");
+        assertThat(DatabasePoolSettings.from(env).maxSize()).isEqualTo(3);
+        assertThat(DatabasePoolSettings.sseConcurrentReads(env)).isOne();
+    }
+
     @Test
     void usesDocumentedDefaults() {
         var settings = DatabasePoolSettings.from(new MockEnvironment());

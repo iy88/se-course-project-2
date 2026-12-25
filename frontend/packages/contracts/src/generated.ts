@@ -2006,7 +2006,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** ST-06 admin model usage summary */
+        /**
+         * ST-06 admin model usage summary
+         * @description Per metric across totals, model groups and buckets: zero without applicable dispatches. Only generation has output and cache-hit tokens. Otherwise sum terminal reports including zero, or null if none. Count each terminal sent call missing any applicable field once in unknownUsage. PREPARED is separate and includes in-flight sends. Details stay nullable.
+         */
         get: operations["summarizeModelCalls"];
         put?: never;
         post?: never;
@@ -2130,7 +2133,7 @@ export interface paths {
         };
         /**
          * QA-03 subscribe QA session SSE
-         * @description On initial connection and reconnect, send the current cumulative snapshot first. Validate Last-Event-ID when supplied. Resume after the snapshot sequence regardless of the client cursor. Recheck ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. 429 QA_SSE_CONNECTION_LIMITED uses Retry-After. Closing the connection does not cancel generation.
+         * @description On initial connection and reconnect, send the current cumulative snapshot first. Validate Last-Event-ID when supplied. Resume after the snapshot sequence regardless of the client cursor. Recheck ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. Closing the connection does not cancel generation.
          */
         get: operations["streamQaSessionEvents"];
         put?: never;
@@ -3152,6 +3155,7 @@ export interface components {
                 replied: number;
             }[];
         };
+        /** @description Per metric across totals, model groups and buckets: zero without applicable dispatches. Only generation has output and cache-hit tokens. Otherwise sum terminal reports including zero, or null if none. Count each terminal sent call missing any applicable field once in unknownUsage. PREPARED is separate and includes in-flight sends. Details stay nullable. Omitted buckets have no calls. Only successful responses may be gap-filled with zero. */
         AdminModelDailyUsage: {
             /** Format: date-time */
             bucketFrom: string;
@@ -3163,11 +3167,11 @@ export interface components {
             failed: number;
             unknown: number;
             retried: number;
-            tokensIn: number;
-            tokensOut: number;
-            totalTokens: number;
+            tokensIn: number | null;
+            tokensOut: number | null;
+            totalTokens: number | null;
             unknownUsage: number;
-            cacheHitInputTokens: number;
+            cacheHitInputTokens: number | null;
             authorizedUnsentCount: number;
         };
         /** @description 仅用于课程草稿和管理员全部课程列表。离线目录或账号缺失时可省略邮箱。 */
@@ -9742,9 +9746,9 @@ export interface operations {
                         failed: number;
                         unknown: number;
                         retried: number;
-                        tokensIn: number;
-                        tokensOut: number;
-                        totalTokens: number;
+                        tokensIn: number | null;
+                        tokensOut: number | null;
+                        totalTokens: number | null;
                         unknownUsage: number;
                         byModel: {
                             provider: string;
@@ -9755,18 +9759,18 @@ export interface operations {
                             failed: number;
                             unknown: number;
                             retried: number;
-                            tokensIn: number;
-                            tokensOut: number;
-                            totalTokens: number;
+                            tokensIn: number | null;
+                            tokensOut: number | null;
+                            totalTokens: number | null;
                             unknownUsage: number;
-                            cacheHitInputTokens: number;
+                            cacheHitInputTokens: number | null;
                             authorizedUnsentCount: number;
                         }[];
                         /** Format: date-time */
                         asOf: string;
                         /** @description Only intervals with matching facts. Exact 24-hour windows use hourly intervals anchored at from. Other windows use Beijing calendar days clipped to the filter. */
                         daily?: components["schemas"]["AdminModelDailyUsage"][];
-                        cacheHitInputTokens: number;
+                        cacheHitInputTokens: number | null;
                         authorizedUnsentCount: number;
                     };
                 };
@@ -10058,7 +10062,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            429: components["responses"]["RateLimited"];
             503: components["responses"]["Unavailable"];
         };
     };

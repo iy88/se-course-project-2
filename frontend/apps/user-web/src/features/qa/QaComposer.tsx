@@ -142,7 +142,6 @@ export function QaComposer({
           onTogglePreview={editor.togglePreview}
           streamStatus={streamStatus}
           contextUsage={contextUsage}
-          thinkingLevel={effectiveOptions.thinkingLevel}
           editing={editing}
           sending={sending}
           generating={generating}

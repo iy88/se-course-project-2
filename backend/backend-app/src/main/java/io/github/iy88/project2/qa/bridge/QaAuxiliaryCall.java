@@ -116,6 +116,11 @@ final class QaAuxiliaryCall {
             return QaModelCalls.ProviderReply.failure(call.stage() + "_RESPONSE_INVALID", false);
         }
         String text = reply.text().isBlank() ? collected.toString() : reply.text();
+        if (text.isBlank()) {
+            partialOutput(callId);
+            return new QaModelCalls.ProviderReply(false, reply.usage().toBudgetUsage(), reply.providerRequestId(),
+                    call.stage() + "_RESPONSE_INVALID", false, false, null);
+        }
         String thought = planThinking(reply, collectedThinking);
         textRef.set(text);
         recordCompleteOutput(callId, text, thought);
@@ -133,9 +138,6 @@ final class QaAuxiliaryCall {
 
     private void recordCompleteOutput(UUID callId, String text, String thought) {
         if (!trace.enabled() || !tracePrepared.get()) {
-            return;
-        }
-        if (text.isEmpty() && thought == null) {
             return;
         }
         try {

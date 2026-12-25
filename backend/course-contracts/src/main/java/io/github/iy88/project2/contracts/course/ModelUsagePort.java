@@ -40,13 +40,14 @@ public interface ModelUsagePort {
 
     record AttemptPage(List<Attempt> items, long total, boolean hasNext, Instant asOf) { }
 
-    // Token sums are always numeric: missing usage contributes 0, while unknownUsageCount separately
-    // counts sent attempts without a reported total. PREPARED attempts never contribute usage.
+    // No applicable sends yield zero. Otherwise sum only reported values, or null if absent.
+    // unknownUsageCount counts terminal sent
+    // attempts missing any applicable field once. PREPARED attempts never contribute usage.
     // authorizedUnsentCount counts attempts that passed authorization but never confirmed dispatch;
     // those attempts are excluded from sentCount and keep provider delivery unknown.
     record UsageTotals(long preparedCount, long sentCount, long succeededCount, long failedCount, long unknownOutcomeCount,
-            long retryCount, long tokensIn, long tokensOut, long totalTokens, long unknownUsageCount,
-            long cacheHitInputTokens, long authorizedUnsentCount) { }
+            long retryCount, Long tokensIn, Long tokensOut, Long totalTokens, long unknownUsageCount,
+            Long cacheHitInputTokens, long authorizedUnsentCount) { }
 
     record ModelTotals(String provider, String model, UsageTotals totals) { }
 

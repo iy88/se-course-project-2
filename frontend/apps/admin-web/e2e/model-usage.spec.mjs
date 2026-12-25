@@ -49,7 +49,8 @@ test.describe("模型用量汇总与明细", () => {
     await expect(metric(page, "输入 Token")).toHaveText("616");
     await expect(metric(page, "输出 Token")).toHaveText("17");
     await expect(metric(page, "总 Token")).toHaveText("633");
-    await expect(metric(page, "用量未知条数")).toHaveText("3");
+    await expect(metric(page, "用量未知条数")).toHaveText("4");
+    await expect(page.getByText(/4 次调用存在用量缺失/)).toBeVisible();
 
     const byModel = page.getByRole("table", { name: "按模型汇总" });
     await expect(byModel.locator("tbody tr")).toHaveCount(3);
@@ -149,6 +150,101 @@ test.describe("模型用量明细与筛选", () => {
     await expect(page.getByText(/第 1 \/ 2 页/)).toBeVisible();
   });
 
+  test("相同模型 ID 的不同供应商作为独立选项筛选并重置分页", checkSharedModelFilters);
+});
+
+test.describe("模型用量窗口边界", () => {
+  test("无调用返回零，成功趋势仅为空时段补零", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.state.modelCalls = [];
+    server.signInAs("ADMIN");
+    await page.goto(USAGE_BASE);
+    for (const label of [
+      "输入 Token",
+      "输出 Token",
+      "总 Token",
+      "缓存命中 Token",
+      "用量未知条数",
+    ]) {
+      await expect(metric(page, label)).toHaveText("0");
+    }
+    await expect(page.locator('.daily-chart-bar[data-series="calls"][data-value="0"]')).toHaveCount(
+      24,
+    );
+  });
+
+  test("已发送未结束与部分缺报分开，实报零保留", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    const [first, second] = sharedModelCalls();
+    const missing = {
+      tokensIn: null,
+      tokensOut: null,
+      totalTokens: null,
+      cacheHitInputTokens: null,
+    };
+    server.state.modelCalls = [
+      { ...first, tokensOut: 0, cacheHitInputTokens: 0, totalTokens: 11 },
+      { ...second, ...missing, tokensIn: 3 },
+      {
+        ...first,
+        ...missing,
+        callId: "f3000000-0000-4000-8000-000000000007",
+        outcome: "PREPARED",
+        endedAt: null,
+      },
+    ];
+    server.signInAs("ADMIN");
+    await page.goto(USAGE_BASE);
+    await expect(metric(page, "已发送未结束")).toHaveText("1");
+    await expect(metric(page, "未出站")).toHaveText("0");
+    await expect(metric(page, "输入 Token")).toHaveText("14");
+    await expect(metric(page, "输出 Token")).toHaveText("0");
+    await expect(metric(page, "总 Token")).toHaveText("11");
+    await expect(metric(page, "用量未知条数")).toHaveText("1");
+    await expect(page.getByText(/1 次调用存在用量缺失/)).toBeVisible();
+    await expect(page.locator('.daily-chart-bar[data-series="calls"][data-value="3"]')).toHaveCount(
+      1,
+    );
+  });
+
+  test("汇总和趋势请求失败时不补零", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    server.signInAs("ADMIN");
+    await page.route("**/admin/llm-calls/summary**", (route) =>
+      route.fulfill({ status: 503, json: { code: "UNAVAILABLE", message: "统计服务不可用" } }),
+    );
+    await page.goto(USAGE_BASE);
+    await expect(page.getByRole("button", { name: "重试", exact: true })).toHaveCount(2);
+    await expect(page.locator(".summary-metric")).toHaveCount(0);
+    await expect(page.locator(".daily-chart-bar")).toHaveCount(0);
+  });
+});
+
+test.describe("模型用量缺报与零值", () => {
+  test("成功出站但供应商缺用量时汇总和图表不显示零", async ({ page }) => {
+    const server = await mockAdminApi(page);
+    const [first] = sharedModelCalls();
+    server.state.modelCalls.push({
+      ...first,
+      purpose: "QA_GENERATION",
+      tokensIn: null,
+      tokensOut: null,
+      totalTokens: null,
+      cacheHitInputTokens: null,
+    });
+    server.signInAs("ADMIN");
+    await page.goto(USAGE_BASE);
+    await page.getByLabel("用途").selectOption("QA_GENERATION");
+    await page.getByRole("button", { name: "查询" }).click();
+    await expect(metric(page, "用量未知条数")).toHaveText("1");
+    await expect(metric(page, "总 Token")).toHaveText("未报告");
+    await expect(page.locator('[data-chart="tokens"] [data-series="totalTokens"]')).toHaveAttribute(
+      "data-value",
+      "",
+    );
+    await expect(page.locator('[data-chart="tokens"] .model-comparison-fill')).toHaveCount(0);
+  });
+
   test("按问答用途查看实际发送和缓存命中，零与未知分开", async ({ page }) => {
     const server = await mockAdminApi(page);
     await page.setViewportSize({ width: 390, height: 850 });
@@ -191,8 +287,6 @@ test.describe("模型用量明细与筛选", () => {
       );
     }
   });
-
-  test("相同模型 ID 的不同供应商作为独立选项筛选并重置分页", checkSharedModelFilters);
 });
 
 function sharedModelCalls() {

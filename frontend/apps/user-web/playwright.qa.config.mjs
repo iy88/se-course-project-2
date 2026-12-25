@@ -11,7 +11,12 @@ export default defineConfig({
   projects: [
     {
       name: "regression",
-      testMatch: ["**/qa.spec.mjs", "**/qa-attachments.spec.mjs", "**/qa-options.spec.mjs"],
+      testMatch: [
+        "**/qa.spec.mjs",
+        "**/qa-attachments.spec.mjs",
+        "**/qa-options.spec.mjs",
+        "**/qa-usage.spec.mjs",
+      ],
     },
     { name: "screenshots", testMatch: "**/qa-screenshots.spec.mjs" },
   ],

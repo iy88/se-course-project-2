@@ -243,7 +243,31 @@ class PostgresqlIT {
         assertLearningHistory(jdbc);
         assertQaSeed(jdbc);
         assertSeededTitles(jdbc);
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
+        assertRecordedOutputs(jdbc);
+        assertEquals(90, jdbc.queryForObject("SELECT count(*) FROM public.model_attempt", Integer.class));
+    }
+
+    private static void assertRecordedOutputs(JdbcTemplate jdbc) {
+        var named = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);
+        var rows = jdbc.queryForList("""
+                SELECT generation_id, task_id, answer_version_id FROM public.qa_llm_call_trace
+                WHERE purpose = 'QA_GENERATION'
+                """);
+        assertEquals(8, rows.size());
+        for (var row : rows) {
+            var params = new HashMap<String, Object>();
+            params.put("generationId", row.get("generation_id"));
+            params.put("taskId", row.get("task_id"));
+            params.put("answerId", row.get("answer_version_id"));
+            params.put("sealed", true);
+            String check = io.github.iy88.project2.qa.generation.QaGenerationRepository.RECORDED_OUTPUT;
+            assertEquals(true, named.queryForObject(check, params, Boolean.class));
+            params.put("sealed", false);
+            assertEquals(false, named.queryForObject(check, params, Boolean.class));
+            params.put("sealed", true);
+            params.put("taskId", UUID.randomUUID());
+            assertEquals(false, named.queryForObject(check, params, Boolean.class));
+        }
     }
 
     private static void assertDemoCourseCatalog(JdbcTemplate jdbc) {
@@ -322,16 +346,18 @@ class PostgresqlIT {
                 """, String.class, student + "@example.test");
     }
 
-    private static void assertSeededTitles(JdbcTemplate jdbc) throws IOException {
-        var samples = DemoQaAssets.readResponses();
-        for (var first : List.of(samples.section(), samples.guide(), samples.archived(),
-                samples.field5(), samples.field0())) {
-            assertEquals(first.generatedTitle(), jdbc.queryForObject("""
-                    SELECT s.generated_title FROM public.qa_session s
-                    JOIN public.qa_question_version q ON q.session_id = s.id AND q.id = s.title_question_id
-                    WHERE q.parent_answer_id IS NULL AND q.version_no = 1 AND q.prompt_markdown = ?
-                    """, String.class, first.question()));
-        }
+    private static void assertSeededTitles(JdbcTemplate jdbc) {
+        assertEquals(5, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_session s
+                JOIN public.qa_question_version q ON q.session_id = s.id AND q.id = s.title_question_id
+                JOIN public.qa_generation g ON g.question_version_id = q.id
+                JOIN public.qa_title_task t ON t.generation_id = g.id AND t.task_state = 'SUCCEEDED'
+                JOIN public.qa_llm_call c ON c.generation_id = t.generation_id AND c.stage = 'TITLE'
+                    AND t.call_id = c.call_id
+                JOIN public.model_attempt a ON a.call_id = c.call_id AND a.purpose = 'QA_TITLE'
+                WHERE q.parent_answer_id IS NULL AND q.version_no = 1 AND length(s.generated_title) > 0
+                    AND a.outcome = 'SUCCEEDED' AND a.tokens_in > 0 AND a.tokens_out > 0
+                """, Integer.class));
     }
 
     private void assertQaSeed(JdbcTemplate jdbc) {
@@ -344,26 +370,24 @@ class PostgresqlIT {
                 """, Integer.class, student));
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_session
-                WHERE origin_type = 'SECTION' AND archived_at IS NULL AND history_revision = 2
+                WHERE origin_type = 'SECTION' AND archived_at IS NULL AND history_revision = 4
                   AND active_answer_id IS NOT NULL
                 """, Integer.class));
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_session session
                 JOIN public.qa_answer_version answer ON answer.id = session.active_answer_id
                 JOIN public.qa_llm_message message ON message.answer_version_id = answer.id
-                WHERE session.origin_type = 'SECTION' AND answer.state = 'FAILED'
-                  AND answer.failure_code = 'QA_GENERATION_FAILED'
-                  AND message.message_status = 'FAILED'
-                  AND message.content LIKE '如果林下读数缺失，%还需要结合'
+                WHERE session.origin_type = 'SECTION' AND answer.state = 'COMPLETED'
+                  AND message.message_status = 'COMPLETED' AND length(message.content) > 0
                 """, Integer.class));
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_session
-                WHERE origin_type = 'MATERIAL' AND archived_at IS NULL AND history_revision = 3
+                WHERE origin_type = 'MATERIAL' AND archived_at IS NULL AND history_revision = 6
                   AND course_id IS NOT NULL AND material_version_id IS NOT NULL AND section_id IS NULL
                 """, Integer.class));
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_session
-                WHERE origin_type = 'DIRECT' AND history_revision = 2
+                WHERE origin_type = 'DIRECT' AND history_revision = 3
                   AND archived_at IS NOT NULL AND archive_reason = 'ATTACHMENT_UNAVAILABLE'
                   AND course_id IS NULL AND section_id IS NULL AND material_version_id IS NULL
                 """, Integer.class));
@@ -374,18 +398,34 @@ class PostgresqlIT {
 
         assertEquals(7, jdbc.queryForObject("SELECT count(*) FROM public.qa_question_version", Integer.class));
         assertEquals(8, jdbc.queryForObject("SELECT count(*) FROM public.qa_answer_version", Integer.class));
-        assertEquals(7, jdbc.queryForObject("""
+        assertEquals(8, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_answer_version
                 WHERE state = 'COMPLETED' AND failure_code IS NULL AND ended_at IS NOT NULL
                 """, Integer.class));
-        assertEquals(1, jdbc.queryForObject("""
+        assertEquals(0, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_answer_version
                 WHERE state = 'FAILED' AND failure_code = 'QA_GENERATION_FAILED' AND ended_at IS NOT NULL
                 """, Integer.class));
         assertEquals(0, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_answer_version WHERE state IN ('QUEUED', 'RUNNING')
                 """, Integer.class));
-        assertEquals(8, jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_message", Integer.class));
+        assertEquals(46, jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_message", Integer.class));
+        assertEquals(List.of("APPLICATION_CONTEXT=12", "ASSISTANT_OUTPUT=8", "EFFECTIVE_INPUT=5",
+                "PLAN_OUTPUT=2", "QUESTION_VERSION=7", "SYSTEM_TEMPLATE=7", "TITLE_OUTPUT=5"),
+                jdbc.queryForList("SELECT source || '=' || count(*) FROM public.qa_llm_message"
+                        + " GROUP BY source ORDER BY source", String.class));
+        assertEquals(8, jdbc.queryForObject("""
+                SELECT count(*) FROM public.model_completion_receipt r
+                JOIN public.model_attempt a ON a.task_id = r.task_id AND a.purpose = 'QA_GENERATION'
+                JOIN public.qa_generation g ON g.id = r.generation_id AND g.answer_version_id = a.answer_version_id
+                JOIN public.qa_stream_event e ON e.answer_version_id = g.answer_version_id AND e.event_type = 'completed'
+                WHERE (e.payload->'contextUsage'->>'usedInputTokens')::bigint =
+                    CASE WHEN g.effective_thinking_level = 'OFF' THEN a.total_tokens
+                         ELSE a.total_tokens - a.reasoning_tokens END
+                  AND g.stream_attempt_id = r.attempt_id AND g.committed_batch_no = r.final_batch_no
+                  AND g.stream_producer_execution_epoch = r.producer_execution_epoch
+                  AND a.tokens_in IS NOT NULL AND a.tokens_out IS NOT NULL AND a.outcome = 'SUCCEEDED'
+                """, Integer.class));
         assertEquals(8, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_llm_message message
                 JOIN public.qa_answer_version answer ON answer.id = message.answer_version_id
@@ -409,7 +449,7 @@ class PostgresqlIT {
                     AND activity.actor_id = owner.id AND activity.question_version_id = generation.question_version_id
                 LEFT JOIN public.student_question_projection projection ON projection.event_id = activity.event_id
                 WHERE session.origin_type = 'COURSE' AND session.course_id = activity.course_id
-                  AND session.history_revision = 1 AND session.archived_at IS NULL
+                  AND session.history_revision = 2 AND session.archived_at IS NULL
                   AND session.section_id IS NULL AND session.material_version_id IS NULL
                   AND generation.state = 'COMPLETED' AND generation.access_level = activity.actor_role_snapshot
                   AND ((owner.email_normalized = 'field0@example.test' AND generation.access_level = 'TEACHER'
@@ -425,16 +465,22 @@ class PostgresqlIT {
         assertEquals(0, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_generation WHERE state IN ('QUEUED', 'RUNNING')
                 """, Integer.class));
-        assertEquals(8, jdbc.queryForObject("""
+        String version = jdbc.queryForObject("SELECT DISTINCT options_version FROM public.qa_generation", String.class);
+        assertTrue(version.startsWith("qa-generation-options-v2:"));
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT count(*) FROM public.qa_generation
+                WHERE effective_query_rewrite_enabled AND effective_thinking_level = 'OFF'
+                  AND requested_query_rewrite_enabled AND requested_thinking_level = 'OFF'
+                """, Integer.class));
+        assertEquals(6, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_generation
                 WHERE stage = 'TERMINAL' AND ended_at IS NOT NULL
                   AND requested_query_rewrite_enabled = false AND requested_thinking_level IS NULL
                   AND effective_query_rewrite_enabled = false
                   AND effective_thinking_level = 'MEDIUM'
-                  AND options_version = 'qa-generation-options-v2'
                   AND options_fingerprint = ?
                 """, Integer.class, QaGenerationOptions.fingerprint(QaGenerationOptions.Request.defaults(),
-                        new QaGenerationOptions.Effective(false, "MEDIUM"), "qa-generation-options-v2")));
+                        new QaGenerationOptions.Effective(false, "MEDIUM"), version)));
         assertEquals(10, jdbc.queryForObject("SELECT count(*) FROM public.qa_generation_context", Integer.class));
         assertEquals(0, jdbc.queryForObject(
                 "SELECT count(*) FROM public.qa_generation_context WHERE question_version_id IS NULL AND answer_version_id IS NULL",
@@ -458,18 +504,18 @@ class PostgresqlIT {
     }
 
     private void assertCitationsAndAttachments(JdbcTemplate jdbc, UUID student) {
-        assertEquals(8, jdbc.queryForObject("SELECT count(*) FROM public.qa_citation", Integer.class));
-        assertEquals(8, jdbc.queryForObject("""
+        assertEquals(7, jdbc.queryForObject("SELECT count(*) FROM public.qa_citation", Integer.class));
+        assertEquals(7, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_citation citation
                 JOIN public.material_file file ON file.id = citation.material_file_id
                 JOIN public.material_version version ON version.id = citation.material_version_id
                 WHERE file.version_id = citation.material_version_id
                   AND version.material_id = citation.material_id
                   AND citation.ordinal IS NOT NULL
-                  AND citation.course_title_snapshot = '城市热岛调查：从校园出发'
+                  AND citation.file_name_snapshot IS NOT NULL
                 """, Integer.class));
-        assertEquals(7, jdbc.queryForObject("SELECT count(*) FROM public.qa_answer_basis", Integer.class));
-        assertEquals(5, jdbc.queryForObject("""
+        assertEquals(6, jdbc.queryForObject("SELECT count(*) FROM public.qa_answer_basis", Integer.class));
+        assertEquals(6, jdbc.queryForObject("""
                 SELECT count(*) FROM public.qa_llm_message message
                 JOIN public.qa_answer_version answer ON answer.id = message.answer_version_id
                 WHERE answer.state = 'COMPLETED' AND position('[cite:' in message.content) > 0
@@ -585,10 +631,10 @@ class PostgresqlIT {
                 SELECT count(*) FROM public.account_llm_quota_window
                 WHERE window_type = 'FIVE_HOUR' AND window_end - window_start = interval '5 hours'
                 """, Integer.class));
-        assertEquals(0, jdbc.queryForObject("""
+        assertEquals(36, jdbc.queryForObject("""
                 SELECT count(*) FROM public.account_llm_budget_reservation
                 """, Integer.class));
-        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_call", Integer.class));
+        assertEquals(23, jdbc.queryForObject("SELECT count(*) FROM public.qa_llm_call", Integer.class));
         assertDemoQuotaStates(jdbc);
     }
 
@@ -625,20 +671,15 @@ class PostgresqlIT {
                 JOIN public.account_llm_quota_window short_window ON short_window.window_id = state.five_hour_window_id
                 WHERE weekly.account_id = account.id AND short_window.account_id = account.id
                   AND weekly.reserved_cost = 0 AND short_window.reserved_cost = 0
-                  AND state.last_used_at IS NULL AND consumption.last_consumed_at IS NULL
-                  AND short_window.window_start >= weekly.window_start + interval '5 hours'
+                  AND state.last_used_at IS NOT NULL AND consumption.last_consumed_at IS NOT NULL
+                  AND short_window.window_start = weekly.window_start
                   AND short_window.window_start <= statement_timestamp() AND short_window.window_end < weekly.window_end
                   AND weekly.window_end > statement_timestamp() AND short_window.window_end > statement_timestamp()
-                  AND weekly.settled_cost >= short_window.settled_cost
-                  AND ((account.email_normalized = 'field0@example.test'
-                        AND weekly.settled_cost = weekly.cost_limit * 0.20
-                        AND short_window.settled_cost = LEAST(weekly.settled_cost, short_window.cost_limit * 0.35))
-                    OR (account.email_normalized = 'field5@example.test'
-                        AND weekly.settled_cost = GREATEST(weekly.cost_limit * 0.40, short_window.cost_limit)
-                        AND short_window.settled_cost = short_window.cost_limit)
-                    OR (account.email_normalized = 'student@example.test'
-                        AND weekly.settled_cost = weekly.cost_limit * 0.10
-                        AND short_window.settled_cost = LEAST(weekly.settled_cost, short_window.cost_limit * 0.05)))
+                  AND weekly.settled_cost = short_window.settled_cost
+                  AND weekly.settled_cost = (SELECT sum(actual_cost) FROM public.model_attempt a
+                        WHERE a.account_id = account.id)
+                  AND short_window.settled_cost = (SELECT sum(cost_points) FROM public.account_llm_quota_usage u
+                        WHERE u.window_id = short_window.window_id)
                 ORDER BY account.email_normalized
                 """, String.class));
     }

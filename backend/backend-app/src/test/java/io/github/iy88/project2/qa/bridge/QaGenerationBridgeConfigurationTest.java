@@ -4,6 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.qa.QaPorts;
+import io.github.iy88.project2.qa.call.QaLlmTrace;
+import jakarta.persistence.EntityManager;
 import io.github.iy88.project2.qa.rag.QaMediaPort;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import java.util.List;
@@ -23,7 +26,7 @@ class QaGenerationBridgeConfigurationTest {
     }
 
     @Test
-    void assemblesRagPipelineWhenRetrievalAndMediaPortsExist() {
+    void assemblesRagPipelineWithTraceAndContentReaders() {
         runner.withPropertyValues("APP_ROLE=worker")
                 .withBean(EvidenceSearchPort.class, () -> new EvidenceSearchPort() {
                     @Override
@@ -32,6 +35,9 @@ class QaGenerationBridgeConfigurationTest {
                     }
                 })
                 .withBean(QaMediaPort.class, () -> mock(QaMediaPort.class))
+                .withBean(EntityManager.class, () -> mock(EntityManager.class))
+                .withBean(QaLlmTrace.class, () -> mock(QaLlmTrace.class))
+                .withBean(QaPorts.ContentReader.class, () -> mock(QaPorts.ContentReader.class))
                 .run(context -> {
                     assertThat(context).hasNotFailed();
                     assertThat(context).hasSingleBean(RagPipeline.class);

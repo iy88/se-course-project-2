@@ -247,6 +247,7 @@ qa	surefire	io.github.iy88.project2.qa.migration.QaKContractMigrationTest	unit	-
 qa	surefire	io.github.iy88.project2.qa.rag.ContextEngineeringTest	unit	-	0.113	6	0
 qa	surefire	io.github.iy88.project2.qa.rag.EvidenceFactCoverageTest	unit	-	0.053	4	0
 qa	surefire	io.github.iy88.project2.qa.rag.PathContextMeterTest	unit	-	0.026	3	0
+qa	surefire	io.github.iy88.project2.qa.rag.PromptHistoryTest	unit	-	-	-	-
 qa	surefire	io.github.iy88.project2.qa.rag.RagBoundaryTest	unit	-	0.155	15	0
 qa	surefire	io.github.iy88.project2.qa.rag.RagContractsTest	unit	-	0.013	3	0
 qa	surefire	io.github.iy88.project2.qa.rag.RagMultiturnRetrievalTest	unit	-	0.075	5	0

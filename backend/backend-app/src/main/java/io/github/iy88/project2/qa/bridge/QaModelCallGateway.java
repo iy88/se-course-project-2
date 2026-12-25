@@ -373,6 +373,9 @@ public final class QaModelCallGateway {
 
     static void requireSuccess(QaModelCalls.CallResult result, String fallbackCode,
             RuntimeException traceFailure) {
+        if (traceFailure != null) {
+            throw QaModelCallTrace.traceFailure(traceFailure);
+        }
         if (result != null && result.succeeded()) {
             return;
         }
@@ -385,7 +388,6 @@ public final class QaModelCallGateway {
                                 && !result.sent() && !result.providerInvoked()));
         GenerationWorkFailure failure = new GenerationWorkFailure(code, safeRetry,
                 safeRetry ? result.retryAt() : null);
-        QaModelCallTrace.attachSuppressed(failure, traceFailure);
         throw failure;
     }
 

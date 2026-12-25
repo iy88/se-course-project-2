@@ -9,29 +9,7 @@ import {
   unknownUsage,
 } from "./support/fake-qa-api.mjs";
 import { contextLimitAlert, setupQaPage as setup, sseFrame } from "./support/setup-qa-page.mjs";
-
-const userMessage = (overrides = {}) => ({
-  messageId: QA_IDS.question,
-  parentMessageId: null,
-  role: "USER",
-  text: "解释低通滤波",
-  attachments: [],
-  createdAt: new Date().toISOString(),
-  ...overrides,
-});
-
-const assistantMessage = (overrides = {}) => ({
-  messageId: QA_IDS.answer,
-  parentMessageId: QA_IDS.question,
-  role: "ASSISTANT",
-  status: "COMPLETED",
-  thinking: null,
-  content: "",
-  queryTokenUsage: unknownUsage(),
-  createdAt: new Date().toISOString(),
-  endedAt: new Date().toISOString(),
-  ...overrides,
-});
+import { assistantMessage, userMessage } from "./support/qa-message-fixtures.mjs";
 
 test("新会话延迟创建，超限和额度拒绝保留草稿", async ({ page }) => {
   const { qa } = await setup(page);
@@ -89,6 +67,20 @@ test("新会话延迟创建，超限和额度拒绝保留草稿", async ({ page 
   });
 });
 
+async function checkContextWindow(page) {
+  const ring = page.getByRole("button", { name: /上下文用量 14%/ });
+  await ring.click();
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toBeVisible();
+  await expect(tooltip).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(tooltip.locator("p")).toHaveText([
+    "上下文窗口",
+    "已用 14%（剩余 86%）",
+    "18K / 128K tokens",
+  ]);
+  await page.keyboard.press("Escape");
+}
+
 test("渲染会话、引用面板、上下文圆环、编辑分支和重新生成", async ({ page }) => {
   const { qa } = await setup(page);
   await page.goto(`/qa/${QA_IDS.session}`);
@@ -114,14 +106,7 @@ test("渲染会话、引用面板、上下文圆环、编辑分支和重新生�
   await page.getByRole("button", { name: "收起模型思考" }).click();
   await expect(page.getByText("先核对定义。")).toHaveCount(0);
 
-  const ring = page.getByRole("button", { name: /上下文用量 15%/ });
-  await ring.click();
-  const tooltip = page.getByRole("tooltip");
-  await expect(tooltip).toBeVisible();
-  await expect(tooltip).toContainText("上下文窗口");
-  await expect(tooltip).toContainText("已用 15%（剩余 85%）");
-  await expect(tooltip).toContainText("18k / 120k tokens");
-  await page.keyboard.press("Escape");
+  await checkContextWindow(page);
 
   await page.getByRole("button", { name: "查看引用 1" }).click();
   const citationPanel = page.getByRole("complementary", { name: "引用来源" });
@@ -172,10 +157,13 @@ test("渲染会话、引用面板、上下文圆环、编辑分支和重新生�
 
   // Switching back to the first version calls QA-06 and applies the returned snapshot.
   qa.answerSwitch(QA_IDS.session, {
-    [QA_IDS.answer]: completedSnapshot(),
+    [QA_IDS.answer]: completedSnapshot({ contextUsage: contextUsage(32000) }),
   });
   await page.getByRole("button", { name: "上一版本" }).first().click();
   await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "上下文用量 25%，已用 32K / 128K tokens" }),
+  ).toBeVisible();
   const switchRequest = qa.state.requests.find(
     (item) => item.method === "PUT" && item.pathname.endsWith("/active-answer"),
   );
@@ -340,7 +328,7 @@ test("SSE 增量幂等、完成事件与游标缺口重连", async ({ page }) =>
   await expect(page.getByText("已完成")).toHaveCount(0);
   await page.getByRole("button", { name: "查看用量" }).click();
   await expect(page.getByText("输入 30 · 输出 12 · 缓存命中 4")).toBeVisible();
-  await expect(page.getByRole("button", { name: /上下文用量 18%/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /上下文用量 17%/ })).toBeVisible();
   await expect(page.getByText("正在生成回答…")).toHaveCount(0);
 });
 

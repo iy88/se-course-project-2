@@ -170,8 +170,10 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 | `model_admission_bootstrap` | `admission_kind` | `initialized_at` |
 | `model_task` | `id` | `caller, request_id, business_ref, operation, stage, provider, model, state, deadline, dispatch_no, execution_epoch, execution_deadline, result_ref, created_at, ended_at, payload_hash` |
 | `model_task_item` | `id` | `task_id, ordinal, input_ref, state, attempt_count, result_ref, failure_code` |
-| `model_attempt` | `call_id` | `provider, model, operation, purpose, started_at, outcome, latency_ms, input_count, dimensions, tokens_in, tokens_out, total_tokens, provider_request_id, error_code, retry_of_call_id, request_key, account_id, budget_mode, pricing_version, estimated_cost, actual_cost, budget_reservation_id, authorized_at, send_before, task_id, item_id, answer_version_id, sent_at, ended_at, cache_hit_input_tokens, execution_epoch, outbound_state, provider_permit_ref, provider_permit_expires_at, lease_expires_at, input_credit_rate, output_credit_rate, cache_hit_credit_rate` |
+| `model_attempt` | `call_id` | `provider, model, operation, purpose, started_at, outcome, latency_ms, input_count, dimensions, tokens_in, tokens_out, total_tokens, reasoning_tokens, provider_request_id, error_code, retry_of_call_id, request_key, account_id, budget_mode, pricing_version, estimated_cost, actual_cost, budget_reservation_id, authorized_at, send_before, task_id, item_id, answer_version_id, sent_at, ended_at, cache_hit_input_tokens, execution_epoch, outbound_state, provider_permit_ref, provider_permit_expires_at, lease_expires_at, input_credit_rate, output_credit_rate, cache_hit_credit_rate` |
 | `model_completion_receipt` | `task_id` | `generation_id, attempt_id, producer_execution_epoch, final_batch_no, created_at` |
+
+`model_attempt.reasoning_tokens` 为可空的 `bigint`，仅记录生成调用回执中的思考 Token 数。实报值非负，且不能超过已知输出量或总量。未返回时保留 NULL。思考用量已包含在输出量中，费用和额度按原回执结算。
 
 ### V7 学习统计
 

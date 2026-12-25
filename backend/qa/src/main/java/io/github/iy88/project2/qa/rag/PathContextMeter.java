@@ -6,15 +6,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 
-/**
- * Real current-path context meter. It counts the fixed system prompt, effective history and a
- * pending user question through the shared {@link ContextMeter}. Path content is read only via
- * the public {@link PathContextReader}; missing session, attachment or counting dependencies
- * fail closed instead of exposing partial or fabricated usage.
- */
+/** Only preflight estimates pending input. Public snapshots use the completed tail's receipt. */
 public final class PathContextMeter implements QaPorts.ContextMeter {
     public static final String SYSTEM_PROMPT = PromptAssembler.SYSTEM_PROMPT;
+    private final Function<UUID, Long> retainedTokens;
     private final PathContextReader pathReader;
     private final ContextMeter meter;
     private final String systemPrompt;
@@ -28,18 +25,26 @@ public final class PathContextMeter implements QaPorts.ContextMeter {
 
     public PathContextMeter(PathContextReader pathReader, String systemPrompt,
             RagPipeline.ModelLimits thinkingLimits, RagPipeline.ModelLimits nonThinkingLimits) {
+        this(pathReader, systemPrompt, thinkingLimits, nonThinkingLimits, null);
+    }
+
+    public PathContextMeter(PathContextReader pathReader, String systemPrompt,
+            RagPipeline.ModelLimits thinkingLimits, RagPipeline.ModelLimits nonThinkingLimits,
+            Function<UUID, Long> retainedTokens) {
         // Current-path messages are text-only; an unexpected image overflows and fails closed.
         this(pathReader, new Utf8UpperBoundTokenCounter(Long.MAX_VALUE), systemPrompt, thinkingLimits,
-                nonThinkingLimits);
+                nonThinkingLimits, retainedTokens);
     }
 
     public PathContextMeter(PathContextReader pathReader, TokenCounter counter,
             String systemPrompt, RagPipeline.ModelLimits limits) {
-        this(pathReader, counter, systemPrompt, limits, null);
+        this(pathReader, counter, systemPrompt, limits, null, null);
     }
 
     private PathContextMeter(PathContextReader pathReader, TokenCounter counter, String systemPrompt,
-            RagPipeline.ModelLimits thinkingLimits, RagPipeline.ModelLimits nonThinkingLimits) {
+            RagPipeline.ModelLimits thinkingLimits, RagPipeline.ModelLimits nonThinkingLimits,
+            Function<UUID, Long> retainedTokens) {
+        this.retainedTokens = retainedTokens;
         this.pathReader = pathReader;
         this.meter = new ContextMeter(Objects.requireNonNull(counter, "counter"));
         this.systemPrompt = systemPrompt == null ? "" : systemPrompt;
@@ -51,12 +56,23 @@ public final class PathContextMeter implements QaPorts.ContextMeter {
     @Override
     public QaViews.ContextUsage measure(UUID sessionId, List<QaPorts.MessageRef> orderedPath,
             String pendingQuestionText, List<UUID> pendingAttachmentIds) {
-        if (pendingAttachmentIds != null && !pendingAttachmentIds.isEmpty()) {
-            // Pending attachments need the attachment slice's authorized media read. Fail closed
-            // rather than undercounting tokens until a public token source is available.
+        if (retainedTokens == null || thinkingLimits == null || sessionId == null
+                || orderedPath == null || orderedPath.isEmpty() || pendingQuestionText != null
+                || (pendingAttachmentIds != null && !pendingAttachmentIds.isEmpty())) {
             return QaViews.ContextUsage.unavailable();
         }
-        return measureKnown(sessionId, orderedPath, pendingQuestionText);
+        QaPorts.MessageRef tail = orderedPath.getLast();
+        if (!"ASSISTANT".equals(tail.role()) || tail.versionId() == null) {
+            return QaViews.ContextUsage.unavailable();
+        }
+        Long used = retainedTokens.apply(tail.versionId());
+        if (used == null || used <= 0 || used > thinkingLimits.contextLimitTokens()) {
+            return QaViews.ContextUsage.unavailable();
+        }
+        long limit = thinkingLimits.effectiveInputLimitTokens();
+        return new QaViews.ContextUsage(used, (long) thinkingLimits.contextLimitTokens(),
+                limit, Math.max(0L, limit - used), (long) thinkingLimits.maxOutputTokens(),
+                "EXACT", nonThinkingInputLimitTokens);
     }
 
     @Override

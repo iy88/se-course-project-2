@@ -236,7 +236,7 @@ export function replyDurationText(seconds: number | null): string {
   return `${trimmedDecimal(seconds / 86_400)} 天`;
 }
 
-/** Aggregate Token sums count missing usage as 0; the unknown count stays a separate field. */
+/** Only reported token counts contribute to aggregates. A null sum has no observations. */
 export function statisticsTokenText(value: number | null): string {
-  return groupedCountText(value ?? 0);
+  return value === null ? "未报告" : groupedCountText(value);
 }

@@ -64,6 +64,7 @@ class GenerationProviderContractTest {
         assertEquals(120L, budget.totalTokens());
         assertEquals(7L, budget.imageInputTokens());
         assertEquals(40L, budget.cacheHitTokens());
+        assertEquals(5L, budget.reasoningTokens());
         assertEquals(usage, JSON.readValue(JSON.writeValueAsString(usage),
                 GenerationProvider.Usage.class));
         var result = new GenerationProvider.RerankResult("req-1",

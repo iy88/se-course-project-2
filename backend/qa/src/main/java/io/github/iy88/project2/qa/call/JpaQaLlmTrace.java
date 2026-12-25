@@ -101,7 +101,7 @@ public class JpaQaLlmTrace implements QaLlmTrace {
         Instant createdAt = call.startedAt() == null ? now : call.startedAt();
         Instant updatedAt = latest(createdAt, call.sentAt(), call.endedAt());
         Instant outputBoundAt = outputBoundAt(call, outputStatus, now);
-        entities.createNativeQuery("""
+        int inserted = entities.createNativeQuery("""
                 INSERT INTO public.qa_llm_call
                     (call_id, generation_id, stage, call_status, output_status,
                      output_message_id, output_bound_at, created_at, updated_at)
@@ -118,6 +118,9 @@ public class JpaQaLlmTrace implements QaLlmTrace {
                 .setParameter("createdAt", createdAt)
                 .setParameter("updatedAt", updatedAt)
                 .executeUpdate();
+        if (inserted != 1) {
+            throw new IllegalStateException("QA_CALL_TRACE_FAILED");
+        }
     }
 
     private static Instant outputBoundAt(QaPorts.LlmCall call, QaPorts.OutputStatus outputStatus,
@@ -275,7 +278,7 @@ public class JpaQaLlmTrace implements QaLlmTrace {
     private void insertMessage(UUID messageId, String role, String status, String content,
             String thinking, UUID answerVersionId, String source, UUID sourceVersionId,
             Instant now) {
-        entities.createNativeQuery("""
+        int inserted = entities.createNativeQuery("""
                 INSERT INTO public.qa_llm_message
                     (message_id, role, message_status, content, thinking, source,
                      source_version_id, answer_version_id, created_at, updated_at, sealed_at)
@@ -294,6 +297,9 @@ public class JpaQaLlmTrace implements QaLlmTrace {
                 .setParameter("updatedAt", now)
                 .setParameter("sealedAt", now)
                 .executeUpdate();
+        if (inserted != 1) {
+            throw new IllegalStateException("QA_CALL_TRACE_FAILED");
+        }
     }
 
     private void upsertCallInput(UUID callId, int ordinal, UUID messageId) {
@@ -474,16 +480,32 @@ public class JpaQaLlmTrace implements QaLlmTrace {
     @Transactional
     public void promoteGenerationOutputInTx(UUID answerVersionId) {
         Objects.requireNonNull(answerVersionId, "answerVersionId");
-        entities.createNativeQuery("""
+        int updated = entities.createNativeQuery("""
                 UPDATE public.qa_llm_call c
                 SET output_status = 'COMPLETE', updated_at = GREATEST(c.updated_at, clock_timestamp())
-                WHERE c.output_message_id = :messageId
-                  AND c.stage = 'GENERATE'
-                  AND c.output_status = 'PARTIAL'
+                WHERE c.output_message_id = :messageId AND c.call_status = 'SUCCEEDED'
+                  AND c.stage = 'GENERATE' AND c.output_status = 'PARTIAL'
                   AND EXISTS (SELECT 1 FROM public.qa_llm_message m
-                      WHERE m.message_id = c.output_message_id
+                      WHERE m.message_id = c.output_message_id AND m.answer_version_id = :messageId
+                        AND m.role = 'ASSISTANT' AND m.source = 'ASSISTANT_OUTPUT'
+                        AND m.content ~ '[^[:space:]]'
                         AND m.message_status = 'COMPLETED' AND m.sealed_at IS NOT NULL)
                 """).setParameter("messageId", answerVersionId).executeUpdate();
+        if (updated == 1) {
+            return;
+        }
+        Number existing = (Number) entities.createNativeQuery("""
+                SELECT count(*) FROM public.qa_llm_call c
+                JOIN public.qa_llm_message m ON m.message_id = c.output_message_id
+                WHERE c.output_message_id = :messageId AND c.call_status = 'SUCCEEDED'
+                  AND c.stage = 'GENERATE' AND c.output_status = 'COMPLETE'
+                  AND m.answer_version_id = :messageId AND m.role = 'ASSISTANT'
+                  AND m.source = 'ASSISTANT_OUTPUT' AND m.content ~ '[^[:space:]]'
+                  AND m.message_status = 'COMPLETED' AND m.sealed_at IS NOT NULL
+                """).setParameter("messageId", answerVersionId).getSingleResult();
+        if (updated != 0 || existing.longValue() != 1) {
+            throw new IllegalStateException("QA_OUTPUT_RECORD_FAILED");
+        }
     }
 
     @Override

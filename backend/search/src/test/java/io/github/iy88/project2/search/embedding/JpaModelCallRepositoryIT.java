@@ -61,7 +61,16 @@ class JpaModelCallRepositoryIT {
             repository.notSent(first.callId(), 2L, "EXPIRED");
             repository.confirmSent(second.callId(), time);
             repository.finish(second.callId(), Outcome.FAILED, time, 9L, 3, 7L, null, 7L, "request", "DIMENSION");
-            repository.notSent(second.callId(), 1L, "LATE");
+            repository.notSent(first.callId(), 2L, "EXPIRED");
+            repository.finish(second.callId(), Outcome.FAILED, time, 9L, 3, 7L, null, 7L, "request", "DIMENSION");
+            assertThatThrownBy(() -> repository.notSent(second.callId(), 1L, "LATE"))
+                    .isInstanceOf(IllegalStateException.class).hasMessage("MODEL_ATTEMPT_RECORD_FAILED");
+            assertThatThrownBy(() -> repository.finish(second.callId(), Outcome.FAILED, time, 9L,
+                    3, 0L, null, 7L, "request", "DIMENSION"))
+                    .isInstanceOf(IllegalStateException.class).hasMessage("MODEL_ATTEMPT_RECORD_FAILED");
+            assertThatThrownBy(() -> repository.finish(UUID.randomUUID(), Outcome.SUCCEEDED, time, 9L,
+                    3, 7L, null, 7L, "request", null))
+                    .isInstanceOf(IllegalStateException.class).hasMessage("MODEL_ATTEMPT_RECORD_FAILED");
             session.clear();
             var filter = new ModelUsagePort.Filter(time, time.plusSeconds(1), null, null, null, null);
             var usage = new ModelUsageService(repository);
@@ -134,7 +143,7 @@ class JpaModelCallRepositoryIT {
 
             var filter = new ModelUsagePort.Filter(FROM, TO, null, null, Purpose.SEARCH_QUERY, null);
             var usage = new ModelUsageService(repository);
-            var total = new ModelUsagePort.UsageTotals(1, 4, 3, 1, 0, 1, 32, 6, 38, 1, 0L, 0L);
+            var total = new ModelUsagePort.UsageTotals(1, 4, 3, 1, 0, 1, 32L, 6L, 38L, 2, null, 0L);
             var summary = usage.summarize(filter);
             var anchor = FROM.plusSeconds(1800);
             var hours = usage.summarizeWithDaily(new ModelUsagePort.Filter(anchor, anchor.plusSeconds(86400),
@@ -147,55 +156,59 @@ class JpaModelCallRepositoryIT {
             assertThat(summary.totals()).isEqualTo(total);
             assertThat(summary.byModel()).containsExactly(
                     new ModelUsagePort.ModelTotals("provider-a", "model-a",
-                            new ModelUsagePort.UsageTotals(1, 3, 2, 1, 0, 1, 27, 0, 27, 1, 0L, 0L)),
+                            new ModelUsagePort.UsageTotals(1, 3, 2, 1, 0, 1, 27L, null, 27L, 1, null, 0L)),
                     new ModelUsagePort.ModelTotals("provider-b", "model-b",
-                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5, 6, 11, 0, 0L, 0L)));
+                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5L, 6L, 11L, 1, null, 0L)));
             assertThat(summary.byModel().stream().map(ModelUsagePort.ModelTotals::totals)
-                    .mapToLong(ModelUsagePort.UsageTotals::tokensIn).sum())
+                    .map(ModelUsagePort.UsageTotals::tokensIn).filter(java.util.Objects::nonNull)
+                    .mapToLong(Long::longValue).sum())
                     .isEqualTo(summary.totals().tokensIn());
             assertThat(summary.byModel().stream().map(ModelUsagePort.ModelTotals::totals)
-                    .mapToLong(ModelUsagePort.UsageTotals::totalTokens).sum())
+                    .map(ModelUsagePort.UsageTotals::totalTokens).filter(java.util.Objects::nonNull)
+                    .mapToLong(Long::longValue).sum())
                     .isEqualTo(summary.totals().totalTokens());
 
             var daily = usage.summarizeWithDaily(filter);
             assertThat(daily.summary().totals()).isEqualTo(total);
             assertThat(daily.daily()).containsExactly(
                     new ModelUsagePort.DailyBucket(FROM, Instant.parse("2026-12-01T16:00:00Z"),
-                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27, 0, 27, 0, 0L, 0L)),
+                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 27L, 0L, 27L, 0, 0L, 0L)),
                     new ModelUsagePort.DailyBucket(Instant.parse("2026-12-01T16:00:00Z"),
                             Instant.parse("2026-12-02T16:00:00Z"),
-                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5, 6, 11, 0, 0L, 0L)),
+                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5L, 6L, 11L, 1, null, 0L)),
                     new ModelUsagePort.DailyBucket(Instant.parse("2026-12-02T16:00:00Z"),
                             Instant.parse("2026-12-03T16:00:00Z"),
-                            new ModelUsagePort.UsageTotals(0, 2, 1, 1, 0, 1, 0, 0, 0, 1, 0L, 0L)),
+                            new ModelUsagePort.UsageTotals(0, 2, 1, 1, 0, 1, 0L, null, 0L, 1, null, 0L)),
                     new ModelUsagePort.DailyBucket(Instant.parse("2026-12-04T16:00:00Z"), TO,
-                            new ModelUsagePort.UsageTotals(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L)));
+                            new ModelUsagePort.UsageTotals(1, 0, 0, 0, 0, 0, 0L, 0L, 0L, 0, 0L, 0L)));
             assertThat(daily.daily().stream().map(ModelUsagePort.DailyBucket::totals)
-                    .mapToLong(ModelUsagePort.UsageTotals::tokensIn).sum()).isEqualTo(total.tokensIn());
+                    .map(ModelUsagePort.UsageTotals::tokensIn).filter(java.util.Objects::nonNull)
+                    .mapToLong(Long::longValue).sum()).isEqualTo(total.tokensIn());
             assertThat(daily.daily().stream().map(ModelUsagePort.DailyBucket::totals)
-                    .mapToLong(ModelUsagePort.UsageTotals::tokensOut).sum()).isEqualTo(total.tokensOut());
+                    .map(ModelUsagePort.UsageTotals::tokensOut).filter(java.util.Objects::nonNull)
+                    .mapToLong(Long::longValue).sum()).isEqualTo(total.tokensOut());
 
             var filtered = new ModelUsagePort.Filter(FROM, TO, null, "model-b", Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
             assertThat(usage.summarize(filtered).totals())
-                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5, 6, 11, 0, 0L, 0L));
+                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 5L, 6L, 11L, 1, null, 0L));
             assertThat(usage.read(filtered, 1, 20).items()).hasSize(1);
             assertThat(usage.read(filtered, 1, 20).items().getFirst().model()).isEqualTo("model-b");
 
             var preparedOnly = new ModelUsagePort.Filter(FROM, TO, null, null, Purpose.SEARCH_QUERY, Outcome.PREPARED);
             assertThat(usage.summarize(preparedOnly).totals())
-                    .isEqualTo(new ModelUsagePort.UsageTotals(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L));
+                    .isEqualTo(new ModelUsagePort.UsageTotals(1, 0, 0, 0, 0, 0, 0L, 0L, 0L, 0, 0L, 0L));
 
             var allUnknown = new ModelUsagePort.Filter(FROM, TO, null, null, Purpose.SEARCH_QUERY, Outcome.FAILED);
             var unknownSummary = usage.summarizeWithDaily(allUnknown);
             assertThat(unknownSummary.summary().totals())
-                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0L, 0L));
+                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 1, 0, 1, 0, 1, null, null, null, 1, null, 0L));
             assertThat(unknownSummary.daily()).containsExactly(new ModelUsagePort.DailyBucket(
                     Instant.parse("2026-12-02T16:00:00Z"), Instant.parse("2026-12-03T16:00:00Z"),
-                    new ModelUsagePort.UsageTotals(0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0L, 0L)));
+                    new ModelUsagePort.UsageTotals(0, 1, 0, 1, 0, 1, null, null, null, 1, null, 0L)));
 
             var empty = new ModelUsagePort.Filter(Instant.parse("2027-01-01T00:00:00Z"), Instant.parse("2027-01-02T00:00:00Z"), null, null, null, null);
             assertThat(usage.summarize(empty).totals())
-                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0L, 0L));
+                    .isEqualTo(new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0L, 0L, 0L, 0, 0L, 0L));
             assertThat(usage.summarize(empty).byModel()).isEmpty();
             assertThat(usage.summarizeWithDaily(empty).daily()).isEmpty();
         });
@@ -224,9 +237,9 @@ class JpaModelCallRepositoryIT {
             assertThat(modelOnlySummary.totals().tokensIn()).isEqualTo(60L);
             assertThat(modelOnlySummary.byModel()).containsExactly(
                     new ModelUsagePort.ModelTotals("provider-a", "shared-model",
-                            new ModelUsagePort.UsageTotals(0, 2, 2, 0, 0, 0, 40L, 0L, 40L, 0, 0L, 0L)),
+                            new ModelUsagePort.UsageTotals(0, 2, 2, 0, 0, 0, 40L, null, 40L, 2, null, 0L)),
                     new ModelUsagePort.ModelTotals("provider-b", "shared-model",
-                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0, 0L, 0L)));
+                            new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, null, 20L, 1, null, 0L)));
             assertThat(service.read(modelOnly, 1, 20).total()).isEqualTo(3);
             assertThat(service.read(modelOnly, 1, 20).items())
                     .extracting(ModelUsagePort.Attempt::provider)
@@ -235,13 +248,13 @@ class JpaModelCallRepositoryIT {
             var pair = new ModelUsagePort.Filter(FROM, windowEnd, "provider-b", "shared-model", Purpose.SEARCH_QUERY, Outcome.SUCCEEDED);
             var pairSummary = service.summarize(pair);
             assertThat(pairSummary.totals()).isEqualTo(
-                    new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0, 0L, 0L));
+                    new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, null, 20L, 1, null, 0L));
             assertThat(pairSummary.byModel()).containsExactly(new ModelUsagePort.ModelTotals("provider-b",
-                    "shared-model", new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0, 0L, 0L)));
+                    "shared-model", new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, null, 20L, 1, null, 0L)));
             var pairDaily = service.summarizeWithDaily(pair);
             assertThat(pairDaily.daily()).containsExactly(new ModelUsagePort.DailyBucket(
                     Instant.parse("2026-12-01T16:00:00Z"), windowEnd,
-                    new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, 0L, 20L, 0, 0L, 0L)));
+                    new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 20L, null, 20L, 1, null, 0L)));
             assertThat(service.read(pair, 1, 20).items()).singleElement().satisfies(row -> {
                 assertThat(row.provider()).isEqualTo("provider-b");
                 assertThat(row.model()).isEqualTo("shared-model");
@@ -255,6 +268,73 @@ class JpaModelCallRepositoryIT {
                     .extracting(ModelUsagePort.Attempt::model)
                     .containsExactly("shared-model", "other-model");
             assertThat(service.summarizeWithDaily(pair).summary()).isEqualTo(pairSummary);
+        });
+    }
+
+    @Test
+    void nonGeneratingCallsCannotTurnMissingGenerationOutputIntoReportedZero() {
+        withSession(session -> {
+            var repository = new JpaModelCallRepository(session);
+            var usage = new ModelUsageService(repository);
+            var filter = new ModelUsagePort.Filter(FROM, TO, null, null, Purpose.SEARCH_QUERY, null);
+            var at = FROM.plusSeconds(30);
+            for (var operation : List.of(ModelUsagePort.Operation.RERANK, ModelUsagePort.Operation.EMBEDDING)) {
+                sent(repository, "vendor", operation.name(), operation, Purpose.SEARCH_QUERY,
+                        at.toString(), Outcome.SUCCEEDED, 4L, null, 4L, null);
+            }
+            sent(repository, "vendor", "gen", ModelUsagePort.Operation.GENERATION, Purpose.SEARCH_QUERY,
+                    at.toString(), Outcome.SUCCEEDED, 2L, null, 2L, null);
+            var missing = usage.summarizeWithDaily(filter);
+            var before = new ModelUsagePort.UsageTotals(0, 3, 3, 0, 0, 0, 10L, null, 10L, 1, null, 0);
+            assertThat(missing.summary().totals()).isEqualTo(before);
+            assertThat(missing.daily().getFirst().totals()).isEqualTo(before);
+            var zero = new ModelCall(UUID.randomUUID(), "vendor", "gen", ModelUsagePort.Operation.GENERATION,
+                    Purpose.SEARCH_QUERY, at, Outcome.PREPARED, null, 1, null, null, null, null, null,
+                    null, null, null, null, null, null, null);
+            repository.prepare(zero);
+            repository.confirmSent(zero.callId(), at);
+            repository.finish(zero.callId(), Outcome.SUCCEEDED, at, 1L, null,
+                    3L, 0L, 3L, 0L, "reported", null, BigDecimal.ZERO);
+            var known = usage.summarizeWithDaily(filter);
+            var after = new ModelUsagePort.UsageTotals(0, 4, 4, 0, 0, 0, 13L, 0L, 13L, 1, 0L, 0);
+            assertThat(known.summary().totals()).isEqualTo(after);
+            assertThat(known.daily().getFirst().totals()).isEqualTo(after);
+        });
+    }
+
+    @Test
+    void aggregatesApplicableFieldsPerDispatchAndKeepsInflightOutOfMissingCount() {
+        withSession(session -> {
+            var repository = new JpaModelCallRepository(session);
+            var usage = new ModelUsageService(repository);
+            var filter = new ModelUsagePort.Filter(FROM, TO, null, null, Purpose.SEARCH_QUERY, null);
+            var at = FROM.plusSeconds(30);
+            sent(repository, "vendor", "rank", ModelUsagePort.Operation.RERANK, Purpose.SEARCH_QUERY,
+                    at.toString(), Outcome.SUCCEEDED, 4L, null, 4L, null);
+            var rank = new ModelUsagePort.UsageTotals(0, 1, 1, 0, 0, 0, 4L, 0L, 4L, 0, 0L, 0);
+            var first = usage.summarizeWithDaily(filter);
+            assertThat(first.summary().totals()).isEqualTo(rank);
+            assertThat(first.daily().getFirst().totals()).isEqualTo(rank);
+            assertThat(usage.read(filter, 1, 10).items().getFirst().tokensOut()).isNull();
+
+            var inflight = new ModelCall(UUID.randomUUID(), "vendor", "gen", ModelUsagePort.Operation.GENERATION,
+                    Purpose.SEARCH_QUERY, at, Outcome.PREPARED, null, 1, null, null, null, null, null,
+                    null, null, null, null, null, null, null);
+            repository.prepare(inflight);
+            repository.confirmSent(inflight.callId(), at);
+            var pending = usage.summarizeWithDaily(filter);
+            assertThat(pending.summary().totals())
+                    .isEqualTo(new ModelUsagePort.UsageTotals(1, 2, 1, 0, 0, 0, 4L, null, 4L, 0, null, 0));
+            repository.finish(inflight.callId(), Outcome.SUCCEEDED, at, 1L, null,
+                    6L, 0L, 6L, 0L, "reported", null, BigDecimal.ZERO);
+            sent(repository, "vendor", "gen", ModelUsagePort.Operation.GENERATION, Purpose.SEARCH_QUERY,
+                    at.toString(), Outcome.SUCCEEDED, 2L, null, null, null);
+            var mixed = usage.summarizeWithDaily(filter);
+            var total = new ModelUsagePort.UsageTotals(0, 3, 3, 0, 0, 0, 12L, 0L, 10L, 1, 0L, 0);
+            assertThat(mixed.summary().totals()).isEqualTo(total);
+            assertThat(mixed.daily().getFirst().totals()).isEqualTo(total);
+            assertThat(mixed.summary().byModel()).extracting(ModelUsagePort.ModelTotals::totals)
+                    .containsExactly(new ModelUsagePort.UsageTotals(0, 2, 2, 0, 0, 0, 8L, 0L, 6L, 1, 0L, 0), rank);
         });
     }
 
@@ -318,7 +398,7 @@ class JpaModelCallRepositoryIT {
 
             var filter = new ModelUsagePort.Filter(time.minusSeconds(1), time.plusSeconds(10), null, null, null, null);
             var usage = new ModelUsageService(repository);
-            var expected = new ModelUsagePort.UsageTotals(0, 1, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1);
+            var expected = new ModelUsagePort.UsageTotals(0, 1, 0, 0, 1, 0, null, null, null, 1, null, 1);
             var summary = usage.summarize(filter);
             assertThat(summary.totals()).isEqualTo(expected);
             assertThat(summary.byModel()).containsExactly(

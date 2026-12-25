@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -342,6 +343,21 @@ public class QaModelStageWorkerTest {
         verify(mutations).completeInTx(generation.id(), answerId, "COMPLETED", null, NOW);
         verify(outbox, times(3)).completeModelInTx(any(), eq(NOW));
         verify(outbox, times(2)).dispatchModelInTx(any(), any(), eq(NOW));
+    }
+
+    @Test
+    void successWriteFailureRechecksTheDeliveryAndCompletesAsFailedOnlyOnce() {
+        var generate = advanceToGenerateStage();
+        worker.processModel(generate.route(), modelTask(generate));
+        assertThat(generate.taskState()).isEqualTo(TaskState.SUCCEEDED);
+        doThrow(new IllegalStateException("output update failed")).when(stream)
+                .appendTerminalInTx(sessionId, answerId, "COMPLETED", null, NOW);
+        worker.processCompleted(completedReceipt(generate));
+        worker.processCompleted(completedReceipt(generate));
+        assertThat(generation.state()).isEqualTo(GenerationState.FAILED);
+        verify(stream).appendTerminalInTx(sessionId, answerId, "FAILED", "QA_OUTPUT_RECORD_FAILED", NOW);
+        verify(mutations).completeInTx(generation.id(), answerId, "FAILED", "QA_OUTPUT_RECORD_FAILED", NOW);
+        verify(mutations, never()).completeInTx(generation.id(), answerId, "COMPLETED", null, NOW);
     }
 
     @Test

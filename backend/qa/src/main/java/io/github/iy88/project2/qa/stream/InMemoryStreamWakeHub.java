@@ -6,21 +6,21 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Coalescing-free local wake fan-out; readers still verify every hint against PostgreSQL. */
+/** Local wake hints. Registration and last-listener removal are atomic for each session. */
 public final class InMemoryStreamWakeHub implements StreamWakeHub {
     private final Map<UUID, List<Listener>> listeners = new ConcurrentHashMap<>();
 
     @Override
     public Subscription subscribe(UUID sessionId, Listener listener) {
-        List<Listener> sessionListeners = listeners.computeIfAbsent(sessionId,
-                ignored -> new CopyOnWriteArrayList<>());
-        sessionListeners.add(listener);
-        return () -> {
-            sessionListeners.remove(listener);
-            if (sessionListeners.isEmpty()) {
-                listeners.remove(sessionId, sessionListeners);
-            }
-        };
+        listeners.compute(sessionId, (id, existing) -> {
+            List<Listener> current = existing == null ? new CopyOnWriteArrayList<>() : existing;
+            current.add(listener);
+            return current;
+        });
+        return () -> listeners.computeIfPresent(sessionId, (id, current) -> {
+            current.remove(listener);
+            return current.isEmpty() ? null : current;
+        });
     }
 
     @Override

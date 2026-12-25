@@ -41,7 +41,7 @@ public final class JpaContentReader implements QaPorts.ContentReader {
             throw new IllegalArgumentException("answerVersionId is required");
         }
         List<?> rows = em.createNativeQuery("""
-                SELECT m.content, m.thinking, a.state
+                SELECT m.content, m.thinking, a.state, m.message_status, m.sealed_at, m.message_id
                 FROM public.qa_answer_version a
                 LEFT JOIN public.qa_llm_message m ON m.answer_version_id = a.id
                 WHERE a.id = ?
@@ -50,11 +50,11 @@ public final class JpaContentReader implements QaPorts.ContentReader {
             throw QaFailure.unavailable();
         }
         Object[] row = (Object[]) rows.getFirst();
+        if ("COMPLETED".equals(row[2]) && (row[0] == null || row[0].toString().isBlank()
+                || !"COMPLETED".equals(row[3]) || row[4] == null || !answerVersionId.equals(row[5]))) {
+            throw QaFailure.unavailable();
+        }
         if (row[0] == null) {
-            // A failed attempt can end before the first model call. A completed one must have output.
-            if ("COMPLETED".equals(row[2])) {
-                throw QaFailure.unavailable();
-            }
             return new QaPorts.AnswerContent(answerVersionId, null, "");
         }
         return new QaPorts.AnswerContent(answerVersionId, (String) row[1], (String) row[0]);

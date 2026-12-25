@@ -76,4 +76,4 @@
 - 生成：`input_tokens=22, output_tokens=17, total_tokens=39` → `22 / 17 / 39`；没有总量的多模态响应，总量留空并标未知。
 - 向量：`prompt_tokens=27, total_tokens=27` → `27 / 不适用 / 27`；重排：`prompt_tokens=79, total_tokens=79` → `79 / 不适用 / 79`。分别为两类操作，不因两列数值相同把总量重复相加。
 - 只收到 `total_tokens=12` → 输入未知、总量 12；已发送但没拿到 usage → 可用的用量字段未知。Embedding／重排的输出仍是不适用。
-- 聚合：逐条事实保留上表 nullable 原值；汇总由 PostgreSQL 累加，缺失字段按 0（窗口为空或整日全未知时仍为数值 0），Embedding／重排的输出汇总为 0 不计未知；`unknownUsage` 按缺原报总量单独计数。日桶按 `Asia/Shanghai` 自然日，只返回有事实日段，首尾与查询窗口取交集。
+- 聚合：逐条事实保留上表 nullable 原值；按 I02 §9 逐字段聚合，空窗和不适用项为 0，全缺报为 null，部分缺报累计已知值并单列缺报次数。恰好 24 小时按小时分桶，其余按 `Asia/Shanghai` 自然日，只返回有事实日段，首尾与查询窗口取交集。

@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -85,7 +86,7 @@ class JpaContentReaderTest {
                 + "```text\n[cite:5]\n```\n\n[cite:01]\n行内 [cite:3]";
         List<String> statements = new ArrayList<>();
         EntityManager em = em(statements,
-                List.<Object[]>of(new Object[] { content, "思考", "COMPLETED" }),
+                List.<Object[]>of(new Object[] { content, "思考", "COMPLETED", "COMPLETED", "sealed", answerId }),
                 citations, citations.stream().filter(row -> row[0].equals(citation3)).toList(),
                 citations.stream().filter(row -> List.of(citation5, citation1).contains(row[0])).toList(),
                 List.of());
@@ -111,6 +112,20 @@ class JpaContentReaderTest {
         assertThat(statements).anyMatch(sql -> sql.contains("JOIN public.qa_llm_message"));
         assertThat(statements).allMatch(sql -> sql.contains("qa_llm_message")
                 || sql.contains("qa_citation") || sql.contains("qa_answer_basis"));
+    }
+
+    @Test
+    void completedAnswerCannotExposeMissingBlankOrUnsealedContent() {
+        UUID id = UUID.randomUUID();
+        for (String text : new String[] {null, " ", "incomplete"}) {
+            EntityManager em = em(new ArrayList<>(), List.<Object[]>of(
+                    new Object[] {text, null, "COMPLETED", "STREAMING", null, id}),
+                    List.of(), List.of(), List.of(), List.of());
+            var reader = new JpaContentReader(em, new JpaAnswerBasisRepository(em, new StreamPayloadCodec()),
+                    mock(MaterialSourcePorts.class));
+            assertThatThrownBy(() -> reader.readAnswerContent(id))
+                    .isInstanceOf(io.github.iy88.project2.qa.QaFailure.class);
+        }
     }
 
     @Test

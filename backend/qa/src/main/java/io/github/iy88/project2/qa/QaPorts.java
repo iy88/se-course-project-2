@@ -2,7 +2,6 @@ package io.github.iy88.project2.qa;
 
 import io.github.iy88.project2.core.security.access.AccessLevel;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -62,8 +61,6 @@ public interface QaPorts {
     }
 
     enum OutputStatus { NONE, PARTIAL, COMPLETE }
-
-    enum StreamLeaseKind { USER, SESSION, INSTANCE }
 
     record MessageRef(String role, UUID versionId) {
         public static MessageRef user(UUID questionVersionId) {
@@ -470,28 +467,6 @@ public interface QaPorts {
                 throw new IllegalArgumentException("A recovery receipt requires operationId and state");
             }
         }
-    }
-
-    /** Scoped SSE lease projection shared by account, session and instance limits (X15). */
-    record StreamLease(StreamLeaseKind kind, UUID subjectId, String token, Instant expiresAt) {
-        public StreamLease {
-            if (kind == null || subjectId == null || token == null || token.isBlank()
-                    || expiresAt == null) {
-                throw new IllegalArgumentException("A stream lease requires scope, token and expiry");
-            }
-        }
-    }
-
-    /** Implemented by the runtime stream lease store (R); renewAll must be atomic. */
-    interface StreamLeasePort {
-        Optional<StreamLease> acquire(StreamLeaseKind kind, UUID subjectId, Duration ttl,
-                int maximumConnections);
-
-        boolean renew(StreamLeaseKind kind, UUID subjectId, String token, Duration ttl);
-
-        boolean renewAll(List<StreamLease> leases, Duration ttl);
-
-        void release(StreamLeaseKind kind, UUID subjectId, String token);
     }
 
     interface QaMutationPort {

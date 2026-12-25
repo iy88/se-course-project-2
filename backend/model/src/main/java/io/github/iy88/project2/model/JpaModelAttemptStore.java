@@ -219,6 +219,7 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
         var usage = terminal.usage();
         boolean updated = finishRow(terminal.attemptId(), terminal.outcome(), endedAt, latencyMs,
                 usage.tokensIn(), usage.tokensOut(), usage.totalTokens(), usage.cacheHitTokens(),
+                usage.reasoningTokens(),
                 terminal.providerRequestId(), errorCode, terminal.costPoints());
         if (!updated) {
             return Optional.empty();
@@ -322,14 +323,15 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
     }
 
     private boolean finishRow(UUID callId, ModelUsagePort.Outcome outcome, Instant endedAt, Long latencyMs,
-            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens,
+            Long tokensIn, Long tokensOut, Long totalTokens, Long cacheHitInputTokens, Long reasoningTokens,
             String providerRequestId, String errorCode, BigDecimal actualCost) {
         Long cache = tokensIn == null ? null : cacheHitInputTokens;
         boolean updated = entities.createNativeQuery("""
                 UPDATE public.model_attempt
                 SET outcome = :outcome, latency_ms = :latency, ended_at = :endedAt,
                     tokens_in = :tokensIn, tokens_out = :tokensOut, total_tokens = :totalTokens,
-                    cache_hit_input_tokens = :cacheHit, provider_request_id = :requestId,
+                    cache_hit_input_tokens = :cacheHit, reasoning_tokens = :reasoningTokens,
+                    provider_request_id = :requestId,
                     error_code = :errorCode, actual_cost = :actualCost
                 WHERE call_id = :callId AND outcome = 'PREPARED' AND ended_at IS NULL
                   AND outbound_state = 'SENT' AND sent_at IS NOT NULL
@@ -341,6 +343,7 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                 .setParameter("tokensOut", tokensOut)
                 .setParameter("totalTokens", totalTokens)
                 .setParameter("cacheHit", cache)
+                .setParameter("reasoningTokens", reasoningTokens)
                 .setParameter("requestId", providerRequestId)
                 .setParameter("errorCode", errorCode)
                 .setParameter("actualCost", ModelCosting.normalizeCost(actualCost))
@@ -353,14 +356,14 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
     }
 
     private void finishTask(UUID callId, Instant endedAt, String terminal) {
-        entities.createNativeQuery("""
+        int tasks = entities.createNativeQuery("""
                 UPDATE public.model_task t SET state = :terminal, ended_at = :endedAt,
                     result_ref = CAST(a.call_id AS text)
                 FROM public.model_attempt a WHERE a.call_id = :callId AND a.task_id = t.id
                     AND t.execution_epoch = a.execution_epoch AND t.state = 'RUNNING'
                 """).setParameter("terminal", terminal).setParameter("endedAt", endedAt)
                 .setParameter("callId", callId).executeUpdate();
-        entities.createNativeQuery("""
+        int items = entities.createNativeQuery("""
                 UPDATE public.model_task_item i SET state = :terminal, attempt_count = attempt_count + 1,
                     result_ref = CAST(a.call_id AS text), failure_code = a.error_code
                 FROM public.model_attempt a JOIN public.model_task t ON t.id = a.task_id
@@ -368,6 +371,18 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                   AND t.execution_epoch = a.execution_epoch
                   AND i.state IN ('QUEUED', 'RUNNING', 'RETRY_WAIT')
                 """).setParameter("terminal", terminal).setParameter("callId", callId).executeUpdate();
+        if ("SUCCEEDED".equals(terminal) && (tasks != 1 || items != 1)) {
+            // Direct calls can omit task/item identities. A bound call must own both transitions.
+            Number valid = (Number) entities.createNativeQuery("""
+                    SELECT count(*) FROM public.model_attempt
+                    WHERE call_id = :callId AND (task_id IS NULL) = (:tasks = 0)
+                      AND (item_id IS NULL) = (:items = 0)
+                    """).setParameter("callId", callId).setParameter("tasks", tasks)
+                    .setParameter("items", items).getSingleResult();
+            if (valid.longValue() != 1) {
+                throw new IllegalStateException("MODEL_TASK_RECORD_FAILED");
+            }
+        }
     }
 
     @Override

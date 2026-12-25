@@ -54,6 +54,22 @@ class JpaOutputMessageStoreTest {
     }
 
     @Test
+    void onlyFailedAnswersMayLackOutputAndCompletionRequiresSealedNonblankContent() {
+        UUID id = UUID.randomUUID();
+        JpaOutputMessageStore missing = storeReturningIdentityRows(List.of());
+        missing.sealOutputMessageInTx(id, "FAILED");
+        assertThatThrownBy(() -> missing.sealOutputMessageInTx(id, "COMPLETED"))
+                .isInstanceOf(StreamException.class);
+        JpaOutputMessageStore blank = storeReturningIdentityRows(List.<Object[]>of(
+                new Object[] {"COMPLETED", "ASSISTANT", "ASSISTANT_OUTPUT", id, "  ", "sealed"}));
+        assertThatThrownBy(() -> blank.sealOutputMessageInTx(id, "COMPLETED"))
+                .isInstanceOf(StreamException.class);
+        storeReturningIdentityRows(List.<Object[]>of(
+                new Object[] {"COMPLETED", "ASSISTANT", "ASSISTANT_OUTPUT", id, "正文", "sealed"}))
+                .sealOutputMessageInTx(id, "COMPLETED");
+    }
+
+    @Test
     void rejectsMissingIdentityRowAndSourceConflict() {
         UUID answerId = UUID.randomUUID();
 

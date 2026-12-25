@@ -28,10 +28,16 @@ function metric(label: string, value: string) {
   );
 }
 
+function inFlight(row: Pick<ModelUsageSummary, "calls" | "succeeded" | "failed" | "unknown">) {
+  return row.calls - row.succeeded - row.failed - row.unknown;
+}
+
 function resultRows(summary: ModelUsageSummary): ModelComparisonRow[] {
   return summary.byModel.map((row) => {
     const notes: string[] = [];
-    if (row.prepared > 0) notes.push(`未出站 ${row.prepared}`);
+    const pending = inFlight(row);
+    if (pending > 0) notes.push(`已发送未结束 ${pending}`);
+    if (row.prepared > pending) notes.push(`未出站 ${row.prepared - pending}`);
     if (row.authorizedUnsentCount > 0) notes.push(`已授权未确认 ${row.authorizedUnsentCount}`);
     if (row.retried > 0) notes.push(`重试 ${row.retried}`);
     return {
@@ -56,9 +62,9 @@ function tokenRows(summary: ModelUsageSummary): ModelComparisonRow[] {
     model: row.model,
     ...(row.unknownUsage > 0 ? { note: `用量未知 ${row.unknownUsage} 条` } : {}),
     values: {
-      tokensIn: row.tokensIn ?? 0,
-      tokensOut: row.tokensOut ?? 0,
-      totalTokens: row.totalTokens ?? 0,
+      tokensIn: row.tokensIn,
+      tokensOut: row.tokensOut,
+      totalTokens: row.totalTokens,
     },
   }));
 }
@@ -67,13 +73,19 @@ function UsageMetrics({ summary }: { summary: ModelUsageSummary }) {
   return (
     <>
       <h3>汇总</h3>
+      {summary.unknownUsage > 0 ? (
+        <p className="panel-hint">
+          {summary.unknownUsage} 次调用存在用量缺失，合计仅包含已报告的数据。
+        </p>
+      ) : null}
       <dl className="summary-grid">
         {metric("已发送", String(summary.calls))}
         {metric("成功", String(summary.succeeded))}
         {metric("失败", String(summary.failed))}
         {metric("结果不明", String(summary.unknown))}
         {metric("重试", String(summary.retried))}
-        {metric("未出站", String(summary.prepared))}
+        {metric("未出站", String(summary.prepared - inFlight(summary)))}
+        {inFlight(summary) > 0 && metric("已发送未结束", String(inFlight(summary)))}
         {summary.authorizedUnsentCount > 0 &&
           metric("已授权未确认", String(summary.authorizedUnsentCount))}
         {metric("输入 Token", statisticsTokenText(summary.tokensIn))}
@@ -88,7 +100,7 @@ function UsageMetrics({ summary }: { summary: ModelUsageSummary }) {
 
 /**
  * The summary covers the whole filtered window and is read from its own request, so it never
- * changes with the details page. Token totals count missing usage as 0 and keep unknownUsage separate.
+ * changes with the details page. Only reported tokens contribute to the totals.
  */
 export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary }) {
   const results = resultRows(summary);
@@ -115,7 +127,7 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
             <ModelComparisonChart
               chartKey="tokens"
               caption="Token 用量"
-              description="输入、输出、总 Token 各自对比；缺失用量按 0，未知条数单列。"
+              description="各项只累计已报告的 Token，缺失用量的调用单独计数。"
               rows={tokens}
               series={tokenSeries}
             />
@@ -170,7 +182,7 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
         </>
       )}
       <p className="panel-hint">
-        Token 合计按供应商实报值累加，缺失用量按 0 计；用量未知条数单列。汇总读取时间{" "}
+        Token 合计只含供应商实报值。未报告的字段不参与合计。汇总读取时间{" "}
         {formatDateTime(summary.asOf)}
       </p>
     </>

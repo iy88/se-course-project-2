@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -34,8 +33,10 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,16 +44,11 @@ import org.junit.jupiter.api.Test;
 class SseSessionTest {
     private final UUID actorId = UUID.randomUUID();
     private final UUID sessionId = UUID.randomUUID();
-    private final UUID instanceId = UUID.randomUUID();
     private final MutableClock clock = new MutableClock(Instant.parse("2026-12-19T00:00:00Z"));
     private final StreamPayloadCodec codec = new StreamPayloadCodec();
     private final InMemoryStreamWakeHub hub = new InMemoryStreamWakeHub();
     private QaPorts.QaReadPort reads;
     private StreamReader stream;
-    private QaPorts.StreamLeasePort leases;
-    private QaPorts.StreamLease userLease;
-    private QaPorts.StreamLease sessionLease;
-    private QaPorts.StreamLease instanceLease;
     private RecordingTransport transport;
     private SseSubscriptionService service;
     private SseSettings settings;
@@ -61,27 +57,21 @@ class SseSessionTest {
     void setUp() {
         reads = mock(QaPorts.QaReadPort.class);
         stream = mock(StreamReader.class);
-        leases = mock(QaPorts.StreamLeasePort.class);
         transport = new RecordingTransport();
-        settings = new SseSettings(Duration.ofSeconds(15), Duration.ofSeconds(60), 4, 4096, 10,
+        settings = new SseSettings(Duration.ofSeconds(15), 4096, 10,
                 Duration.ofSeconds(1));
-        userLease = lease(QaPorts.StreamLeaseKind.USER, actorId, "user-token");
-        sessionLease = lease(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token");
-        instanceLease = lease(QaPorts.StreamLeaseKind.INSTANCE, instanceId, "instance-token");
-        stubScopedLeases(leases, actorId, sessionId, instanceId, userLease, sessionLease,
-                instanceLease);
         when(reads.readConsistentSnapshot(actorId, sessionId, null))
                 .thenReturn(consistent(snapshot("5"), stamp(2)));
         when(reads.authorizeSubscription(org.mockito.ArgumentMatchers.eq(actorId),
                 org.mockito.ArgumentMatchers.eq(sessionId), any())).thenReturn(stamp(2));
         when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of()));
-        service = new SseSubscriptionService(reads, stream, hub, leases, instanceId, settings, codec,
+        service = new SseSubscriptionService(reads, stream, hub, settings, codec,
                 clock);
     }
 
     @Test
     void sendsSnapshotThenOrderedBusinessEventsAndHeartbeatComments() {
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(),
                 "{\"answerVersionId\":\"a\",\"partId\":\"p\",\"kind\":\"GENERAL\","
                         + "\"markdownAppend\":\"文本\",\"citationIds\":[]}", clock.instant());
@@ -102,12 +92,11 @@ class SseSessionTest {
         assertThat(transport.frames.getLast().carriesPrivateData()).isFalse();
 
         session.close();
-        verifyDefaultLeasesReleasedOnce();
     }
 
     @Test
     void revokedAccessClearsQueuedPrivateEventsAndClosesWithoutSequence() {
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
         assertThat(transport.frames).hasSize(1);
         StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}",
@@ -126,34 +115,15 @@ class SseSessionTest {
         assertThat(closed.carriesPrivateData()).isFalse();
         assertThat(session.isClosed()).isTrue();
         assertThat(transport.completed).isTrue();
-        verifyDefaultLeasesReleasedOnce();
-    }
-
-    @Test
-    void leaseRenewalFailureStopsPrivateDeliveryAndCloses() {
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
-        session.drain();
-        StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}",
-                clock.instant());
-        when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of(delta)));
-        session.pump();
-        when(leases.renewAll(any(), any())).thenThrow(
-                new StreamException(StreamException.Code.LEASE_UNAVAILABLE, "down"));
-        session.drain();
-
-        assertThat(transport.frames).extracting(SseFrame::event)
-                .containsExactly(StreamEvents.SNAPSHOT, StreamEvents.SUBSCRIPTION_CLOSED);
-        assertThat(transport.frames.get(1).carriesPrivateData()).isFalse();
-        assertThat(session.isClosed()).isTrue();
     }
 
     @Test
     void slowClientQueueBoundDiscardsPendingDataAndCloses() {
-        SseSettings small = new SseSettings(Duration.ofSeconds(15), Duration.ofSeconds(60), 4, 300, 10,
+        SseSettings small = new SseSettings(Duration.ofSeconds(15), 300, 10,
                 Duration.ofSeconds(1));
-        service = new SseSubscriptionService(reads, stream, hub, leases, instanceId, small, codec,
+        service = new SseSubscriptionService(reads, stream, hub, small, codec,
                 clock);
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
         String large = "x".repeat(220);
         StreamEvent first = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(),
@@ -167,7 +137,6 @@ class SseSessionTest {
         assertThat(transport.frames).extracting(SseFrame::event)
                 .containsExactly(StreamEvents.SNAPSHOT, StreamEvents.SUBSCRIPTION_CLOSED);
         assertThat(session.isClosed()).isTrue();
-        verifyDefaultLeasesReleasedOnce();
     }
 
     @Test
@@ -175,7 +144,7 @@ class SseSessionTest {
         when(reads.readConsistentSnapshot(actorId, sessionId, null))
                 .thenReturn(consistent(snapshot("5"), stamp(2)),
                         consistent(snapshot("9"), stamp(2)));
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
         StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}",
                 clock.instant());
@@ -193,31 +162,136 @@ class SseSessionTest {
     }
 
     @Test
-    void enforcesAccountConnectionLimitAndOwnershipBeforeLease() {
-        when(leases.acquire(QaPorts.StreamLeaseKind.USER, actorId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.open(actorId, actorId, sessionId, transport, () -> true))
-                .isInstanceOfSatisfying(StreamException.class,
-                        failure -> assertThat(failure.code())
-                                .isEqualTo(StreamException.Code.CONNECTION_LIMITED));
+    void allowsIndependentSubscriptionsBeyondFormerAccountSessionAndInstanceCaps() {
+        List<SseSession> sessions = new java.util.ArrayList<>();
+        try {
+            for (int i = 0; i < 70; i++) {
+                var target = new RecordingTransport();
+                var opened = service.open(actorId, sessionId, target, () -> true);
+                sessions.add(opened);
+                opened.drain();
+                assertThat(target.frames).extracting(SseFrame::event).containsExactly(StreamEvents.SNAPSHOT);
+            }
+            sessions.getFirst().close();
+            assertThat(sessions.subList(1, sessions.size())).noneMatch(SseSession::isClosed);
+        } finally {
+            sessions.forEach(SseSession::close);
+        }
+    }
 
+    @Test
+    void joiningAfterAMissedWakeSharesTheReadButOnlyReceivesEventsAfterItsOwnSnapshot() {
+        var late = new RecordingTransport();
+        when(reads.readConsistentSnapshot(actorId, sessionId, null))
+                .thenReturn(consistent(snapshot("5"), stamp(2)), consistent(snapshot("6"), stamp(2)));
+        try (var first = service.open(actorId, sessionId, transport)) {
+            first.pump();
+            first.drain();
+            var sixth = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}", clock.instant());
+            var seventh = new StreamEvent(7, StreamEvents.DELTA, UUID.randomUUID(), "{}", clock.instant());
+            when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of(sixth, seventh)));
+            try (var second = service.open(actorId, sessionId, late)) {
+                second.pump();
+                first.pump();
+                first.drain();
+                second.drain();
+                assertThat(transport.frames).extracting(SseFrame::id).containsExactly("5", "6", "7");
+                assertThat(late.frames).extracting(SseFrame::id).containsExactly("6", "7");
+                verify(stream, times(2)).readAfter(sessionId, 5, 10, 2);
+            }
+        }
+    }
+
+    @Test
+    void coalescesWakesAndFallbackWhileEachSubscriberRechecksItsOwnLogin() {
+        var other = new RecordingTransport();
+        var valid = new AtomicBoolean(true);
+        try (var first = service.open(actorId, sessionId, transport, valid::get);
+                var second = service.open(actorId, sessionId, other)) {
+            first.pump();
+            second.pump();
+            first.drain();
+            second.drain();
+            clock.advance(Duration.ofMillis(800));
+            first.pump();
+            second.pump();
+            verify(stream).readAfter(sessionId, 5, 10, 2);
+            verify(reads, times(2)).authorizeSubscription(any(), any(), any());
+            clock.advance(Duration.ofMillis(200));
+            first.pump();
+            second.pump();
+            verify(stream, times(2)).readAfter(sessionId, 5, 10, 2);
+
+            var event = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}", clock.instant());
+            when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of(event)));
+            hub.signal(sessionId, 6);
+            hub.signal(sessionId, 6);
+            second.pump();
+            hub.signal(sessionId, 6); // Redis echo after the local read has completed.
+            first.pump();
+            verify(stream, never()).readAfter(sessionId, 6, 10, 2);
+            valid.set(false);
+            first.drain();
+            second.drain();
+            verify(stream, times(3)).readAfter(sessionId, 5, 10, 2);
+            assertThat(transport.frames).extracting(SseFrame::event)
+                    .containsExactly(StreamEvents.SNAPSHOT, StreamEvents.SUBSCRIPTION_CLOSED);
+            assertThat(other.frames).extracting(SseFrame::event)
+                    .containsExactly(StreamEvents.SNAPSHOT, StreamEvents.DELTA);
+        }
+    }
+
+    @Test
+    void saturatedReadBudgetDefersOtherSessionsAndPreservesWakeDuringRead() throws Exception {
+        var otherId = UUID.randomUUID();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var limited = new SseSettings(Duration.ofSeconds(15), 4096, 10, Duration.ofSeconds(15), 1);
+        var instance = new SseSubscriptionService(reads, stream, hub, limited, codec, clock);
+        when(reads.readConsistentSnapshot(actorId, otherId, null))
+                .thenReturn(consistent(snapshot("5"), stamp(2)));
+        when(stream.readAfter(otherId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of()));
+        when(stream.readAfter(sessionId, 5, 10, 2)).thenAnswer(ignored -> {
+            entered.countDown();
+            assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+            return StreamReader.Result.of(List.of());
+        });
+        try (var first = instance.open(actorId, sessionId, transport);
+                var second = instance.open(actorId, otherId, new RecordingTransport())) {
+            var worker = Thread.ofVirtual().start(first::pump);
+            try {
+                assertThat(entered.await(3, TimeUnit.SECONDS)).isTrue();
+                hub.signal(sessionId, 6);
+                second.pump();
+                verify(stream, never()).readAfter(otherId, 5, 10, 2);
+                assertThat(second.isClosed()).isFalse();
+            } finally {
+                release.countDown();
+                worker.join();
+            }
+            first.pump();
+            verify(stream, times(2)).readAfter(sessionId, 5, 10, 2);
+            clock.advance(Duration.ofMillis(251));
+            second.pump();
+            verify(stream).readAfter(otherId, 5, 10, 2);
+        }
+    }
+
+    @Test
+    void enforcesOwnershipBeforeSubscription() {
         when(reads.readConsistentSnapshot(actorId, sessionId, null))
                 .thenReturn(consistent(snapshot("5"),
                         new QaPorts.AccessStamp(UUID.randomUUID(), 2, 1)));
-        assertThatThrownBy(() -> service.open(actorId, actorId, sessionId, transport, () -> true))
+        assertThatThrownBy(() -> service.open(actorId, sessionId, transport, () -> true))
                 .isInstanceOfSatisfying(StreamException.class,
                         failure -> assertThat(failure.code())
                                 .isEqualTo(StreamException.Code.ACCESS_DENIED));
-        verify(leases, times(1)).acquire(QaPorts.StreamLeaseKind.USER, actorId,
-                Duration.ofSeconds(60), 4);
-        verify(leases, times(1)).acquire(any(), any(), any(), anyInt());
-        verify(leases, never()).release(any(), any(), any());
     }
 
     @Test
     void revokedLoginDiscardsQueuedSnapshotBeforeFirstWrite() {
         var valid = new java.util.concurrent.atomic.AtomicBoolean(true);
-        var session = service.open(actorId, actorId, sessionId, transport, valid::get);
+        var session = service.open(actorId, sessionId, transport, valid::get);
         valid.set(false);
         session.drain();
         assertThat(transport.frames).extracting(SseFrame::event).containsExactly(StreamEvents.SUBSCRIPTION_CLOSED);
@@ -227,7 +301,7 @@ class SseSessionTest {
     void transportFailureClearsPendingAndCompletesWithError() {
         RuntimeException failure = new IllegalStateException("socket closed");
         transport.sendFailure = failure;
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
 
         assertThat(transport.error).isSameAs(failure);
@@ -237,7 +311,7 @@ class SseSessionTest {
 
     @Test
     void heartbeatStartsAtConfiguredIntervalAndDoesNotRepeatWithoutTimeAdvance() {
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
         assertThat(transport.frames).hasSize(1);
 
@@ -269,7 +343,7 @@ class SseSessionTest {
         StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}",
                 clock.instant());
         when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of(delta)));
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         clock.advance(Duration.ofSeconds(14));
         session.pump();
         session.drain();
@@ -289,34 +363,6 @@ class SseSessionTest {
     }
 
     @Test
-    void expiredLeaseRenewalFailureClosesBeforeReadingMoreEvents() {
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
-        session.drain();
-        verify(leases).renewAll(defaultLeaseList(), Duration.ofSeconds(60));
-        when(leases.renewAll(any(), any())).thenReturn(false);
-
-        clock.advance(Duration.ofSeconds(29));
-        session.pump();
-        verify(stream).readAfter(sessionId, 5, 10, 2);
-
-        clock.advance(Duration.ofSeconds(1));
-        session.pump();
-        session.drain();
-
-        assertThat(transport.frames).extracting(SseFrame::event)
-                .containsExactly(StreamEvents.SNAPSHOT, StreamEvents.SUBSCRIPTION_CLOSED);
-        assertThat(transport.frames.getLast().id()).isNull();
-        assertThat(transport.frames.getLast().carriesPrivateData()).isFalse();
-        assertThat(session.isClosed()).isTrue();
-        assertThat(session.isTerminated()).isTrue();
-        assertThat(transport.completed).isTrue();
-        assertThat(transport.error).isNull();
-        verify(stream, times(1)).readAfter(sessionId, 5, 10, 2);
-        verify(leases, times(2)).renewAll(defaultLeaseList(), Duration.ofSeconds(60));
-        verifyDefaultLeasesReleasedOnce();
-    }
-
-    @Test
     void slowClientQueueBoundaryKeepsFittingFramesAndClosesWhenNextFrameExceedsBudget() {
         StreamEvent first = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}",
                 clock.instant());
@@ -325,11 +371,10 @@ class SseSessionTest {
         StreamEvent third = new StreamEvent(8, StreamEvents.DELTA, UUID.randomUUID(), "{}",
                 clock.instant());
         int frameBytes = SseFrame.event(first).byteSize();
-        SseSettings exactBudget = new SseSettings(Duration.ofSeconds(15), Duration.ofSeconds(60), 4,
-                frameBytes, 10, Duration.ofSeconds(1));
-        service = new SseSubscriptionService(reads, stream, hub, leases, instanceId, exactBudget,
+        SseSettings exactBudget = new SseSettings(Duration.ofSeconds(15), frameBytes, 10, Duration.ofSeconds(1));
+        service = new SseSubscriptionService(reads, stream, hub, exactBudget,
                 codec, clock);
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
 
         when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of(first)));
@@ -351,19 +396,17 @@ class SseSessionTest {
         assertThat(session.isClosed()).isTrue();
         assertThat(session.isTerminated()).isTrue();
         assertThat(transport.completed).isTrue();
-        verifyDefaultLeasesReleasedOnce();
 
         int sentFrames = transport.frames.size();
         session.pump();
         session.drain();
         session.close();
         assertThat(transport.frames).hasSize(sentFrames);
-        verifyDefaultLeasesReleasedOnce();
     }
 
     @Test
-    void transportFailureDuringDeliveryClearsPendingFramesAndReleasesOnce() {
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+    void transportFailureDuringDeliveryClearsPendingFramesAndCloses() {
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
         StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}",
                 clock.instant());
@@ -390,12 +433,11 @@ class SseSessionTest {
         session.close();
         assertThat(transport.frames).hasSize(1);
         assertThat(transport.errorCalls).isEqualTo(1);
-        verifyDefaultLeasesReleasedOnce();
     }
 
     @Test
     void closeDiscardsPendingFramesAndIgnoresTransportCompletionFailure() {
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
         StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}",
                 clock.instant());
@@ -414,43 +456,25 @@ class SseSessionTest {
         assertThat(transport.completeCalls).isEqualTo(1);
         assertThat(session.isClosed()).isTrue();
         assertThat(session.isTerminated()).isTrue();
-        verifyDefaultLeasesReleasedOnce();
     }
 
     @Test
-    void reconnectAfterTransportFailureAcquiresNewLeaseAndStartsFromFreshSnapshot() {
-        var firstUser = lease(QaPorts.StreamLeaseKind.USER, actorId, "user-token-1");
-        var firstSession = lease(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token-1");
-        var firstInstance = lease(QaPorts.StreamLeaseKind.INSTANCE, instanceId,
-                "instance-token-1");
-        var secondUser = lease(QaPorts.StreamLeaseKind.USER, actorId, "user-token-2");
-        var secondSession = lease(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token-2");
-        var secondInstance = lease(QaPorts.StreamLeaseKind.INSTANCE, instanceId,
-                "instance-token-2");
-        when(leases.acquire(QaPorts.StreamLeaseKind.USER, actorId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.of(firstUser), Optional.of(secondUser));
-        when(leases.acquire(QaPorts.StreamLeaseKind.SESSION, sessionId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.of(firstSession), Optional.of(secondSession));
-        when(leases.acquire(QaPorts.StreamLeaseKind.INSTANCE, instanceId, Duration.ofSeconds(60),
-                64)).thenReturn(Optional.of(firstInstance), Optional.of(secondInstance));
+    void reconnectAfterTransportFailureStartsFromFreshSnapshot() {
         when(reads.readConsistentSnapshot(actorId, sessionId, null))
                 .thenReturn(consistent(snapshot("5"), stamp(2)),
                         consistent(snapshot("8"), stamp(2)));
         RecordingTransport firstTransport = new RecordingTransport();
         firstTransport.sendFailure = new IllegalStateException("broken pipe");
-        SseSession first = service.open(actorId, actorId, sessionId, firstTransport, () -> true);
+        SseSession first = service.open(actorId, sessionId, firstTransport, () -> true);
         first.drain();
         assertThat(first.isClosed()).isTrue();
         assertThat(first.isTerminated()).isTrue();
-        verify(leases).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token-1");
-        verify(leases).release(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token-1");
-        verify(leases).release(QaPorts.StreamLeaseKind.INSTANCE, instanceId, "instance-token-1");
 
         StreamEvent event = new StreamEvent(9, StreamEvents.DELTA, UUID.randomUUID(), "{}",
                 clock.instant());
         when(stream.readAfter(sessionId, 8, 10, 2)).thenReturn(StreamReader.Result.of(List.of(event)));
         RecordingTransport resumedTransport = new RecordingTransport();
-        SseSession resumed = service.open(actorId, actorId, sessionId, resumedTransport, () -> true);
+        SseSession resumed = service.open(actorId, sessionId, resumedTransport, () -> true);
         resumed.pump();
         resumed.drain();
 
@@ -459,21 +483,7 @@ class SseSessionTest {
         assertThat(resumedTransport.frames.getFirst().id()).isEqualTo("8");
         assertThat(resumedTransport.frames.getFirst().data()).contains("\"throughSeq\":\"8\"");
         assertThat(resumedTransport.frames.get(1).id()).isEqualTo("9");
-        verify(leases, times(2)).acquire(QaPorts.StreamLeaseKind.USER, actorId,
-                Duration.ofSeconds(60), 4);
-        verify(leases, times(2)).acquire(QaPorts.StreamLeaseKind.SESSION, sessionId,
-                Duration.ofSeconds(60), 4);
-        verify(leases, times(2)).acquire(QaPorts.StreamLeaseKind.INSTANCE, instanceId,
-                Duration.ofSeconds(60), 64);
-        verify(leases, times(1)).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token-1");
-        verify(leases, times(1)).release(QaPorts.StreamLeaseKind.SESSION, sessionId,
-                "session-token-1");
-        verify(leases, times(1)).release(QaPorts.StreamLeaseKind.INSTANCE, instanceId,
-                "instance-token-1");
         resumed.close();
-        verify(leases).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token-2");
-        verify(leases).release(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token-2");
-        verify(leases).release(QaPorts.StreamLeaseKind.INSTANCE, instanceId, "instance-token-2");
     }
 
     @Test
@@ -481,7 +491,7 @@ class SseSessionTest {
         when(reads.readConsistentSnapshot(actorId, sessionId, null))
                 .thenReturn(consistent(snapshot("5"), stamp(2)),
                         consistent(snapshot("9"), stamp(2)));
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
         StreamEvent six = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(), "{}",
                 clock.instant());
@@ -501,98 +511,57 @@ class SseSessionTest {
     }
 
     @Test
-    void authorizationFailureIsReportedAsLeaseUnavailableAndSkipsLeaseAcquire() {
+    void authorizationFailureIsReportedAsSubscriptionUnavailable() {
         RuntimeException unexpected = new IllegalStateException("read port unavailable");
         QaFailure unavailable = QaFailure.unavailable();
         when(reads.readConsistentSnapshot(actorId, sessionId, null)).thenThrow(unexpected, unavailable);
 
         for (RuntimeException cause : List.of(unexpected, unavailable)) {
-            assertThatThrownBy(() -> service.open(actorId, actorId, sessionId, transport, () -> true))
+            assertThatThrownBy(() -> service.open(actorId, sessionId, transport, () -> true))
                     .isInstanceOfSatisfying(StreamException.class, failure -> {
-                        assertThat(failure.code()).isEqualTo(StreamException.Code.LEASE_UNAVAILABLE);
+                        assertThat(failure.code()).isEqualTo(StreamException.Code.SUBSCRIPTION_UNAVAILABLE);
                         assertThat(failure.getCause()).isSameAs(cause);
                     });
         }
         verify(reads, times(2)).readConsistentSnapshot(actorId, sessionId, null);
-        verify(leases, never()).acquire(any(), any(), any(), anyInt());
-        verify(leases, never()).release(any(), any(), any());
     }
 
     @Test
-    void sessionNotFoundIsDeniedBeforeLeaseAcquire() {
+    void sessionNotFoundIsDeniedBeforeSubscription() {
         when(reads.readConsistentSnapshot(actorId, sessionId, null)).thenThrow(QaFailure.notFound());
 
-        assertThatThrownBy(() -> service.open(actorId, actorId, sessionId, transport, () -> true))
+        assertThatThrownBy(() -> service.open(actorId, sessionId, transport, () -> true))
                 .isInstanceOfSatisfying(StreamException.class,
                         failure -> assertThat(failure.code()).isEqualTo(StreamException.Code.ACCESS_DENIED));
-        verify(leases, never()).acquire(any(), any(), any(), anyInt());
-        verify(leases, never()).release(any(), any(), any());
     }
 
     @Test
-    void missingAuthorizationStampIsDeniedBeforeLeaseAcquire() {
+    void missingAuthorizationStampIsDeniedBeforeSubscription() {
         when(reads.readConsistentSnapshot(actorId, sessionId, null)).thenReturn(null);
 
-        assertThatThrownBy(() -> service.open(actorId, actorId, sessionId, transport, () -> true))
+        assertThatThrownBy(() -> service.open(actorId, sessionId, transport, () -> true))
                 .isInstanceOfSatisfying(StreamException.class,
                         failure -> assertThat(failure.code())
                                 .isEqualTo(StreamException.Code.ACCESS_DENIED));
-        verify(leases, never()).acquire(any(), any(), any(), anyInt());
-        verify(leases, never()).release(any(), any(), any());
     }
 
     @Test
-    void leaseStoreFailureIsReportedAsUnavailableWithoutRelease() {
-        RuntimeException cause = new IllegalStateException("lease store down");
-        when(leases.acquire(QaPorts.StreamLeaseKind.USER, actorId, Duration.ofSeconds(60), 4))
-                .thenThrow(cause);
-
-        assertThatThrownBy(() -> service.open(actorId, actorId, sessionId, transport, () -> true))
-                .isInstanceOfSatisfying(StreamException.class, failure -> {
-                    assertThat(failure.code()).isEqualTo(StreamException.Code.LEASE_UNAVAILABLE);
-                    assertThat(failure.getCause()).isSameAs(cause);
-                });
-        verify(leases, never()).release(any(), any(), any());
-    }
-
-    @Test
-    void leaseStreamExceptionIsPropagatedWithoutRelease() {
-        StreamException failure = new StreamException(StreamException.Code.CONNECTION_LIMITED, "full");
-        when(leases.acquire(QaPorts.StreamLeaseKind.USER, actorId, Duration.ofSeconds(60), 4))
-                .thenThrow(failure);
-
-        assertThatThrownBy(() -> service.open(actorId, actorId, sessionId, transport, () -> true))
-                .isSameAs(failure);
-        verify(leases, never()).release(any(), any(), any());
-    }
-
-    @Test
-    void sessionInitializationFailureReleasesLeaseAndPropagatesOriginalFailure() {
+    void sessionInitializationFailurePropagatesOriginalFailure() {
         StreamPayloadCodec failingCodec = mock(StreamPayloadCodec.class);
         IllegalArgumentException failure = new IllegalArgumentException("snapshot encoding failed");
         when(failingCodec.write(any())).thenThrow(failure);
-        doThrow(new IllegalStateException("lease store down"))
-                .when(leases).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token");
         SseSubscriptionService failingService =
-                new SseSubscriptionService(reads, stream, hub, leases, instanceId, settings,
+                new SseSubscriptionService(reads, stream, hub, settings,
                         failingCodec, clock);
 
-        assertThatThrownBy(() -> failingService.open(actorId, actorId, sessionId, transport, () -> true))
+        assertThatThrownBy(() -> failingService.open(actorId, sessionId, transport, () -> true))
                 .isSameAs(failure);
-        verify(leases).acquire(QaPorts.StreamLeaseKind.USER, actorId, Duration.ofSeconds(60), 4);
-        verify(leases).acquire(QaPorts.StreamLeaseKind.SESSION, sessionId, Duration.ofSeconds(60),
-                4);
-        verify(leases).acquire(QaPorts.StreamLeaseKind.INSTANCE, instanceId, Duration.ofSeconds(60),
-                64);
-        verify(leases).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token");
-        verify(leases).release(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token");
-        verify(leases).release(QaPorts.StreamLeaseKind.INSTANCE, instanceId, "instance-token");
         assertThat(transport.frames).isEmpty();
     }
 
     @Test
     void opensFromOneConsistentSnapshotWithoutSeparateOwnershipReads() {
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         verify(reads, times(1)).readConsistentSnapshot(actorId, sessionId, null);
         verify(reads, never()).readOwnedSnapshot(any(), any(), any());
         verify(reads, never()).authorizeSubscription(any(), any(), any());
@@ -601,107 +570,11 @@ class SseSessionTest {
     }
 
     @Test
-    void scopedLeasesAcquireUserSessionAndInstanceThenRenewAtomicallyAndReleaseAll() {
-        QaPorts.StreamLeasePort port = mock(QaPorts.StreamLeasePort.class);
-        UUID instanceId = UUID.randomUUID();
-        var userLease = new QaPorts.StreamLease(QaPorts.StreamLeaseKind.USER, actorId, "user-token",
-                clock.instant().plusSeconds(60));
-        var sessionLease = new QaPorts.StreamLease(QaPorts.StreamLeaseKind.SESSION, sessionId,
-                "session-token", clock.instant().plusSeconds(60));
-        var instanceLease = new QaPorts.StreamLease(QaPorts.StreamLeaseKind.INSTANCE, instanceId,
-                "instance-token", clock.instant().plusSeconds(60));
-        SseSettings scoped = new SseSettings(Duration.ofSeconds(15), Duration.ofSeconds(60), 2,
-                4096, 10, Duration.ofSeconds(1), 3, 4);
-        when(port.acquire(QaPorts.StreamLeaseKind.USER, actorId, Duration.ofSeconds(60), 2))
-                .thenReturn(Optional.of(userLease));
-        when(port.acquire(QaPorts.StreamLeaseKind.SESSION, sessionId, Duration.ofSeconds(60), 3))
-                .thenReturn(Optional.of(sessionLease));
-        when(port.acquire(QaPorts.StreamLeaseKind.INSTANCE, instanceId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.of(instanceLease));
-        when(port.renewAll(List.of(userLease, sessionLease, instanceLease), Duration.ofSeconds(60)))
-                .thenReturn(true);
-        SseSubscriptionService scopedService = new SseSubscriptionService(reads, stream, hub, port,
-                instanceId, scoped, codec, clock);
-
-        SseSession session = scopedService.open(actorId, actorId, sessionId, transport, () -> true);
-        session.drain();
-        verify(port).acquire(QaPorts.StreamLeaseKind.USER, actorId, Duration.ofSeconds(60), 2);
-        verify(port).acquire(QaPorts.StreamLeaseKind.SESSION, sessionId, Duration.ofSeconds(60), 3);
-        verify(port).acquire(QaPorts.StreamLeaseKind.INSTANCE, instanceId, Duration.ofSeconds(60), 4);
-        verify(port).renewAll(List.of(userLease, sessionLease, instanceLease),
-                Duration.ofSeconds(60));
-        session.close();
-        verify(port).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token");
-        verify(port).release(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token");
-        verify(port).release(QaPorts.StreamLeaseKind.INSTANCE, instanceId, "instance-token");
-    }
-
-    @Test
-    void scopedSessionLimitReleasesEarlierScopesAndReportsLimited() {
-        QaPorts.StreamLeasePort port = mock(QaPorts.StreamLeasePort.class);
-        UUID instanceId = UUID.randomUUID();
-        var userLease = new QaPorts.StreamLease(QaPorts.StreamLeaseKind.USER, actorId, "user-token",
-                clock.instant().plusSeconds(60));
-        when(port.acquire(QaPorts.StreamLeaseKind.USER, actorId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.of(userLease));
-        when(port.acquire(QaPorts.StreamLeaseKind.SESSION, sessionId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.empty());
-        SseSubscriptionService scopedService = new SseSubscriptionService(reads, stream, hub, port,
-                instanceId, settings, codec, clock);
-
-        assertThatThrownBy(() -> scopedService.open(actorId, actorId, sessionId, transport, () -> true))
-                .isInstanceOfSatisfying(StreamException.class,
-                        failure -> assertThat(failure.code())
-                                .isEqualTo(StreamException.Code.CONNECTION_LIMITED));
-        verify(port).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token");
-        verify(port, never()).acquire(org.mockito.ArgumentMatchers.eq(QaPorts.StreamLeaseKind.INSTANCE),
-                any(), any(), anyInt());
-        assertThat(transport.frames).isEmpty();
-    }
-
-    @Test
-    void scopedAtomicRenewFailureClosesBeforeDeliveringPrivateDelta() {
-        QaPorts.StreamLeasePort port = mock(QaPorts.StreamLeasePort.class);
-        UUID instanceId = UUID.randomUUID();
-        var userLease = new QaPorts.StreamLease(QaPorts.StreamLeaseKind.USER, actorId, "user-token",
-                clock.instant().plusSeconds(60));
-        var sessionLease = new QaPorts.StreamLease(QaPorts.StreamLeaseKind.SESSION, sessionId,
-                "session-token", clock.instant().plusSeconds(60));
-        var instanceLease = new QaPorts.StreamLease(QaPorts.StreamLeaseKind.INSTANCE, instanceId,
-                "instance-token", clock.instant().plusSeconds(60));
-        when(port.acquire(QaPorts.StreamLeaseKind.USER, actorId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.of(userLease));
-        when(port.acquire(QaPorts.StreamLeaseKind.SESSION, sessionId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.of(sessionLease));
-        when(port.acquire(QaPorts.StreamLeaseKind.INSTANCE, instanceId, Duration.ofSeconds(60), 64))
-                .thenReturn(Optional.of(instanceLease));
-        when(port.renewAll(any(), any())).thenReturn(true, false);
-        SseSubscriptionService scopedService = new SseSubscriptionService(reads, stream, hub, port,
-                instanceId, settings, codec, clock);
-        SseSession session = scopedService.open(actorId, actorId, sessionId, transport, () -> true);
-        session.drain();
-        StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(),
-                "{\"answerVersionId\":\"a\",\"channel\":\"CONTENT\",\"textAppend\":\"hidden\"}",
-                clock.instant());
-        when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of(delta)));
-        hub.signal(sessionId, 6);
-        session.pump();
-        session.drain();
-
-        assertThat(transport.frames).extracting(SseFrame::event)
-                .containsExactly(StreamEvents.SNAPSHOT, StreamEvents.SUBSCRIPTION_CLOSED);
-        assertThat(session.isClosed()).isTrue();
-        verify(port).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token");
-        verify(port).release(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token");
-        verify(port).release(QaPorts.StreamLeaseKind.INSTANCE, instanceId, "instance-token");
-    }
-
-    @Test
     void deletionWatermarkRaceDuringResnapshotClosesWithoutPrivateReplacement() {
         when(reads.readConsistentSnapshot(actorId, sessionId, null))
                 .thenReturn(consistent(snapshot("5"), stamp(2)),
                         consistent(snapshot("9"), stamp(3)));
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
         session.pump();
         when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.gapFound());
@@ -717,7 +590,7 @@ class SseSessionTest {
 
     @Test
     void lostWakeIsRecoveredByBoundedFallbackCatchUp() {
-        SseSession session = service.open(actorId, actorId, sessionId, transport, () -> true);
+        SseSession session = service.open(actorId, sessionId, transport, () -> true);
         session.drain();
         StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(),
                 "{\"answerVersionId\":\"a\",\"channel\":\"CONTENT\",\"textAppend\":\"恢复\"}",
@@ -736,26 +609,12 @@ class SseSessionTest {
     void twoInstancesDeliverTheSameCommittedEventWithIndependentCursors() {
         InMemoryStreamWakeHub hubA = new InMemoryStreamWakeHub();
         InMemoryStreamWakeHub hubB = new InMemoryStreamWakeHub();
-        QaPorts.StreamLeasePort leasesA = mock(QaPorts.StreamLeasePort.class);
-        QaPorts.StreamLeasePort leasesB = mock(QaPorts.StreamLeasePort.class);
-        UUID instanceAId = UUID.randomUUID();
-        UUID instanceBId = UUID.randomUUID();
-        stubScopedLeases(leasesA, actorId, sessionId, instanceAId,
-                lease(QaPorts.StreamLeaseKind.USER, actorId, "user-token-a"),
-                lease(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token-a"),
-                lease(QaPorts.StreamLeaseKind.INSTANCE, instanceAId, "instance-token-a"));
-        stubScopedLeases(leasesB, actorId, sessionId, instanceBId,
-                lease(QaPorts.StreamLeaseKind.USER, actorId, "user-token-b"),
-                lease(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token-b"),
-                lease(QaPorts.StreamLeaseKind.INSTANCE, instanceBId, "instance-token-b"));
-        SseSubscriptionService instanceA = new SseSubscriptionService(reads, stream, hubA, leasesA,
-                instanceAId, settings, codec, clock);
-        SseSubscriptionService instanceB = new SseSubscriptionService(reads, stream, hubB, leasesB,
-                instanceBId, settings, codec, clock);
+        SseSubscriptionService instanceA = new SseSubscriptionService(reads, stream, hubA, settings, codec, clock);
+        SseSubscriptionService instanceB = new SseSubscriptionService(reads, stream, hubB, settings, codec, clock);
         RecordingTransport transportA = new RecordingTransport();
         RecordingTransport transportB = new RecordingTransport();
-        SseSession sessionA = instanceA.open(actorId, actorId, sessionId, transportA, () -> true);
-        SseSession sessionB = instanceB.open(actorId, actorId, sessionId, transportB, () -> true);
+        SseSession sessionA = instanceA.open(actorId, sessionId, transportA, () -> true);
+        SseSession sessionB = instanceB.open(actorId, sessionId, transportB, () -> true);
         sessionA.drain();
         sessionB.drain();
         StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(),
@@ -776,14 +635,8 @@ class SseSessionTest {
             assertThat(transport.frames.get(1).data()).contains("思考");
         }
         sessionA.close();
-        verify(leasesA).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token-a");
-        verify(leasesA).release(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token-a");
-        verify(leasesA).release(QaPorts.StreamLeaseKind.INSTANCE, instanceAId, "instance-token-a");
         assertThat(sessionB.isClosed()).isFalse();
         sessionB.close();
-        verify(leasesB).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token-b");
-        verify(leasesB).release(QaPorts.StreamLeaseKind.SESSION, sessionId, "session-token-b");
-        verify(leasesB).release(QaPorts.StreamLeaseKind.INSTANCE, instanceBId, "instance-token-b");
     }
 
     @Test
@@ -795,30 +648,13 @@ class SseSessionTest {
                 "{\"answerVersionId\":\"a\",\"channel\":\"CONTENT\",\"textAppend\":\"yyyy\"}",
                 clock.instant());
         int frameBytes = SseFrame.event(sixth).byteSize();
-        SseSettings exactBudget = new SseSettings(Duration.ofSeconds(15), Duration.ofSeconds(60), 4,
-                frameBytes, 10, Duration.ofSeconds(1));
-        service = new SseSubscriptionService(reads, stream, hub, leases, instanceId, exactBudget,
+        SseSettings exactBudget = new SseSettings(Duration.ofSeconds(15), frameBytes, 10, Duration.ofSeconds(1));
+        service = new SseSubscriptionService(reads, stream, hub, exactBudget,
                 codec, clock);
-        var firstUserLease = lease(QaPorts.StreamLeaseKind.USER, actorId, "user-token-1");
-        var secondUserLease = lease(QaPorts.StreamLeaseKind.USER, actorId, "user-token-2");
-        var firstSessionLease = lease(QaPorts.StreamLeaseKind.SESSION, sessionId,
-                "session-token-1");
-        var secondSessionLease = lease(QaPorts.StreamLeaseKind.SESSION, sessionId,
-                "session-token-2");
-        var firstInstanceLease = lease(QaPorts.StreamLeaseKind.INSTANCE, instanceId,
-                "instance-token-1");
-        var secondInstanceLease = lease(QaPorts.StreamLeaseKind.INSTANCE, instanceId,
-                "instance-token-2");
-        when(leases.acquire(QaPorts.StreamLeaseKind.USER, actorId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.of(firstUserLease), Optional.of(secondUserLease));
-        when(leases.acquire(QaPorts.StreamLeaseKind.SESSION, sessionId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.of(firstSessionLease), Optional.of(secondSessionLease));
-        when(leases.acquire(QaPorts.StreamLeaseKind.INSTANCE, instanceId, Duration.ofSeconds(60),
-                64)).thenReturn(Optional.of(firstInstanceLease), Optional.of(secondInstanceLease));
         RecordingTransport slowTransport = new RecordingTransport();
         RecordingTransport healthyTransport = new RecordingTransport();
-        SseSession slow = service.open(actorId, actorId, sessionId, slowTransport, () -> true);
-        SseSession healthy = service.open(actorId, actorId, sessionId, healthyTransport, () -> true);
+        SseSession slow = service.open(actorId, sessionId, slowTransport, () -> true);
+        SseSession healthy = service.open(actorId, sessionId, healthyTransport, () -> true);
         slow.drain();
         healthy.drain();
 
@@ -851,34 +687,6 @@ class SseSessionTest {
         assertThat(healthyTransport.frames.get(2).id()).isEqualTo("7");
         assertThat(healthy.isClosed()).isFalse();
         healthy.close();
-    }
-
-    private QaPorts.StreamLease lease(QaPorts.StreamLeaseKind kind, UUID subjectId, String token) {
-        return new QaPorts.StreamLease(kind, subjectId, token, clock.instant().plusSeconds(60));
-    }
-
-    private void stubScopedLeases(QaPorts.StreamLeasePort port, UUID accountId,
-            UUID targetSessionId, UUID targetInstanceId, QaPorts.StreamLease user,
-            QaPorts.StreamLease session, QaPorts.StreamLease instance) {
-        when(port.acquire(QaPorts.StreamLeaseKind.USER, accountId, Duration.ofSeconds(60), 4))
-                .thenReturn(Optional.of(user));
-        when(port.acquire(QaPorts.StreamLeaseKind.SESSION, targetSessionId, Duration.ofSeconds(60),
-                4)).thenReturn(Optional.of(session));
-        when(port.acquire(QaPorts.StreamLeaseKind.INSTANCE, targetInstanceId, Duration.ofSeconds(60),
-                64)).thenReturn(Optional.of(instance));
-        when(port.renewAll(any(), any())).thenReturn(true);
-    }
-
-    private List<QaPorts.StreamLease> defaultLeaseList() {
-        return List.of(userLease, sessionLease, instanceLease);
-    }
-
-    private void verifyDefaultLeasesReleasedOnce() {
-        verify(leases, times(1)).release(QaPorts.StreamLeaseKind.USER, actorId, "user-token");
-        verify(leases, times(1)).release(QaPorts.StreamLeaseKind.SESSION, sessionId,
-                "session-token");
-        verify(leases, times(1)).release(QaPorts.StreamLeaseKind.INSTANCE, instanceId,
-                "instance-token");
     }
 
     private QaViews.SessionSnapshot snapshot(String throughSeq) {

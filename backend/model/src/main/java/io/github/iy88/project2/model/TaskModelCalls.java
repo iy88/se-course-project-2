@@ -1,5 +1,6 @@
 package io.github.iy88.project2.model;
 
+import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
@@ -25,7 +26,7 @@ public record TaskModelCalls(ModelTaskService tasks, QaModelCalls outbound) impl
         TaskCall prepared = createTaskCall(request, key);
         CallResult result = outbound.call(prepared.call(), callback);
         if (singleItem(prepared.task())) {
-            completeFallback(prepared.task(), prepared.task().executionEpoch(), key, result);
+            requireCompletion(prepared.task(), prepared.call().callId(), result);
         }
         return result;
     }
@@ -63,7 +64,9 @@ public record TaskModelCalls(ModelTaskService tasks, QaModelCalls outbound) impl
         }
         ModelTask.Item item = claimed.items().getFirst();
         Instant deadline = boundedDeadline(request.deadline(), claimed.executionDeadline());
-        return new TaskCall(claimed, callOf(request, claimed.id(), item.id(), key,
+        // Title recovery looks up the exact call ID already persisted on qa_title_task.
+        UUID callId = request.purpose() == ModelUsagePort.Purpose.QA_TITLE ? request.callId() : key;
+        return new TaskCall(claimed, callOf(request, claimed.id(), item.id(), callId,
                 claimed.executionEpoch(), deadline));
     }
 
@@ -95,18 +98,18 @@ public record TaskModelCalls(ModelTaskService tasks, QaModelCalls outbound) impl
                 request.inputCount(), request.dimensions());
     }
 
-    private void completeFallback(ModelTask task, long executionEpoch, UUID callId, CallResult result) {
-        if (result == null) {
+    private void requireCompletion(ModelTask task, UUID callId, CallResult result) {
+        if (result == null || !callId.equals(result.callId())) {
+            throw new IllegalStateException("MODEL_CALL_IDENTITY_MISMATCH");
+        }
+        ModelTask.State state = result.succeeded() ? ModelTask.State.SUCCEEDED : ModelTask.State.FAILED;
+        String resultRef = result.providerInvoked() ? callId.toString() : null;
+        if (tasks.complete(task.id(), task.executionEpoch(), state, resultRef)) {
             return;
         }
-        if (!result.providerInvoked()) {
-            tasks.complete(task.id(), executionEpoch, ModelTask.State.FAILED, null);
-            return;
-        }
-        if (result.succeeded()) {
-            tasks.complete(task.id(), executionEpoch, ModelTask.State.SUCCEEDED, callId.toString());
-        } else {
-            tasks.complete(task.id(), executionEpoch, ModelTask.State.FAILED, callId.toString());
+        // Pre-send cancellation after authorization already closed the task against its attempt.
+        if (result.providerInvoked() || !tasks.cancelledByAttempt(task, callId)) {
+            throw new IllegalStateException("MODEL_TASK_RECORD_FAILED");
         }
     }
 

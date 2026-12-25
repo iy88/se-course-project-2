@@ -1,0 +1,199 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" role="img" aria-labelledby="production-deployment-title production-deployment-desc" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, Source Han Sans CN, sans-serif">
+<title id="production-deployment-title">生产部署拓扑</title><desc id="production-deployment-desc">双端经 ESA、ECS 和 FRP 进入内网 Nginx，同一 Spring Boot 应用按三种角色运行，经事务 Outbox 和消息队列执行后台任务。</desc>
+<rect x="0" y="0" width="1920" height="1080" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<g id="heading">
+<rect x="48" y="31" width="7" height="74" rx="3" fill="#1858A2" stroke="none" stroke-width="1.6"/>
+<text x="77" y="67" font-size="43" font-weight="700" text-anchor="start" fill="#102F51">生产部署拓扑</text>
+<text x="78" y="103" font-size="21" font-weight="500" text-anchor="start" fill="#415F78">课笺  /  联合发布运行拓扑</text>
+<path d="M1126 72L1182 72" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(1182 72) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="1196" y="79" font-size="18" font-weight="500" text-anchor="start" fill="#203F5F">同步请求或读写</text>
+<path d="M1405 72L1461 72" fill="none" stroke="#087F77" stroke-width="3" stroke-linecap="round" stroke-dasharray="11 8"/>
+<path transform="translate(1461 72) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#087F77"/>
+<text x="1475" y="79" font-size="18" font-weight="500" text-anchor="start" fill="#203F5F">异步事件或消息</text>
+<path d="M1684 72L1740 72" fill="none" stroke="#59748D" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 7"/>
+<path transform="translate(1740 72) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#59748D"/>
+<text x="1754" y="79" font-size="18" font-weight="500" text-anchor="start" fill="#203F5F">缓存或辅助依赖</text>
+</g>
+<g id="network-zones">
+<rect x="48" y="137" width="320" height="211" rx="14" fill="#F4F8FD" stroke="#BDCEE0" stroke-width="1.6"/>
+<rect x="398" y="137" width="840" height="211" rx="14" fill="#F4F8FD" stroke="#BDCEE0" stroke-width="1.6"/>
+<path d="M1282 137H1858Q1872 137 1872 151V669Q1872 683 1858 683H426Q412 683 412 669V394Q412 380 426 380H1254Q1268 380 1268 366V151Q1268 137 1282 137Z" fill="#F3F8FF" stroke="#A7C3E5" stroke-width="1.8"/>
+<rect x="48" y="425" width="320" height="613" rx="14" fill="#FFFBF6" stroke="#EECDA9" stroke-width="1.6"/>
+<rect x="412" y="737" width="1460" height="301" rx="14" fill="#F5FBFA" stroke="#ACD7CC" stroke-width="1.6"/>
+<text x="69" y="175" font-size="20" font-weight="700" text-anchor="start" fill="#415F78">公网接入</text>
+<text x="422" y="175" font-size="20" font-weight="700" text-anchor="start" fill="#415F78">云端转发</text>
+<text x="1294" y="175" font-size="20" font-weight="700" text-anchor="start" fill="#1858A2">内网应用主机</text>
+<text x="69" y="466" font-size="20" font-weight="700" text-anchor="start" fill="#AD5019">外部云服务</text>
+<text x="508" y="774" font-size="20" font-weight="700" text-anchor="start" fill="#006D67">内网基础设施</text>
+</g>
+<g id="ingress">
+<g id="client">
+<rect x="68" y="196" width="280" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(88 213) scale(1.16667)" d="M4 3H20Q22 3 22 5V19Q22 21 20 21H4Q2 21 2 19V5Q2 3 4 3ZM2 9H22M6 6H6.2M9 6H9.2M6 13H13M6 17H17" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="128" y="238" font-size="26" font-weight="700" text-anchor="start" fill="#102F51">浏览器</text>
+<text x="88" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">学生 / 教师端、管理端</text>
+<text x="88" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">React + TypeScript 双 SPA</text>
+</g>
+<g id="esa">
+<rect x="422" y="196" width="204" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(442 214) scale(1.12500)" d="M12 2L21 5V11Q21 18 12 22Q3 18 3 11V5ZM8 12L11 15L16 9" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="481" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">ESA</text>
+<text x="442" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">HTTPS 接入</text>
+<text x="442" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">TLS 终止</text>
+</g>
+<g id="ecs">
+<rect x="716" y="196" width="226" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(736 215) scale(1.08333)" d="M3 3H21V10H3ZM3 14H21V21H3ZM6.5 6.5H7M6.5 17.5H7M11 6.5H17M11 17.5H17" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="774" y="238" font-size="24" font-weight="700" text-anchor="start" fill="#102F51">ECS Nginx</text>
+<text x="736" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">回源鉴权</text>
+<text x="736" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">按域名转发</text>
+</g>
+<g id="frp">
+<rect x="1020" y="196" width="194" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1040 214) scale(1.12500)" d="M3 8H21L17 4M21 16H3L7 20M3 4V6M21 18V20" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1079" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">FRP</text>
+<text x="1040" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">TCP 隧道</text>
+<text x="1040" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">转发至内网</text>
+</g>
+<g id="origin">
+<rect x="1294" y="196" width="552" height="130" rx="11" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1314 214) scale(1.12500)" d="M2 9H8V15H2ZM16 2H22V8H16ZM16 16H22V22H16ZM8 12H12V5H16M12 12V19H16" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1353" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">内网 Nginx</text>
+<text x="1314" y="276" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">托管双 SPA 静态文件，反向代理 /api/v1/</text>
+<text x="1314" y="305" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">透传 SSE 事件流，关闭响应缓冲</text>
+</g>
+<path d="M348 266L422 266" fill="none" stroke="#1858A2" stroke-width="3.5" stroke-linecap="round"/>
+<path transform="translate(422 266) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="385.0" y="251" font-size="16" font-weight="700" text-anchor="middle" fill="#1858A2">HTTPS</text>
+<path d="M626 266L716 266" fill="none" stroke="#1858A2" stroke-width="3.5" stroke-linecap="round"/>
+<path transform="translate(716 266) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="671.0" y="251" font-size="16" font-weight="700" text-anchor="middle" fill="#1858A2">HTTP</text>
+<path d="M942 266L1020 266" fill="none" stroke="#1858A2" stroke-width="3.5" stroke-linecap="round"/>
+<path transform="translate(1020 266) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="981.0" y="251" font-size="16" font-weight="700" text-anchor="middle" fill="#1858A2">TCP</text>
+<path d="M1214 266L1294 266" fill="none" stroke="#1858A2" stroke-width="3.5" stroke-linecap="round"/>
+<path transform="translate(1294 266) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="1254.0" y="251" font-size="16" font-weight="700" text-anchor="middle" fill="#1858A2">HTTP</text>
+</g>
+<g id="spring-boot-processes">
+<text x="440" y="420" font-size="26" font-weight="700" text-anchor="start" fill="#102F51">Spring Boot</text>
+<text x="622" y="420" font-size="21" font-weight="500" text-anchor="start" fill="#415F78">模块化单体   /   同一 JAR 按角色配置独立启动</text>
+<g id="worker">
+<rect x="440" y="449" width="431" height="206" rx="11" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(460 465) scale(1.20833)" d="M12 2L21 7V17L12 22L3 17V7ZM3 7L12 12L21 7M12 12V22M7.5 4.5L16.5 9.5" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="501" y="491" font-size="27" font-weight="700" text-anchor="start" fill="#102F51">Worker × 2</text>
+<text x="460" y="529" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">消费 RabbitMQ 消息，执行后台任务</text>
+<text x="460" y="563" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">问答检索、证据重排与回答生成</text>
+<text x="460" y="597" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">资料处理、向量化与索引更新</text>
+<text x="460" y="631" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">推荐、知识网络计算与通知</text>
+</g>
+<g id="scheduler">
+<rect x="927" y="449" width="389" height="206" rx="11" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(947 465) scale(1.20833)" d="M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12ZM12 6V12L16 15" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="988" y="491" font-size="27" font-weight="700" text-anchor="start" fill="#102F51">Scheduler × 1</text>
+<text x="947" y="529" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">定时调度，持有数据库独占锁</text>
+<text x="947" y="563" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">读取待投递的 Outbox 事件</text>
+<text x="947" y="597" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">向 RabbitMQ 发布消息</text>
+<text x="947" y="631" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">执行短时数据库维护</text>
+</g>
+<g id="api">
+<rect x="1372" y="449" width="474" height="206" rx="11" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1392 465) scale(1.20833)" d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1433" y="491" font-size="27" font-weight="700" text-anchor="start" fill="#102F51">API × 2</text>
+<text x="1392" y="529" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">认证授权、REST 请求与 SSE 流式响应</text>
+<text x="1392" y="563" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">业务数据与 Outbox 在同一事务写入</text>
+<text x="1392" y="597" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">校验文件权限，签发短期 URL</text>
+<text x="1392" y="631" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">受理问答，读取已提交的回答增量</text>
+</g>
+<path d="M1610 326L1610 449" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(1610 449) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<path transform="translate(1610 326) rotate(-90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<rect x="1536.02" y="372" width="147.95999999999998" height="30" rx="5" fill="#F3F8FF" stroke="none" stroke-width="1.6"/>
+<text x="1610" y="393" font-size="19" font-weight="500" text-anchor="middle" fill="#1858A2">REST  /  SSE</text>
+</g>
+<g id="external-services">
+<g id="oss">
+<rect x="68" y="493" width="280" height="185" rx="11" fill="#FFF1E1" stroke="#F0BE8F" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(88 512) scale(1.08333)" d="M7 19H6A5 5 0 1 1 6 9A7 7 0 0 1 20 10A4.6 4.6 0 0 1 18 19H17M12 22V11M8 15L12 11L16 15" stroke="#AD5019" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="126" y="535" font-size="24" font-weight="700" text-anchor="start" fill="#102F51">阿里云 OSS</text>
+<text x="88" y="573" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">课程封面、资料、问答附件</text>
+<text x="88" y="606" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">浏览器凭签名上传与读取</text>
+<text x="88" y="639" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">Worker 读取并处理文件</text>
+</g>
+<g id="bailian">
+<rect x="68" y="773" width="280" height="239" rx="11" fill="#FFF1E1" stroke="#F0BE8F" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(88 792) scale(1.08333)" d="M10 3Q11 12 20 13Q11 14 10 23Q9 14 1 13Q9 12 10 3ZM19 1V8M15.5 4.5H22.5" stroke="#AD5019" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="126" y="815" font-size="24" font-weight="700" text-anchor="start" fill="#102F51">阿里云百炼</text>
+<text x="88" y="853" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">API 获取搜索词向量</text>
+<text x="88" y="886" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">Worker 调用 Embedding</text>
+<text x="88" y="919" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">处理索引和问答检索</text>
+<text x="88" y="952" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">可选查询改写、证据重排</text>
+<text x="88" y="985" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">大模型生成回答</text>
+</g>
+<path d="M209 326L209 493" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(209 493) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<rect x="92.18" y="372" width="233.64" height="30" rx="5" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="209" y="393" font-size="18" font-weight="500" text-anchor="middle" fill="#1858A2">HTTPS  /  短期签名 URL</text>
+<path d="M440 546L348 546" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(348 546) rotate(180)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<text x="394" y="533" font-size="17" font-weight="500" text-anchor="middle" fill="#1858A2">文件</text>
+<path d="M440 625L397 625Q388 625 388 634L388 858Q388 867 379 867L348 867" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(348 867) rotate(180)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+</g>
+<g id="infrastructure">
+<g id="rabbitmq">
+<rect x="545" y="806" width="458" height="144" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(565 824) scale(1.12500)" d="M2 4H15V19H2ZM18.5 6V17M22 8V15M2 5L8.5 11L15 5" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="604" y="848" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">RabbitMQ</text>
+<text x="565" y="886" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">AMQP 消息路由与队列分发</text>
+<text x="565" y="919" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">按队列交付任务，消费完成后确认</text>
+</g>
+<g id="postgresql">
+<rect x="1054" y="806" width="409" height="144" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1074 826) scale(1.04167)" d="M3 6C3 1 21 1 21 6C21 11 3 11 3 6ZM3 6V18C3 23 21 23 21 18V6M3 12C3 17 21 17 21 12" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1111" y="848" font-size="23" font-weight="700" text-anchor="start" fill="#102F51">PostgreSQL 18 + pgvector</text>
+<text x="1074" y="886" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">业务、向量快照与事务 Outbox</text>
+<text x="1074" y="919" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">回答、任务回执、推荐与网络结果</text>
+</g>
+<g id="redis">
+<rect x="1530" y="798" width="316" height="101" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1550 819) scale(1.00000)" d="M12 2L22 7L12 12L2 7ZM2 12L12 17L22 12M2 17L12 22L22 17" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1586" y="840" font-size="22" font-weight="700" text-anchor="start" fill="#102F51">Redis</text>
+<text x="1550" y="878" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">会话、搜索快照与共享配额</text>
+</g>
+<g id="elasticsearch">
+<rect x="1530" y="916" width="316" height="101" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(1550 938) scale(0.95833)" d="M17.5 10A7.5 7.5 0 1 1 2.5 10A7.5 7.5 0 1 1 17.5 10ZM15.5 15.5L22 22M6 11L9 8L11 11L14 8" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1585" y="958" font-size="21" font-weight="700" text-anchor="start" fill="#102F51">Elasticsearch 9.5.7</text>
+<text x="1550" y="996" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">BM25 与 kNN、索引更新</text>
+</g>
+<text x="1528" y="774" font-size="19" font-weight="700" text-anchor="start" fill="#006D67">API 与 Worker 按需访问</text>
+<path d="M1511 766L1503 766Q1495 766 1495 774L1495 958Q1495 967 1504 967L1530 967" fill="none" stroke="#203F5F" stroke-width="2.6" stroke-linecap="round"/>
+<path transform="translate(1530 967) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#203F5F"/>
+<path d="M1495 848L1530 848" fill="none" stroke="#59748D" stroke-width="2.8" stroke-linecap="round" stroke-dasharray="2 7"/>
+<path transform="translate(1530 848) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#59748D"/>
+<circle cx="1495" cy="848" r="4.5" fill="#203F5F"/>
+<path d="M687 806L687 655" fill="none" stroke="#087F77" stroke-width="3" stroke-linecap="round" stroke-dasharray="11 8"/>
+<path transform="translate(687 655) rotate(-90)" d="M0 0L-12 -6L-12 6Z" fill="#087F77"/>
+<rect x="642.0" y="694" width="90" height="30" rx="5" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="687" y="715" font-size="18" font-weight="500" text-anchor="middle" fill="#006D67">消费消息</text>
+<path d="M966 655L966 806" fill="none" stroke="#087F77" stroke-width="3" stroke-linecap="round" stroke-dasharray="11 8"/>
+<path transform="translate(966 806) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#087F77"/>
+<rect x="921.0" y="694" width="90" height="30" rx="5" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="966" y="715" font-size="18" font-weight="500" text-anchor="middle" fill="#006D67">发布事件</text>
+<path d="M1180 806L1180 655" fill="none" stroke="#203F5F" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(1180 655) rotate(-90)" d="M0 0L-12 -6L-12 6Z" fill="#203F5F"/>
+<rect x="1117.09" y="694" width="125.82" height="30" rx="5" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="1180" y="715" font-size="18" font-weight="500" text-anchor="middle" fill="#203F5F">读取 Outbox</text>
+<path d="M1422 655L1422 806" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(1422 806) rotate(90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<path transform="translate(1422 655) rotate(-90)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+<rect x="1377.0" y="694" width="90" height="30" rx="5" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
+<text x="1422" y="715" font-size="18" font-weight="500" text-anchor="middle" fill="#1858A2">事务读写</text>
+<path d="M483 655L483 983Q483 992 492 992L1249 992Q1258 992 1258 983L1258 950" fill="none" stroke="#203F5F" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(1258 950) rotate(-90)" d="M0 0L-12 -6L-12 6Z" fill="#203F5F"/>
+<rect x="738.0" y="977" width="246" height="30" rx="5" fill="#F5FBFA" stroke="none" stroke-width="1.6"/>
+<text x="861" y="998" font-size="19" font-weight="500" text-anchor="middle" fill="#203F5F">写回回答、任务结果与用量</text>
+</g>
+</svg>

@@ -1,5 +1,6 @@
 package io.github.iy88.project2.model;
 
+import static io.github.iy88.project2.model.ModelAttemptFixtures.SNAPSHOT_RATES;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -9,6 +10,9 @@ import io.github.iy88.project2.account.quota.QuotaPolicySettings;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.model.ModelAttemptFixtures.MutableClock;
+import io.github.iy88.project2.model.ModelAttemptFixtures.RecordingBudget;
+import io.github.iy88.project2.model.ModelAttemptFixtures.RecordingProvider;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.math.BigDecimal;
@@ -17,13 +21,9 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -45,9 +45,6 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 class ModelAttemptPersistenceIT {
     private static final Duration LEASE = Duration.ofSeconds(30);
     private static final Instant BASE = Instant.parse("2026-12-11T01:00:00Z");
-    private static final ModelCosting.Rates SNAPSHOT_RATES = new ModelCosting.Rates(
-            new BigDecimal("2"), new BigDecimal("3"), new BigDecimal("1"));
-
     private static PGSimpleDataSource source;
     private static AnnotationConfigApplicationContext context;
     private static JdbcTemplate jdbc;
@@ -229,6 +226,77 @@ class ModelAttemptPersistenceIT {
         assertThat(instant(attempt, "send_before")).isEqualTo(BASE.plus(LEASE));
         assertThat(instant(attempt, "provider_permit_expires_at")).isEqualTo(BASE.plus(LEASE).plusSeconds(1));
         assertThat(attempt.get("budget_reservation_id")).isNotNull();
+    }
+
+    @Test
+    void successfulProviderResponseWithoutUsagePreservesNullsAndRealCompletion() {
+        var calls = context.getBean(TaskModelCalls.class);
+        var stage = RunningQaStage.insert(jdbc, BASE);
+        UUID id = UUID.randomUUID();
+        var receipt = new ModelCompletionReceipt(stage.generationId(), stage.taskId(), stage.streamAttemptId(),
+                stage.executionEpoch(), 0L);
+        var result = calls.callStreamingTask(stage.request(id, SNAPSHOT_RATES, BASE), invocation -> {
+            invocation.verifySendWindow();
+            return new QaModelCalls.ProviderReply(true, ModelBudgetPort.Usage.EMPTY, "provider-no-usage",
+                    null, false, false, receipt);
+        });
+        assertThat(result.succeeded()).isTrue();
+        assertThat(count("""
+                SELECT count(*) FROM public.model_attempt a
+                JOIN public.model_completion_receipt r ON r.task_id = a.task_id
+                WHERE a.call_id = ? AND a.outcome = 'SUCCEEDED' AND a.tokens_in IS NULL
+                  AND a.tokens_out IS NULL AND a.total_tokens IS NULL AND a.cache_hit_input_tokens IS NULL
+                """, id)).isOne();
+        var usage = new JpaAnswerUsageReader(context.getBean(EntityManager.class)).read(stage.answerId());
+        assertThat(usage).isEqualTo(AnswerUsage.unknown());
+        verifyUnsealedOutput(stage, id);
+    }
+
+    private static void verifyUnsealedOutput(RunningQaStage stage, UUID id) {
+        var named = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(jdbc);
+        var params = Map.of("generationId", stage.generationId(), "taskId", stage.taskId(),
+                "answerId", stage.answerId(), "sealed", false);
+        String check = io.github.iy88.project2.qa.generation.QaGenerationRepository.RECORDED_OUTPUT;
+        assertThat(named.queryForObject(check, params, Boolean.class)).isFalse();
+        jdbc.update("""
+                INSERT INTO public.qa_llm_message
+                    (message_id, role, message_status, content, source, answer_version_id)
+                VALUES (?, 'ASSISTANT', 'STREAMING', '回答正文', 'ASSISTANT_OUTPUT', ?)
+                """, stage.answerId(), stage.answerId());
+        jdbc.update("""
+                INSERT INTO public.qa_llm_call
+                    (call_id, generation_id, stage, call_status, output_status, output_message_id, output_bound_at)
+                VALUES (?, ?, 'GENERATE', 'SUCCEEDED', 'PARTIAL', ?, clock_timestamp())
+                """, id, stage.generationId(), stage.answerId());
+        assertThat(named.queryForObject(check, params, Boolean.class)).isFalse();
+        UUID input = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO public.qa_llm_message (message_id, role, message_status, content, source, sealed_at)
+                VALUES (?, 'USER', 'COMPLETED', '输入', 'EFFECTIVE_INPUT', clock_timestamp())
+                """, input);
+        jdbc.update("INSERT INTO public.qa_llm_call_input (call_id, ordinal, message_id) VALUES (?, 0, ?)",
+                id, input);
+        assertThat(named.queryForObject(check, params, Boolean.class)).isTrue();
+    }
+
+    @Test
+    void lostItemWriteRollsBackAttemptAndCompletionEvenAfterProviderSuccess() {
+        var calls = context.getBean(TaskModelCalls.class);
+        var stage = RunningQaStage.insert(jdbc, BASE);
+        UUID id = UUID.randomUUID();
+        var receipt = new ModelCompletionReceipt(stage.generationId(), stage.taskId(), stage.streamAttemptId(),
+                stage.executionEpoch(), 0L);
+        var request = stage.request(id, SNAPSHOT_RATES, BASE);
+        assertThatThrownBy(() -> calls.callStreamingTask(request, invocation -> {
+            invocation.verifySendWindow();
+            jdbc.update("UPDATE public.model_task_item SET state = 'FAILED' WHERE id = ?", stage.itemId());
+            return new QaModelCalls.ProviderReply(true, ModelBudgetPort.Usage.EMPTY, "provider-success",
+                    null, false, false, receipt);
+        })).isInstanceOf(IllegalStateException.class).hasMessage("MODEL_TASK_RECORD_FAILED");
+        assertThat(count("SELECT count(*) FROM public.model_completion_receipt WHERE task_id = ?",
+                stage.taskId())).isZero();
+        assertThat(count("SELECT count(*) FROM public.model_attempt WHERE call_id = ? AND outcome = 'SUCCEEDED'",
+                id)).isZero();
     }
 
     @Test
@@ -476,7 +544,7 @@ class ModelAttemptPersistenceIT {
         assertThat(attempts.confirmDispatch(callId, BASE.plusSeconds(1))).isFalse();
         assertThat(attemptRow(callId).get("outbound_state")).isEqualTo("SENT");
 
-        var usage = new ModelBudgetPort.Usage(1000L, 500L, 1500L, null, null, null, 100L);
+        var usage = new ModelBudgetPort.Usage(1000L, 500L, 1500L, null, null, null, 100L, 157L);
         var cost = new BigDecimal("0.003400000000");
         var settlement = new ModelBudgetPort.Settlement(callId, cost, usage,
                 ModelBudgetPort.SettlementState.ACTUAL, "req-direct", ModelUsagePort.Outcome.SUCCEEDED);
@@ -489,6 +557,7 @@ class ModelAttemptPersistenceIT {
         assertThat(finished.get("outcome")).isEqualTo("SUCCEEDED");
         assertThat(finished.get("tokens_in")).isEqualTo(1000L);
         assertThat(finished.get("tokens_out")).isEqualTo(500L);
+        assertThat(finished.get("reasoning_tokens")).isEqualTo(157L);
         assertThat(finished.get("total_tokens")).isEqualTo(1500L);
         assertThat(finished.get("cache_hit_input_tokens")).isEqualTo(100L);
         assertThat((BigDecimal) finished.get("actual_cost")).isEqualByComparingTo("0.003400000000");
@@ -884,7 +953,7 @@ class ModelAttemptPersistenceIT {
         return jdbc.queryForMap("""
                 SELECT task_id, item_id, answer_version_id, execution_epoch, provider, model, operation, purpose,
                        started_at, outcome, outbound_state, sent_at, ended_at, latency_ms, input_count,
-                       tokens_in, tokens_out, total_tokens, cache_hit_input_tokens, provider_request_id,
+                       tokens_in, tokens_out, total_tokens, cache_hit_input_tokens, reasoning_tokens, provider_request_id,
                        error_code, account_id, budget_mode, pricing_version, estimated_cost, actual_cost,
                        budget_reservation_id, authorized_at, send_before, provider_permit_ref,
                        provider_permit_expires_at, input_credit_rate, output_credit_rate, cache_hit_credit_rate
@@ -990,99 +1059,6 @@ class ModelAttemptPersistenceIT {
         @Bean
         TaskModelCalls taskModelCalls(ModelTaskService tasks, QaModelCallService outbound) {
             return new TaskModelCalls(tasks, outbound);
-        }
-    }
-
-    static final class RecordingBudget implements ModelBudgetPort {
-        record ReleaseCall(UUID attemptId, ReleaseBasis basis) { }
-
-        private final Clock clock;
-        private final List<AuthorizationRequest> authorizationRequests = new ArrayList<>();
-        private final List<Settlement> settlements = new ArrayList<>();
-        private final List<ReleaseCall> releases = new ArrayList<>();
-        private volatile boolean failNextRelease;
-
-        RecordingBudget(Clock clock) {
-            this.clock = clock;
-        }
-
-        void reset() {
-            authorizationRequests.clear();
-            settlements.clear();
-            releases.clear();
-            failNextRelease = false;
-        }
-
-        @Override
-        public Decision authorize(AuthorizationRequest request) {
-            authorizationRequests.add(request);
-            Instant now = clock.instant();
-            return new Authorized(new Authorization(request.attemptId(), BudgetMode.STUDENT_OR_TEACHER, false,
-                    request.actor().accountId(), request.pricingVersion(), UUID.randomUUID(), 1L, 1L, 1L,
-                    null, null, request.estimatedCost(), now, request.sendBefore(), SNAPSHOT_RATES));
-        }
-
-        @Override
-        public UsageRecord settle(Settlement settlement) {
-            settlements.add(settlement);
-            return null;
-        }
-
-        @Override
-        public void release(UUID attemptId, ReleaseBasis basis) {
-            if (failNextRelease) {
-                failNextRelease = false;
-                throw new IllegalStateException("release rollback");
-            }
-            releases.add(new ReleaseCall(attemptId, basis));
-        }
-    }
-
-    static final class RecordingProvider implements QaModelCalls.ProviderCallback {
-        private final List<QaModelCalls.ProviderInvocation> invocations = new ArrayList<>();
-        private Function<QaModelCalls.ProviderInvocation, QaModelCalls.ProviderReply> handler =
-                invocation -> QaModelCalls.ProviderReply.success("unexpected", ModelBudgetPort.Usage.EMPTY);
-
-        void reset() {
-            invocations.clear();
-            handler = invocation -> QaModelCalls.ProviderReply.success("unexpected", ModelBudgetPort.Usage.EMPTY);
-        }
-
-        void respond(Function<QaModelCalls.ProviderInvocation, QaModelCalls.ProviderReply> next) {
-            handler = next;
-        }
-
-        @Override
-        public QaModelCalls.ProviderReply invoke(QaModelCalls.ProviderInvocation invocation) {
-            invocations.add(invocation);
-            return handler.apply(invocation);
-        }
-    }
-
-    static final class MutableClock extends Clock {
-        private Instant now;
-
-        MutableClock(Instant now) {
-            this.now = now;
-        }
-
-        void reset(Instant value) {
-            now = value;
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
         }
     }
 }

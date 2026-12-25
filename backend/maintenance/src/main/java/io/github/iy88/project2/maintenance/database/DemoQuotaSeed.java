@@ -2,81 +2,13 @@ package io.github.iy88.project2.maintenance.database;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.Duration;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.List;
-import java.util.UUID;
 
-/** Sets up the demo quota policy and settled account windows within the seed transaction. */
+/** Sets up the demo quota policy within the seed transaction. */
 final class DemoQuotaSeed {
     private DemoQuotaSeed() { }
 
-    static void seed(DemoContext ctx) {
-        ensureQuotaPolicy(ctx);
-        seedQuota(ctx, "student", "0.10", "0.05");
-        seedQuota(ctx, "field5", "0.40", "1.00");
-        seedQuota(ctx, "field0", "0.20", "0.35");
-    }
-
-    private static void seedQuota(DemoContext ctx, String accountKey, String weeklyFraction, String fiveHourFraction) {
-        UUID accountId = ctx.account(accountKey).id();
-        Integer existingState = ctx.jdbc.queryForObject(
-                "SELECT count(*) FROM public.account_llm_quota_state WHERE account_id = ?",
-                Integer.class, accountId);
-        if (existingState != null && existingState > 0) {
-            return;
-        }
-        List<QuotaPolicyRow> policies = ctx.jdbc.query("""
-                SELECT config_revision, global_reset_epoch, seven_day_cost_limit, five_hour_cost_limit
-                FROM public.llm_quota_policy WHERE singleton
-                """, (rs, rowNum) -> new QuotaPolicyRow(rs.getLong(1), rs.getLong(2),
-                rs.getBigDecimal(3), rs.getBigDecimal(4)));
-        long revision;
-        long globalEpoch;
-        BigDecimal weeklyLimit;
-        BigDecimal fiveHourLimit;
-        if (!policies.isEmpty()) {
-            QuotaPolicyRow policy = policies.getFirst();
-            revision = policy.configRevision();
-            globalEpoch = policy.globalResetEpoch();
-            weeklyLimit = policy.sevenDayCostLimit();
-            fiveHourLimit = policy.fiveHourCostLimit();
-        } else {
-            revision = 1;
-            globalEpoch = 1;
-            weeklyLimit = new BigDecimal("150.000000000000");
-            fiveHourLimit = new BigDecimal("30.000000000000");
-        }
-        BigDecimal weeklyTarget = usedFraction(weeklyLimit, weeklyFraction);
-        BigDecimal fiveHourSettled = usedFraction(fiveHourLimit, fiveHourFraction);
-        if (policies.isEmpty() && "student".equals(accountKey)) {
-            weeklyTarget = new BigDecimal("0.000001000000");
-            fiveHourSettled = weeklyTarget;
-        } else if (!"field5".equals(accountKey)) {
-            fiveHourSettled = fiveHourSettled.min(weeklyTarget);
-        }
-        // The short window's entire usage also belongs to the current seven-day window.
-        BigDecimal weeklySettled = weeklyTarget.max(fiveHourSettled);
-        Instant shortStart = ctx.now.truncatedTo(ChronoUnit.SECONDS).minus(Duration.ofMinutes(1));
-        Instant weekStart = shortStart.minus(Duration.ofHours(6));
-        Instant weekEnd = weekStart.plus(Duration.ofHours(168));
-        Instant shortEnd = shortStart.plus(Duration.ofHours(5));
-        UUID weekWindow = ctx.id("qa-quota-window:" + accountKey + ":seven-day");
-        UUID shortWindow = ctx.id("qa-quota-window:" + accountKey + ":five-hour");
-        insertQuotaWindow(ctx, weekWindow, accountId, revision, globalEpoch, "SEVEN_DAY", weekStart,
-                weekEnd, weeklyLimit, weeklySettled);
-        insertQuotaWindow(ctx, shortWindow, accountId, revision, globalEpoch, "FIVE_HOUR", shortStart,
-                shortEnd, fiveHourLimit, fiveHourSettled);
-        ctx.insert("""
-                INSERT INTO public.account_llm_quota_state (
-                    account_id, policy_revision, global_reset_epoch, account_reset_epoch,
-                    seven_day_window_id, five_hour_window_id, row_version
-                ) VALUES (?, ?, ?, 1, ?, ?, 1)
-                """, accountId, revision, globalEpoch, weekWindow, shortWindow);
-    }
-
-    private static void ensureQuotaPolicy(DemoContext ctx) {
+    static void ensureQuotaPolicy(DemoContext ctx) {
         var values = ctx.external.values();
         List<String> keys = List.of("APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT",
                 "APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT", "APP_LLM_QUOTA_PRICING_VERSION");
@@ -119,6 +51,29 @@ final class DemoQuotaSeed {
         }
     }
 
+    static void bindPolicy(DemoContext ctx) {
+        for (String key : List.of("student", "field0", "field5")) {
+            var account = ctx.account(key).id();
+            ctx.insert("""
+                    UPDATE public.account_llm_quota_window w
+                    SET policy_revision = p.config_revision, global_reset_epoch = p.global_reset_epoch,
+                        cost_limit = CASE WHEN w.window_type = 'SEVEN_DAY'
+                            THEN p.seven_day_cost_limit ELSE p.five_hour_cost_limit END
+                    FROM public.llm_quota_policy p WHERE p.singleton AND w.account_id = ?
+                    """, account);
+            ctx.insert("""
+                    UPDATE public.account_llm_quota_state
+                    SET policy_revision = p.config_revision, global_reset_epoch = p.global_reset_epoch
+                    FROM public.llm_quota_policy p WHERE p.singleton AND account_id = ?
+                    """, account);
+            ctx.insert("""
+                    UPDATE public.account_llm_budget_reservation
+                    SET policy_revision = p.config_revision, global_reset_epoch = p.global_reset_epoch
+                    FROM public.llm_quota_policy p WHERE p.singleton AND account_id = ?
+                    """, account);
+        }
+    }
+
     private static BigDecimal quotaLimit(String raw, String key, String fallback) {
         String value = raw == null || raw.isBlank() ? fallback : raw.trim();
         BigDecimal parsed;
@@ -132,23 +87,4 @@ final class DemoQuotaSeed {
         }
         return parsed;
     }
-
-    private static BigDecimal usedFraction(BigDecimal limit, String fraction) {
-        BigDecimal used = limit.multiply(new BigDecimal(fraction)).setScale(12, RoundingMode.DOWN);
-        return used.signum() > 0 ? used : new BigDecimal("0.000000000001");
-    }
-
-    private static void insertQuotaWindow(DemoContext ctx, UUID windowId, UUID accountId, long revision,
-            long globalEpoch, String type, Instant start, Instant end, BigDecimal limit, BigDecimal settled) {
-        ctx.insert("""
-                INSERT INTO public.account_llm_quota_window (
-                    window_id, account_id, policy_revision, global_reset_epoch, account_reset_epoch,
-                    window_type, window_start, window_end, cost_limit, reserved_cost, settled_cost, created_at
-                ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 0, ?, ?)
-                """, windowId, accountId, revision, globalEpoch, type, DemoContext.ts(start),
-                DemoContext.ts(end), limit, settled, DemoContext.ts(start));
-    }
-
-    private record QuotaPolicyRow(long configRevision, long globalResetEpoch, BigDecimal sevenDayCostLimit,
-            BigDecimal fiveHourCostLimit) { }
 }

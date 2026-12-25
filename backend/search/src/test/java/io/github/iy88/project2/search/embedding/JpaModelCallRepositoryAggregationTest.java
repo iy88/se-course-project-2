@@ -28,7 +28,7 @@ class JpaModelCallRepositoryAggregationTest {
         var filter = new ModelUsagePort.Filter(Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2026-12-08T00:00:00Z"), null, null, null, null);
 
         assertThat(repository.totals(filter))
-                .isEqualTo(new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+                .isEqualTo(new ModelUsagePort.UsageTotals(0, 0, 0, 0, 0, 0, 0L, 0L, 0L, 0, 0L, 0));
 
         var sql = ArgumentCaptor.forClass(String.class);
         verify(entities).createNativeQuery(sql.capture());

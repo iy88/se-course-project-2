@@ -14,8 +14,6 @@ import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationStreamPort;
-import io.github.iy88.project2.qa.generation.QaGenerationContextEntity;
-import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationEntity;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.stream.StreamBatchCredentials;
@@ -41,8 +39,6 @@ class StreamWriterTerminalAdapterTest {
     private final QaPorts.ContentReader content = mock(QaPorts.ContentReader.class);
     private final QaPorts.UsageProjection usage = mock(QaPorts.UsageProjection.class);
     private final QaPorts.ContextMeter contextMeter = mock(QaPorts.ContextMeter.class);
-    private final QaGenerationContextRepository contexts =
-            mock(QaGenerationContextRepository.class);
     private final UUID session = UUID.randomUUID();
     private final UUID answer = UUID.randomUUID();
     private final UUID task = UUID.randomUUID();
@@ -63,10 +59,10 @@ class StreamWriterTerminalAdapterTest {
                 .thenReturn(new QaPorts.LockedQa(7, 0, null));
         when(content.citationsByAnswer(answer)).thenReturn(List.of());
         when(usage.readAnswerUsage(answer)).thenReturn(QaViews.QueryTokenUsage.unknown());
-        when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(entity.id())).thenReturn(List.of(
-                new QaGenerationContextEntity(entity.id(), session, 0, entity.questionVersionId(), null)));
         adapter = new StreamWriterTerminalAdapter(writer, generations, mutations, content, usage, receipts,
-                contextMeter, contexts, null);
+                contextMeter, mock(QaPorts.LlmTracePort.class));
+        when(generations.hasRecordedOutput(entity.id(), task, answer, false)).thenReturn(true);
+        when(contextMeter.measure(any(), any(), any(), any())).thenReturn(QaViews.ContextUsage.unavailable());
     }
 
     @Test
@@ -74,9 +70,7 @@ class StreamWriterTerminalAdapterTest {
         QaViews.ContextUsage completedUsage =
                 new QaViews.ContextUsage(120L, 1000L, 800L, 680L, 200L, "EXACT");
         when(contextMeter.measure(org.mockito.ArgumentMatchers.eq(session),
-                org.mockito.ArgumentMatchers.eq(List.of(
-                        QaPorts.MessageRef.user(entity.questionVersionId()),
-                        QaPorts.MessageRef.assistant(answer))),
+                org.mockito.ArgumentMatchers.eq(List.of(QaPorts.MessageRef.assistant(answer))),
                 org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.eq(List.of())))
                 .thenReturn(completedUsage);
         when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
@@ -91,16 +85,15 @@ class StreamWriterTerminalAdapterTest {
 
     @Test
     void failedTerminalContextUsageDoesNotIncludeTheFailedAnswer() {
-        QaViews.ContextUsage failedUsage = new QaViews.ContextUsage(40L, 1000L, 800L, 760L, 200L, "EXACT");
-        when(contextMeter.measure(session,
-                List.of(QaPorts.MessageRef.user(entity.questionVersionId())), null, List.of()))
-                .thenReturn(failedUsage);
+        when(usage.readAnswerUsage(answer)).thenReturn(
+                new QaViews.QueryTokenUsage(null, null, null, "PENDING", "PENDING", "PENDING"));
 
         adapter.appendTerminalInTx(session, answer, "FAILED", "PROVIDER_FAILED", NOW);
 
         ArgumentCaptor<StreamEvents.Terminal> terminal = ArgumentCaptor.forClass(StreamEvents.Terminal.class);
         verify(writer).terminal(any(), terminal.capture(), any());
-        assertThat(terminal.getValue().contextUsage()).isEqualTo(failedUsage);
+        assertThat(terminal.getValue().contextUsage()).isEqualTo(QaViews.ContextUsage.unavailable());
+        assertThat(terminal.getValue().queryTokenUsage()).isEqualTo(QaViews.QueryTokenUsage.unknown());
     }
 
     @Test
@@ -121,6 +114,32 @@ class StreamWriterTerminalAdapterTest {
         assertThat(credential.getValue().finalBatchNo()).isZero();
         assertThat(terminal.getValue().state()).isEqualTo("COMPLETED");
         assertThat(terminal.getValue().historyRevision()).isEqualTo("7");
+        assertThat(terminal.getValue().queryTokenUsage()).isEqualTo(QaViews.QueryTokenUsage.unknown());
+    }
+
+    @Test
+    void receiptWithoutRecordedOutputCannotCompleteNormallyOrDuringRecovery() {
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
+                new GenerationCompletionReceipt(entity.id(), task, entity.streamAttemptId(), 1, 0)));
+        when(generations.hasRecordedOutput(entity.id(), task, answer, false)).thenReturn(false);
+        assertThat(adapter.canCompleteFromReceiptInTx(entity.id(), answer)).isFalse();
+        assertThatThrownBy(() -> adapter.appendTerminalInTx(session, answer, "COMPLETED", null, NOW))
+                .isInstanceOf(GenerationStreamPort.MissingCompletionCredentialException.class);
+        verify(writer, org.mockito.Mockito.never()).terminal(any(), any(), any());
+        when(generations.findTerminalStreamEvent(session, answer)).thenReturn(Optional.of(
+                new QaGenerationRepository.CommittedStreamTerminal("COMPLETED", null, NOW)));
+        assertThat(adapter.committedTerminalInTx(entity.id(), answer)).contains(
+                new GenerationStreamPort.CommittedTerminal("FAILED", "QA_OUTPUT_RECORD_FAILED", NOW));
+    }
+
+    @Test
+    void usageReadFailureDoesNotProduceSuccess() {
+        when(receipts.findCompletionReceiptByTaskId(task)).thenReturn(Optional.of(
+                new GenerationCompletionReceipt(entity.id(), task, entity.streamAttemptId(), 1, 0)));
+        when(usage.readAnswerUsage(answer)).thenThrow(new IllegalStateException("store failure"));
+        assertThatThrownBy(() -> adapter.appendTerminalInTx(session, answer, "COMPLETED", null, NOW))
+                .isInstanceOf(IllegalStateException.class).hasMessage("store failure");
+        verify(writer, org.mockito.Mockito.never()).terminal(any(), any(), any());
     }
 
     @Test
@@ -141,6 +160,7 @@ class StreamWriterTerminalAdapterTest {
         QaGenerationEntity queued = QaGenerationEntity.queued(UUID.randomUUID(), session, UUID.randomUUID(),
                 UUID.randomUUID(), UUID.randomUUID(), AccessLevel.STUDENT, UUID.randomUUID(), "hash",
                 NOW.minusSeconds(1), NOW.minusSeconds(30), DEFAULT_OPTIONS);
+        when(usage.readAnswerUsage(queued.answerVersionId())).thenReturn(QaViews.QueryTokenUsage.unknown());
         when(generations.findByAnswerVersionId(queued.answerVersionId())).thenReturn(Optional.of(queued));
         when(generations.findLocked(queued.id(), session)).thenReturn(Optional.of(queued));
         when(mutations.lockForGeneration(session, queued.id(), queued.answerVersionId()))

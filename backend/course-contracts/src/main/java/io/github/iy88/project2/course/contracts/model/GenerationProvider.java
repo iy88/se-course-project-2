@@ -390,7 +390,7 @@ public interface GenerationProvider {
 
         public ModelBudgetPort.Usage toBudgetUsage() {
             return new ModelBudgetPort.Usage(inputTokens, outputTokens, totalTokens, imageInputTokens,
-                    null, null, cacheHitInputTokens);
+                    null, null, cacheHitInputTokens, reasoningTokens);
         }
     }
 

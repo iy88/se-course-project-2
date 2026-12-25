@@ -166,7 +166,7 @@ public class JpaModelTaskStore implements ModelTaskStore {
         Instant leaseDeadline = toInstant(row[4]);
         if (isTerminal(currentState)) {
             // Equal completion replays are accepted after the lease; no state or timestamp changes.
-            return currentState.equals(state.name())
+            return currentEpoch == executionEpoch && currentState.equals(state.name())
                     && java.util.Objects.equals(currentResult, resultRef);
         }
         if (currentEpoch != executionEpoch || deadline == null || !endedAt.isBefore(deadline)

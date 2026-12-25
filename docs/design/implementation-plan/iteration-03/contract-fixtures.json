@@ -258,13 +258,13 @@
       "id": "QA-CONTEXT",
       "owner": "01/03",
       "contextUsage": {
-        "usedInputTokens": 245904,
+        "usedInputTokens": 250000,
         "contextLimitTokens": 1000000,
         "effectiveInputLimitTokens": 983616,
         "nonThinkingInputLimitTokens": 991808,
-        "remainingInputTokens": 737712,
+        "remainingInputTokens": 733616,
         "maxOutputTokens": 131072,
-        "countKind": "UPPER_BOUND"
+        "countKind": "EXACT"
       },
       "expect": {
         "usedPercent": 25,

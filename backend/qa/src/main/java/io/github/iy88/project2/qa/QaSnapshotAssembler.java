@@ -72,6 +72,9 @@ class QaSnapshotAssembler {
                     contentReader.readAnswerContent(answer.id));
             QaViews.QueryTokenUsage usage = requireProjection(
                     usageProjection.readAnswerUsage(answer.id));
+            if ("COMPLETED".equals(answer.state) || "FAILED".equals(answer.state)) {
+                usage = usage.terminal();
+            }
             messages.add(new QaViews.AssistantMessageView(answer.id, question.id, "ASSISTANT",
                     answer.state, content.thinking(), content.content(), usage,
                     answer.createdAt, answer.endedAt, answer.failureCode,

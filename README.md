@@ -75,7 +75,7 @@ Version-Datetime: 2026-12-25T15:47:02+08:00
 
 后端使用同一个应用包，按进程角色分别运行 API、Worker 和 Scheduler，负责处理请求、消费异步任务和调度任务。
 
-[![课笺生产部署拓扑图，展示公网入口、反向代理、后端进程与数据服务](docs/design/architecture/diagrams/production-deployment.png)](docs/design/architecture/diagrams/production-deployment.svg)
+[![课笺生产部署拓扑图，展示公网入口、反向代理、后端进程与数据服务](.github/readme/production-deployment.png)](.github/readme/production-deployment.svg)
 
 ## 生产部署
 

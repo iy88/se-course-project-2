@@ -60,13 +60,13 @@ final class RagMediaBinding {
     }
 
     static Map<String, List<Integer>> evidenceImageNumbers(List<RagEvidence> evidence,
-            List<QaMediaPort.InlineMedia> images) {
+            List<QaMediaPort.InlineMedia> images, int offset) {
         Map<String, List<Integer>> numbers = new LinkedHashMap<>();
         for (RagEvidence item : evidence) {
             List<Integer> itemNumbers = new ArrayList<>();
             for (int index = 0; index < images.size(); index++) {
                 if (matchesEvidenceLocator(images.get(index), item)) {
-                    itemNumbers.add(index + 1);
+                    itemNumbers.add(offset + index + 1);
                 }
             }
             numbers.put(item.evidenceId(), List.copyOf(itemNumbers));

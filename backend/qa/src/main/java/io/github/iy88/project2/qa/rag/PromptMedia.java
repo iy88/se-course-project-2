@@ -55,8 +55,10 @@ final class PromptMedia {
         return orderedImages;
     }
 
-    Map<Integer, Block> attachments(ContextBuilder builder, Map<UUID, String> filenames) {
-        var numbers = ContextBuilder.imageNumbersByAttachment(orderedImages);
+    Map<Integer, Block> attachments(ContextBuilder builder, Map<UUID, String> filenames, int offset) {
+        Map<UUID, List<Integer>> numbers = new HashMap<>();
+        ContextBuilder.imageNumbersByAttachment(orderedImages).forEach((id, positions) ->
+                numbers.put(id, positions.stream().map(n -> n + offset).toList()));
         Map<Integer, Block> result = new TreeMap<>();
         turns.forEach((index, group) -> result.put(index, new Block(
                 builder.attachments(group.inputs, group.segments, numbers, group.missing, filenames),

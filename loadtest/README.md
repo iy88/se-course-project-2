@@ -52,7 +52,7 @@ chmod 600 .env.admin
 | `resilience` | 默认断开 SSE，携带上次序号重连，核对快照或增量与最终历史。指定预期错误码时改验失败终态。 |
 | `sse` | 每人保持一个空闲流，默认 20 秒内至少收到一次心跳。 |
 | `materials` | 观测教学 seed 触发的资料处理、课程发布与索引核验，不启动 HTTP 发压。数据量由 seed 决定。 |
-| `verify` | 在一套环境内依次短跑 smoke、race、resilience、mixed、capacity、sse。每组使用独立学生，避免上一组断开的连接占用下一组租约。 |
+| `verify` | 在一套环境内依次短跑 smoke、race、resilience、mixed、capacity、sse。每组使用独立学生，隔离各组的会话与模型用量。 |
 
 ```sh
 ./cli run --suite steady --operation browse --users 8 --warmup-secs 5 --duration-secs 30
@@ -97,7 +97,7 @@ chmod 600 .env.admin
 
 以上阈值仅为命令示例。默认要求无失败、无丢弃且至少一个成功场景。`--max-error-rate` 使用 0 到 1 的比例，分子为失败与丢弃之和。`--min-samples` 和 `--min-samples-per-operation` 分别控制总数和每项成功数。普通操作 P95 逐项判断，QA 首内容延迟从提交计至第一段正文，不以思考事件代替正文。分位数只统计成功样本。预热与测量分开记录。闭环指定 `--iterations` 时按每人次数结束，固定速率的单位是每秒场景启动数，一个场景可能包含多次 HTTP 请求。
 
-`verify` 用于连通性和断言检查，不能用于推断容量上限。持续压测仍会触发真实的登录限流、SSE 连接上限和额度约束。出现丢弃时先检查发压机调度和用户池。两次对比应保持拓扑、回放文件、时间倍率、数据和负载一致。
+`verify` 用于连通性和断言检查，不能用于推断容量上限。持续压测仍会触发真实的登录限流和模型额度约束。出现丢弃时先检查发压机调度和用户池。两次对比应保持拓扑、回放文件、时间倍率、数据和负载一致。
 
 ## 回放与故障
 

@@ -309,3 +309,41 @@ test("a lost response never replays a submitted write on the second API", async 
     await b.close();
   }
 });
+
+for (const phase of ["before headers", "after first frame"]) {
+  test(`closing the SSE client ${phase} cancels the upstream request`, async () => {
+    let stream;
+    const server = createServer((req, res) => {
+      if (req.url === "/readyz") return res.end();
+      stream = res;
+      if (phase === "after first frame") {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(": heartbeat\n\n");
+      }
+    });
+    await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+    const proxy = createDevApiProxy({ ports: [server.address().port] });
+    const port = await proxy.start();
+    let received = false;
+    const client = httpRequest({
+      host: "127.0.0.1",
+      port,
+      path: "/api/v1/qa/sessions/example/events",
+      headers: { Accept: "text/event-stream" },
+    });
+    client.on("error", (error) => assert.equal(error.code, "ECONNRESET"));
+    client.on("response", (res) => res.on("data", () => (received = true)));
+    client.end();
+    try {
+      await waitFor(() => (phase === "before headers" ? stream : received), phase);
+      client.destroy();
+      await waitFor(() => stream.destroyed, "upstream SSE cancellation");
+      assert.equal(proxy.targets[0].healthy, true);
+    } finally {
+      client.destroy();
+      stream?.destroy();
+      await proxy.close();
+      await new Promise((done) => server.close(done));
+    }
+  });
+}
