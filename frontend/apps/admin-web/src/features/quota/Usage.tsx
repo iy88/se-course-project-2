@@ -1,4 +1,4 @@
-import { QuotaWindows, UnlimitedIcon } from "@project2/account-ui/quota";
+import { creditAmount, creditText, QuotaWindows, UnlimitedIcon } from "@project2/account-ui/quota";
 import { useQuery } from "@tanstack/react-query";
 import { modelCallPurposeLabels } from "../../labels";
 import { api } from "../../api";
@@ -26,9 +26,9 @@ function usageCell(title: string, window: WindowUsage | null | undefined, exempt
     <td data-field={title}>
       {window && !exempt ? (
         <>
-          <strong>已结算 {amount(window.settledCost)}</strong>
+          <strong>已结算 {creditAmount(window.settledCost)}</strong>
           <small>
-            剩余 {amount(window.remainingCost)} · 在途 {amount(window.reservedCost)}
+            剩余 {creditAmount(window.remainingCost)} · 在途 {creditAmount(window.reservedCost)}
           </small>
           <small>
             {windowStatus(window)}
@@ -97,7 +97,7 @@ function UsageHistory({ detail }: { detail: Detail }) {
         <details key={item.stage}>
           <summary>
             {usageStages.get(item.stage) ?? "其他调用"} · {amount(item.attempts)} 次 ·{" "}
-            {amount(item.settledCost)} credits
+            {creditText(item.settledCost)}
           </summary>
           <RawUsage raw={item.rawUsage} />
         </details>
@@ -106,7 +106,7 @@ function UsageHistory({ detail }: { detail: Detail }) {
         <details key={JSON.stringify([item.modelId, item.pricingVersion])}>
           <summary>
             {item.modelId}（{item.pricingVersion}） · {amount(item.attempts)} 次 ·{" "}
-            {amount(item.settledCost)} credits
+            {creditText(item.settledCost)}
           </summary>
           <RawUsage raw={item.rawUsage} />
         </details>
@@ -154,7 +154,7 @@ export function QuotaDetail({ accountId }: { accountId: string }) {
       {detail.quotaMode !== "ADMIN_EXEMPT" ? (
         <>
           <p>
-            超额 {amount(detail.debtCost)} credits · 最近使用 {dateText(detail.lastConsumedAt)}
+            超额 {creditText(detail.debtCost)} · 最近使用 {dateText(detail.lastConsumedAt)}
           </p>
           <UsageHistory detail={detail} />
         </>

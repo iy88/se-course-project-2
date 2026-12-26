@@ -18,6 +18,7 @@ export const courseReviewStatuses = reviewStatuses;
 export const courseReviewTypes: CourseReviewType[] = [
   "FIRST_PUBLISH",
   "UPDATE_PUBLISH",
+  "PRACTICE_UPDATE",
   "REPUBLISH",
   "OFFLINE",
 ];

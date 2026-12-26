@@ -30,7 +30,7 @@ public class SemanticLearningReads implements SemanticLearningPort {
                 """;
         var query = em.createQuery("""
                 FROM LearningVisitEntity v
-                WHERE v.accountId = :accountId AND v.sectionId IS NOT NULL
+                WHERE v.accountId = :accountId AND v.sectionId IS NOT NULL AND v.practiceTitle IS NULL
                 """ + after + " ORDER BY v.occurredAt DESC, v.visitId DESC", LearningVisitEntity.class)
                 .setParameter("accountId", accountId).setMaxResults(limit);
         if (cursor != null) {
@@ -48,7 +48,7 @@ public class SemanticLearningReads implements SemanticLearningPort {
         }
         return Set.copyOf(em.createQuery("""
                 SELECT DISTINCT v.courseId FROM LearningVisitEntity v
-                WHERE v.accountId = :accountId AND v.courseId IN :candidateIds
+                WHERE v.accountId = :accountId AND v.courseId IN :candidateIds AND v.practiceTitle IS NULL
                 """, UUID.class).setParameter("accountId", accountId).setParameter("candidateIds", candidateIds)
                 .getResultList());
     }
@@ -56,7 +56,8 @@ public class SemanticLearningReads implements SemanticLearningPort {
     @Override
     public LearnerScanRef openSectionLearnerScan() {
         UUID upperAccountId = em.createQuery("""
-                SELECT v.accountId FROM LearningVisitEntity v WHERE v.sectionId IS NOT NULL
+                SELECT v.accountId FROM LearningVisitEntity v
+                WHERE v.sectionId IS NOT NULL AND v.practiceTitle IS NULL
                 ORDER BY v.accountId DESC
                 """, UUID.class).setMaxResults(1).getResultList().stream().findFirst().orElse(null);
         return new LearnerScanRef(upperAccountId, clock.instant());
@@ -71,7 +72,7 @@ public class SemanticLearningReads implements SemanticLearningPort {
         String after = afterAccountId == null ? "" : " AND v.accountId > :afterAccountId";
         var query = em.createQuery("""
                 SELECT DISTINCT v.accountId FROM LearningVisitEntity v
-                WHERE v.sectionId IS NOT NULL AND v.accountId <= :upperAccountId
+                WHERE v.sectionId IS NOT NULL AND v.practiceTitle IS NULL AND v.accountId <= :upperAccountId
                 """ + after + " ORDER BY v.accountId ASC", UUID.class)
                 .setParameter("upperAccountId", ref.upperAccountId()).setMaxResults(limit + 1);
         if (afterAccountId != null) {

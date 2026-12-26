@@ -40,7 +40,7 @@ class CourseReviewServiceTest {
         course.draftRevision = 2;
         CourseReviewRequestEntity open = new CourseReviewRequestEntity();
         open.id = UUID.randomUUID();
-        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.course(eq(courseId), anyBoolean())).thenReturn(Optional.of(course));
         when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
         when(repo.openRequest(courseId)).thenReturn(Optional.of(open));
         assertThatThrownBy(() -> service.submit(teacher, courseId,
@@ -67,7 +67,7 @@ class CourseReviewServiceTest {
         draft.intro = "简介";
         draft.coverObjectKey = "test/course-cover/course/upload.jpg";
         draft.coverMediaType = "image/jpeg";
-        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.course(eq(courseId), anyBoolean())).thenReturn(Optional.of(course));
         when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
         when(repo.openRequest(courseId)).thenReturn(Optional.empty());
         when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
@@ -109,7 +109,7 @@ class CourseReviewServiceTest {
         draft.intro = "简介";
         CourseSnapshotEntity published = new CourseSnapshotEntity();
         published.id = UUID.randomUUID();
-        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.course(eq(courseId), anyBoolean())).thenReturn(Optional.of(course));
         when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
         when(repo.openRequest(courseId)).thenReturn(Optional.empty());
         when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
@@ -149,7 +149,7 @@ class CourseReviewServiceTest {
         draft.intro = "简介";
         CourseSnapshotEntity published = new CourseSnapshotEntity();
         published.id = UUID.randomUUID();
-        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.course(eq(courseId), anyBoolean())).thenReturn(Optional.of(course));
         when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
         when(repo.openRequest(courseId)).thenReturn(Optional.empty());
         when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
@@ -670,7 +670,7 @@ class CourseReviewServiceTest {
             }
             return null;
         }).when(repo).persist(any());
-        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.course(eq(courseId), anyBoolean())).thenReturn(Optional.of(course));
         when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
         when(repo.openRequest(courseId)).thenReturn(Optional.empty());
         when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));
@@ -738,7 +738,7 @@ class CourseReviewServiceTest {
         binding.targetType = "COURSE";
         binding.materialId = materialId;
         MaterialPorts jointMaterials = mock(MaterialPorts.class);
-        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.course(eq(courseId), anyBoolean())).thenReturn(Optional.of(course));
         when(repo.isMaintainer(courseId, teacher.accountId())).thenReturn(true);
         when(repo.openRequest(courseId)).thenReturn(Optional.empty());
         when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));

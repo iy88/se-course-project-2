@@ -1,3 +1,4 @@
+import { InlineFormula, BlockFormula } from "./FormulaNode";
 import { Markdown } from "@tiptap/markdown";
 import StarterKit from "@tiptap/starter-kit";
 import { isAllowedLinkTarget } from "./linkTarget";
@@ -21,4 +22,6 @@ export const courseEditorExtensions = [
     },
   }),
   MaterialReferenceNode,
+  InlineFormula,
+  BlockFormula,
 ];

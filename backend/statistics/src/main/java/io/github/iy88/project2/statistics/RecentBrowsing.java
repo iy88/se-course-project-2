@@ -157,9 +157,10 @@ public class RecentBrowsing {
         }
         Map<UUID, String> materialTitlesById = allMaterialIds.isEmpty() ? Map.of()
                 : materialTitles.readCurrentTitles(accountId, List.copyOf(allMaterialIds));
+        var practices = repository.recentPractices(accountId, courseIds, from, to, asOf);
         Map<UUID, LearningViews.BrowseCourseItem> items = new HashMap<>();
         for (UUID courseId : courseIds) {
-            var item = resolveCourse(courseId, facts.get(courseId), titles, materialTitlesById);
+            var item = resolveCourse(courseId, facts.get(courseId), titles, materialTitlesById, practices.get(courseId));
             if (item != null) {
                 items.put(courseId, item);
             }
@@ -168,7 +169,8 @@ public class RecentBrowsing {
     }
 
     private static LearningViews.BrowseCourseItem resolveCourse(UUID courseId, CourseFacts facts,
-            LearningPorts.CourseTitles titles, Map<UUID, String> materialTitlesById) {
+            LearningPorts.CourseTitles titles, Map<UUID, String> materialTitlesById,
+            LearningViews.RecentPractice practice) {
         String title = titles.courses().get(courseId);
         if (title == null || facts == null) {
             return null;
@@ -196,7 +198,7 @@ public class RecentBrowsing {
         }
         Instant visitedAt = later(facts.learningMax(), material == null ? null : material.visitedAt());
         return new LearningViews.BrowseCourseItem(courseId, title, titles.covers().get(courseId), visitedAt,
-                section, material);
+                section, material, practice);
     }
 
     private static Map<UUID, CourseFacts> collectCourseFacts(List<Object[]> learningRows,

@@ -19,32 +19,21 @@ import javax.imageio.stream.MemoryCacheImageInputStream;
 
 /** Packaged cover images uploaded before the demo seed transaction starts. */
 final class DemoCoverSeed {
-    private static final List<Definition> DEFINITIONS = List.of(
-            new Definition("course0", "course-cover-0.jpg"),
-            new Definition("course1", "course-cover-1.jpg"),
-            new Definition("course2", "course-cover-2.jpg"),
-            new Definition("course3", "course-cover-3.jpg"),
-            new Definition("course4", "course-cover-4.jpg"),
-            new Definition("course5", "course-cover-5.jpg"),
-            new Definition("course6", "course-cover-6.jpg"),
-            new Definition("course7", "course-cover-7.jpg"),
-            new Definition("handoff", "course-cover-handoff.jpg"));
-
     private DemoCoverSeed() { }
 
     static Prepared prepare(DemoContext ctx) throws IOException {
         String prefix = ctx.external.required("OSS_PREFIX");
         List<Asset> assets = new ArrayList<>();
-        List<Definition> definitions = new ArrayList<>(DEFINITIONS);
-        for (String key : DemoComputingCatalog.courseKeys()) {
-            definitions.add(new Definition(key, key + ".jpg"));
-        }
-        for (Definition definition : definitions) {
-            byte[] bytes = readAsset(definition.fileName());
-            validateJpeg(bytes, definition.fileName());
-            assets.add(prepareCover(ctx, prefix, definition.courseKey(), bytes));
-            for (String courseKey : DemoCourseCatalog.courseKeysUsingCover(definition.courseKey())) {
-                assets.add(prepareCover(ctx, prefix, courseKey, bytes));
+        for (String key : DemoCourseCatalog.KEYS) {
+            String file = key + ".jpg";
+            byte[] bytes = readAsset(file);
+            validateJpeg(bytes, file);
+            assets.add(prepareCover(ctx, prefix, key, bytes));
+            if ("cpp".equals(key)) {
+                assets.add(prepareCover(ctx, prefix, "handoff", bytes));
+            }
+            if ("software".equals(key)) {
+                assets.add(prepareCover(ctx, prefix, "seminar", bytes));
             }
         }
         return new Prepared(List.copyOf(assets));
@@ -133,6 +122,4 @@ final class DemoCoverSeed {
     record Prepared(List<Asset> assets) { }
 
     private record Asset(String objectKey, byte[] bytes) { }
-
-    private record Definition(String courseKey, String fileName) { }
 }

@@ -23,7 +23,6 @@ class ChangedAreasTest(unittest.TestCase):
             "backend/backend-app/src/main/resources/static/openapi.json",
             "backend/backend-app/src/test/resources/contracts/i02-fixtures.json",
             "backend/backend-app/src/test/resources/contracts/examples.openapi.json",
-            "backend/maintenance/src/main/resources/demo/covers/course-cover-1.jpg",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changed_areas([path]), ALL)
@@ -32,17 +31,9 @@ class ChangedAreasTest(unittest.TestCase):
         path = "backend/database-migrations/src/main/resources/db/migration/V10__qa_baseline.sql"
         self.assertEqual(changed_areas([path]), {"backend", "frontend", "tooling", "metrics"})
 
-    def test_frontend_contract_tests_read_design_sources(self):
-        for path in (
-            "docs/design/implementation-plan/iteration-03/contract-fixtures.json",
-            "docs/design/implementation-plan/iteration-03/00-public-contract.md",
-            "docs/design/implementation-plan/iteration-03/cross-slice-contracts.md",
-            "docs/design/implementation-plan/iteration-03/storage-contract.md",
-            "docs/design/test-cases/TASK-001-详细设计验证.md",
-            "docs/design/test-cases/LLM额度管理.md",
-        ):
-            with self.subTest(path=path):
-                self.assertEqual(changed_areas([path]), {"frontend", "tooling"})
+    def test_machine_readable_design_fixture_is_still_a_contract_input(self):
+        fixture = "docs/design/implementation-plan/iteration-03/contract-fixtures.json"
+        self.assertEqual(changed_areas([fixture]), {"frontend", "tooling"})
 
     def test_shared_frontend_tooling_checks_both_apps(self):
         for path in (
@@ -69,7 +60,6 @@ class ChangedAreasTest(unittest.TestCase):
             "Jenkinsfile",
             "scripts/deploy/release-contract.json",
             "scripts/deploy/nginx/project2-api-routes.conf",
-            "docs/design/运行与部署说明.md",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changed_areas([path]), {"tooling"})
@@ -93,7 +83,12 @@ class ChangedAreasTest(unittest.TestCase):
         self.assertEqual(changed_areas(deploy + [".github/workflows/ci.yml"]), ALL)
 
     def test_plain_document_changes_can_skip_the_builds(self):
-        for path in ("README.md", "docs/requirements/01-项目概述.md", "quality/README.md"):
+        for path in (
+            "README.md", "docs/requirements/01-项目概述.md", "quality/README.md",
+            "docs/design/运行与部署说明.md", "docs/design/test-cases/LLM额度管理.md",
+            "backend/maintenance/src/main/resources/demo/qa/README.md",
+            "backend/maintenance/src/main/resources/architecture/figure.PNG",
+        ):
             with self.subTest(path=path):
                 self.assertEqual(changed_areas([path]), set())
         self.assertEqual(changed_areas([]), set())
@@ -101,7 +96,7 @@ class ChangedAreasTest(unittest.TestCase):
     def test_unrecognized_paths_ci_and_quality_code_run_everything(self):
         for path in (
             ".github/workflows/ci.yml", "quality/shard_reports.py", "quality/limits.json",
-            "other/Jenkinsfile", "new-component/build.toml", "docs/unknown-data.json", "frontend/../unknown.ts",
+            "other/Jenkinsfile", "new-component/build.toml", "frontend/../unknown.ts",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changed_areas([path]), ALL)

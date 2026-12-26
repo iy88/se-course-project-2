@@ -66,6 +66,9 @@ class LearningPersistenceIT {
             UUID secondCourse = UUID.randomUUID();
             UUID content = UUID.randomUUID();
             UUID section = UUID.randomUUID();
+            UUID secondContent = UUID.randomUUID();
+            UUID readingSection = UUID.randomUUID();
+            UUID practiceSection = UUID.randomUUID();
             UUID material = UUID.randomUUID();
             UUID student = UUID.randomUUID();
             UUID teacher = UUID.randomUUID();
@@ -73,7 +76,8 @@ class LearningPersistenceIT {
             UUID administrator = UUID.randomUUID();
             var courses = mock(CoursePorts.class);
             when(courses.activeProjection(anyList(), anyList())).thenReturn(new CoursePorts.ActiveProjection(
-                    List.of(new CoursePorts.ActiveCourse(course, content, 3L, Instant.now(), null, List.of())),
+                    List.of(new CoursePorts.ActiveCourse(course, content, 3L, Instant.now(), null, List.of()),
+                            new CoursePorts.ActiveCourse(secondCourse, secondContent, 1L, Instant.EPOCH, null, List.of())),
                     List.of(), List.of(), List.of()));
             var facts = mock(LearningPorts.MaterialOpenFacts.class);
             var materialOpen = new LearningPorts.MaterialOpen(UUID.randomUUID(), UUID.randomUUID(), student,
@@ -86,11 +90,14 @@ class LearningPersistenceIT {
             var titles = mock(LearningPorts.CourseRecordTitles.class);
             when(titles.readCurrentTitles(any(), anyList(), anyList())).thenReturn(new LearningPorts.CourseTitles(
                     Map.of(course, "数据结构", secondCourse, "计算机网络"),
-                    Map.of(new LearningPorts.SectionKey(course, section), "第一个概念")));
+                    Map.of(new LearningPorts.SectionKey(course, section), "第一个概念",
+                            new LearningPorts.SectionKey(secondCourse, readingSection), "网络层",
+                            new LearningPorts.SectionKey(secondCourse, practiceSection), "传输层")));
             var materialTitles = mock(LearningPorts.MaterialRecordTitles.class);
             when(materialTitles.readCurrentTitles(any(), anyList())).thenReturn(Map.of(material, "讲义.pdf"));
 
-            try (var context = context(source, courses, facts, titles, materialTitles, section::equals)) {
+            var published = List.of(section, readingSection, practiceSection);
+            try (var context = context(source, courses, facts, titles, materialTitles, published::contains)) {
                 var visits = context.getBean(LearningVisits.class);
                 var counts = context.getBean(CourseStudentCounts.class);
                 var statistics = context.getBean(LearningStatistics.class);
@@ -111,19 +118,7 @@ class LearningPersistenceIT {
                 visits.confirm(administrator, AccessLevel.ADMIN,
                         new LearningViews.VisitRequest(UUID.randomUUID(), course, content, section));
 
-                assertThatThrownBy(() -> visits.confirm(student, AccessLevel.STUDENT,
-                        new LearningViews.VisitRequest(studentVisit, course, content, UUID.randomUUID())))
-                        .isInstanceOfSatisfying(LearningFailure.class,
-                                failure -> assertThat(failure.code()).isEqualTo("LEARNING_VISIT_CONFLICT"));
-                assertThatThrownBy(() -> visits.confirm(student, AccessLevel.STUDENT,
-                        new LearningViews.VisitRequest(UUID.randomUUID(), course, UUID.randomUUID(), null)))
-                        .isInstanceOfSatisfying(LearningFailure.class,
-                                failure -> assertThat(failure.code()).isEqualTo("COURSE_CONTENT_CHANGED"));
-                assertThatThrownBy(() -> visits.confirm(student, AccessLevel.STUDENT,
-                        new LearningViews.VisitRequest(UUID.randomUUID(), course, content, UUID.randomUUID())))
-                        .isInstanceOfSatisfying(LearningFailure.class,
-                                failure -> assertThat(failure.code()).isEqualTo("SECTION_NOT_FOUND"));
-
+                assertVisitRejections(visits, student, studentVisit, course, content);
                 assertPublishedCourseCounts(counts, course, section);
                 assertSemanticReads(context, jdbc, student, course, content, section, teacher);
 
@@ -149,6 +144,7 @@ class LearningPersistenceIT {
                 assertRecentCourses(recentCourses, student, pendingTeacher, administrator, section);
                 var latest = onlyCourse(recentBrowsing.read(student, 20, null, Instant.now()));
                 assertThat(latest.material().materialId()).isEqualTo(material);
+                assertPracticeHistory(context, secondCourse, secondContent, readingSection, practiceSection);
                 assertBrowsingKeyset(recentBrowsing, jdbc, course, secondCourse, content, material);
                 assertThat(jdbc.queryForObject("SELECT counts_as_student FROM public.learning_visit WHERE account_id = ?",
                         Boolean.class, pendingTeacher)).isFalse();
@@ -158,6 +154,22 @@ class LearningPersistenceIT {
         } finally {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    private static void assertVisitRejections(LearningVisits visits, UUID student, UUID studentVisit,
+            UUID course, UUID content) {
+        assertThatThrownBy(() -> visits.confirm(student, AccessLevel.STUDENT,
+                new LearningViews.VisitRequest(studentVisit, course, content, UUID.randomUUID())))
+                .isInstanceOfSatisfying(LearningFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("LEARNING_VISIT_CONFLICT"));
+        assertThatThrownBy(() -> visits.confirm(student, AccessLevel.STUDENT,
+                new LearningViews.VisitRequest(UUID.randomUUID(), course, UUID.randomUUID(), null)))
+                .isInstanceOfSatisfying(LearningFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("COURSE_CONTENT_CHANGED"));
+        assertThatThrownBy(() -> visits.confirm(student, AccessLevel.STUDENT,
+                new LearningViews.VisitRequest(UUID.randomUUID(), course, content, UUID.randomUUID())))
+                .isInstanceOfSatisfying(LearningFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("SECTION_NOT_FOUND"));
     }
 
     private static void assertSemanticReads(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
@@ -196,6 +208,73 @@ class LearningPersistenceIT {
         assertThat(personal.items().getFirst().resumeSection().title()).isEqualTo("第一个概念");
         assertThat(recentCourses.read(pendingTeacher, viewTime).items().getFirst().visitedSectionIds()).hasSize(1);
         assertThat(recentCourses.read(administrator, viewTime).items()).hasSize(1);
+    }
+
+    private static void assertPracticeHistory(AnnotationConfigApplicationContext context, UUID course,
+            UUID content, UUID readingSection, UUID practiceSection) {
+        var visits = context.getBean(LearningVisits.class);
+        var counts = context.getBean(CourseStudentCounts.class);
+        var statistics = context.getBean(LearningStatistics.class);
+        var recent = context.getBean(RecentCourses.class);
+        var browsing = context.getBean(RecentBrowsing.class);
+        var semantic = context.getBean(SemanticLearningPort.class);
+        UUID learner = UUID.randomUUID();
+        Instant first = Instant.parse("2024-03-04T05:00:00Z");
+        Instant end = first.plusSeconds(60);
+        var courseAttempt = new LearningViews.VisitRequest(UUID.randomUUID(), course, content, null);
+        visits.recordPractice(learner, AccessLevel.STUDENT, courseAttempt, "课程练习", first);
+        var attempt = new LearningViews.VisitRequest(UUID.randomUUID(), course, content, practiceSection);
+        visits.recordPractice(learner, AccessLevel.STUDENT, attempt, "传输层", first.plusSeconds(1));
+
+        var practiceOnly = recent.read(learner, end).items().getFirst();
+        var history = onlyCourse(browsing.read(learner, 10, null, end));
+        assertThat(practiceOnly.courseId()).isEqualTo(course);
+        assertThat(practiceOnly.practice()).isEqualTo(
+                new LearningViews.RecentPractice(attempt.visitId(), practiceSection, "传输层", first.plusSeconds(1)));
+        assertThat(practiceOnly.resumeSection()).isNull();
+        assertThat(practiceOnly.visitedSectionIds()).isEmpty();
+        assertThat(history.practice()).isEqualTo(practiceOnly.practice());
+        assertThat(history.section()).isNull();
+        assertThat(counts.getCourseCounts(List.of(course)).items().getFirst().studentCount()).isZero();
+        assertThat(counts.sectionCounts(List.of(practiceSection)).items().getFirst().studentCount()).isZero();
+        var summary = statistics.overview(first, end);
+        assertThat(summary.activeStudents()).isZero();
+        assertThat(summary.courseVisits()).isZero();
+        assertThat(summary.sectionVisits()).isZero();
+        for (var object : List.of(statistics.object("course", course, first, end),
+                statistics.object("section", practiceSection, first, end))) {
+            assertThat(object.studentsTotal()).isZero();
+            assertThat(object.visitsInPeriod()).isZero();
+            assertThat(object.daily()).isEmpty();
+        }
+        assertThat(semantic.readRecentSectionVisits(learner, null, 10)).isEmpty();
+        assertThat(semantic.readVisitedCourseIds(learner, List.of(course))).isEmpty();
+        assertThat(semantic.readSectionLearnerAccounts(semantic.openSectionLearnerScan(), null, 100)
+                .accountIds()).doesNotContain(learner);
+
+        assertThatThrownBy(() -> visits.confirm(learner, AccessLevel.STUDENT, attempt))
+                .isInstanceOfSatisfying(LearningFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo("LEARNING_VISIT_CONFLICT"));
+        var reading = new LearningViews.VisitRequest(UUID.randomUUID(), course, content, readingSection);
+        visits.confirm(learner, AccessLevel.STUDENT, reading);
+        var resume = recent.read(learner).items().getFirst().resumeSection();
+        Instant submitted = resume.visitedAt().plusSeconds(2);
+        var retry = new LearningViews.VisitRequest(UUID.randomUUID(), course, content, practiceSection);
+        visits.recordPractice(learner, AccessLevel.STUDENT, retry, "传输层", submitted);
+        var latest = recent.read(learner, submitted).items().getFirst();
+        assertThat(latest.visitedSectionIds()).containsExactly(readingSection);
+        assertThat(latest.resumeSection()).isEqualTo(resume);
+        assertThat(latest.visitedAt()).isEqualTo(submitted);
+        assertThat(latest.practice()).isEqualTo(
+                new LearningViews.RecentPractice(retry.visitId(), practiceSection, "传输层", submitted));
+        var browse = onlyCourse(browsing.read(learner, 1, null, submitted));
+        assertThat(browse.visitedAt()).isEqualTo(submitted);
+        assertThat(browse.practice()).isEqualTo(latest.practice());
+        assertThat(counts.sectionCount(practiceSection).studentVisits()).isZero();
+        assertThat(statistics.object("course", course, resume.visitedAt(), submitted.plusSeconds(1))
+                .visitsInPeriod()).isOne();
+        assertThat(semantic.readRecentSectionVisits(learner, null, 10))
+                .extracting(SemanticLearningPort.SectionVisit::visitId).containsExactly(reading.visitId());
     }
 
     private static void assertBrowsingKeyset(RecentBrowsing browsing, JdbcTemplate jdbc,

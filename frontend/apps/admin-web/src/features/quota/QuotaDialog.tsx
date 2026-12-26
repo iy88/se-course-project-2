@@ -1,3 +1,4 @@
+import { creditAmount } from "@project2/account-ui/quota";
 import { ApiError } from "@project2/api-client";
 import type { LlmQuotaPolicyUpdateRequest, LlmQuotaResetRequest } from "@project2/api-client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -6,7 +7,6 @@ import { protectedQueryKey } from "../../identity";
 import { api } from "../../api";
 
 import {
-  amount,
   dateText,
   changeError,
   submitChange,
@@ -34,8 +34,8 @@ function PolicySummary({ policy, baseline }: { policy: Policy; baseline?: Select
   return (
     <div className="budget-summary">
       <div>
-        <strong>5 小时 · {amount(policy.fiveHourCostLimit)}</strong>
-        <strong>7 天 · {amount(policy.sevenDayCostLimit)}</strong>
+        <strong>5 小时 · {creditAmount(policy.fiveHourCostLimit)}</strong>
+        <strong>7 天 · {creditAmount(policy.sevenDayCostLimit)}</strong>
       </div>
       <p>单位 额度点 · 计价版本 {policy.pricingVersion}</p>
       {baseline ? (
@@ -354,8 +354,8 @@ function ChangeFields({
         <div className="budget-review">
           {"fiveHourCostLimit" in review ? (
             <p>
-              新额度：5 小时 {amount(review.fiveHourCostLimit)}，7 天{" "}
-              {amount(review.sevenDayCostLimit)}
+              新额度：5 小时 {creditAmount(review.fiveHourCostLimit)}，7 天{" "}
+              {creditAmount(review.sevenDayCostLimit)}
             </p>
           ) : null}
           <AccountEpochs change={change} review={review} targets={targets} />

@@ -389,6 +389,8 @@ jobs:
           cache-dependency-path: quality/requirements.txt
       - run: python3 -m pip install -r quality/requirements.txt
       - run: python3 -m unittest discover -s quality -p 'test_*.py'
+      - name: Verify runtime resources and replay inputs
+        run: python3 quality/check_resources.py
       - name: Java and TypeScript source metrics
         id: metrics
         if: fromJSON(needs.changes.outputs.scope).metrics
@@ -419,6 +421,11 @@ jobs:
       - quality-tools
     steps:
       - *checkout
+      - name: Check documents and referenced contract examples
+        if: needs.changes.result == 'success'
+        run: |
+          python3 scripts/cli.py check
+          node --test frontend/packages/contracts/test/i03-design-contract.test.mjs
       - name: Verify plan ${{ needs.changes.outputs.candidate }}
         env:
           CHECKS: ${{ toJSON(needs) }}

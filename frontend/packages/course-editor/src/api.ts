@@ -57,6 +57,12 @@ export const courseAuthoringApi = {
   getDraft(courseId: string) {
     return api.request<CourseDraftView>(`/courses/${segment(courseId)}/draft`);
   },
+  savePractice(courseId: string, body: components["schemas"]["PracticeEdit"]) {
+    return api.request<CourseDraftRevision>(`/courses/${segment(courseId)}/draft/practice`, {
+      method: "PUT",
+      body,
+    });
+  },
   saveDraftMetadata(courseId: string, body: components["schemas"]["CourseDraftMetadataUpdate"]) {
     return api.request<CourseDraftRevision>(`/courses/${segment(courseId)}/draft`, {
       method: "PUT",

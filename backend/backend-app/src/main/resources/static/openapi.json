@@ -9469,7 +9469,7 @@
       "post": {
         "operationId": "createQaSession",
         "summary": "QA-01 create QA session",
-        "description": "Create an empty owned session for DIRECT, COURSE, SECTION or MATERIAL origin. Origin fields are validated by the source service and frozen on the session.",
+        "description": "Create an empty owned session for DIRECT, COURSE, SECTION, MATERIAL or PRACTICE origin. Origin fields are validated by the source service and frozen on the session.",
         "security": [
           {
             "session": []
@@ -11017,6 +11017,896 @@
           }
         ]
       }
+    },
+    "/courses/{courseId}/draft/practice": {
+      "put": {
+        "operationId": "savePracticeDraft",
+        "summary": "Course maintainer or administrator replaces a draft paper. An empty list removes it.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PracticeEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseDraftRevision"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
+    },
+    "/courses/{courseId}/practice": {
+      "get": {
+        "operationId": "readPractice",
+        "summary": "Read the published paper without the answer key",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sectionId",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticePaper"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
+    },
+    "/courses/{courseId}/practice/attempts": {
+      "post": {
+        "operationId": "submitPractice",
+        "summary": "Grade a full paper and record one personal attempt and learning visit",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PracticeSubmission"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
+    },
+    "/me/practice-attempts/{attemptId}": {
+      "get": {
+        "operationId": "readPracticeAttempt",
+        "summary": "Read own submission with the original answer key",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attemptId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticeResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
+    },
+    "/me/practices": {
+      "get": {
+        "operationId": "listMyPractices",
+        "summary": "List own attempts or saved papers, newest first",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "favorites",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "courseId",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PracticePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
+    },
+    "/courses/{courseId}/practice/favorite": {
+      "put": {
+        "operationId": "savePracticeFavorite",
+        "summary": "Save or remove a course or section paper",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PracticeFavorite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteState"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
+    },
+    "/courses/{courseId}/favorite": {
+      "get": {
+        "operationId": "readCourseFavorite",
+        "summary": "Read own course favorite state",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteState"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      },
+      "put": {
+        "operationId": "saveCourseFavorite",
+        "summary": "Save or remove a course",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "courseId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavoriteState"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteState"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
+    },
+    "/me/favorite-courses": {
+      "get": {
+        "operationId": "listFavoriteCourses",
+        "summary": "List own saved courses, newest first",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FavoriteCoursePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
+    },
+    "/me/practice-attempts/{attemptId}/mistakes/{questionIndex}": {
+      "put": {
+        "operationId": "addMistake",
+        "summary": "Save a snapshot of a wrong answer from an owned submission",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attemptId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "path",
+            "name": "questionIndex",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 39
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MistakeEntry"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
+    },
+    "/me/mistakes/{mistakeId}": {
+      "delete": {
+        "operationId": "removeMistake",
+        "summary": "Remove own saved mistake",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "mistakeId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Origin"
+          },
+          {
+            "$ref": "#/components/parameters/CsrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemovedMistake"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
+    },
+    "/me/mistakes": {
+      "get": {
+        "operationId": "listMistakes",
+        "summary": "Read own mistake notebook by time or paper version",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-implementation-status": "implemented",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "versionId",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MistakePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          },
+          "422": {
+            "$ref": "#/components/responses/InvalidInput"
+          }
+        },
+        "x-feature": "practice"
+      }
     }
   },
   "components": {
@@ -11095,6 +11985,12 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/CourseSnapshotSection"
+                }
+              },
+              "practices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PracticeDraft"
                 }
               }
             },
@@ -12402,6 +13298,12 @@
                 "items": {
                   "$ref": "#/components/schemas/CourseSnapshotSection"
                 }
+              },
+              "practices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PracticeDraft"
+                }
               }
             },
             "additionalProperties": false
@@ -13017,6 +13919,12 @@
                 "type": "null"
               }
             ]
+          },
+          "practices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PracticeDraft"
+            }
           }
         },
         "required": [
@@ -13924,6 +14832,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "practice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecentPractice"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -14063,6 +14981,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/BrowseMaterialVisit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "practice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecentPractice"
               },
               {
                 "type": "null"
@@ -14544,7 +15472,8 @@
           "FIRST_PUBLISH",
           "UPDATE_PUBLISH",
           "REPUBLISH",
-          "OFFLINE"
+          "OFFLINE",
+          "PRACTICE_UPDATE"
         ]
       },
       "CourseReviewPrecheck": {
@@ -14718,7 +15647,8 @@
             "enum": [
               "FIRST_PUBLISH",
               "UPDATE_PUBLISH",
-              "REPUBLISH"
+              "REPUBLISH",
+              "PRACTICE_UPDATE"
             ]
           },
           "draftRevision": {
@@ -18232,6 +19162,9 @@
               }
             },
             "additionalProperties": false
+          },
+          "hasPractice": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -18434,6 +19367,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "hasPractice": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -19820,7 +20756,8 @@
           "DIRECT",
           "COURSE",
           "SECTION",
-          "MATERIAL"
+          "MATERIAL",
+          "PRACTICE"
         ]
       },
       "QaTitleSnapshots": {
@@ -19910,6 +20847,15 @@
                 "type": "null"
               }
             ]
+          },
+          "practiceVersionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "questionIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 39
           }
         },
         "additionalProperties": false
@@ -20684,6 +21630,38 @@
                 "type": "string",
                 "format": "uuid",
                 "description": "可选的来源小节。须绑定所选资料，检索该资料和本小节正文。"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "origin",
+              "courseId",
+              "practiceVersionId"
+            ],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "const": "PRACTICE"
+              },
+              "courseId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "sectionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "practiceVersionId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "questionIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 39
               }
             },
             "additionalProperties": false
@@ -22861,6 +23839,561 @@
           }
         },
         "additionalProperties": false
+      },
+      "PracticeQuestion": {
+        "type": "object",
+        "required": [
+          "kind",
+          "stem",
+          "options"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "SINGLE",
+              "BOOLEAN"
+            ]
+          },
+          "stem": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "minItems": 2,
+            "maxItems": 6,
+            "uniqueItems": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "PracticeItem": {
+        "type": "object",
+        "required": [
+          "kind",
+          "stem",
+          "options",
+          "answer"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "SINGLE",
+              "BOOLEAN"
+            ]
+          },
+          "stem": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "minItems": 2,
+            "maxItems": 6,
+            "uniqueItems": true
+          },
+          "answer": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          }
+        },
+        "additionalProperties": false
+      },
+      "PracticeDraft": {
+        "type": "object",
+        "required": [
+          "sectionId",
+          "questions"
+        ],
+        "properties": {
+          "sectionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PracticeItem"
+            },
+            "maxItems": 40
+          }
+        },
+        "additionalProperties": false
+      },
+      "PracticeEdit": {
+        "type": "object",
+        "required": [
+          "draftRevision",
+          "questions"
+        ],
+        "properties": {
+          "draftRevision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PracticeItem"
+            },
+            "maxItems": 40
+          }
+        },
+        "additionalProperties": false
+      },
+      "PracticeSubmission": {
+        "type": "object",
+        "required": [
+          "versionId",
+          "selections"
+        ],
+        "properties": {
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "selections": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            "minItems": 1,
+            "maxItems": 40
+          }
+        },
+        "additionalProperties": false
+      },
+      "PracticeFavorite": {
+        "type": "object",
+        "required": [
+          "saved"
+        ],
+        "properties": {
+          "sectionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "saved": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FavoriteState": {
+        "type": "object",
+        "required": [
+          "saved"
+        ],
+        "properties": {
+          "saved": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PracticeTarget": {
+        "type": "object",
+        "required": [
+          "courseId",
+          "courseName",
+          "sectionId",
+          "sectionTitle",
+          "contentId",
+          "versionId",
+          "contentRevision"
+        ],
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "courseName": {
+            "type": "string"
+          },
+          "sectionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sectionTitle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "contentRevision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "课程内容修订号，用于区分同一位置的历次练习。"
+          },
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PracticePaper": {
+        "type": "object",
+        "required": [
+          "target",
+          "questions",
+          "favorite"
+        ],
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/PracticeTarget"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PracticeQuestion"
+            }
+          },
+          "favorite": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PracticeSummary": {
+        "type": "object",
+        "required": [
+          "target",
+          "attemptId",
+          "recordedAt",
+          "correctCount",
+          "total"
+        ],
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/PracticeTarget"
+          },
+          "attemptId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recordedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "correctCount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "PracticeResult": {
+        "type": "object",
+        "required": [
+          "summary",
+          "selections",
+          "questions"
+        ],
+        "properties": {
+          "summary": {
+            "$ref": "#/components/schemas/PracticeSummary"
+          },
+          "selections": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            },
+            "minItems": 1,
+            "maxItems": 40
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PracticeItem"
+            },
+            "maxItems": 40
+          }
+        },
+        "additionalProperties": false
+      },
+      "PracticePage": {
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PracticeSummary"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "FavoriteCourse": {
+        "type": "object",
+        "required": [
+          "courseId",
+          "name",
+          "intro",
+          "savedAt"
+        ],
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "intro": {
+            "type": "string"
+          },
+          "savedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "FavoriteCoursePage": {
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FavoriteCourse"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "MistakeEntry": {
+        "type": "object",
+        "required": [
+          "mistakeId",
+          "target",
+          "attemptId",
+          "questionIndex",
+          "question",
+          "selection",
+          "addedAt"
+        ],
+        "properties": {
+          "mistakeId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target": {
+            "$ref": "#/components/schemas/PracticeTarget"
+          },
+          "attemptId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "questionIndex": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 39
+          },
+          "question": {
+            "$ref": "#/components/schemas/PracticeItem"
+          },
+          "selection": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "addedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "MistakePage": {
+        "type": "object",
+        "required": [
+          "items",
+          "page",
+          "size",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MistakeEntry"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "RemovedMistake": {
+        "type": "object",
+        "required": [
+          "mistakeId"
+        ],
+        "properties": {
+          "mistakeId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RecentPractice": {
+        "type": "object",
+        "properties": {
+          "attemptId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sectionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "submittedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "attemptId",
+          "sectionId",
+          "title",
+          "submittedAt"
+        ]
       }
     },
     "responses": {

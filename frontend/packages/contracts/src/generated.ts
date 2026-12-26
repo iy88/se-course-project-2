@@ -2071,7 +2071,7 @@ export interface paths {
         put?: never;
         /**
          * QA-01 create QA session
-         * @description Create an empty owned session for DIRECT, COURSE, SECTION or MATERIAL origin. Origin fields are validated by the source service and frozen on the session.
+         * @description Create an empty owned session for DIRECT, COURSE, SECTION, MATERIAL or PRACTICE origin. Origin fields are validated by the source service and frozen on the session.
          */
         post: operations["createQaSession"];
         delete?: never;
@@ -2396,6 +2396,194 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/courses/{courseId}/draft/practice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Course maintainer or administrator replaces a draft paper. An empty list removes it. */
+        put: operations["savePracticeDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/practice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the published paper without the answer key */
+        get: operations["readPractice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/practice/attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Grade a full paper and record one personal attempt and learning visit */
+        post: operations["submitPractice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/practice-attempts/{attemptId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read own submission with the original answer key */
+        get: operations["readPracticeAttempt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/practices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List own attempts or saved papers, newest first */
+        get: operations["listMyPractices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/practice/favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save or remove a course or section paper */
+        put: operations["savePracticeFavorite"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/courses/{courseId}/favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read own course favorite state */
+        get: operations["readCourseFavorite"];
+        /** Save or remove a course */
+        put: operations["saveCourseFavorite"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/favorite-courses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List own saved courses, newest first */
+        get: operations["listFavoriteCourses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/practice-attempts/{attemptId}/mistakes/{questionIndex}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save a snapshot of a wrong answer from an owned submission */
+        put: operations["addMistake"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/mistakes/{mistakeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove own saved mistake */
+        delete: operations["removeMistake"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/mistakes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read own mistake notebook by time or paper version */
+        get: operations["listMistakes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2412,6 +2600,7 @@ export interface components {
                     title: string;
                 }[];
                 sections: components["schemas"]["CourseSnapshotSection"][];
+                practices?: components["schemas"]["PracticeDraft"][];
             };
             bindings: components["schemas"]["CourseSnapshotBinding"][];
         };
@@ -2719,6 +2908,7 @@ export interface components {
                     title: string;
                 }[];
                 sections: components["schemas"]["CourseSnapshotSection"][];
+                practices?: components["schemas"]["PracticeDraft"][];
             };
             bindings: components["schemas"]["CourseSnapshotBinding"][];
             taxonomy?: components["schemas"]["CourseDraftTaxonomyView"] | null;
@@ -2850,6 +3040,7 @@ export interface components {
                 failureCode: string | null;
                 attempt: number;
             } | null;
+            practices?: components["schemas"]["PracticeDraft"][];
         };
         CourseDraftMaterialView: {
             /** Format: uuid */
@@ -3039,6 +3230,7 @@ export interface components {
             visitedAt: string;
             resumeSection: components["schemas"]["RecentResumeSection"] | null;
             visitedSectionIds: string[];
+            practice?: components["schemas"]["RecentPractice"] | null;
         };
         RecentResumeSection: {
             /** Format: uuid */
@@ -3072,6 +3264,7 @@ export interface components {
             visitedAt: string;
             section: components["schemas"]["BrowseSectionVisit"] | null;
             material: components["schemas"]["BrowseMaterialVisit"] | null;
+            practice?: components["schemas"]["RecentPractice"] | null;
         };
         BrowseSectionVisit: {
             /** Format: uuid */
@@ -3188,7 +3381,7 @@ export interface components {
             displayName: string;
         };
         /** @enum {string} */
-        CourseReviewType: "FIRST_PUBLISH" | "UPDATE_PUBLISH" | "REPUBLISH" | "OFFLINE";
+        CourseReviewType: "FIRST_PUBLISH" | "UPDATE_PUBLISH" | "REPUBLISH" | "OFFLINE" | "PRACTICE_UPDATE";
         CourseReviewPrecheck: {
             code: string;
             message: string;
@@ -3225,7 +3418,7 @@ export interface components {
         };
         CourseReviewSubmission: {
             /** @enum {string} */
-            type: "FIRST_PUBLISH" | "UPDATE_PUBLISH" | "REPUBLISH";
+            type: "FIRST_PUBLISH" | "UPDATE_PUBLISH" | "REPUBLISH" | "PRACTICE_UPDATE";
             draftRevision: number;
             note?: string;
         };
@@ -4145,6 +4338,7 @@ export interface components {
                 sectionId: string;
                 title: string;
             };
+            hasPractice?: boolean;
         };
         SectionPrefetchTooLarge: {
             /** @constant */
@@ -4198,6 +4392,7 @@ export interface components {
             };
             materialTotal?: number;
             materialTypes?: string[];
+            hasPractice?: boolean;
         };
         CourseDraftSectionBody: {
             draftRevision: number;
@@ -4499,7 +4694,7 @@ export interface components {
             text?: string | null;
         };
         /** @enum {string} */
-        QaOriginType: "DIRECT" | "COURSE" | "SECTION" | "MATERIAL";
+        QaOriginType: "DIRECT" | "COURSE" | "SECTION" | "MATERIAL" | "PRACTICE";
         QaTitleSnapshots: {
             courseTitle?: string | null;
             sectionTitle?: string | null;
@@ -4511,6 +4706,9 @@ export interface components {
             sectionId?: string | null;
             materialVersionId?: string | null;
             titleSnapshots?: components["schemas"]["QaTitleSnapshots"] | null;
+            /** Format: uuid */
+            practiceVersionId?: string;
+            questionIndex?: number;
         };
         /** @enum {string} */
         QaUsageFieldStatus: "PENDING" | "KNOWN" | "PARTIAL" | "UNKNOWN";
@@ -4680,6 +4878,16 @@ export interface components {
              * @description 可选的来源小节。须绑定所选资料，检索该资料和本小节正文。
              */
             sectionId?: string;
+        } | {
+            /** @constant */
+            origin: "PRACTICE";
+            /** Format: uuid */
+            courseId: string;
+            /** Format: uuid */
+            sectionId?: string;
+            /** Format: uuid */
+            practiceVersionId: string;
+            questionIndex?: number;
         };
         QaAskBase: {
             tailAnswerVersionId: string | null;
@@ -5209,6 +5417,124 @@ export interface components {
         SemanticNodePage: {
             items: components["schemas"]["SemanticNode"][];
             nextCursor: string | null;
+        };
+        PracticeQuestion: {
+            /** @enum {string} */
+            kind: "SINGLE" | "BOOLEAN";
+            stem: string;
+            options: string[];
+        };
+        PracticeItem: {
+            /** @enum {string} */
+            kind: "SINGLE" | "BOOLEAN";
+            stem: string;
+            options: string[];
+            answer: number;
+        };
+        PracticeDraft: {
+            sectionId: string | null;
+            questions: components["schemas"]["PracticeItem"][];
+        };
+        PracticeEdit: {
+            draftRevision: number;
+            sectionId?: string | null;
+            questions: components["schemas"]["PracticeItem"][];
+        };
+        PracticeSubmission: {
+            /** Format: uuid */
+            versionId: string;
+            selections: number[];
+        };
+        PracticeFavorite: {
+            sectionId?: string | null;
+            saved: boolean;
+        };
+        FavoriteState: {
+            saved: boolean;
+        };
+        PracticeTarget: {
+            /** Format: uuid */
+            courseId: string;
+            courseName: string;
+            sectionId: string | null;
+            sectionTitle: string | null;
+            /** Format: uuid */
+            contentId: string;
+            /**
+             * Format: int64
+             * @description 课程内容修订号，用于区分同一位置的历次练习。
+             */
+            contentRevision: number;
+            /** Format: uuid */
+            versionId: string;
+        };
+        PracticePaper: {
+            target: components["schemas"]["PracticeTarget"];
+            questions: components["schemas"]["PracticeQuestion"][];
+            favorite: boolean;
+        };
+        PracticeSummary: {
+            target: components["schemas"]["PracticeTarget"];
+            attemptId: string | null;
+            /** Format: date-time */
+            recordedAt: string;
+            correctCount: number | null;
+            total: number;
+        };
+        PracticeResult: {
+            summary: components["schemas"]["PracticeSummary"];
+            selections: number[];
+            questions: components["schemas"]["PracticeItem"][];
+        };
+        PracticePage: {
+            items: components["schemas"]["PracticeSummary"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        FavoriteCourse: {
+            /** Format: uuid */
+            courseId: string;
+            name: string;
+            intro: string;
+            /** Format: date-time */
+            savedAt: string;
+        };
+        FavoriteCoursePage: {
+            items: components["schemas"]["FavoriteCourse"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        MistakeEntry: {
+            /** Format: uuid */
+            mistakeId: string;
+            target: components["schemas"]["PracticeTarget"];
+            /** Format: uuid */
+            attemptId: string;
+            questionIndex: number;
+            question: components["schemas"]["PracticeItem"];
+            selection: number;
+            /** Format: date-time */
+            addedAt: string;
+        };
+        MistakePage: {
+            items: components["schemas"]["MistakeEntry"][];
+            page: number;
+            size: number;
+            total: number;
+        };
+        RemovedMistake: {
+            /** Format: uuid */
+            mistakeId: string;
+        };
+        RecentPractice: {
+            /** Format: uuid */
+            attemptId: string;
+            sectionId: string | null;
+            title: string;
+            /** Format: date-time */
+            submittedAt: string;
         };
     };
     responses: {
@@ -10563,6 +10889,409 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    savePracticeDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PracticeEdit"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CourseDraftRevision"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    readPractice: {
+        parameters: {
+            query?: {
+                sectionId?: string;
+            };
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticePaper"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    submitPractice: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PracticeSubmission"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    readPracticeAttempt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attemptId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticeResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listMyPractices: {
+        parameters: {
+            query?: {
+                favorites?: boolean;
+                courseId?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PracticePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    savePracticeFavorite: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PracticeFavorite"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavoriteState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    readCourseFavorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavoriteState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    saveCourseFavorite: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                courseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FavoriteState"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavoriteState"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listFavoriteCourses: {
+        parameters: {
+            query?: {
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavoriteCoursePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    addMistake: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                attemptId: string;
+                questionIndex: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MistakeEntry"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    removeMistake: {
+        parameters: {
+            query?: never;
+            header: {
+                Origin: components["parameters"]["Origin"];
+                "X-CSRF-Token": components["parameters"]["CsrfToken"];
+            };
+            path: {
+                mistakeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovedMistake"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listMistakes: {
+        parameters: {
+            query?: {
+                versionId?: string;
+                page?: number;
+                size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MistakePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["InvalidInput"];
             503: components["responses"]["Unavailable"];
         };
     };

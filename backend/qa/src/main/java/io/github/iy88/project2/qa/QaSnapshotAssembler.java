@@ -120,7 +120,7 @@ class QaSnapshotAssembler {
     }
 
     QaPorts.OriginSnapshot origin(QaSessionEntity session) {
-        return QaOriginCodec.snapshot(QaOriginCodec.decode(session));
+        return QaOriginCodec.frozen(session);
     }
 
     private QaPath pathFor(QaSessionEntity session, UUID tailAnswerId, boolean strict, int maxTurns) {

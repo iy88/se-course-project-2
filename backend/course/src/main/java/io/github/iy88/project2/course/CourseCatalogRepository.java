@@ -11,6 +11,20 @@ abstract class CourseCatalogRepository {
     @PersistenceContext
     EntityManager em;
 
+    List<PracticeEntity> practices(UUID contentId) {
+        return em.createQuery("""
+                FROM PracticeEntity p WHERE p.contentId = :content ORDER BY p.sectionId NULLS FIRST
+                """, PracticeEntity.class).setParameter("content", contentId).getResultList();
+    }
+
+    boolean hasPractice(UUID contentId, UUID sectionId) {
+        return !em.createQuery("""
+                SELECT p.id FROM PracticeEntity p WHERE p.contentId = :content
+                AND p.sectionId IS NOT DISTINCT FROM :section
+                """, UUID.class).setParameter("content", contentId)
+                .setParameter("section", sectionId).getResultList().isEmpty();
+    }
+
     List<CoursePublicRow> publishedCourses() {
         return em.createQuery("""
                 SELECT new io.github.iy88.project2.course.CoursePublicRow(

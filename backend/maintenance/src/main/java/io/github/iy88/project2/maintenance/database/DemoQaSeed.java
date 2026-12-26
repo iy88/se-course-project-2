@@ -176,6 +176,7 @@ final class DemoQaSeed {
         DemoQuotaSeed.ensureQuotaPolicy(ctx);
         prepared.capture().restore(ctx);
         seedFeedback(ctx, ownerId, conversation(ctx, SESSION_COURSE_KEY));
+        seedHandoutFeedback(ctx, ownerId, conversation(ctx, "qa-session:branch"));
         seedDisputedAnswerFeedback(ctx, conversation(ctx, "qa-session:field5:course"));
     }
 
@@ -186,7 +187,9 @@ final class DemoQaSeed {
         var target = ctx.jdbc.queryForObject("""
                 SELECT q.id, a.id FROM public.qa_answer_version a
                 JOIN public.qa_question_version q ON q.id = a.question_version_id
-                WHERE q.session_id = ? AND q.parent_answer_id IS NULL
+                JOIN public.qa_session s ON s.id = q.session_id
+                WHERE q.session_id = ? AND (s.origin_type = 'SECTION' AND q.parent_answer_id IS NULL
+                    OR s.origin_type <> 'SECTION' AND a.id = s.active_answer_id)
                 """, (row, index) -> new Target(row.getObject(1, UUID.class), row.getObject(2, UUID.class)), session);
         var citations = ctx.jdbc.query("""
                 SELECT citation_id, material_id FROM public.qa_citation
@@ -266,11 +269,8 @@ final class DemoQaSeed {
         UUID question = conversation.questionId();
         UUID answer = conversation.answerId();
         CitationRow first = conversation.citations().get(0);
-        CitationRow second = conversation.citations().get(1);
         UUID firstCitation = first.citationId();
-        UUID secondCitation = second.citationId();
         UUID firstMaterial = first.materialId();
-        UUID secondMaterial = second.materialId();
         UUID adminId = ctx.account("admin").id();
         String adminName = ctx.account("admin").name();
         String studentName = ctx.account("student").name();
@@ -316,26 +316,37 @@ final class DemoQaSeed {
                 citationSubmitted);
         insertFeedbackEvent(ctx, "citation-guide:submitted", citationFeedback, "SUBMITTED", ownerId,
                 studentName, "student", null, "PENDING", null, 1, citationSubmitted);
+    }
 
-        Instant curveSubmitted = ctx.next();
-        Instant curveAssigned = ctx.next();
-        Instant curveAccepted = ctx.next();
-        UUID curveFeedback = ctx.id("qa-feedback:course-citation-curve");
-        String secondDescription = "表格引用缺少列名，希望补充该列对应的观测地点。";
-        insertFeedback(ctx, new FeedbackRow(curveFeedback, ownerId, "CITATION", secondCitation, "问答引用",
-                "CITATION_ISSUE", secondDescription, "IN_PROGRESS", 3, adminId, adminName, "admin",
-                "管理员接手核对表格列名。", null, null, null, null, null, null, null, curveAccepted,
-                question, answer, List.of(secondCitation), List.of(secondMaterial), curveSubmitted,
-                curveAccepted, "demo-seed:feedback:citation-curve"));
-        insertFeedbackEvidence(ctx, curveFeedback, sessionId, question, answer, List.of(secondCitation),
-                curveSubmitted);
-        insertFeedbackEvent(ctx, "citation-curve:submitted", curveFeedback, "SUBMITTED", ownerId,
-                studentName, "student", null, "PENDING", null, 1, curveSubmitted);
-        insertFeedbackEvent(ctx, "citation-curve:assigned", curveFeedback, "ASSIGNED", adminId,
-                adminName, "admin", "PENDING", "PENDING", "管理员接手核对表格列名。", 2, curveAssigned);
-        insertFeedbackEvent(ctx, "citation-curve:accepted", curveFeedback, "ACCEPTED", adminId,
-                adminName, "admin", "PENDING", "IN_PROGRESS", null, 3, curveAccepted);
-        ctx.notify("FEEDBACK", curveFeedback, "assignment:2", "FEEDBACK_ASSIGNED", curveAssigned,
+    private static void seedHandoutFeedback(DemoContext ctx, UUID ownerId, Conversation conversation) {
+        UUID sessionId = conversation.sessionId();
+        UUID question = conversation.questionId();
+        UUID answer = conversation.answerId();
+        UUID materialId = ctx.materials.get("guide.pdf").materialId();
+        UUID citationId = conversation.citations().stream().filter(row -> row.materialId().equals(materialId))
+                .map(CitationRow::citationId).findFirst().orElseThrow();
+        UUID adminId = ctx.account("admin").id();
+        String adminName = ctx.account("admin").name();
+        String studentName = ctx.account("student").name();
+        Instant handoutSubmitted = ctx.next();
+        Instant handoutAssigned = ctx.next();
+        Instant handoutAccepted = ctx.next();
+        UUID handoutFeedback = ctx.id("qa-feedback:course-citation-handout");
+        String description = "讲义引用标出了测量高度，能否同时标注遮阳和通风的要求？";
+        insertFeedback(ctx, new FeedbackRow(handoutFeedback, ownerId, "CITATION", citationId, "问答引用",
+                "CITATION_ISSUE", description, "IN_PROGRESS", 3, adminId, adminName, "admin",
+                "管理员接手核对讲义中的测量条件。", null, null, null, null, null, null, null, handoutAccepted,
+                question, answer, List.of(citationId), List.of(materialId), handoutSubmitted,
+                handoutAccepted, "demo-seed:feedback:citation-handout"));
+        insertFeedbackEvidence(ctx, handoutFeedback, sessionId, question, answer, List.of(citationId),
+                handoutSubmitted);
+        insertFeedbackEvent(ctx, "citation-handout:submitted", handoutFeedback, "SUBMITTED", ownerId,
+                studentName, "student", null, "PENDING", null, 1, handoutSubmitted);
+        insertFeedbackEvent(ctx, "citation-handout:assigned", handoutFeedback, "ASSIGNED", adminId,
+                adminName, "admin", "PENDING", "PENDING", "管理员接手核对讲义中的测量条件。", 2, handoutAssigned);
+        insertFeedbackEvent(ctx, "citation-handout:accepted", handoutFeedback, "ACCEPTED", adminId,
+                adminName, "admin", "PENDING", "IN_PROGRESS", null, 3, handoutAccepted);
+        ctx.notify("FEEDBACK", handoutFeedback, "assignment:2", "FEEDBACK_ASSIGNED", handoutAssigned,
                 List.of(adminId), null);
     }
 

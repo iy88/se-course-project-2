@@ -114,11 +114,12 @@ public class RecentCourses {
         }
         LearningPorts.CourseTitles titles = sectionKeys.isEmpty() ? batchTitles
                 : courseTitles.readCurrentTitles(accountId, courseIds, List.copyOf(sectionKeys));
+        var practices = repository.recentPractices(accountId, courseIds, Instant.EPOCH, to, asOf);
         List<LearningViews.RecentCourse> result = new ArrayList<>();
         for (LearningRepository.RecentCourseCandidate candidate : chosen) {
             LearningViews.RecentCourse view = resolveCourse(candidate.courseId(), batchTitles,
                     titles.sections(), materialTitlesById, learning.getOrDefault(candidate.courseId(), List.of()),
-                    materials.getOrDefault(candidate.courseId(), List.of()));
+                    materials.getOrDefault(candidate.courseId(), List.of()), practices.get(candidate.courseId()));
             if (view != null) {
                 result.add(view);
             }
@@ -150,7 +151,7 @@ public class RecentCourses {
 
     private static LearningViews.RecentCourse resolveCourse(UUID courseId, LearningPorts.CourseTitles titles,
             Map<LearningPorts.SectionKey, String> sectionTitles, Map<UUID, String> materialTitlesById,
-            List<LearningFact> learning, List<MaterialFact> materials) {
+            List<LearningFact> learning, List<MaterialFact> materials, LearningViews.RecentPractice practice) {
         String title = titles.courses().get(courseId);
         if (title == null) {
             return null;
@@ -191,7 +192,7 @@ public class RecentCourses {
                 .sorted(Comparator.comparing(UUID::toString)).toList();
         return new LearningViews.RecentCourse(courseId, title, titles.covers().get(courseId), visitedAt,
                 resume == null ? null : new LearningViews.RecentResumeSection(resume.sectionId(), resume.title(),
-                        resume.visitedAt()), visited);
+                        resume.visitedAt()), visited, practice);
     }
 
     private static <T> Instant maxOf(List<T> rows, java.util.function.Function<T, Instant> time) {

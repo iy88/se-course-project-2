@@ -18,7 +18,12 @@ public final class QaViews {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record OriginView(String type, UUID courseId, UUID sectionId, UUID materialVersionId,
-            TitleSnapshots titleSnapshots) { }
+            TitleSnapshots titleSnapshots, UUID practiceVersionId, Integer questionIndex) {
+        public OriginView(String type, UUID courseId, UUID sectionId, UUID materialVersionId,
+                TitleSnapshots titleSnapshots) {
+            this(type, courseId, sectionId, materialVersionId, titleSnapshots, null, null);
+        }
+    }
 
     public record AttachmentView(UUID attachmentId, String filename, String mediaType, long sizeBytes,
             Instant expiresAt, String availability) { }

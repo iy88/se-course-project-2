@@ -8,7 +8,7 @@ import { useRecentBrowsing, useRecentCourses } from "../hooks/use-recent-learnin
 import { browseItemKey, mergeBrowsePages } from "../learning/browsing";
 import { courseSectionProgress, type RecentCourse } from "../learning/records";
 import type { CourseOutline } from "../reading/api";
-import { BrowsePreviewItem, CourseCover, VisitTime } from "./RecentBrowsingItems";
+import { BrowsePreviewItem, CourseCover, VisitTime, RecentPractice } from "./RecentBrowsingItems";
 import { ReadingLink } from "./reading/ReadingLink";
 import "../learning/records.css";
 
@@ -93,6 +93,7 @@ function ResumeCourse({ course }: { course: RecentCourse }) {
           </div>
         </div>
       </ReadingLink>
+      <RecentPractice item={course} />
     </li>
   );
 }

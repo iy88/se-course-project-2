@@ -5,9 +5,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import tools.jackson.databind.JsonNode;
@@ -41,12 +39,12 @@ record DemoModelCapture(String records, String vectors) {
 
     void restore(DemoContext ctx) {
         Instant anchor = ctx.next();
-        String bound = rebase(records, anchor);
+        String bound = bindPublications(ctx, rebase(records, anchor));
         for (String owner : List.of("student", "field0", "field5")) {
             bound = bound.replace("@account." + owner + "@", ctx.account(owner).id().toString());
         }
         JsonNode data = JSON.readTree(bound);
-        validate(data);
+        DemoCaptureChecks.validate(data);
         restoreHistory(ctx, data);
         for (String table : TABLES) {
             JsonNode rows = data.required(table);
@@ -60,8 +58,32 @@ record DemoModelCapture(String records, String vectors) {
             }
         }
         DemoQuotaSeed.bindPolicy(ctx);
-        restoreVectors(ctx, anchor);
+        restoreVectors(ctx, anchor, DemoCaptureChecks.vectorCount(data));
         verify(ctx, data);
+    }
+
+    // Course IDs and section IDs are stable, but each approved content and paper has a new ID.
+    // Bind all nested evidence, snapshots and log records before decoding the captured JSON.
+    private static String bindPublications(DemoContext ctx, String records) {
+        for (String key : DemoCourseCatalog.KEYS) {
+            var content = ctx.courses.get(key).contentIds().get("c0");
+            records = records.replace("@content." + key + "@", content.toString());
+            String prefix = "@paper." + key + ".";
+            if (!records.contains(prefix)) {
+                continue;
+            }
+            var papers = ctx.jdbc.queryForList("""
+                    SELECT id::text, coalesce(section_id::text, 'course') AS scope
+                    FROM public.course_practice WHERE content_id = ?
+                    """, content);
+            for (var paper : papers) {
+                records = records.replace(prefix + paper.get("scope") + "@", paper.get("id").toString());
+            }
+        }
+        if (records.contains("@content.") || records.contains("@paper.")) {
+            throw new IllegalStateException("Unbound demo publication");
+        }
+        return records;
     }
 
     private static void restoreHistory(DemoContext ctx, JsonNode data) {
@@ -84,7 +106,7 @@ record DemoModelCapture(String records, String vectors) {
         }
     }
 
-    private void restoreVectors(DemoContext ctx, Instant anchor) {
+    private void restoreVectors(DemoContext ctx, Instant anchor, int expected) {
         // Submitted course content receives a new UUID and freeze digest on every installation.
         // SnapshotStore also compares every chunk key and exact embedding text before use.
         int restored = ctx.insert("""
@@ -110,107 +132,9 @@ record DemoModelCapture(String records, String vectors) {
                 """, rebase(vectors, anchor),
                 ctx.external.values().getProperty("DASHSCOPE_EMBEDDING_MODEL", "qwen3.7-text-embedding-flash"),
                 Integer.parseInt(ctx.external.values().getProperty("EMBEDDING_DIMENSIONS", "1024")));
-        if (restored != 239) {
+        if (restored != expected || restored != JSON.readTree(vectors).size()) {
             throw new IllegalStateException("Demo vectors do not match the catalog or embedding model: " + restored);
         }
-    }
-
-    static void validate(JsonNode data) {
-        Map<String, Integer> expected = Map.of("COURSE_INDEX", 43, "MATERIAL_INDEX", 11,
-                "QA_QUERY", 13, "QA_RERANK", 8, "QA_GENERATION", 8, "QA_TITLE", 5, "QA_PLAN", 2);
-        Map<String, Integer> counts = new HashMap<>();
-        Map<JsonNode, String> levels = new HashMap<>();
-        for (var task : data.required("qa_generation")) {
-            levels.put(task.required("answer_version_id"), task.required("effective_thinking_level").asString());
-        }
-        for (JsonNode attempt : data.required("model_attempt")) {
-            String purpose = attempt.required("purpose").asString();
-            counts.merge(purpose, 1, Integer::sum);
-            validateUsage(attempt, purpose, levels);
-        }
-        if (!counts.equals(expected)) {
-            throw new IllegalStateException("Incomplete demo calls");
-        }
-        Map.of("qa_llm_call", 23, "qa_llm_call_input", 54, "qa_llm_call_input_object", 2,
-                "qa_title_task", 5, "model_completion_receipt", 8, "account_llm_budget_reservation", 36,
-                "account_llm_quota_usage", 26, "qa_generation_model_stage", 26, "qa_stream_batch", 248,
-                "qa_stream_event", 264).forEach((table, size) -> {
-                    if (data.required(table).size() != size) {
-                        throw new IllegalStateException("Incomplete demo capture: " + table);
-                    }
-                });
-        validateContinuation(data);
-    }
-
-    private static void validateUsage(JsonNode attempt, String purpose, Map<JsonNode, String> levels) {
-        boolean generation = List.of("QA_GENERATION", "QA_TITLE", "QA_PLAN").contains(purpose);
-        long input = tokens(attempt, "tokens_in");
-        long output = generation ? tokens(attempt, "tokens_out") : 0;
-        boolean thinking = "QA_GENERATION".equals(purpose)
-                && thinkingEnabled(levels.get(attempt.required("answer_version_id")));
-        if ((thinking || !attempt.required("reasoning_tokens").isNull())
-                && (!generation || tokens(attempt, "reasoning_tokens") > output)) {
-            throw new IllegalStateException("Invalid demo reasoning_tokens");
-        }
-        if (!"SUCCEEDED".equals(attempt.required("outcome").asString())
-                || attempt.required("sent_at").isNull() || attempt.required("ended_at").isNull()
-                || !attempt.required("actual_cost").isNumber()
-                || generation != "GENERATION".equals(attempt.required("operation").asString())
-                || generation && tokens(attempt, "cache_hit_input_tokens") > input
-                || tokens(attempt, "total_tokens") != Math.addExact(input, output)) {
-            throw new IllegalStateException("Invalid demo usage: " + purpose);
-        }
-    }
-
-    private static boolean thinkingEnabled(String level) {
-        return switch (level) {
-            case "OFF" -> false;
-            case "LOW", "MEDIUM", "HIGH" -> true;
-            case null, default -> throw new IllegalStateException("Missing or invalid demo thinking level");
-        };
-    }
-
-    private static void validateContinuation(JsonNode data) {
-        var calls = new HashMap<JsonNode, JsonNode>();
-        for (var call : data.required("qa_llm_call")) {
-            if ("GENERATE".equals(call.required("stage").asString())) {
-                calls.put(call.required("output_message_id"), call.required("call_id"));
-            }
-        }
-        var inputs = new HashMap<JsonNode, java.util.SortedMap<Integer, JsonNode>>();
-        for (var row : data.required("qa_llm_call_input")) {
-            inputs.computeIfAbsent(row.required("call_id"), key -> new java.util.TreeMap<>())
-                    .put(row.required("ordinal").asInt(), row.required("message_id"));
-        }
-        var question = data.required("qa_question_version").valueStream()
-                .filter(row -> !row.required("parent_answer_id").isNull()).findFirst().orElseThrow();
-        var parent = question.required("parent_answer_id");
-        var child = data.required("qa_answer_version").valueStream()
-                .filter(row -> question.required("id").equals(row.required("question_version_id")))
-                .findFirst().orElseThrow().required("id");
-        var before = inputs.get(calls.get(parent));
-        var after = inputs.get(calls.get(child));
-        if (before == null || after == null || !before.equals(after.headMap(before.size()))
-                || !parent.equals(after.get(before.size()))) {
-            throw new IllegalStateException("Incomplete demo generation prefix");
-        }
-        var previous = data.required("qa_llm_call_input_object").valueStream()
-                .filter(row -> calls.get(parent).equals(row.required("call_id"))).toList();
-        if (previous.isEmpty() || previous.stream().anyMatch(row -> {
-            var copy = (tools.jackson.databind.node.ObjectNode) row.deepCopy();
-            copy.set("call_id", calls.get(child));
-            return data.required("qa_llm_call_input_object").valueStream().noneMatch(copy::equals);
-        })) {
-            throw new IllegalStateException("Incomplete demo media prefix");
-        }
-    }
-
-    private static long tokens(JsonNode attempt, String field) {
-        JsonNode value = attempt.path(field);
-        if (!value.isIntegralNumber() || !value.canConvertToLong() || value.asLong() < 0) {
-            throw new IllegalStateException("Missing or invalid demo usage: " + field);
-        }
-        return value.asLong();
     }
 
     private static void verify(DemoContext ctx, JsonNode data) {
@@ -222,6 +146,7 @@ record DemoModelCapture(String records, String vectors) {
                 JOIN public.account_llm_budget_reservation b ON b.attempt_id = a.call_id
                     AND b.reservation_id = a.budget_reservation_id AND b.account_id = a.account_id
                     AND b.reservation_status = 'SETTLED' AND b.usage_state = 'ACTUAL'
+                    AND b.provider_request_id = a.provider_request_id
                     AND b.settled_cost = a.actual_cost AND b.settled_at IS NOT NULL
                 JOIN public.qa_generation g ON g.answer_version_id = a.answer_version_id
                 LEFT JOIN public.model_task t ON t.id = a.task_id AND t.state = 'SUCCEEDED'
@@ -261,7 +186,8 @@ record DemoModelCapture(String records, String vectors) {
                         CASE WHEN g.effective_thinking_level = 'OFF' THEN a.total_tokens
                              ELSE a.total_tokens - a.reasoning_tokens END
                 """, Integer.class, attempts);
-        if (!Integer.valueOf(36).equals(recorded) || !Integer.valueOf(8).equals(complete)) {
+        if (data.required("account_llm_budget_reservation").size() != recorded
+                || data.required("qa_generation").size() != complete) {
             throw new IllegalStateException("Incomplete demo model records: " + recorded + "/" + complete);
         }
     }

@@ -394,6 +394,36 @@ class IndexExecutionStoreIT {
     }
 
     @Test
+    void practiceRevisionReusesOnlyVerifiedVectorsWithExactlyTheSameInputs() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var snapshots = context.getBean(SnapshotStore.class);
+        var prior = course("sha256:before");
+        saveSemanticVectors(store, snapshots, prior, UUID.randomUUID(), UUID.randomUUID(), "scope-before");
+        var current = new Candidate(prior.kind(), prior.subjectId(), UUID.randomUUID(), 2, "sha256:after");
+        store.register(new PublicationPort.Intent(current, prior.candidateId(), null, null));
+        var claim = store.claimDue().orElseThrow();
+        var candidate = claim.attempt();
+        var model = new EmbeddingSettings("dashscope", "model", 3, 1000, "rag-chunks-gtest-", "gtest", "rag-chunks-gtest-gtest");
+        var section = UUID.randomUUID();
+        var doc = new IndexDocument("body", "SECTION_BODY", current.subjectId(), current.candidateId(), section,
+                null, null, null, "标题", "正文", null, "SECTION", "section", "正文", Map.of());
+        var body = new SnapshotStore.SnapshotInput("body", "正文", "标题", Map.of(), doc);
+        var outline = new SnapshotStore.SnapshotInput("outline", "目录", "标题", Map.of(), doc);
+        var expected = List.of(outline, body);
+        var reused = snapshots.previousCourse(candidate, model, expected).orElseThrow();
+        assertThat(snapshots.previousCourse(candidate, model, List.of(body))).isEmpty();
+        var changed = new SnapshotStore.SnapshotInput("body", "新正文", "标题", Map.of(), doc);
+        assertThat(snapshots.previousCourse(candidate, model, List.of(outline, changed))).isEmpty();
+        var other = new EmbeddingSettings("dashscope", "model2", 3, 1000, "rag-chunks-gtest-", "gtest", "rag-chunks-gtest-gtest");
+        assertThat(snapshots.previousCourse(candidate, other, expected)).isEmpty();
+        assertThat(store.saveBatch(claim, () -> snapshots.save(candidate, "gtest", "model", 3, expected, reused)))
+                .isTrue();
+        var saved = snapshots.find(candidate, "gtest", current.inputDigest(), expected).orElseThrow();
+        assertThat(saved.getFirst()).containsExactly(0, 1, 0);
+        assertThat(saved.getLast()).containsExactly(1, 0, 0);
+    }
+
+    @Test
     void semanticSourceContinuesTheFrozenAttemptAndRejectsAnIncompleteSnapshot() {
         var store = context.getBean(IndexExecutionStore.class);
         var snapshots = context.getBean(SnapshotStore.class);

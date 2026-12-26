@@ -33,7 +33,7 @@ export type BindingDiff = {
 
 export type SummaryChange = {
   kind: BindingDiff["kind"];
-  type: "课程" | "封面" | "简介" | "章节" | "主分类" | "标签";
+  type: "课程" | "封面" | "简介" | "章节" | "主分类" | "标签" | "练习";
   name: string;
 };
 
@@ -47,6 +47,7 @@ function summary(
 
 export type ReviewDiff = {
   courseChanges: SummaryChange[];
+  practiceChanges: SummaryChange[];
   chapterChanges: SummaryChange[];
   sectionDiffs: SectionDiff[];
   bindingChanges: BindingDiff[];
@@ -431,6 +432,7 @@ function describeCoverChange(
 }
 
 function hasAnyDiff(diff: ReviewDiff): boolean {
+  if (diff.practiceChanges.length) return true;
   if (diff.courseChanges.length > 0 || diff.chapterChanges.length > 0) return true;
   if (diff.bindingChanges.length > 0 || diff.taxonomyChanges.length > 0) return true;
   return diff.sectionDiffs.some((section) => section.kind !== "UNCHANGED");
@@ -440,6 +442,7 @@ export function computeReviewDiff(details: FrozenCourseReviewDetails): ReviewDif
   const previousContent = details.previous?.content ?? null;
   const nextContent = details.candidate?.content ?? null;
   const diff = {
+    practiceChanges: comparePractices(previousContent, nextContent),
     courseChanges: compareCourseMeta(previousContent, nextContent),
     chapterChanges: compareChapters(previousContent, nextContent),
     sectionDiffs: compareSections(previousContent, nextContent),
@@ -453,4 +456,27 @@ export function computeReviewDiff(details: FrozenCourseReviewDetails): ReviewDif
     hasChanges: false,
   };
   return { ...diff, hasChanges: hasAnyDiff(diff) };
+}
+
+function comparePractices(before: SnapshotContent | null, after: SnapshotContent | null) {
+  const old = new Map(before?.practices?.map((item) => [item.sectionId, item.questions]));
+  const current = new Map(after?.practices?.map((item) => [item.sectionId, item.questions]));
+  const changes: SummaryChange[] = [];
+  for (const id of new Set([...old.keys(), ...current.keys()])) {
+    const prior = old.get(id);
+    const next = current.get(id);
+    if (JSON.stringify(prior) === JSON.stringify(next)) continue;
+    const name = id
+      ? ((next ? after : before)?.sections.find((section) => section.sectionId === id)?.title ??
+        "小节练习")
+      : "课程练习";
+    changes.push(
+      summary(
+        !next ? "REMOVED" : prior ? "MODIFIED" : "ADDED",
+        "练习",
+        `${name} · ${prior?.length ?? 0} → ${next?.length ?? 0} 题`,
+      ),
+    );
+  }
+  return changes;
 }

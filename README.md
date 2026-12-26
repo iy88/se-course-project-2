@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.44
-Version-Datetime: 2026-12-26T16:00:53+08:00
+Version: 0.1.46
+Version-Datetime: 2026-12-26T23:53:36+08:00
 -->
 
 # 课笺（Kejian）
@@ -12,12 +12,12 @@ Version-Datetime: 2026-12-26T16:00:53+08:00
 | 模块 | 主要技术 | 用途 |
 | --- | --- | --- |
 | 双端前端 | React 19、TypeScript 7、Rsbuild、TanStack Router / Query | 构建业务端和管理端，管理路由与服务端数据 |
-| 内容与交互 | Tiptap、assistant-ui | 编辑 Markdown 正文、呈现多轮对话 |
+| 内容与交互 | Tiptap、KaTeX、assistant-ui | 编辑 Markdown 与 LaTeX 公式、呈现多轮对话 |
 | 后端服务 | Java 27、Spring Boot 4.1、Spring MVC、Spring Data JPA | 提供 REST API，通过 SSE 流式推送问答结果 |
 | 数据持久化 | PostgreSQL、pgvector、Flyway | 保存业务数据、账号额度与用量、向量快照，管理数据库迁移 |
 | 混合检索 | Elasticsearch、BM25、kNN、RRF | 结合关键词与向量检索，融合多路排名 |
 | 知识图谱 | EJML、Cytoscape.js | 查找相似课程和小节，展示同课与跨课关联 |
-| 智能问答 | 阿里云百炼（DashScope）、应用内 RAG | 查询改写、文本向量化、证据重排与回答生成 |
+| 智能问答 | 阿里云百炼（DashScope）、应用内 RAG、JMustache | 查询改写、文本向量化、证据重排与回答生成 |
 | 异步处理与限流 | RabbitMQ、Redis | 分发后台任务，跨实例协调模型服务的请求速率和并发数 |
 | 文件存储 | 阿里云 OSS | 存储课程资料、封面和问答附件，支持签名直传与访问 |
 | 测试与交付 | JUnit、Playwright、GitHub Actions、Jenkins、Nginx | 自动化测试、持续集成、部署与反向代理 |
@@ -45,6 +45,12 @@ Version-Datetime: 2026-12-26T16:00:53+08:00
 
 系统复用已上线课程的正文和目录向量，按节、章、课程逐级聚合，由 Worker 使用 EJML 分块计算余弦相似度，保留达到阈值的近邻。pgvector 负责向量存储和个人推荐的精确距离查询。图中用箭头表示课程与小节的归属关系，用无向连线表示内容相似。相似度不代表先修顺序。详见[学习推荐与知识网络](docs/design/detailed-design/key-designs/学习推荐与知识网络.md)。
 
+## 课程练习与个人学习
+
+课程和小节都可以配一份练习。维护教师与管理员在课程编辑器里增删、排序单选题和判断题，指定标准答案。草稿可随课程审核，也可以只提交练习。上线前，学生继续看到原版。没有练习的课程或小节隐藏练习入口。
+
+在作答页提交全部选择后，系统给出正确、错误数量和逐题核对结果。学习空间按课程展示最近作答、收藏和错题。收藏跟随当前公开内容，历史记录保留当时的试卷。把错题加入错题本会保存题目、所选答案和标准答案，移除错题不影响提交记录。
+
 ## 智能问答
 
 ### 检索增强生成（RAG）
@@ -52,6 +58,10 @@ Version-Datetime: 2026-12-26T16:00:53+08:00
 系统在当前问答范围内，用 BM25 和 kNN 检索正文及资料片段，通过 RRF 合并候选片段，再根据问题对片段进行相关性重排（Rerank）。系统复核资料版本与访问权限后，将选中的片段和对话上下文一起交给模型生成回答。
 
 展开引用可查看来源文件和位置。点击「打开资料」核对原文。表格引用会标出工作表和单元格。
+
+### 练习问答
+
+学生可在作答页针对整卷或一道题提问。系统按试卷版本取题干和选项，省略标准答案。课程练习可检索所有小节正文及整门课程的资料，小节练习只检索本节正文和本节资料，同时带入课程名称和简介。练习题不作为普通检索语料。生成、规划、重排、标题和上下文的[模板及字段说明](backend/qa/src/main/resources/prompts/README.md)可独立审阅。
 
 ### 查询改写（Query Rewrite）
 
@@ -104,6 +114,6 @@ Version-Datetime: 2026-12-26T16:00:53+08:00
 
 <a id="用选课系统演示推荐和知识网络"></a>
 
-- [完整课堂演示](docs/开发指南.md#完整课堂演示) · [推荐与知识网络演示](docs/开发指南.md#用选课系统演示推荐和知识网络) · [问答示例与附件](backend/maintenance/src/main/resources/demo/qa/README.md)
+- [完整课堂演示](docs/开发指南.md#完整课堂演示) · [推荐与知识网络演示](docs/开发指南.md#课程章节与知识网络) · [问答示例与附件](backend/maintenance/src/main/resources/demo/qa/README.md)
 - [开发指南与 Windows 启动方式](docs/开发指南.md) · [数据库与示例数据](docs/开发指南.md#本地-postgresqlredis-和示例数据) · [统一重置](docs/开发指南.md#统一重置-postgresqlrabbitmqredisoss-和-elasticsearch)
 - [需求规格说明书](docs/需求规格说明书.md) · [设计基线索引](docs/design/基线索引.md) · [共享 API](docs/开发指南.md#sk-05-共享-api) · [质量门禁](docs/开发指南.md#sk-06-质量门禁) · [生产部署指南](docs/生产部署指南.md)

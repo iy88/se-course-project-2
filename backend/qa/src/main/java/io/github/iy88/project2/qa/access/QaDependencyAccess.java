@@ -143,6 +143,7 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         for (var ref : sections) {
             expected.add(new CoursePorts.ActiveCourseIdentity(ref.courseId(), ref.contentId(), ref.publicationEpoch()));
         }
+        contentReader.practicePublication(dependencies.sessionId()).ifPresent(expected::add);
         return expected.isEmpty() || courses.lockAndCheckPublications(expected);
     }
 

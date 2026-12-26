@@ -2,6 +2,7 @@ package io.github.iy88.project2.qa.async;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -64,6 +65,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -82,8 +84,6 @@ import org.mockito.ArgumentCaptor;
 public class QaModelStageWorkerTest {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
-    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
     private final QaGenerationContextRepository contexts = mock(QaGenerationContextRepository.class);
     private final QaGenerationModelStageRepository stageStore =
@@ -103,7 +103,8 @@ public class QaModelStageWorkerTest {
     private final Map<UUID, QaGenerationModelStageEntity> stageRows = new ConcurrentHashMap<>();
     private final Map<String, EvidenceSearchPort.Evidence> evidenceById = new ConcurrentHashMap<>();
     private String modelReply = "Generated answer";
-    private int embeddingCalls;
+    private final List<String> embeddedQueries = new ArrayList<>();
+    private String planningQuestion;
     private List<RagPipeline.RerankCandidate> ranked = List.of();
     private List<RagMessage> outbound = List.of();
     private String keepOnly;
@@ -125,18 +126,30 @@ public class QaModelStageWorkerTest {
 
     @BeforeEach
     public void setUp() {
-        sessionId = UUID.randomUUID();
-        actorId = UUID.randomUUID();
+        setUp(RagPipeline.Budget.defaults());
+    }
+
+    void setUp(RagPipeline.Budget budget) {
+        initialize(budget, null, null);
+    }
+
+    private void initialize(RagPipeline.Budget budget, QaModelStageWorkerTest previous, String planResponse) {
+        boolean rewrite = planResponse != null;
+        var options = QaGenerationOptions.resolve(new QaGenerationOptions.Request(rewrite, null),
+                QaGenerationOptions.Policy.dashScopeVerified());
+        sessionId = previous == null ? UUID.randomUUID() : previous.sessionId;
+        actorId = previous == null ? UUID.randomUUID() : previous.actorId;
         questionId = UUID.randomUUID();
         answerId = UUID.randomUUID();
         taskId = UUID.randomUUID();
         itemId = UUID.randomUUID();
         generation = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, questionId, answerId, actorId,
-                AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(120), NOW, DEFAULT_OPTIONS);
+                AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(120), NOW, options);
         generation.startExecution(0, 1, NOW, NOW.plusSeconds(60));
-        assertThat(generation.advanceStage(GenerationStage.QUERY_EMBEDDING, taskId, 0, null)).isTrue();
-        stage = QaGenerationModelStageEntity.queued(taskId, itemId, generation.id(), 1,
-                GenerationStage.QUERY_EMBEDDING, QaGenerationTopology.MODEL_QUERY_EMBEDDING, 1, NOW);
+        var first = rewrite ? GenerationStage.PLAN : GenerationStage.QUERY_EMBEDDING;
+        var route = rewrite ? QaGenerationTopology.MODEL_GENERATE : QaGenerationTopology.MODEL_QUERY_EMBEDDING;
+        assertThat(generation.advanceStage(first, taskId, 0, null)).isTrue();
+        stage = QaGenerationModelStageEntity.queued(taskId, itemId, generation.id(), 1, first, route, 1, NOW);
         stageRows.put(taskId, stage);
         when(generations.findById(generation.id())).thenReturn(Optional.of(generation));
         when(generations.findLocked(generation.id(), sessionId)).thenReturn(Optional.of(generation));
@@ -195,10 +208,18 @@ public class QaModelStageWorkerTest {
                 .thenReturn(QaMediaPort.PreparedMedia.empty());
         when(media.readForGeneration(any(), any(), any(), any()))
                 .thenReturn(QaMediaPort.PreparedMedia.empty());
-        configureProvider();
+        configureProvider(budget, planResponse);
     }
 
-    private void configureProvider() {
+    private void configureProvider(RagPipeline.Budget budget, String planResponse) {
+        if (planResponse != null) {
+            when(gateway.plan(any(), any(), anyLong(), anyInt(), any(), any())).thenAnswer(invocation -> {
+                invocation.getArgument(5, Runnable.class).run();
+                List<RagMessage> messages = invocation.getArgument(1);
+                planningQuestion = messages.getLast().text();
+                return planResponse;
+            });
+        }
         when(gateway.rerank(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
             invocation.getArgument(4, Runnable.class).run();
             List<RagPipeline.RerankCandidate> candidates = invocation.getArgument(2);
@@ -231,12 +252,12 @@ public class QaModelStageWorkerTest {
         when(streams.delta(any(), any()))
                 .thenReturn(new StreamWriter.WriteResult(2L, 2L, 2L, false));
         embedding = (text, actor, answer) -> {
-            embeddingCalls++;
+            embeddedQueries.add(text);
             return new float[] {0.5f, 0.25f};
         };
         RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(10_000, 8_000, 200);
         settings = new QaGenerationBridgeSettings("general-model", "rerank-model",
-                limits, RagPipeline.Budget.defaults(), "price", 100L,
+                limits, budget, "price", 100L,
                 new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
         ragPipeline = new RagPipeline(search, media, new Utf8UpperBoundTokenCounter(100L));
         when(materials.citationFileNames(any())).thenAnswer(invocation -> {
@@ -441,7 +462,7 @@ public class QaModelStageWorkerTest {
         worker.processModel(generate.route(), modelTask(generate));
         worker.processCompleted(completedReceipt(generate));
         assertThat(generation.state()).isEqualTo(GenerationState.COMPLETED);
-        assertThat(embeddingCalls).isEqualTo(1);
+        assertThat(embeddedQueries).hasSize(1);
         verify(search).searchByChannel(any());
         verify(gateway).rerank(any(), any(), any(), any(), any());
         @SuppressWarnings("unchecked")
@@ -626,7 +647,7 @@ public class QaModelStageWorkerTest {
         return stageRows.get(generation.activeModelTaskId());
     }
 
-    private GenerationPayloads.ModelTask modelTask(QaGenerationModelStageEntity row) {
+    GenerationPayloads.ModelTask modelTask(QaGenerationModelStageEntity row) {
         return new GenerationPayloads.ModelTask(row.taskId(), row.itemId(), row.dispatchNo(),
                 generation.generationOptions().frozen());
     }
@@ -685,7 +706,10 @@ public class QaModelStageWorkerTest {
         keepOnly = marker;
     }
 
-    void continueFrom(QaPorts.OriginSnapshot origin, QaModelStageWorkerTest first) {
+    void continueFrom(QaPorts.OriginSnapshot origin, QaModelStageWorkerTest first,
+            RagPipeline.Budget budget, String planResponse) {
+        initialize(budget, first, planResponse);
+        var options = generation.generationOptions();
         var previous = first.outbound.stream().map(message -> {
             String source = "system".equals(message.role()) ? "SYSTEM_TEMPLATE"
                     : message.kind() == RagMessage.Kind.APPLICATION_CONTEXT ? "APPLICATION_CONTEXT" : "QUESTION_VERSION";
@@ -700,7 +724,8 @@ public class QaModelStageWorkerTest {
                         new QaPorts.FrozenMessage("ASSISTANT", first.answerId, first.modelReply, List.of()),
                         new QaPorts.FrozenMessage("USER", questionId, "Explain X again", List.of())),
                 Set.of(), List.of(QaPorts.MessageRef.user(first.questionId),
-                        QaPorts.MessageRef.assistant(first.answerId), QaPorts.MessageRef.user(questionId)), false, false);
+                        QaPorts.MessageRef.assistant(first.answerId), QaPorts.MessageRef.user(questionId)),
+                options.requested().queryRewriteEnabled(), options.effective().queryRewriteEnabled());
         when(reads.readFrozenPath(eq(generation.id()), eq(sessionId), any())).thenReturn(path);
     }
 
@@ -708,6 +733,14 @@ public class QaModelStageWorkerTest {
         var admitted = ArgumentCaptor.forClass(QaPorts.DependencySet.class);
         verify(dependencies, org.mockito.Mockito.atLeastOnce()).validateLockedDependenciesInTx(admitted.capture(), any());
         assertThat(admitted.getValue().currentSections()).containsExactlyElementsOf(expected);
+    }
+
+    String planningQuestion() {
+        return planningQuestion;
+    }
+
+    List<String> embeddedQueries() {
+        return List.copyOf(embeddedQueries);
     }
 
     List<String> rankedTexts() {

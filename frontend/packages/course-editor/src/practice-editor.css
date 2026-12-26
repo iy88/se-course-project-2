@@ -1,0 +1,135 @@
+.paper-editor,
+.paper-items,
+.paper-edit-item,
+.paper-options,
+.paper-editor footer {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.paper-items,
+.paper-options {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.paper-edit-item {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: clamp(0.7rem, 2vw, 1.25rem);
+  background: var(--surface);
+}
+.paper-edit-item header,
+.paper-option {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.paper-edit-item header {
+  justify-content: space-between;
+}
+.paper-edit-item button:not(.button) {
+  background: transparent;
+  border: 0;
+  color: var(--brand-strong);
+  padding: 0.25rem 0.45rem;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.paper-edit-item button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.paper-edit-item button:enabled:hover {
+  background: var(--brand-50);
+}
+.paper-stem {
+  display: flex;
+  gap: 0.3rem;
+  align-items: flex-start;
+}
+.paper-stem textarea,
+.paper-option input[type="text"] {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 0.6rem;
+  font: inherit;
+  color: var(--ink);
+  resize: vertical;
+}
+.paper-options {
+  gap: 0.55rem;
+}
+.paper-options legend {
+  font-size: 0.86rem;
+  color: var(--muted);
+  margin-bottom: 0.6rem;
+}
+.paper-option {
+  flex-wrap: nowrap;
+  border: 1px solid var(--line);
+  padding: 0.35rem 0.65rem;
+  border-radius: 10px;
+}
+.paper-option label {
+  display: flex;
+  gap: 0.45rem;
+  align-items: center;
+  cursor: pointer;
+  min-height: 2.25rem;
+  font-weight: 600;
+}
+.paper-option input[type="radio"] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: #108668;
+}
+.paper-option input[type="text"] {
+  background: transparent;
+  border: 0;
+}
+.paper-option .markdown-preview {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.paper-option.chosen {
+  border-color: #72bfa9;
+  background: #edf9f5;
+  color: #116750;
+}
+.paper-option small {
+  white-space: nowrap;
+}
+.paper-editor footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding-block: 1rem;
+  z-index: 2;
+}
+.paper-editor footer .actions {
+  flex-wrap: wrap;
+}
+.paper-editor footer .button:last-child {
+  margin-inline-start: auto;
+}
+.paper-empty {
+  padding: 2.5rem 1rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: 14px;
+  text-align: center;
+  color: var(--muted);
+}
+.paper-editor select {
+  width: 100%;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}

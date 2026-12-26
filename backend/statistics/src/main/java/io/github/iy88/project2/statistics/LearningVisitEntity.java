@@ -35,6 +35,9 @@ public class LearningVisitEntity {
     @Column(name = "visit_id")
     private UUID visitId;
 
+    @Column(name = "practice_title")
+    private String practiceTitle;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "actor_role")
     private LearningPorts.ActorRole actorRole;
@@ -59,6 +62,14 @@ public class LearningVisitEntity {
         this.actorRole = actorRole;
         this.countsAsStudent = countsAsStudent;
         this.occurredAt = occurredAt;
+    }
+
+    void markPractice(String title) {
+        practiceTitle = java.util.Objects.requireNonNull(title);
+    }
+
+    boolean isReading() {
+        return practiceTitle == null;
     }
 
     public UUID eventId() {
@@ -99,7 +110,7 @@ public class LearningVisitEntity {
 
     /** Replays are accepted only when the stored payload matches the confirmed visit exactly. */
     public boolean matches(UUID requestedCourseId, UUID requestedContentId, UUID requestedSectionId) {
-        return courseId.equals(requestedCourseId) && contentId.equals(requestedContentId)
+        return isReading() && courseId.equals(requestedCourseId) && contentId.equals(requestedContentId)
                 && java.util.Objects.equals(sectionId, requestedSectionId);
     }
 

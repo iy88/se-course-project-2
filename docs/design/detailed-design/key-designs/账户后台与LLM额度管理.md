@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.12
-Version-Datetime: 2026-12-24T23:34:22+08:00
+Version: 0.1.13
+Version-Datetime: 2026-12-26T23:07:41+08:00
 -->
 
 # 账户后台与 LLM 额度管理
@@ -211,3 +211,7 @@ Reset 保留历史调用、用量和账号启停。供应商出站的分界是 P
 ## 验证
 
 账户列表与批量操作、策略初始化、在线调整、D7 部分选择的并发及幂等（TC-QM-23）、授权竞争与跨窗结算列入[LLM 额度管理验收](../../test-cases/LLM额度管理.md)。`AccountQuotaServiceIT`、`QuotaAdministrationIT`、`OwnAccountQuotaIT` 核对 PostgreSQL 账目、无状态读投影和重置代次，`ModelAttemptPersistenceIT` 核对出站后取消、故障恢复及重复结算，`account-quota.spec.mjs` 和 `quota-management.spec.mjs` 核对两个 SPA 的窗口状态和管理交互。实测记录见[阶段准入与验收安排](../../implementation-plan/03-阶段准入与验收安排.md)。
+
+## 额度数值呈现
+
+两个前端使用共享格式化函数，所有 credits 金额均按千分位显示并保留两位小数，包括已用、预留、剩余、上限、管理员个人用量和策略确认值。未取得用量时沿用不可用提示。百分比独立计算。格式化仅作用于展示，策略输入、提交以及服务端计量结算保留原精度。

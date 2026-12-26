@@ -1,3 +1,4 @@
+import { LibraryPreview } from "../features/library/Library";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { canUse } from "../identity";
@@ -21,6 +22,7 @@ export function DashboardPage({ discovery }: { discovery?: ReactNode }) {
         identity={current}
         recommendation={<Recommendations identity={current} />}
       />
+      <LibraryPreview identity={current} />
       {discovery}
       {canUse(current, "teacher") ? (
         <Link to="/teacher" className="link-button">

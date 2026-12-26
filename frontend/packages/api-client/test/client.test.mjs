@@ -517,7 +517,8 @@ test("the published lifecycle contract covers I01 with only the read-only self q
   const allOperations = Object.values(doc.paths).flatMap((item) => Object.values(item));
   const operations = allOperations.filter(
     (operation) =>
-      !["I02", "I03"].includes(operation["x-iteration"]) && operation["x-feature"] !== "semantic",
+      !["I02", "I03"].includes(operation["x-iteration"]) &&
+      !["semantic", "practice"].includes(operation["x-feature"]),
   );
   assert.equal(operations.length, 34);
   const semantic = Object.entries(doc.paths).filter(

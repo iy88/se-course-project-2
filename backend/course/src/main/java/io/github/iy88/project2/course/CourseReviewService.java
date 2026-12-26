@@ -39,27 +39,16 @@ public class CourseReviewService extends CourseSupport {
 
     @Transactional
     public CourseViews.ReviewRequestView submit(Actor actor, UUID courseId, Submission input) {
-        requireEditor(courseId, actor);
-        CourseEntity course = requireCourse(courseId);
+        CourseEntity course = repo.course(courseId, true).orElseThrow(() ->
+                CourseFailure.notFound("COURSE_NOT_FOUND", "Course not found."));
+        requireEditor(course, actor);
         if (input.draftRevision() != course.draftRevision) {
             throw CourseFailure.conflict("DRAFT_REVISION_CONFLICT", "The draft changed; reload before submitting.",
                     Map.of("draftRevision", course.draftRevision));
         }
         String type = input.type();
-        if (!"FIRST_PUBLISH".equals(type) && !"UPDATE_PUBLISH".equals(type) && !"REPUBLISH".equals(type)) {
-            throw CourseFailure.badRequest("INVALID_REVIEW_TYPE", "Unsupported review type.");
-        }
-        if ("FIRST_PUBLISH".equals(type)
-                && (course.currentPublishedContentId != null || course.firstPublishedAt != null)) {
-            throw CourseFailure.conflict("REVIEW_TYPE_INVALID", "The course was already published.");
-        }
-        if ("UPDATE_PUBLISH".equals(type) && course.currentPublishedContentId == null) {
-            throw CourseFailure.conflict("REVIEW_TYPE_INVALID", "The course is not currently published.");
-        }
-        if ("REPUBLISH".equals(type)
-                && (course.firstPublishedAt == null || course.currentPublishedContentId != null)) {
-            throw CourseFailure.conflict("REVIEW_TYPE_INVALID", "The course cannot be republished in this state.");
-        }
+        boolean practiceOnly = "PRACTICE_UPDATE".equals(type);
+        validateReviewType(course, type);
         repo.openRequest(courseId).ifPresent(existing -> {
             throw CourseFailure.conflict("REVIEW_REQUEST_EXISTS", "An open review request already exists.",
                     Map.of("requestId", existing.id));
@@ -67,8 +56,13 @@ public class CourseReviewService extends CourseSupport {
         Instant now = Instant.now();
         UUID requestId = UUID.randomUUID();
         CourseContentEntity draftContent = draft(courseId);
-        List<CourseReviewMaterialEntity> attachments = joint.freezeMaterials(actor, requestId, draftContent, now);
-        CourseContentEntity candidate = freezeCandidate(courseId, draftContent, course.draftRevision, now);
+        CourseContentEntity source = practiceOnly ? practiceBase(course, draftContent) : draftContent;
+        List<CourseReviewMaterialEntity> attachments = practiceOnly ? List.of()
+                : joint.freezeMaterials(actor, requestId, draftContent, now);
+        CourseContentEntity candidate = freezeCandidate(courseId, source, course.draftRevision, now);
+        for (var paper : repo.practices(draftContent.id)) {
+            repo.persist(paper.copy(candidate.id));
+        }
         CourseReviewRequestEntity request = new CourseReviewRequestEntity();
         request.id = requestId;
         request.courseId = courseId;
@@ -320,7 +314,45 @@ public class CourseReviewService extends CourseSupport {
         publications.visibilityChanged();
     }
 
+    private static void validateReviewType(CourseEntity course, String type) {
+        if (!"PRACTICE_UPDATE".equals(type) && !"FIRST_PUBLISH".equals(type) && !"UPDATE_PUBLISH".equals(type)
+                && !"REPUBLISH".equals(type)) {
+            throw CourseFailure.badRequest("INVALID_REVIEW_TYPE", "Unsupported review type.");
+        }
+        if ("FIRST_PUBLISH".equals(type)
+                && (course.currentPublishedContentId != null || course.firstPublishedAt != null)) {
+            throw CourseFailure.conflict("REVIEW_TYPE_INVALID", "The course was already published.");
+        }
+        if (("PRACTICE_UPDATE".equals(type) || "UPDATE_PUBLISH".equals(type)) && course.currentPublishedContentId == null) {
+            throw CourseFailure.conflict("REVIEW_TYPE_INVALID", "The course is not currently published.");
+        }
+        if ("REPUBLISH".equals(type)
+                && (course.firstPublishedAt == null || course.currentPublishedContentId != null)) {
+            throw CourseFailure.conflict("REVIEW_TYPE_INVALID", "The course cannot be republished in this state.");
+        }
+    }
+
+    private CourseContentEntity practiceBase(CourseEntity course, CourseContentEntity draft) {
+        var base = published(course);
+        var papers = practiceDrafts(draft.id);
+        var prior = practiceDrafts(base.id);
+        if (prior.equals(papers)) {
+            throw CourseFailure.conflict("PRACTICE_UNCHANGED", "练习尚未变更。");
+        }
+        if (papers.stream().anyMatch(p -> p.sectionId() != null && repo.section(base.id, p.sectionId()).isEmpty())
+                || prior.stream().anyMatch(p -> p.sectionId() != null && repo.section(draft.id, p.sectionId()).isEmpty())) {
+            throw CourseFailure.conflict("PRACTICE_SECTION_CHANGED", "请将小节结构变更和练习一同送审。");
+        }
+        return base;
+    }
+
     private void approvePublish(Actor actor, CourseReviewRequestEntity request, CourseEntity course) {
+        if ("PRACTICE_UPDATE".equals(request.type)
+                && (course.currentPublishedContentId == null || request.previousSnapshotId == null
+                || !repo.snapshot(request.previousSnapshotId).map(s -> s.contentId)
+                        .filter(course.currentPublishedContentId::equals).isPresent())) {
+            throw CourseFailure.conflict("PRACTICE_BASE_CHANGED", "上线内容已变更，请重新送审。");
+        }
         if (request.targetRevision != course.draftRevision) {
             throw CourseFailure.conflict("DRAFT_REVISION_STALE", "The draft changed after submission.",
                     Map.of("draftRevision", course.draftRevision));
@@ -385,8 +417,10 @@ public class CourseReviewService extends CourseSupport {
         copyBindings(draft.id, candidateId);
         copyReferences(draft.id, candidateId);
         copyContentTags(draft.id, candidateId);
-        copyCategoryRenames(draft.id, candidateId);
-        copyTagRenames(draft.id, candidateId);
+        if (DRAFT.equals(draft.kind)) {
+            copyCategoryRenames(draft.id, candidateId);
+            copyTagRenames(draft.id, candidateId);
+        }
         return candidate;
     }
 
@@ -654,7 +688,8 @@ public class CourseReviewService extends CourseSupport {
                             .toList()));
         }
         return new CourseViews.FrozenContent(content.name, content.intro,
-                CourseCoverUrls.authorizedUrl(content.courseId, content.id, content.coverObjectKey), chapters, sections);
+                CourseCoverUrls.authorizedUrl(content.courseId, content.id, content.coverObjectKey), chapters,
+                sections, practiceDrafts(content.id));
     }
 
     private List<CourseViews.SnapshotBinding> snapshotBindingViews(UUID contentId, UUID snapshotId) {

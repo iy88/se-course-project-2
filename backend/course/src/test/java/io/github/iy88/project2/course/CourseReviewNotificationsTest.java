@@ -3,6 +3,8 @@ package io.github.iy88.project2.course;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -154,7 +156,7 @@ class CourseReviewNotificationsTest {
 
     private void stubSubmit(CourseEntity course, CourseContentEntity draft,
             List<CourseReviewRequestEntity> requests) {
-        when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.course(eq(courseId), anyBoolean())).thenReturn(Optional.of(course));
         when(repo.isMaintainer(courseId, teacher)).thenReturn(true);
         when(repo.openRequest(courseId)).thenReturn(Optional.empty());
         when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));

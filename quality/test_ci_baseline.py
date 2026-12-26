@@ -4,6 +4,7 @@ from contextlib import chdir
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,8 @@ from unittest.mock import patch
 import yaml
 
 from backend_shards import QUALITY
+from check_resources import verify_prompts
+from ci_paths import EXPERIMENTS, changed_areas
 from ci_scope import AREAS, job_areas, reconcile, select
 
 
@@ -29,6 +32,34 @@ def commit(path):
     return git("rev-parse", "HEAD")
 
 
+class PackagedPromptTest(unittest.TestCase):
+    def test_single_missing_or_broken_input_fails_the_selected_check(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        replay = Path("loadtest/resources/prompts")
+        experiments = [Path(app) / "server/src/main/resources/prompts" for app in EXPERIMENTS]
+        for folder in [replay, *experiments]:
+            shutil.copytree(QUALITY.parent / folder, root / folder)
+        benchmark = Path("experiments/rag-mvp/benchmark/question.txt")
+        (root / benchmark.parent).mkdir(parents=True)
+        shutil.copyfile(QUALITY.parent / benchmark, root / benchmark)
+        verify_prompts(root)
+        for path in (benchmark, replay / "reasoning.txt", replay / "record-question.mustache",
+                     experiments[0] / "system.txt", experiments[1] / "empty.txt",
+                     experiments[0] / "material.st", experiments[1] / "question.st"):
+            with self.subTest(path=path):
+                self.assertEqual(changed_areas([path.as_posix()]), {"tooling"})
+                file = root / path
+                original = file.read_bytes()
+                file.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    verify_prompts(root)
+                file.write_bytes(b" " if path.suffix == ".txt" else b"{{unknown}}")
+                with self.assertRaises(ValueError):
+                    verify_prompts(root)
+                file.write_bytes(original)
+        verify_prompts(root)
+
+
 class BaselineTest(unittest.TestCase):
     def setUp(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
@@ -39,6 +70,8 @@ class BaselineTest(unittest.TestCase):
         git("checkout", "-qb", "integration", self.event_base)
         self.citations = Path("backend/qa/src/test/resources/citation-cases.tsv")
         commit(str(self.citations))
+        self.body = Path("backend/maintenance/src/main/resources/demo/academy/topic/intro.md")
+        commit(str(self.body))
         self.previous = commit("backend/Service.java")
         self.tree = git("merge-tree", "--write-tree", self.base, self.previous)
         self.current = commit("frontend/apps/user-web/src/page.tsx")
@@ -95,19 +128,35 @@ class BaselineTest(unittest.TestCase):
         self.assertIn("no previous report reused", lines[0])
 
     def test_shared_inputs_in_incremental_merges(self):
-        for operation, expected_count in (("modify", 1), ("delete", 1), ("rename", 2), ("chart", 1)):
+        for operation, expected_count in (("modify", 1), ("delete", 1), ("rename", 2), ("docs", 3), ("mixed", 4),
+                                          ("asset-modify", 1), ("asset-delete", 1), ("asset-rename", 2),
+                                          ("asset-add", 1)):
             with self.subTest(operation=operation):
                 git("checkout", "-q", self.previous)
-                if operation == "modify":
+                if operation == "asset-modify":
+                    self.body.write_text("new text")
+                elif operation == "asset-delete":
+                    self.body.unlink()
+                elif operation == "asset-rename":
+                    self.body.rename("guide.md")
+                elif operation == "asset-add":
+                    image = Path("backend/maintenance/src/main/resources/demo/qa/plot.png")
+                    image.parent.mkdir(parents=True, exist_ok=True)
+                    image.write_bytes(b"plot")
+                elif operation == "modify":
                     self.citations.write_text("new shared case")
                 elif operation == "delete":
                     self.citations.unlink()
                 elif operation == "rename":
                     self.citations.rename(self.citations.with_name("other.tsv"))
                 else:
-                    chart = Path("backend/maintenance/src/main/resources/demo/qa/observation-chart.png")
-                    chart.parent.mkdir(parents=True, exist_ok=True)
-                    chart.write_bytes(b"fixture")
+                    for path in ("backend/maintenance/src/main/resources/docs/overview.png",
+                                 "frontend/apps/user-web/guide.MD", "docs/design/prototype-draft/index.html"):
+                        asset = Path(path)
+                        asset.parent.mkdir(parents=True, exist_ok=True)
+                        asset.write_bytes(b"fixture")
+                    if operation == "mixed":
+                        Path("backend/Service.java").write_text("service")
                 git("add", "--all")
                 git("commit", "-qm", operation)
                 self.current = git("rev-parse", "HEAD")
@@ -116,8 +165,12 @@ class BaselineTest(unittest.TestCase):
                 self.head = git("rev-parse", "HEAD")
                 areas, reason = self.plan()
                 expected = {"backend", "frontend", "tooling", "metrics"}
-                if operation == "chart":
-                    expected.add("user")
+                if operation.startswith("asset-"):
+                    expected = {"tooling"}
+                elif operation == "docs":
+                    expected = set()
+                elif operation == "mixed":
+                    expected = {"backend", "tooling", "metrics"}
                 self.assertEqual(areas, expected)
                 self.assertIn("incremental from run 101", reason)
                 self.assertIn(f"{expected_count} changed paths", reason)

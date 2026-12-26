@@ -55,7 +55,8 @@ public class QaController {
             throw QaFailure.input("origin");
         }
         return service.createSession(identity.accountId(), new CreateSessionCommand(body.origin(),
-                body.courseId(), body.sectionId(), body.materialVersionId()));
+                body.courseId(), body.sectionId(), body.materialVersionId(),
+                body.practiceVersionId(), body.questionIndex()));
     }
 
     @GetMapping("/qa/sessions")
@@ -126,7 +127,7 @@ public class QaController {
     }
 
     record CreateSessionRequest(String origin, UUID courseId, UUID sectionId,
-            UUID materialVersionId) { }
+            UUID materialVersionId, UUID practiceVersionId, Integer questionIndex) { }
 
     private static io.github.iy88.project2.qa.QaGenerationOptions.Request toOptions(
             OptionsRequest options) {

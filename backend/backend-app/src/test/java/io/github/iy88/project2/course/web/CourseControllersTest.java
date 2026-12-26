@@ -188,7 +188,7 @@ class CourseControllersTest {
         assertThat(controller.getToc(courseId)).isNull();
         UUID sectionId = UUID.randomUUID();
         var body = new CourseViews.SectionBody(courseId, UUID.randomUUID(), sectionId, "节", "章", "正文",
-                List.of(), 10, null, null);
+                List.of(), 10, null, null, false);
         when(reads.getSection(courseId, sectionId, null, null, false)).thenReturn(body);
         ResponseEntity<Object> normal = controller.getSection(courseId, sectionId, null, null, false);
         assertThat(normal.getStatusCode()).isEqualTo(HttpStatus.OK);

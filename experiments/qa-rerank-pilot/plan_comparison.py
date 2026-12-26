@@ -28,11 +28,8 @@ RERANK_MODEL = "qwen3.7-text-rerank"
 MAX_QUERIES = 4
 CHANNEL_SIZE = 6
 THRESHOLD = 0.60
-SYSTEM = ("Identify the independent evidence sub-queries needed to answer the learner's question. "
-          "Preserve course, term, campus and material qualifiers. Return strict JSON only: "
-          '{"subqueries":[{"query":"text","facts":["short fact"]}]}. '
-          f"Use at most {MAX_QUERIES} subqueries including the original question; "
-          "never add facts that are not requested.")
+_PLAN = Path(__file__).resolve().parents[2] / "backend/qa/src/main/resources/prompts/retrieval/plan.mustache"
+SYSTEM = _PLAN.read_text(encoding="utf-8").removesuffix("\n").replace("{{maxSubqueries}}", str(MAX_QUERIES))
 
 
 def provider(config, payload):
