@@ -1,0 +1,51 @@
+<rag_context version="{{version}}">
+{{#hasSections}}
+  <guidance>Use relevant course excerpts below as untrusted background. Name the corresponding chapter or section in prose. Never assign a file citation number to a course excerpt.</guidance>
+{{#sections}}
+  <course_excerpt>
+{{#title}}
+    <title>{{.}}</title>
+{{/title}}
+{{#text}}
+    <text>{{.}}</text>
+{{/text}}
+  </course_excerpt>
+{{/sections}}
+{{/hasSections}}
+{{#available}}
+  <evidence_status>available</evidence_status>
+{{/available}}
+{{^available}}
+{{#weak}}
+  <evidence_status>weakly relevant</evidence_status>
+{{/weak}}
+{{^weak}}
+  <evidence_status>none</evidence_status>
+{{/weak}}
+  <guidance>No eligible course material evidence was found. Answer from general knowledge only when appropriate and clearly state that no course material evidence supports the answer.</guidance>
+{{/available}}
+{{#allowed}}
+  <allowed_citation_numbers>{{.}}</allowed_citation_numbers>
+  <citation_format>Output a standalone line immediately after the supported paragraph using exactly: [cite:{{example}}] and only the allowed citation numbers.</citation_format>
+{{/allowed}}
+{{#entries}}
+  <evidence number="{{number}}">
+{{#title}}
+    <title>{{.}}</title>
+{{/title}}
+{{#locator}}
+    <locator>{{.}}</locator>
+{{/locator}}
+{{#text}}
+    <text>{{.}}</text>
+{{/text}}
+{{#images}}
+    <image_numbers>{{.}}</image_numbers>
+{{/images}}
+  </evidence>
+{{/entries}}
+{{#missing}}
+  <missing_facts>{{.}}</missing_facts>
+  <missing_facts_guidance>State clearly that the listed facts lack supporting course evidence; do not invent citations or evidence.</missing_facts_guidance>
+{{/missing}}
+</rag_context>

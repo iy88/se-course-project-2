@@ -5,6 +5,7 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Passage;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionPassage;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
+import io.github.iy88.project2.qa.prompt.QaPrompts;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import java.time.Clock;
@@ -469,7 +470,7 @@ public final class RagPipeline {
         }
         String topic = practice.text();
         int length = Math.min(512, topic.codePointCount(0, topic.length()));
-        return question + "\n" + topic.substring(0, topic.offsetByCodePoints(0, length));
+        return QaPrompts.practiceQuery(question, topic.substring(0, topic.offsetByCodePoints(0, length)));
     }
 
     public static List<RerankCandidate> candidatesForRerank(List<EvidenceSearchPort.Evidence> candidates) {

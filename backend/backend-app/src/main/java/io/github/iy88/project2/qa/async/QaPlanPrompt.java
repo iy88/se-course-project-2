@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.async;
 
+import io.github.iy88.project2.qa.prompt.QaPrompts;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.rag.ContextMeter;
@@ -26,13 +27,13 @@ final class QaPlanPrompt {
                 plan.maxInputTokens() + plan.maxOutputTokens(), plan.maxInputTokens(),
                 plan.maxOutputTokens());
         ContextMeter meter = new ContextMeter(settings.tokenCounter());
-        RagMessage system = RagMessage.system(systemPrompt(plan.maxSubqueries()));
+        RagMessage system = RagMessage.system(QaPrompts.plan(plan.maxSubqueries()));
         RagMessage current = RagMessage.user(question, List.of());
         Long base = measure(meter, List.of(system, current), limits);
         if (base == null) {
             return null;
         }
-        List<RagMessage> history = history(path, question);
+        List<RagMessage> history = history(path);
         List<RagMessage> chosen = new ArrayList<>();
         Long currentTokens = base;
         for (int index = history.size() - 1; index >= 0 && chosen.size() < MAX_HISTORY_MESSAGES; index--) {
@@ -56,20 +57,15 @@ final class QaPlanPrompt {
         return new Built(List.copyOf(messages), currentTokens);
     }
 
-    private static List<RagMessage> history(QaPorts.FrozenPath path, String currentQuestion) {
+    private static List<RagMessage> history(QaPorts.FrozenPath path) {
         List<QaPorts.FrozenMessage> ordered = path.orderedMessages() == null
                 ? List.of() : path.orderedMessages();
-        int currentIndex = -1;
-        for (int index = ordered.size() - 1; index >= 0; index--) {
-            QaPorts.FrozenMessage message = ordered.get(index);
-            if (message != null && "USER".equalsIgnoreCase(message.role())) {
-                if (message.text() != null && message.text().equals(currentQuestion)) {
-                    currentIndex = index;
-                    break;
-                }
-            }
+        // The retrieval query may include a practice topic. The path always ends with the raw user turn.
+        int currentIndex = ordered.size() - 1;
+        while (currentIndex >= 0 && ordered.get(currentIndex) == null) {
+            currentIndex--;
         }
-        if (currentIndex < 0) {
+        if (currentIndex < 0 || !"user".equalsIgnoreCase(ordered.get(currentIndex).role())) {
             return List.of();
         }
         List<RagMessage> history = new ArrayList<>();
@@ -98,13 +94,5 @@ final class QaPlanPrompt {
             }
             throw failure;
         }
-    }
-
-    private static String systemPrompt(int maxSubqueries) {
-        return "Identify the independent evidence sub-queries needed to answer the learner's question. "
-                + "Preserve course, term, campus and material qualifiers. Return strict JSON only: "
-                + "{\"subqueries\":[{\"query\":\"text\",\"facts\":[\"short fact\"]}]}. "
-                + "Use at most " + maxSubqueries + " subqueries including the original question; "
-                + "never add facts that are not requested.";
     }
 }

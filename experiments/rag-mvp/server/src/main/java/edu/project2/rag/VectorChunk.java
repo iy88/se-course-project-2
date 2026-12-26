@@ -8,7 +8,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 record VectorChunk(String id, String title, String section, String body) {
     String material() {
-        return title + " / " + section + "\n" + body;
+        return RagPrompts.material(title, section, body);
     }
 
     static void insertAll(JdbcClient jdbc, ModelGateway models, String generation, String model,

@@ -270,15 +270,17 @@ class CoursePersistenceIT {
         assertThat(paper.questions()).hasSize(2);
         assertThat(service.read(student, id, null).questions()).hasSize(1);
         UUID version = paper.target().versionId();
-        assertThat(service.context(id, section, version, 1).text()).contains("判断题").doesNotContain("选择一项");
-        assertThat(service.context(id, section, version, null).text()).contains("选择一项", "判断题");
+        assertThat(service.context(id, section, version, 1).questions()).extracting(item -> item.stem())
+                .containsExactly(bool.stem());
+        assertThat(service.context(id, section, version, null).questions()).extracting(item -> item.stem())
+                .containsExactly(choice.stem(), bool.stem());
         assertThatThrownBy(() -> service.submit(student, id, new PracticeViews.Submission(version, List.of(3, 1))))
                 .isInstanceOf(CourseFailure.class);
         var wrong = service.submit(student, id, new PracticeViews.Submission(version, List.of(0, 0)));
-        var correct = service.submit(student, id, new PracticeViews.Submission(version, List.of(2, 0)));
-        assertThat(correct.summary().correctCount()).isEqualTo(2);
-        assertThat(wrong.summary().correctCount()).isEqualTo(1);
-        assertThat(service.list(student, false, 1, 1, id).total()).isEqualTo(2);
+        service.submit(student, id, new PracticeViews.Submission(version, List.of(2, 0)));
+        var history = service.list(student, false, 1, 2, id);
+        assertThat(history.total()).isEqualTo(2);
+        assertThat(history.items()).extracting(PracticeViews.Summary::correctCount).containsExactly(2, 1);
         assertThat(service.list(student, false, 2, 1, null).items().getFirst().attemptId())
                 .isEqualTo(wrong.summary().attemptId());
         assertThatThrownBy(() -> service.result(other.accountId(), wrong.summary().attemptId()))

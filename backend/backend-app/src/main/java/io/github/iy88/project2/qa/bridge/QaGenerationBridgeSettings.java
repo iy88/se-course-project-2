@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.bridge;
 
 import io.github.iy88.project2.llm.DashScopeGenerationProvider;
+import io.github.iy88.project2.qa.prompt.QaPrompts;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.rag.PlanSettings;
 import io.github.iy88.project2.qa.rag.PromptAssembler;
@@ -87,7 +88,8 @@ public record QaGenerationBridgeSettings(
     }
 
     public String optionsVersion() {
-        return QaGenerationOptions.versionFor(generationModel, PromptAssembler.PROMPT_VERSION, toString());
+        return QaGenerationOptions.versionFor(generationModel, PromptAssembler.PROMPT_VERSION,
+                toString() + QaPrompts.profile());
     }
 
     public boolean supportsOptions(QaGenerationOptions.Resolved options) {

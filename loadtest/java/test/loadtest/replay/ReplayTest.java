@@ -1,5 +1,7 @@
 package loadtest.replay;
 
+import io.github.iy88.project2.qa.prompt.QaPrompts;
+
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.DeltaKind;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider.GenerationDelta;
@@ -45,9 +47,9 @@ public final class ReplayTest {
         var noEvidence = replay.stream(question("Answer the question"), delta -> { });
         check(!answer.providerRequestId().equals(noEvidence.providerRequestId())
                 && !noEvidence.text().contains("[cite:"), "request IDs and citation scoping");
-        var plan = replay.stream(question("Identify the independent evidence sub-queries"), delta -> { });
+        var plan = replay.stream(question(QaPrompts.plan(4)), delta -> { });
         check(!RetrievalPlanParser.parse(plan.text(), Recorder.QUESTION, 4).fallback(), "valid plan");
-        var title = replay.stream(question("概括首轮问答的核心话题"), delta -> { });
+        var title = replay.stream(question(QaPrompts.titleSystem()), delta -> { });
         check(title.text().strip().equals(Recorder.TITLE), "title");
         var cancellation = new IllegalStateException("abort");
         try {

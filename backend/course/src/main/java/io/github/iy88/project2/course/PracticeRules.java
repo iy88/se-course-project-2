@@ -3,6 +3,7 @@ package io.github.iy88.project2.course;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.iy88.project2.contracts.course.PracticeSource;
 import io.github.iy88.project2.course.PracticeViews.Item;
 import java.util.List;
 import java.util.Objects;
@@ -92,21 +93,12 @@ final class PracticeRules {
                 .filter(i -> items.get(i).answer().equals(selections.get(i))).count();
     }
 
-    static String context(List<Item> items, Integer index) {
+    static List<PracticeSource.Question> context(List<Item> items, Integer index) {
         if (index != null && !inRange(index, items.size())) {
             throw CourseFailure.invalidInput("INVALID_QUESTION", "题号不存在。");
         }
-        var text = new StringBuilder();
-        for (int i = 0; i < items.size(); i++) {
-            if (index != null && index != i) {
-                continue;
-            }
-            var item = items.get(i);
-            text.append("第").append(i + 1).append("题 ").append(item.stem()).append('\n');
-            for (int option = 0; option < item.options().size(); option++) {
-                text.append((char) ('A' + option)).append(". ").append(item.options().get(option)).append('\n');
-            }
-        }
-        return text.toString();
+        return IntStream.range(0, items.size()).filter(i -> index == null || i == index)
+                .mapToObj(i -> new PracticeSource.Question(i + 1, items.get(i).stem(), items.get(i).options()))
+                .toList();
     }
 }

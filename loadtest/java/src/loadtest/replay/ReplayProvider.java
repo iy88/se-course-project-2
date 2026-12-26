@@ -1,6 +1,8 @@
 package loadtest.replay;
 
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
+import io.github.iy88.project2.qa.prompt.QaPrompts;
+import io.github.iy88.project2.qa.rag.PlanSettings;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.llm.TextEmbeddingModel.Item;
 import io.github.iy88.project2.llm.TextEmbeddingModel.Request;
@@ -20,6 +22,10 @@ import java.util.regex.Pattern;
 
 /** Offline responses for the production execution and accounting paths. */
 public final class ReplayProvider implements GenerationProvider {
+    private static final Set<String> PLANS = java.util.stream.IntStream.rangeClosed(1, PlanSettings.MAX_SUBQUERIES_LIMIT)
+            .mapToObj(QaPrompts::plan).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    private static final String TITLE = QaPrompts.titleSystem();
+    private static final String REASONING = ReplayPrompts.read("reasoning.txt");
     private static final String PROVIDER = "dashscope";
     private static final Pattern CITATION = Pattern.compile("<allowed_citation_numbers>([0-9]+)");
     private static final int MAX_FAULT_WAIT_MS = 120_000;
@@ -80,8 +86,8 @@ public final class ReplayProvider implements GenerationProvider {
         String id = requestId();
         String system = request.messages().stream().filter(message -> message.role() == Role.SYSTEM)
                 .findFirst().map(Message::text).orElse("");
-        boolean isPlan = system.startsWith("Identify the independent evidence sub-queries");
-        boolean isTitle = system.startsWith("概括首轮问答的核心话题");
+        boolean isPlan = PLANS.contains(system);
+        boolean isTitle = TITLE.equals(system);
         boolean answer = !isPlan && !isTitle;
         ReplayProfile.Stream trace = isPlan ? fixture.plan() : isTitle ? fixture.title() : fixture.answer();
 
@@ -104,7 +110,7 @@ public final class ReplayProvider implements GenerationProvider {
             pause(chunk.delayMs());
             if (chunk.text().isEmpty()) continue;
             if (body.isEmpty() && answer && Boolean.TRUE.equals(request.enableThinking())) {
-                reasoning = "先确定可比的测量条件，再汇总不同地面的温度。";
+                reasoning = REASONING;
                 onDelta.accept(GenerationDelta.thinking(reasoning));
                 pause(65);
             }

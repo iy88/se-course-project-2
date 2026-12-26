@@ -390,9 +390,9 @@ impl User {
     }
     let request_id = request_id()?;
     let prompt = if matches!(operation, Operation::QaFailure) {
-      "请用一句话说明课程问答失败重试测试。"
+      include_str!("../../resources/prompts/failure.txt").trim()
     } else {
-      "如何测量校园不同地面的温度差？"
+      include_str!("../../resources/prompts/question.txt").trim()
     };
     let mut body = json!({
         "requestId": request_id,
@@ -506,7 +506,7 @@ impl User {
     if answer != right? {
       return Err("QA_RACE_DIFFERENT_ANSWERS".into());
     }
-    body["text"] = "同一请求标识的不同问题。".into();
+    body["text"] = include_str!("../../resources/prompts/conflict.txt").trim().into();
     let request = self.session.request(Method::POST, path).json(body);
     self
       .checked("qa_request_id_conflict", request, 409, metrics, |data| {

@@ -4,6 +4,7 @@ import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.contracts.course.PracticeSource;
+import io.github.iy88.project2.qa.prompt.QaPrompts;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
@@ -43,7 +44,8 @@ public class QaSourceAccess implements QaPorts.SourceAccess {
         var publication = new CoursePorts.ActiveCourseIdentity(courseId, content.contentId(), active.publicationEpoch());
         return new QaPorts.OriginSnapshot(QaPorts.OriginType.PRACTICE, courseId, sectionId, null,
                 new QaViews.TitleSnapshots(content.courseName(), content.sectionTitle(), null),
-                new QaPorts.PracticeSnapshot(versionId, questionIndex, publication, content.intro(), content.text()));
+                new QaPorts.PracticeSnapshot(versionId, questionIndex, publication, content.intro(),
+                        QaPrompts.practice(content.questions())));
     }
 
     @Override
