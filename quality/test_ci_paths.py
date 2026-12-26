@@ -86,8 +86,8 @@ class ChangedAreasTest(unittest.TestCase):
         for path in (
             "README.md", "docs/requirements/01-项目概述.md", "quality/README.md",
             "docs/design/运行与部署说明.md", "docs/design/test-cases/LLM额度管理.md",
-            "backend/maintenance/src/main/resources/demo/qa/observation-chart.png",
-            "backend/maintenance/src/main/resources/demo/covers/course-cover-1.jpg",
+            "backend/maintenance/src/main/resources/demo/qa/README.md",
+            "backend/maintenance/src/main/resources/architecture/figure.PNG",
         ):
             with self.subTest(path=path):
                 self.assertEqual(changed_areas([path]), set())

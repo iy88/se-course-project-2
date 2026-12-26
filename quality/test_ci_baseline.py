@@ -39,6 +39,8 @@ class BaselineTest(unittest.TestCase):
         git("checkout", "-qb", "integration", self.event_base)
         self.citations = Path("backend/qa/src/test/resources/citation-cases.tsv")
         commit(str(self.citations))
+        self.body = Path("backend/maintenance/src/main/resources/demo/academy/topic/intro.md")
+        commit(str(self.body))
         self.previous = commit("backend/Service.java")
         self.tree = git("merge-tree", "--write-tree", self.base, self.previous)
         self.current = commit("frontend/apps/user-web/src/page.tsx")
@@ -95,17 +97,29 @@ class BaselineTest(unittest.TestCase):
         self.assertIn("no previous report reused", lines[0])
 
     def test_shared_inputs_in_incremental_merges(self):
-        for operation, expected_count in (("modify", 1), ("delete", 1), ("rename", 2), ("docs", 3), ("mixed", 4)):
+        for operation, expected_count in (("modify", 1), ("delete", 1), ("rename", 2), ("docs", 3), ("mixed", 4),
+                                          ("asset-modify", 1), ("asset-delete", 1), ("asset-rename", 2),
+                                          ("asset-add", 1)):
             with self.subTest(operation=operation):
                 git("checkout", "-q", self.previous)
-                if operation == "modify":
+                if operation == "asset-modify":
+                    self.body.write_text("new text")
+                elif operation == "asset-delete":
+                    self.body.unlink()
+                elif operation == "asset-rename":
+                    self.body.rename("guide.md")
+                elif operation == "asset-add":
+                    image = Path("backend/maintenance/src/main/resources/demo/qa/plot.png")
+                    image.parent.mkdir(parents=True, exist_ok=True)
+                    image.write_bytes(b"plot")
+                elif operation == "modify":
                     self.citations.write_text("new shared case")
                 elif operation == "delete":
                     self.citations.unlink()
                 elif operation == "rename":
                     self.citations.rename(self.citations.with_name("other.tsv"))
                 else:
-                    for path in ("backend/maintenance/src/main/resources/demo/qa/observation-chart.png",
+                    for path in ("backend/maintenance/src/main/resources/docs/overview.png",
                                  "frontend/apps/user-web/guide.MD", "docs/design/prototype-draft/index.html"):
                         asset = Path(path)
                         asset.parent.mkdir(parents=True, exist_ok=True)
@@ -120,7 +134,9 @@ class BaselineTest(unittest.TestCase):
                 self.head = git("rev-parse", "HEAD")
                 areas, reason = self.plan()
                 expected = {"backend", "frontend", "tooling", "metrics"}
-                if operation == "docs":
+                if operation.startswith("asset-"):
+                    expected = {"tooling"}
+                elif operation == "docs":
                     expected = set()
                 elif operation == "mixed":
                     expected = {"backend", "tooling", "metrics"}

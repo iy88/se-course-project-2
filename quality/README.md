@@ -29,9 +29,10 @@
 | `scripts/test-search-rabbit-acceptance.sh` | 后端全部检查和工具测试 |
 | 仓库根目录的 `Jenkinsfile`、`scripts/deploy/` 下的发布工具 | 只跑工具测试 |
 | `quality/ci_paths.py`、`quality/test_ci_paths.py` | 只跑工具测试 |
-| `docs/`、`bits/` 内的其他文件，以及任意目录的 Markdown、图像、文档、媒体 | 范围判定与最终门禁，含文档引用与契约样例校验 |
+| 课程正文和配套资源、应用图标、压测提示词、检索实验语料和提示词 | 工具检查（含[资源校验](check_resources.py)），不作源代码变更处理 |
+| `docs/`、`bits/` 内的其他文件，以及其他 Markdown、图像、文档、媒体 | 范围判定与最终门禁，含文档引用与契约样例校验 |
 
-文件扩展名比较忽略大小写。单独修改节正文 `.md` 或示例图片 `.png` 时，不启动该目录对应的应用构建、源码度量或浏览器任务。`requirements.txt`、`CMakeLists.txt` 仍按构建输入处理，模型模板 `.mustache` 按后端运行资源处理。跨目录改名分别检查旧名和新名。若课程正文或资料内容发生变化，需要同步重新采集相应的回放包。
+文件扩展名比较忽略大小写。单独修改节正文 `.md` 或示例图片 `.png` 时，不启动该目录对应的应用构建、源码度量或浏览器任务。`requirements.txt`、`CMakeLists.txt` 仍按构建输入处理，模型模板 `.mustache` 按后端运行资源处理。跨目录改名分别检查旧名和新名。若课程正文或资料内容发生变化，需要同步核对[离线回放包](../backend/maintenance/src/main/resources/demo/qa/README.md)与输入摘要。
 
 凡选择前端或后端检查，均保留工具测试。完整规则见 [ci_paths.py](ci_paths.py)。后端构建、测试分片和覆盖率共用同一开关。无后端影响时 Summary 标明未测量，不复用历史报告。涉及后端时必须对当前提交全量聚合，不能按模块或改动行降低分母。
 

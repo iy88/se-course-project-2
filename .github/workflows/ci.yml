@@ -389,6 +389,8 @@ jobs:
           cache-dependency-path: quality/requirements.txt
       - run: python3 -m pip install -r quality/requirements.txt
       - run: python3 -m unittest discover -s quality -p 'test_*.py'
+      - name: Verify runtime resources and replay inputs
+        run: python3 quality/check_resources.py
       - name: Java and TypeScript source metrics
         id: metrics
         if: fromJSON(needs.changes.outputs.scope).metrics

@@ -17,6 +17,26 @@ MIGRATIONS = "backend/database-migrations/src/main/resources/db/migration/"
 CITATION_CASES = "backend/qa/src/test/resources/citation-cases.tsv"
 DESIGN_FIXTURE = "docs/design/implementation-plan/iteration-03/contract-fixtures.json"
 
+DEMO = "backend/maintenance/src/main/resources/demo/"
+EXPERIMENTS = ("experiments/rag-mvp/", "experiments/rag-mvp-elasticsearch/")
+
+
+def runtime_asset(path: str, suffix: str) -> bool:
+    """Data consumed outside the source builds gets its own lightweight integrity check."""
+    if path.startswith(DEMO + "academy/"):
+        return suffix == ".md" and not path.lower().endswith("/readme.md")
+    if path.startswith((DEMO + "assets/", DEMO + "covers/", DEMO + "qa/")):
+        return suffix in {".png", ".jpg", ".jpeg", ".pdf", ".docx", ".xlsx", ".pptx"}
+    if path.startswith("frontend/apps/user-web/public/"):
+        return suffix == ".png"
+    if path.startswith("loadtest/resources/prompts/"):
+        return suffix == ".txt"
+    return path.startswith(EXPERIMENTS) and (
+        ("/resources/corpus/" in path and suffix == ".md") or
+        ("/resources/prompts/" in path and suffix == ".txt")
+    )
+
+
 # These files are not application source, even inside a build or test directory.
 DOCUMENT_SUFFIXES = {
     ".md", ".mdx", ".markdown", ".rst", ".adoc", ".tex", ".puml", ".plantuml", ".drawio", ".mmd",
@@ -30,10 +50,14 @@ def path_areas(path: str) -> frozenset[str]:
     if any(part in {"", ".", ".."} for part in path.split("/")) or "\\" in path:
         return ALL_AREAS
     file = PurePosixPath(path)
+    if path in {"quality/check_resources.py", DEMO + "qa/replay-inputs.json"}:
+        return TOOLING
     if path == DESIGN_FIXTURE:
         return TOOLING | {"frontend"}
     if path.startswith(("docs/", "bits/")):
         return frozenset()
+    if runtime_asset(path, file.suffix.lower()):
+        return TOOLING
     if file.suffix.lower() in DOCUMENT_SUFFIXES and file.name not in {"requirements.txt", "CMakeLists.txt"}:
         return frozenset()
     if path.startswith(BACKEND_API_CONTRACTS):
