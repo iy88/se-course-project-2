@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type RefObject } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { QaComponents } from "./component-types";
 import { QaLoadError, QaWelcome } from "./QaMessageStates";
 import {
@@ -6,7 +6,7 @@ import {
   type QaMessageAnswerNotice,
   type QaMessageViewValue,
 } from "./QaMessageContext";
-import { QaVirtualMessages } from "./QaVirtualMessages";
+import { QaVirtualMessages, type QaMessageScroll } from "./QaVirtualMessages";
 import type {
   QaAssistantMessage,
   QaCitationView,
@@ -18,7 +18,7 @@ import type {
 const EMPTY_CITATIONS: readonly QaCitationView[] = [];
 
 export type QaMessageListContentProps = {
-  scrollRef?: RefObject<HTMLDivElement | null>;
+  scroll?: QaMessageScroll;
   snapshot: QaSessionSnapshot | null;
   loadingSession: boolean;
   loadError: unknown;
@@ -95,7 +95,7 @@ function buildViewValue(props: QaMessageFeedProps, archived: boolean): QaMessage
 
 type QaMessageFeedProps = Pick<
   QaMessageListContentProps,
-  | "scrollRef"
+  | "scroll"
   | "snapshot"
   | "activeSessionId"
   | "generating"
@@ -118,14 +118,18 @@ type QaMessageFeedProps = Pick<
 };
 
 function QaMessageFeed(props: QaMessageFeedProps) {
-  const { snapshot, scrollRef, generating, archived } = props;
+  const { snapshot, scroll, generating, archived } = props;
   const view = useMemo(() => buildViewValue(props, archived), [props, archived]);
-  if (!snapshot || !scrollRef) return null;
+  if (!snapshot || !scroll) return null;
   return (
     <>
       {snapshot.messages.length > 0 ? (
         <QaMessageViewProvider value={view}>
-          <QaVirtualMessages scrollRef={scrollRef} messages={snapshot.messages} />
+          <QaVirtualMessages
+            scrollRef={scroll.scrollRef}
+            jumpRef={scroll.jumpRef}
+            messages={snapshot.messages}
+          />
         </QaMessageViewProvider>
       ) : null}
       {generating ? (
@@ -139,7 +143,7 @@ function QaMessageFeed(props: QaMessageFeedProps) {
 }
 
 export function QaMessageListContent({
-  scrollRef,
+  scroll,
   snapshot,
   loadingSession,
   loadError,
@@ -173,7 +177,7 @@ export function QaMessageListContent({
         onReload={onReload}
       />
       <QaMessageFeed
-        scrollRef={scrollRef}
+        scroll={scroll}
         snapshot={snapshot}
         activeSessionId={activeSessionId}
         generating={generating}

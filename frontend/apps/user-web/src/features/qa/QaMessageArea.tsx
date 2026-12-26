@@ -16,7 +16,7 @@ export function QaMessageArea(props: QaMessageListContentProps) {
       scrollToBottomOnRunStart={false}
       scrollToBottomOnThreadSwitch={false}
     >
-      <QaMessageListContent {...props} scrollRef={scroll.scrollRef} />
+      <QaMessageListContent {...props} scroll={scroll} />
       {scroll.showJump ? (
         <button type="button" className="qa-jump-bottom" onClick={scroll.jumpToLatest}>
           <ArrowDownIcon />

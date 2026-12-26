@@ -1,6 +1,6 @@
 import { ThreadPrimitive } from "@assistant-ui/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import type { RefObject } from "react";
+import { useImperativeHandle, useLayoutEffect, type RefObject } from "react";
 import { QaAssistantThreadMessage } from "./AssistantMessage";
 import { QaUserThreadMessage } from "./UserMessage";
 import type { QaMessage } from "./types";
@@ -10,13 +10,16 @@ const MESSAGE_COMPONENTS = {
   AssistantMessage: QaAssistantThreadMessage,
 };
 
+export type QaMessageScroll = {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  jumpRef: RefObject<(() => void) | null>;
+};
+
 export function QaVirtualMessages({
   scrollRef,
+  jumpRef,
   messages,
-}: {
-  scrollRef: RefObject<HTMLDivElement | null>;
-  messages: readonly QaMessage[];
-}) {
+}: QaMessageScroll & { messages: readonly QaMessage[] }) {
   const virtualizer = useVirtualizer({
     count: messages.length,
     getScrollElement: () => scrollRef.current,
@@ -24,6 +27,16 @@ export function QaVirtualMessages({
     overscan: 4,
     getItemKey: (index) => messages[index]?.messageId ?? index,
   });
+
+  // Track the end as estimated row heights are replaced by measured heights on first render.
+  useLayoutEffect(() => {
+    virtualizer.scrollToEnd();
+  }, [virtualizer]);
+
+  useImperativeHandle(jumpRef, () => () => virtualizer.scrollToEnd({ behavior: "smooth" }), [
+    virtualizer,
+  ]);
+
   return (
     <div
       className="qa-virtual-messages"

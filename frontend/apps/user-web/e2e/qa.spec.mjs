@@ -551,9 +551,19 @@ test("长会话只滚动消息，页面、标题栏和输入区保持在视口�
   }
 });
 
-test("长历史与移动端历史抽屉保持滚动位置", async ({ page }) => {
+async function expectLatestAnswer(page) {
+  await expect(page.getByText("第 30 个回答结束。")).toBeInViewport();
+  await expect
+    .poll(() =>
+      page
+        .locator(".qa-message-scroll")
+        .evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop),
+    )
+    .toBeLessThan(2);
+}
+
+test("切换和直接打开长会话时定位到末尾，手动上翻后可回到最新", async ({ page }) => {
   const { qa } = await setup(page);
-  // Long history keeps its scroll position and offers a jump-to-latest action.
   const longMessages = [];
   for (let index = 0; index < 30; index += 1) {
     const questionId = `22222222-2222-4222-8222-3${String(index).padStart(11, "0")}`;
@@ -573,7 +583,7 @@ test("长历史与移动端历史抽屉保持滚动位置", async ({ page }) => 
       role: "ASSISTANT",
       status: "COMPLETED",
       thinking: null,
-      content: `第 ${index + 1} 个回答，包含一段用于撑开页面高度的说明文本。`,
+      content: "观测结果与温差变化。\n\n".repeat(5) + `第 ${index + 1} 个回答结束。`,
       queryTokenUsage: knownUsage(10, 5, 0),
       createdAt: new Date().toISOString(),
       endedAt: new Date().toISOString(),
@@ -589,28 +599,25 @@ test("长历史与移动端历史抽屉保持滚动位置", async ({ page }) => 
     throughSeq: "60",
   });
   qa.seedSession(longSnapshot, { title: "长历史会话" });
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await page
+    .locator(".qa-sidebar")
+    .getByRole("link", { name: /长历史会话/ })
+    .click();
+  await expectLatestAnswer(page);
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/qa/${QA_IDS.earlierSession}`);
-  await expect(page.getByRole("button", { name: "打开历史会话" })).toBeVisible();
+  await expectLatestAnswer(page);
   const scroll = page.locator(".qa-message-scroll");
-  await expect
-    .poll(async () =>
-      scroll.evaluate((element) => element.scrollHeight > element.clientHeight + 200),
-    )
-    .toBe(true);
   await scroll.evaluate((element) => {
     element.scrollTop = 0;
     element.dispatchEvent(new Event("scroll"));
   });
   await expect(page.getByRole("button", { name: "回到最新" })).toBeVisible();
+  await expect(page.getByText("第 1 个问题", { exact: true })).toBeInViewport();
   await page.getByRole("button", { name: "回到最新" }).click();
-  await expect
-    .poll(async () =>
-      scroll.evaluate(
-        (element) => element.scrollHeight - element.scrollTop - element.clientHeight < 20,
-      ),
-    )
-    .toBe(true);
+  await expectLatestAnswer(page);
 
   await page.getByRole("button", { name: "打开历史会话" }).click();
   await expect(page.locator(".qa-sidebar")).toHaveClass(/is-open/);
