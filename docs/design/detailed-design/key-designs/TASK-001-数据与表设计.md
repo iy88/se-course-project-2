@@ -48,12 +48,14 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ## 迁移与验证
 
+本版在 V3 增加 `PRACTICE_UPDATE` 审核与快照事件，V7 扩展 `learning_visit.practice_title` 和最近练习索引，V10 接纳 `PRACTICE` 来源及快照约束。V15、V16 新建五张表。旧版已执行的 V3、V7、V10 与本版校验和不同。开发演示库从空库初始化，已有数据的环境先制定迁移与备份方案，不直接重置或只修改校验和。
+
 空库执行所选发布包的全部迁移。V10 包含首轮标题任务、恢复索引与终态约束。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。
 
 
 ## 迁移表和字段索引
 
-下表按建表脚本列出 124 张表，后续迁移新增的字段列在对应表的末尾。省略 public 模式前缀。主键按声明顺序列出，其余字段按字段创建顺序列出。类型、空值、约束、索引、触发器和权限以各节链接的 SQL 为准。维护程序在迁移链之外引导创建的对象不计入此表。
+下表按建表脚本列出 129 张表，后续迁移新增的字段列在对应表的末尾。省略 public 模式前缀。主键按声明顺序列出，其余字段按字段创建顺序列出。类型、空值、约束、索引、触发器和权限以各节链接的 SQL 为准。维护程序在迁移链之外引导创建的对象不计入此表。
 
 ### V1 共享运行时
 
@@ -183,7 +185,7 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 | 表 | 主键 | 其他字段 |
 |---|---|---|
-| `learning_visit` | `event_id` | `account_id, course_id, content_id, section_id, visit_id, actor_role, counts_as_student, occurred_at` |
+| `learning_visit` | `event_id` | `account_id, course_id, content_id, section_id, visit_id, practice_title, actor_role, counts_as_student, occurred_at` |
 | `material_open_projection` | `event_id` | `account_id, counts_as_student, occurred_at, material_id, course_id, section_id, source` |
 | `material_open_projection_checkpoint` | `checkpoint_id` | `material_open_feed_cursor, updated_at` |
 | `student_question_projection` | `event_id` | `session_id, question_id, account_id, occurred_at` |
@@ -277,3 +279,26 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 ### V14 问答课程依据
 
 [迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V14__qa_course_evidence.sql)在 `qa_answer_version` 上增加 `course_evidence` 字段，不新增表。
+
+### V15 课程练习、作答与收藏
+
+[迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V15__course_practice.sql)
+
+| 表 | 主键 | 其他字段 |
+|---|---|---|
+| `course_practice` | `id` | `content_id, section_id, questions` |
+| `practice_attempt` | `id` | `account_id, version_id, selections, correct_count, submitted_at` |
+| `practice_favorite` | `id` | `account_id, course_id, section_id, saved_at` |
+| `course_favorite` | `id` | `account_id, course_id, saved_at` |
+
+同一内容版本与可选节仅一份试卷，空节代表整门课。复合外键验证节与内容归属。`UNIQUE NULLS NOT DISTINCT` 同时限制整课和小节位置。作答关联不可变试卷，收藏按逻辑对象定位。详见[练习与学习记录](课程练习与学习记录.md)。
+
+### V16 错题本
+
+[迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V16__mistake_notebook.sql)
+
+| 表 | 主键 | 其他字段 |
+|---|---|---|
+| `practice_mistake` | `id` | `account_id, attempt_id, version_id, question_index, snapshot, selection, added_at` |
+
+`snapshot` 保存带答案的题目。账号、试卷版本和题号唯一，移除该项保留原作答。
