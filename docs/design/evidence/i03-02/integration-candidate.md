@@ -138,7 +138,7 @@
 ## 合流状态更新（PR #128）
 
 - 本节记录 02 在临时候选阶段的联调历史；跨切片候选修正已统一在 `integration/i03-05`（PR #128）落地并进一步修复评审阻塞：`readFrozenPath` 恢复非空 generationId 与冻结上下文/归属校验，独立 `readCurrentPath` 负责当前路径；API 与 Worker 共用真实提交后 Redis wake publisher；生产 `/qa` 与 `/qa/$sessionId` 已在 `router.tsx` 注册并挂载 02/04 真实组件。
-- 本目录 PNG 截图已全部移出 Git，仅保留上方 GitHub 评论附件链接。Demo seed 与目标环境部署验收按负责人要求暂不处理，保持 #121 开放。
+- 本目录 PNG 截图已全部移出 Git，仅保留上方 GitHub 评论附件链接。本次验证未覆盖 Demo seed 和目标环境部署。
 
 ## 跨切片补丁推送结果
 

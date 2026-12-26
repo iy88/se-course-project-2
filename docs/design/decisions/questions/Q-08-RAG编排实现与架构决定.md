@@ -14,4 +14,4 @@
 
 DB-01 最初选用 Spring AI。现有任务流程已经把证据授权、调用计量和回答版本关联起来，跨实例续接依赖持久化的快照和事件。沿用这些接口可将供应商协议集中在适配器内，并保持阶段重试、引用定位与结算规则一致。
 
-流程与验收条件见 [I03-03](../../implementation-plan/iteration-03/03-model-and-generation.md)和[接口验收表](../../implementation-plan/iteration-03/05-api-acceptance.md)。[联合发布记录](../../acceptance/最终部署验收记录.md)列出双实例问答和引用打开结果。[阶段回溯](../../acceptance/阶段准入与合并回溯.md)单列后续额度结算修订的测试范围。
+流程与验收条件见 [I03-03](../../implementation-plan/iteration-03/03-model-and-generation.md)和[接口验收表](../../implementation-plan/iteration-03/05-api-acceptance.md)。[双站验收记录](../../acceptance/最终部署验收记录.md)列出双实例问答和引用打开结果。[阶段回溯](../../acceptance/阶段准入与合并回溯.md)单列后续额度结算修订的测试范围。

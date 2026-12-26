@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" role="img" aria-labelledby="production-deployment-title production-deployment-desc" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, Source Han Sans CN, sans-serif">
-<title id="production-deployment-title">生产部署拓扑</title><desc id="production-deployment-desc">双端经 ESA、ECS 和 FRP 进入内网 Nginx，同一 Spring Boot 应用按三种角色运行，经事务 Outbox 和消息队列执行后台任务。</desc>
+<title id="production-deployment-title">演示站点部署拓扑</title><desc id="production-deployment-desc">双端经 ESA、ECS 和 FRP 进入内网 Nginx，同一 Spring Boot 应用按三种角色运行，经事务 Outbox 和消息队列执行后台任务。</desc>
 <rect x="0" y="0" width="1920" height="1080" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
 <g id="heading">
 <rect x="48" y="31" width="7" height="74" rx="3" fill="#1858A2" stroke="none" stroke-width="1.6"/>
-<text x="77" y="67" font-size="43" font-weight="700" text-anchor="start" fill="#102F51">生产部署拓扑</text>
-<text x="78" y="103" font-size="21" font-weight="500" text-anchor="start" fill="#415F78">课笺  /  联合发布运行拓扑</text>
+<text x="77" y="67" font-size="43" font-weight="700" text-anchor="start" fill="#102F51">演示站点部署拓扑</text>
+<text x="78" y="103" font-size="21" font-weight="500" text-anchor="start" fill="#415F78">课笺  /  双站入口、进程角色与依赖服务</text>
 <path d="M1126 72L1182 72" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
 <path transform="translate(1182 72) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
 <text x="1196" y="79" font-size="18" font-weight="500" text-anchor="start" fill="#203F5F">同步请求或读写</text>
@@ -154,13 +154,13 @@
 <path aria-hidden="true" transform="translate(1074 826) scale(1.04167)" d="M3 6C3 1 21 1 21 6C21 11 3 11 3 6ZM3 6V18C3 23 21 23 21 18V6M3 12C3 17 21 17 21 12" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="1111" y="848" font-size="23" font-weight="700" text-anchor="start" fill="#102F51">PostgreSQL 18 + pgvector</text>
 <text x="1074" y="886" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">业务、向量快照与事务 Outbox</text>
-<text x="1074" y="919" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">回答、任务回执、推荐与网络结果</text>
+<text x="1074" y="919" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">账号额度与用量、任务回执、推荐与网络</text>
 </g>
 <g id="redis">
 <rect x="1530" y="798" width="316" height="101" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(1550 819) scale(1.00000)" d="M12 2L22 7L12 12L2 7ZM2 12L12 17L22 12M2 17L12 22L22 17" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="1586" y="840" font-size="22" font-weight="700" text-anchor="start" fill="#102F51">Redis</text>
-<text x="1550" y="878" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">会话、搜索快照与共享配额</text>
+<text x="1550" y="878" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">会话、搜索快照与模型调用限流</text>
 </g>
 <g id="elasticsearch">
 <rect x="1530" y="916" width="316" height="101" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
