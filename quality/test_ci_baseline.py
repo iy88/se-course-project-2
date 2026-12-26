@@ -95,7 +95,7 @@ class BaselineTest(unittest.TestCase):
         self.assertIn("no previous report reused", lines[0])
 
     def test_shared_inputs_in_incremental_merges(self):
-        for operation, expected_count in (("modify", 1), ("delete", 1), ("rename", 2), ("chart", 1)):
+        for operation, expected_count in (("modify", 1), ("delete", 1), ("rename", 2), ("docs", 3), ("mixed", 4)):
             with self.subTest(operation=operation):
                 git("checkout", "-q", self.previous)
                 if operation == "modify":
@@ -105,9 +105,13 @@ class BaselineTest(unittest.TestCase):
                 elif operation == "rename":
                     self.citations.rename(self.citations.with_name("other.tsv"))
                 else:
-                    chart = Path("backend/maintenance/src/main/resources/demo/qa/observation-chart.png")
-                    chart.parent.mkdir(parents=True, exist_ok=True)
-                    chart.write_bytes(b"fixture")
+                    for path in ("backend/maintenance/src/main/resources/demo/qa/observation-chart.png",
+                                 "frontend/apps/user-web/guide.MD", "docs/design/prototype-draft/index.html"):
+                        asset = Path(path)
+                        asset.parent.mkdir(parents=True, exist_ok=True)
+                        asset.write_bytes(b"fixture")
+                    if operation == "mixed":
+                        Path("backend/Service.java").write_text("service")
                 git("add", "--all")
                 git("commit", "-qm", operation)
                 self.current = git("rev-parse", "HEAD")
@@ -116,8 +120,10 @@ class BaselineTest(unittest.TestCase):
                 self.head = git("rev-parse", "HEAD")
                 areas, reason = self.plan()
                 expected = {"backend", "frontend", "tooling", "metrics"}
-                if operation == "chart":
-                    expected.add("user")
+                if operation == "docs":
+                    expected = set()
+                elif operation == "mixed":
+                    expected = {"backend", "tooling", "metrics"}
                 self.assertEqual(areas, expected)
                 self.assertIn("incremental from run 101", reason)
                 self.assertIn(f"{expected_count} changed paths", reason)

@@ -15,52 +15,31 @@ BACKEND_API_CONTRACTS = (
 )
 MIGRATIONS = "backend/database-migrations/src/main/resources/db/migration/"
 CITATION_CASES = "backend/qa/src/test/resources/citation-cases.tsv"
-OBSERVATION_CHART = "backend/maintenance/src/main/resources/demo/qa/observation-chart.png"
-DEMO_COVERS = "backend/maintenance/src/main/resources/demo/covers/"
+DESIGN_FIXTURE = "docs/design/implementation-plan/iteration-03/contract-fixtures.json"
 
-# The contract consistency tests read these test case documents directly.
-CONTRACT_TEST_CASES = {
-    "docs/design/test-cases/TASK-001-详细设计验证.md",
-    "docs/design/test-cases/LLM额度管理.md",
-}
+# These files are not application source, even inside a build or test directory.
 DOCUMENT_SUFFIXES = {
-    ".md", ".rst", ".puml", ".png", ".jpg", ".jpeg", ".svg", ".pdf", ".version",
+    ".md", ".mdx", ".markdown", ".rst", ".adoc", ".tex", ".puml", ".plantuml", ".drawio", ".mmd",
+    ".png", ".jpg", ".jpeg", ".svg", ".webp", ".gif", ".ico", ".avif", ".bmp", ".tif", ".tiff", ".heic",
+    ".pdf", ".doc", ".docx", ".odt", ".ppt", ".pptx", ".xls", ".xlsx", ".ods",
+    ".txt", ".csv", ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".mp4", ".webm",
 }
-
-
-def document_areas(path: str) -> frozenset[str]:
-    name = PurePosixPath(path).name
-    if (
-        path in CONTRACT_TEST_CASES
-        or path.startswith("docs/design/implementation-plan/") and "contract" in name
-        or path.startswith("docs/design/detailed-design/") and ("接口" in name or "契约" in name)
-        or path == "docs/接口与关键设计说明书.md"
-    ):
-        return TOOLING | {"frontend"}
-    if "部署" in name or "质量门禁" in name:
-        return TOOLING
-    if (
-        PurePosixPath(path).suffix in DOCUMENT_SUFFIXES
-        or path.startswith("docs/appendices/prototype/")
-        or path == "docs/design/拼合清单.json"
-    ):
-        return frozenset()
-    return ALL_AREAS
 
 
 def path_areas(path: str) -> frozenset[str]:
     if any(part in {"", ".", ".."} for part in path.split("/")) or "\\" in path:
         return ALL_AREAS
+    file = PurePosixPath(path)
+    if path == DESIGN_FIXTURE:
+        return TOOLING | {"frontend"}
+    if path.startswith(("docs/", "bits/")):
+        return frozenset()
+    if file.suffix.lower() in DOCUMENT_SUFFIXES and file.name not in {"requirements.txt", "CMakeLists.txt"}:
+        return frozenset()
     if path.startswith(BACKEND_API_CONTRACTS):
         return ALL_AREAS
     if path.startswith(MIGRATIONS) or path == CITATION_CASES:
         return BACKEND | {"frontend"}
-    if path == OBSERVATION_CHART:
-        # qa-production.spec.mjs supplies this image to the attachment and retry tests.
-        return BACKEND | {"frontend", "user"}
-    if path.startswith(DEMO_COVERS):
-        # Both apps' screenshot projects consume the same demo cover files.
-        return ALL_AREAS
     if path.startswith("backend/"):
         return BACKEND
     if path.startswith("frontend/apps/user-web/"):
@@ -77,10 +56,6 @@ def path_areas(path: str) -> frozenset[str]:
         return TOOLING
     if path == "scripts/test-search-rabbit-acceptance.sh":
         return BACKEND - {"metrics"}
-    if path.startswith(("docs/", "bits/")):
-        return document_areas(path)
-    if path in {"README.md", "scripts/README.md", "quality/README.md", "scripts/acceptance/README.md"}:
-        return frozenset()
     return ALL_AREAS
 
 
