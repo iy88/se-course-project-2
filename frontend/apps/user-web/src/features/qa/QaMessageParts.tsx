@@ -48,7 +48,7 @@ export function computeBasisChange(
   const current = versionEntries(
     snapshot.sourceSummaries.filter((citation) => citation.answerVersionId === answerVersionId),
   );
-  let previous: BasisEntry[] = [];
+  let previous: BasisEntry[] | null = null;
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
     const message = snapshot.messages[cursor];
     if (message?.role === "ASSISTANT" && message.status === "COMPLETED") {
@@ -60,10 +60,11 @@ export function computeBasisChange(
       break;
     }
   }
-  const previousIds = new Set(previous.map((entry) => entry.versionId));
+  if (!previous && snapshot.messages[0]?.parentMessageId) return null;
+  const previousIds = new Set((previous ?? []).map((entry) => entry.versionId));
   const currentIds = new Set(current.map((entry) => entry.versionId));
   const added = current.filter((entry) => !previousIds.has(entry.versionId));
-  const removed = previous.filter((entry) => !currentIds.has(entry.versionId));
+  const removed = (previous ?? []).filter((entry) => !currentIds.has(entry.versionId));
   if (added.length === 0 && removed.length === 0) return null;
   return { added, removed, replaced: added.length > 0 && removed.length > 0 };
 }

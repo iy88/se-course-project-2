@@ -1,3 +1,4 @@
+import { retainHistory } from "#qa-message-pages";
 import type {
   QaAssistantMessage,
   QaCitationView,
@@ -147,7 +148,7 @@ export function applyHttpSnapshot(
   const normalizedIncoming = initialConversation(incoming);
   const next: QaConversationState = {
     ...current,
-    snapshot: normalizedIncoming.snapshot,
+    snapshot: retainHistory(current.snapshot, normalizedIncoming.snapshot),
     watermark: normalizedIncoming.watermark,
     lastEventId:
       normalizedIncoming.watermark !== "0" ? normalizedIncoming.watermark : current.lastEventId,
@@ -243,10 +244,7 @@ function pathChanged(
   return {
     state: {
       ...current,
-      snapshot: {
-        ...normalized.snapshot,
-        historyRevision: normalizeSeq(event.data.historyRevision),
-      },
+      snapshot: retainHistory(current.snapshot, normalized.snapshot),
       watermark: finalWatermark,
       lastEventId: finalWatermark,
       answerNotices: filterNotices(current.answerNotices, normalized.snapshot.messages),
@@ -342,7 +340,8 @@ function usage(current: QaConversationState, event: QaStreamEvent, watermark: st
     ...message,
     queryTokenUsage: data.queryTokenUsage,
   }));
-  if (messages === null) return reconnectFrom(current);
+  // Usage for an unloaded answer will be read with its page.
+  if (messages === null) return advance(current, current.snapshot, watermark);
   return advance(current, { ...current.snapshot, messages }, watermark);
 }
 

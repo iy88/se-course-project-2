@@ -29,6 +29,7 @@ export function QaMainColumn(props: QaMainColumnProps) {
     <div className="qa-main">
       <QaTopbar
         sessionTitle={props.sessionTitle}
+        olderMessages={props.messageArea.olderMessages}
         snapshot={props.snapshot}
         historyCollapsed={props.historyCollapsed}
         onToggleHistory={props.onToggleHistory}

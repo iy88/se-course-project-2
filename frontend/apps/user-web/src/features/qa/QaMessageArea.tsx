@@ -4,13 +4,22 @@ import { QaMessageListContent, type QaMessageListContentProps } from "./QaMessag
 import { useMessageScroll } from "./useMessageScroll";
 
 export function QaMessageArea(props: QaMessageListContentProps) {
-  const { snapshot, activeSessionId } = props;
+  const { snapshot, activeSessionId, olderMessages } = props;
   const scroll = useMessageScroll(snapshot, activeSessionId);
   return (
     <ThreadPrimitive.Viewport
       className="qa-message-scroll"
       ref={scroll.scrollRef}
-      onScroll={scroll.onScroll}
+      onScroll={(event) => {
+        scroll.onScroll(event);
+        if (
+          event.currentTarget.scrollTop < 240 &&
+          olderMessages.available &&
+          !olderMessages.failed
+        ) {
+          void olderMessages.load();
+        }
+      }}
       autoScroll={false}
       scrollToBottomOnInitialize={false}
       scrollToBottomOnRunStart={false}

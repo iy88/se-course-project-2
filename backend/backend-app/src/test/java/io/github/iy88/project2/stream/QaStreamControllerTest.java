@@ -96,7 +96,7 @@ class QaStreamControllerTest {
         when(access.resolve(TOKEN)).thenReturn(Optional.of(identity));
 
         ResponseEntity<ResponseBodyEmitter> response =
-                controller.events(identity, TOKEN, SESSION_ID, "42");
+                controller.events(identity, TOKEN, SESSION_ID, "42", null);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getHeaders().getCacheControl()).isEqualTo("no-store");
@@ -107,7 +107,7 @@ class QaStreamControllerTest {
         ArgumentCaptor<BooleanSupplier> authenticated =
                 ArgumentCaptor.forClass(BooleanSupplier.class);
         verify(service).open(eq(ACCOUNT_ID), eq(SESSION_ID),
-                transport.capture(), authenticated.capture());
+                transport.capture(), authenticated.capture(), eq(false));
         assertThat(transport.getValue()).isInstanceOf(ResponseBodySseTransport.class);
         assertThat(authenticated.getValue().getAsBoolean()).isTrue();
         when(access.resolve(TOKEN)).thenReturn(
@@ -119,22 +119,32 @@ class QaStreamControllerTest {
     }
 
     @Test
+    void incrementalModeIsExplicitAndRejectsUnknownModes() {
+        when(service.open(eq(ACCOUNT_ID), eq(SESSION_ID), any(SseTransport.class),
+                any(BooleanSupplier.class), eq(true))).thenReturn(session);
+        assertThat(controller.events(identity, TOKEN, SESSION_ID, "42", "incremental").getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThatThrownBy(() -> controller.events(identity, TOKEN, SESSION_ID, "42", "invalid"))
+                .isInstanceOf(ApiFailure.class);
+    }
+
+    @Test
     void acceptsMissingZeroAndMaximumDecimalLastEventId() {
         openReturnsSession();
 
-        controller.events(identity, TOKEN, SESSION_ID, null);
-        controller.events(identity, TOKEN, SESSION_ID, "0");
-        controller.events(identity, TOKEN, SESSION_ID, Long.toString(Long.MAX_VALUE));
+        controller.events(identity, TOKEN, SESSION_ID, null, null);
+        controller.events(identity, TOKEN, SESSION_ID, "0", null);
+        controller.events(identity, TOKEN, SESSION_ID, Long.toString(Long.MAX_VALUE), null);
 
         verify(service, times(3)).open(eq(ACCOUNT_ID), eq(SESSION_ID),
-                any(SseTransport.class), any(BooleanSupplier.class));
+                any(SseTransport.class), any(BooleanSupplier.class), eq(false));
     }
 
     @Test
     void rejectsMalformedLastEventIdBeforeStartingSubscriptionOrWake() {
         for (String invalid : List.of("", " ", "-1", "+1", "1.5", "12a",
                 "9223372036854775808")) {
-            assertThatThrownBy(() -> controller.events(identity, TOKEN, SESSION_ID, invalid))
+            assertThatThrownBy(() -> controller.events(identity, TOKEN, SESSION_ID, invalid, null))
                     .isInstanceOfSatisfying(ApiFailure.class, failure -> {
                         assertThat(failure.status()).isEqualTo(HttpStatus.BAD_REQUEST);
                         assertThat(failure.code()).isEqualTo("INVALID_REQUEST");
@@ -153,7 +163,7 @@ class QaStreamControllerTest {
         QaStreamController withoutService = new QaStreamController(
                 beans.getBeanProvider(SseSubscriptionService.class), settings, wakeSubscriber, access);
 
-        assertThatThrownBy(() -> withoutService.events(identity, TOKEN, SESSION_ID, "0"))
+        assertThatThrownBy(() -> withoutService.events(identity, TOKEN, SESSION_ID, "0", null))
                 .isInstanceOfSatisfying(ApiFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
                     assertThat(failure.code()).isEqualTo("QA_SSE_UNAVAILABLE");
@@ -172,10 +182,10 @@ class QaStreamControllerTest {
         QaStreamController withoutWake = new QaStreamController(
                 beans.getBeanProvider(SseSubscriptionService.class), settings, null, access);
 
-        assertThat(withoutWake.events(identity, TOKEN, SESSION_ID, null).getStatusCode())
+        assertThat(withoutWake.events(identity, TOKEN, SESSION_ID, null, null).getStatusCode())
                 .isEqualTo(HttpStatus.OK);
         verify(service).open(eq(ACCOUNT_ID), eq(SESSION_ID),
-                any(SseTransport.class), any(BooleanSupplier.class));
+                any(SseTransport.class), any(BooleanSupplier.class), eq(false));
     }
 
     @Test
@@ -193,9 +203,9 @@ class QaStreamControllerTest {
 
     @Test
     void propagatesUnexpectedSubscriptionFailure() {
-        doThrow(new IllegalStateException("unexpected")).when(service).open(eq(ACCOUNT_ID), eq(SESSION_ID), any(SseTransport.class), any(BooleanSupplier.class));
+        doThrow(new IllegalStateException("unexpected")).when(service).open(eq(ACCOUNT_ID), eq(SESSION_ID), any(SseTransport.class), any(BooleanSupplier.class), eq(false));
 
-        assertThatThrownBy(() -> controller.events(identity, TOKEN, SESSION_ID, null))
+        assertThatThrownBy(() -> controller.events(identity, TOKEN, SESSION_ID, null, null))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("unexpected");
     }
@@ -206,7 +216,7 @@ class QaStreamControllerTest {
         when(session.isClosed()).thenReturn(false);
         doThrow(new IllegalStateException("pump failed")).when(session).pump();
 
-        controller.events(identity, TOKEN, SESSION_ID, null);
+        controller.events(identity, TOKEN, SESSION_ID, null, null);
 
         verify(session, timeout(2_000)).close();
     }
@@ -217,23 +227,23 @@ class QaStreamControllerTest {
         when(session.isTerminated()).thenReturn(false);
         doThrow(new IllegalStateException("drain failed")).when(session).drain();
 
-        controller.events(identity, TOKEN, SESSION_ID, null);
+        controller.events(identity, TOKEN, SESSION_ID, null, null);
 
         verify(session, timeout(2_000)).close();
     }
 
     private void openReturnsSession() {
         when(service.open(eq(ACCOUNT_ID), eq(SESSION_ID),
-                any(SseTransport.class), any(BooleanSupplier.class))).thenReturn(session);
+                any(SseTransport.class), any(BooleanSupplier.class), eq(false))).thenReturn(session);
     }
 
     private void assertMappedFailure(StreamException.Code code, HttpStatus status,
             String errorCode, Long retryAfterSeconds) {
         doThrow(new StreamException(code, "synthetic failure")).when(service).open(
                 eq(ACCOUNT_ID), eq(SESSION_ID), any(SseTransport.class),
-                any(BooleanSupplier.class));
+                any(BooleanSupplier.class), eq(false));
 
-        assertThatThrownBy(() -> controller.events(identity, TOKEN, SESSION_ID, null))
+        assertThatThrownBy(() -> controller.events(identity, TOKEN, SESSION_ID, null, null))
                 .isInstanceOfSatisfying(ApiFailure.class, failure -> {
                     assertThat(failure.status()).isEqualTo(status);
                     assertThat(failure.code()).isEqualTo(errorCode);

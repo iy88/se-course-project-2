@@ -4,7 +4,11 @@ import { markQaPerformance } from "./telemetry";
 
 export type QaStreamHandlers = {
   onStatus?: (status: QaSseStatus) => void;
-  onEvent?: (event: QaStreamEvent, generation: number) => QaStreamDecision | void;
+  onEvent?: (
+    event: QaStreamEvent,
+    generation: number,
+    signal: AbortSignal,
+  ) => QaStreamDecision | Promise<QaStreamDecision> | void;
   onUnauthorized?: () => void;
   onAccessLost?: (message: string) => void;
   onDeleted?: () => void;
@@ -132,7 +136,10 @@ function handleConnectionFailure(
 }
 
 async function openStream(context: StreamContext, controller: AbortController, generation: number) {
-  const headers: Record<string, string> = { Accept: "text/event-stream" };
+  const headers: Record<string, string> = {
+    Accept: "text/event-stream",
+    "X-QA-Stream-Mode": "incremental",
+  };
   if (context.lastEventId !== null) headers["Last-Event-ID"] = context.lastEventId;
   const response = await fetch(
     `/api/v1/qa/sessions/${encodeURIComponent(context.sessionId)}/events`,
@@ -152,7 +159,7 @@ async function openStream(context: StreamContext, controller: AbortController, g
   }
   context.attempt = 0;
   context.handlers.onStatus?.("open");
-  await readResponse(context, response.body, generation);
+  await readResponse(context, response.body, generation, controller.signal);
   if (context.closed || generation !== context.generation) return;
   scheduleReconnect(context, retryDelay(context.attempt));
   context.attempt = Math.min(context.attempt + 1, 5);
@@ -191,6 +198,7 @@ async function readResponse(
   context: StreamContext,
   body: ReadableStream<Uint8Array>,
   generation: number,
+  signal: AbortSignal,
 ) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -201,21 +209,22 @@ async function readResponse(
       if (done) break;
       if (!value) continue;
       const frames = parser.feed(decoder.decode(value, { stream: true }));
-      if (processFrames(context, frames, generation)) return;
+      if (await processFrames(context, frames, generation, signal)) return;
     }
     if (context.closed || generation !== context.generation) return;
-    if (processFrames(context, parser.end(), generation)) return;
+    if (await processFrames(context, parser.end(), generation, signal)) return;
     await reader.cancel().catch(() => undefined);
   } finally {
     reader.releaseLock();
   }
 }
 
-function processFrames(
+async function processFrames(
   context: StreamContext,
   frames: readonly SseFrame[],
   generation: number,
-): boolean {
+  signal: AbortSignal,
+): Promise<boolean> {
   for (const frame of frames) {
     if (context.closed || generation !== context.generation) return true;
     const event: QaStreamEvent = {
@@ -223,7 +232,9 @@ function processFrames(
       event: frame.event,
       data: parseJson(frame.data),
     };
-    const decision = context.handlers.onEvent?.(event, generation) ?? "continue";
+    // A sync may need an HTTP page. Do not apply later deltas before that page.
+    const decision = (await context.handlers.onEvent?.(event, generation, signal)) ?? "continue";
+    if (context.closed || generation !== context.generation || signal.aborted) return true;
     if (handleDecision(context, event, decision)) return true;
   }
   return false;

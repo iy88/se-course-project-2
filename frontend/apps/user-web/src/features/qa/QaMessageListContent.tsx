@@ -14,11 +14,13 @@ import type {
   QaSiblingNavigation,
   QaUserMessage,
 } from "./types";
+import type { useOlderMessages } from "./useOlderMessages";
 
 const EMPTY_CITATIONS: readonly QaCitationView[] = [];
 
 export type QaMessageListContentProps = {
   scroll?: QaMessageScroll;
+  olderMessages: ReturnType<typeof useOlderMessages>;
   snapshot: QaSessionSnapshot | null;
   loadingSession: boolean;
   loadError: unknown;

@@ -11,6 +11,7 @@ import java.util.UUID;
 
 /** Public SSE event names and their client-visible payload projections. */
 public final class StreamEvents {
+    public static final String SYNC = "sync";
     public static final String SNAPSHOT = "snapshot";
     public static final String PATH_CHANGED = "path_changed";
     public static final String SOURCES = "sources";

@@ -49,8 +49,12 @@ public class QaStreamController {
             @RequestAttribute(ApiAccess.IDENTITY) SessionAccess.Identity identity,
             @org.springframework.web.bind.annotation.CookieValue(SessionAccess.SESSION_COOKIE) String token,
             @PathVariable UUID sessionId,
-            @RequestHeader(value = LAST_EVENT_ID, required = false) String lastEventId) {
+            @RequestHeader(value = LAST_EVENT_ID, required = false) String lastEventId,
+            @RequestHeader(value = "X-QA-Stream-Mode", required = false) String streamMode) {
         validateLastEventId(lastEventId);
+        if (streamMode != null && !"incremental".equals(streamMode)) {
+            throw new ApiFailure(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Invalid QA stream mode.");
+        }
         var service = subscriptions.getIfAvailable();
         if (service == null) {
             throw new ApiFailure(HttpStatus.SERVICE_UNAVAILABLE, "QA_SSE_UNAVAILABLE", "QA stream unavailable.");
@@ -63,7 +67,7 @@ public class QaStreamController {
         SseSession session;
         try {
             session = service.open(identity.accountId(), sessionId, transport,
-                    () -> access.resolve(token).filter(identity::equals).isPresent());
+                    () -> access.resolve(token).filter(identity::equals).isPresent(), streamMode != null);
         } catch (StreamException failure) {
             throw failure(failure);
         }

@@ -1,7 +1,6 @@
 package io.github.iy88.project2.qa.stream;
 
 import io.github.iy88.project2.qa.QaPorts;
-import io.github.iy88.project2.qa.QaViews;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -16,6 +15,7 @@ import java.util.function.BooleanSupplier;
  */
 public final class SseSession implements AutoCloseable {
     private final BooleanSupplier authenticated;
+    private final boolean incremental;
     private final UUID actorId;
     private final UUID sessionId;
     private final UUID guardRef;
@@ -41,8 +41,7 @@ public final class SseSession implements AutoCloseable {
     SseSession(UUID actorId, UUID sessionId, UUID guardRef, SseTransport transport,
             QaPorts.QaReadPort reads, SseReadCoordinator coordinator,
             StreamPayloadCodec codec, SseSettings settings, Clock clock,
-            QaViews.SessionSnapshot snapshot, QaPorts.AccessStamp stamp,
-            BooleanSupplier authenticated) {
+            SseCheckpoint view, BooleanSupplier authenticated) {
         this.authenticated = java.util.Objects.requireNonNull(authenticated, "authenticated is required");
         this.actorId = actorId;
         this.sessionId = sessionId;
@@ -53,12 +52,12 @@ public final class SseSession implements AutoCloseable {
         this.codec = codec;
         this.settings = settings;
         this.clock = clock;
-        this.stamp = stamp;
+        this.stamp = view.access();
+        this.incremental = view.page() == null;
         long now = clock.millis();
-        this.cursorSeq = parseThrough(snapshot.throughSeq());
+        this.cursorSeq = view.sequence();
         this.lastHeartbeatAt = now;
-        String snapshotJson = codec.write(snapshot);
-        SseFrame initial = SseFrame.snapshot(cursorSeq, snapshotJson);
+        SseFrame initial = view.frame(codec);
         pending.add(initial);
         pendingBytes = initial.byteSize();
     }
@@ -154,7 +153,11 @@ public final class SseSession implements AutoCloseable {
                 resnapshotLocked(now);
                 return;
             }
-            if (!enqueueLocked(SseFrame.event(event))) {
+            // Never forward stored path payloads (including pre-pagination rows) to incremental clients.
+            SseFrame frame = incremental && StreamEvents.PATH_CHANGED.equals(event.eventType())
+                    ? new SseFrame(event.sseId(), StreamEvents.SYNC, "{}", null)
+                    : SseFrame.event(event);
+            if (!enqueueLocked(frame)) {
                 return;
             }
             cursorSeq = event.seq();
@@ -162,38 +165,25 @@ public final class SseSession implements AutoCloseable {
     }
 
     private void resnapshotLocked(long now) {
-        QaPorts.ConsistentSnapshot view;
+        SseCheckpoint view;
+        SseFrame replacement;
         try {
             view = coordinator.read(() -> authenticated.getAsBoolean()
-                    ? reads.readConsistentSnapshot(actorId, sessionId, null) : null);
+                    ? SseCheckpoint.read(reads, actorId, sessionId, incremental) : null);
+            if (view == null || !view.ownedBy(actorId) || view.sequence() < cursorSeq
+                    || view.access().deleteRevision() != stamp.deleteRevision()) {
+                failClosedLocked();
+                return;
+            }
+            replacement = view.frame(codec);
         } catch (RuntimeException failure) {
-            failClosedLocked();
-            return;
-        }
-        if (view == null || view.snapshot() == null || view.access() == null
-                || !actorId.equals(view.ownerId())
-                || view.deleteRevision() != stamp.deleteRevision()) {
-            failClosedLocked();
-            return;
-        }
-        QaViews.SessionSnapshot snapshot = view.snapshot();
-        String json;
-        try {
-            json = codec.write(snapshot);
-        } catch (RuntimeException failure) {
-            failClosedLocked();
-            return;
-        }
-        long through = view.throughSeq();
-        if (through < cursorSeq) {
             failClosedLocked();
             return;
         }
         discardPendingLocked();
-        SseFrame replacement = SseFrame.snapshot(through, json);
         pending.add(replacement);
         pendingBytes = replacement.byteSize();
-        cursorSeq = through;
+        cursorSeq = view.sequence();
         stamp = view.access();
         lastHeartbeatAt = now;
         notifyWriter();
@@ -392,16 +382,5 @@ public final class SseSession implements AutoCloseable {
             expected++;
         }
         return false;
-    }
-
-    private static long parseThrough(String throughSeq) {
-        if (throughSeq == null || throughSeq.isBlank()) {
-            return 0;
-        }
-        long value = Long.parseLong(throughSeq);
-        if (value < 0) {
-            throw new IllegalArgumentException("throughSeq must not be negative");
-        }
-        return value;
     }
 }

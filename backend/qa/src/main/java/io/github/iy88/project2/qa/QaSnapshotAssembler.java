@@ -19,6 +19,7 @@ import java.util.UUID;
 /** Builds SessionSnapshot, list rows and navigation projections from persisted QA rows. */
 @Service
 class QaSnapshotAssembler {
+    private static final int PAGE_TURNS = 20;
     private static final int TITLE_CODE_POINTS = 60;
 
     private final QaRepository repo;
@@ -47,7 +48,8 @@ class QaSnapshotAssembler {
 
     QaViews.SessionSnapshot snapshot(QaSessionEntity session, UUID answerVersionId, UUID actorId,
             UUID recoveryOperationId, String recoveryConfirmation) {
-        QaPath path = pathFor(session, answerVersionId);
+        UUID tail = answerVersionId == null ? session.activeAnswerId : answerVersionId;
+        QaPath path = pathFor(session, tail, answerVersionId != null, PAGE_TURNS);
         Map<UUID, List<QaQuestionAttachmentEntity>> bindings = new HashMap<>();
         for (QaQuestionAttachmentEntity binding : repo.attachments(path.questionIds())) {
             bindings.computeIfAbsent(binding.questionVersionId, key -> new ArrayList<>()).add(binding);
@@ -112,30 +114,19 @@ class QaSnapshotAssembler {
     }
 
     List<QaPathEntry> pathEntries(QaSessionEntity session, UUID tailAnswerId, boolean strict) {
-        return pathFor(session, tailAnswerId, strict).entries();
+        // Generation and dependency checks need the entire branch, independent of display paging.
+        return pathFor(session, tailAnswerId, strict, Integer.MAX_VALUE).entries();
     }
 
     QaPorts.OriginSnapshot origin(QaSessionEntity session) {
         return QaOriginCodec.snapshot(QaOriginCodec.decode(session));
     }
 
-    private QaPath pathFor(QaSessionEntity session, UUID requestedAnswerVersionId) {
-        if (requestedAnswerVersionId == null) {
-            return pathFor(session, session.activeAnswerId, false);
-        }
-        QaAnswerVersionEntity target = repo.findAnswerIncludingDeleted(session.id, requestedAnswerVersionId)
-                .orElseThrow(QaFailure::notFound);
-        if (target.deleted()) {
-            throw QaFailure.notFound();
-        }
-        return pathFor(session, target.id, true);
-    }
-
-    private QaPath pathFor(QaSessionEntity session, UUID tailAnswerId, boolean strict) {
+    private QaPath pathFor(QaSessionEntity session, UUID tailAnswerId, boolean strict, int maxTurns) {
         List<QaPathEntry> reversed = new ArrayList<>();
         Set<UUID> seen = new HashSet<>();
         UUID cursor = tailAnswerId;
-        while (cursor != null) {
+        while (cursor != null && reversed.size() < maxTurns) {
             if (!seen.add(cursor)) {
                 throw new IllegalStateException("QA answer parent cycle detected");
             }

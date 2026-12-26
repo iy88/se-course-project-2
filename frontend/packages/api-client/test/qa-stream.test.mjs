@@ -1,3 +1,4 @@
+import { prependHistory } from "../../../apps/user-web/src/features/qa/message-pages.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -248,4 +249,50 @@ test("terminal, failed, path_changed, closed and deleted events update conversat
   assert.equal(deleted.result.effect, "deleted");
   assert.equal(normalizeSeq("00012"), "12");
   assert.equal(frame("1", "snapshot", {}).startsWith("id: 1"), true);
+});
+
+test("older pages add citations and navigation without overwriting a concurrent stream", () => {
+  const live = streamingConversation();
+  live.snapshot.messages[0].parentMessageId = "prior-answer";
+  const older = completedSnapshot({
+    sessionId: live.snapshot.sessionId,
+    historyRevision: live.snapshot.historyRevision,
+    throughSeq: "8",
+    tailAnswerVersionId: "prior-answer",
+    messages: [
+      { role: "USER", messageId: "prior-question", parentMessageId: null },
+      { role: "ASSISTANT", messageId: "prior-answer", parentMessageId: "prior-question" },
+    ],
+    siblings: [{ messageId: "prior-answer" }],
+    sourceSummaries: [citation("prior-citation", "prior-answer")],
+  });
+  const latest = applyStreamEvent(live, { id: "11", event: "delta", data: delta }).state;
+  const merged = prependHistory(latest.snapshot, older);
+  assert.equal(merged.messages.length, 4);
+  assert.equal(merged.messages.at(-1).content, "低通");
+  assert.equal(merged.throughSeq, "11");
+  assert.equal(merged.tailAnswerVersionId, answerId);
+  assert.equal(merged.activeGeneration, latest.snapshot.activeGeneration);
+  assert.equal(merged.contextUsage, latest.snapshot.contextUsage);
+  assert.deepEqual(merged.siblings, older.siblings);
+  assert.deepEqual(merged.sourceSummaries, older.sourceSummaries);
+  assert.equal(prependHistory(merged, older), null);
+  for (const changes of [
+    { sessionId: "different" },
+    { historyRevision: "9" },
+    { tailAnswerVersionId: "unrelated-answer" },
+    { messages: [{ ...older.messages[0], parentMessageId: answerId }, older.messages[1]] },
+  ])
+    assert.equal(prependHistory(latest.snapshot, { ...older, ...changes }), null);
+
+  const cached = { ...latest, snapshot: merged };
+  const refreshed = applyHttpSnapshot(cached, latest.snapshot).state;
+  assert.deepEqual(refreshed.snapshot.messages, merged.messages);
+  const switched = applyHttpSnapshot(cached, {
+    ...latest.snapshot,
+    historyRevision: "12",
+    tailAnswerVersionId: "other",
+    messages: [latest.snapshot.messages[0], { ...latest.snapshot.messages[1], messageId: "other" }],
+  }).state;
+  assert.equal(switched.snapshot.messages.length, 2);
 });

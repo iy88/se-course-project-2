@@ -520,6 +520,38 @@ class QaFlowIT {
     }
 
     @Test
+    void pagesByAnswerWithoutChangingActiveBranchOrTruncatingGenerationContext() {
+        UUID sessionId = createDirect(fixture.service).sessionId();
+        UUID tail = null;
+        for (int turn = 1; turn <= 22; turn++) {
+            var accepted = ask(sessionId, "问题 " + turn, tail, Integer.toString(2 * (turn - 1)));
+            tail = accepted.answerVersionId();
+            fixture.complete(sessionId, tail, "COMPLETED", null);
+            fixture.content.put(tail, null, "回答 " + turn, List.of(citation(tail)));
+        }
+        var service = fixture.service;
+        var latest = service.getSession(OWNER, sessionId, null);
+        assertThat(latest.messages()).hasSize(40);
+        assertThat(latest.sourceSummaries()).hasSize(20);
+        var first = (QaViews.UserMessageView) latest.messages().getFirst();
+        assertThat(first.text()).isEqualTo("问题 3");
+        UUID cursor = first.parentMessageId();
+        var older = service.getSession(OWNER, sessionId, cursor);
+        assertThat(older.tailAnswerVersionId()).isEqualTo(cursor);
+        assertThat(older.messages()).hasSize(4);
+        assertThat(older.sourceSummaries()).hasSize(2);
+        assertThat(((QaViews.UserMessageView) older.messages().getFirst()).parentMessageId()).isNull();
+        assertThat(service.getSession(OWNER, sessionId, null).tailAnswerVersionId()).isEqualTo(tail);
+        assertThat(fixture.ports.readStreamCursor(OWNER, sessionId).access().historyRevision()).isEqualTo(44);
+        assertThatThrownBy(() -> service.getSession(OTHER, sessionId, cursor))
+                .isInstanceOfSatisfying(QaFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
+        assertThatThrownBy(() -> fixture.ports.readStreamCursor(OTHER, sessionId))
+                .isInstanceOfSatisfying(QaFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
+        ask(sessionId, "继续", tail, latest.historyRevision());
+        assertThat(fixture.intake.createdFor(sessionId).getLast().orderedContext()).hasSize(45);
+    }
+
+    @Test
     void completesAnswerAndAppendsStalePathAskWithRefresh() {
         QaSessionService service = fixture.service;
         QaViews.SessionSnapshot session = createDirect(service);

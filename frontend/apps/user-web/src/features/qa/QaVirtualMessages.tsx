@@ -25,6 +25,8 @@ export function QaVirtualMessages({
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 160,
     overscan: 4,
+    anchorTo: "end",
+    useAnimationFrameWithResizeObserver: true,
     getItemKey: (index) => messages[index]?.messageId ?? index,
   });
 

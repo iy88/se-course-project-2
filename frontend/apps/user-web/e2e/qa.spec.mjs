@@ -615,6 +615,11 @@ test("切换和直接打开长会话时定位到末尾，手动上翻后可回�
     element.dispatchEvent(new Event("scroll"));
   });
   await expect(page.getByRole("button", { name: "回到最新" })).toBeVisible();
+  await expect(page.getByText("第 11 个问题", { exact: true })).toBeInViewport();
+  await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(1000);
+  await scroll.evaluate((element) => {
+    element.scrollTop = 0;
+  });
   await expect(page.getByText("第 1 个问题", { exact: true })).toBeInViewport();
   await page.getByRole("button", { name: "回到最新" }).click();
   await expectLatestAnswer(page);
@@ -825,18 +830,94 @@ test("千条长历史仅挂载视口消息并滚动到最新", async ({ page }) 
     }),
     { title: "千条长历史" },
   );
+  const path = `/api/v1/qa/sessions/${QA_IDS.earlierSession}`;
+  const reads = () => qa.state.requests.filter((request) => request.pathname === path);
+  qa.scriptStream(QA_IDS.earlierSession, () =>
+    sseFrame("1000", "sync", { historyRevision: "1000" }),
+  );
+  const initial = page.waitForResponse((response) => response.url().endsWith(path));
   await page.goto(`/qa/${QA_IDS.earlierSession}`);
-  await expect(page.getByText("第 500 个回答。")).toBeVisible();
-  await expect(page.locator(".qa-message-slot [data-message-id]").first()).toBeVisible();
+  expect((await (await initial).json()).messages).toHaveLength(40);
+  await expect(page.getByText("第 500 个回答。")).toBeInViewport();
+  await expect.poll(() => qa.state.streamConnections.get(QA_IDS.earlierSession)).toBeGreaterThan(0);
+  const events = qa.state.requests.find((request) => request.pathname === path + "/events");
+  expect(events.headers["x-qa-stream-mode"]).toBe("incremental");
+  expect(reads()).toHaveLength(1);
   const mounted = await page.locator(".qa-message-slot").count();
   expect(mounted).toBeGreaterThan(0);
-  expect(mounted).toBeLessThan(80);
+  expect(mounted).toBeLessThan(40);
   const scroll = page.locator(".qa-message-scroll");
+  await page.route(
+    "**/qa/sessions/*?answerVersionId=*",
+    (route) =>
+      route.fulfill({ status: 503, json: { code: "DEPENDENCY_UNAVAILABLE", message: "暂不可用" } }),
+    { times: 1 },
+  );
+  await scroll.evaluate((node) => {
+    node.scrollTop = 0;
+  });
+  const retry = page.getByRole("button", { name: "加载失败，点击重试" });
+  await expect(retry).toBeVisible();
+  const first = page.getByText("第 481 个问题", { exact: true });
+  await expect(first).toBeInViewport();
+  const before = await first.evaluate((node) => node.getBoundingClientRect().top);
+  await retry.click();
+  await expect.poll(() => scroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(1000);
+  await expect(first).toBeInViewport();
   await expect
-    .poll(async () =>
-      scroll.evaluate((element) => element.scrollHeight > element.clientHeight * 20),
-    )
-    .toBe(true);
+    .poll(() => first.evaluate((node) => node.getBoundingClientRect().top))
+    .toBeCloseTo(before, 0);
+  expect(reads().map((request) => request.query.answerVersionId)).toEqual([
+    undefined,
+    messages[959].messageId,
+  ]);
+  await scroll.evaluate((node) => {
+    node.scrollTop = 0;
+  });
+  await expect.poll(() => scroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(1000);
+  await expect(page.getByText("第 461 个问题", { exact: true })).toBeInViewport();
+  expect(reads()[2].query.answerVersionId).toBe(messages[919].messageId);
+  await page.getByRole("button", { name: "回到最新" }).click();
+  await expect(page.getByText("第 500 个回答。")).toBeInViewport();
+});
+
+test("增量 SSE 只在序号或历史版本落后时补取尾页，再按序应用后续增量", async ({ page }) => {
+  const { qa } = await setup(page);
+  const path = `/api/v1/qa/sessions/${QA_IDS.session}`;
+  qa.scriptStream(QA_IDS.session, ({ connection, snapshot }) => {
+    if (connection === 1) {
+      qa.seedSession({
+        ...snapshot,
+        historyRevision: "3",
+        throughSeq: "3",
+        messages: [userMessage(), assistantMessage({ content: "新分支", status: "RUNNING" })],
+      });
+      return (
+        sseFrame("2", "sync", { historyRevision: "2" }) +
+        sseFrame("3", "sync", {}) +
+        sseFrame("4", "delta", {
+          answerVersionId: QA_IDS.answer,
+          channel: "CONTENT",
+          textAppend: "继续。",
+        })
+      );
+    }
+    if (connection === 2) {
+      qa.seedSession({
+        ...snapshot,
+        historyRevision: "4",
+        throughSeq: "4",
+        messages: [userMessage(), assistantMessage({ content: "版本已刷新。" })],
+      });
+      return sseFrame("4", "sync", { historyRevision: "4" });
+    }
+    return sseFrame("4", "sync", { historyRevision: "4" });
+  });
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.getByText("新分支继续。")).toBeVisible();
+  await expect(page.getByText("版本已刷新。")).toBeVisible();
+  await expect.poll(() => qa.state.streamConnections.get(QA_IDS.session)).toBeGreaterThanOrEqual(3);
+  expect(qa.state.requests.filter((request) => request.pathname === path)).toHaveLength(3);
 });
 
 test("新对话的输入框、附件提示与额度刷新不创建会话", async ({ page }) => {
@@ -847,9 +928,13 @@ test("新对话的输入框、附件提示与额度刷新不创建会话", async
   await expect(editor).toHaveCSS("outline-style", "none");
   const attach = page.getByRole("button", { name: "添加附件" });
   const hint = page.locator(".qa-attachment-hint");
+  await expect(page.getByRole("button", { name: /上下文用量/ })).toHaveCount(0);
+  await expect(attach).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(hint).toBeHidden();
   await attach.hover();
+  await expect(attach).toHaveCSS("background-color", "rgb(234, 243, 255)");
   await expect(hint).toBeVisible();
+  await expect(hint).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect(hint).toContainText("最多 20 个，每个不超过 100 MiB");
   await expect(hint).toContainText("PDF、DOCX、PPTX、XLSX、TXT、MD、CSV、PNG、JPG、JPEG");
   await editor.focus();

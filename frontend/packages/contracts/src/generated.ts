@@ -2089,7 +2089,7 @@ export interface paths {
         };
         /**
          * QA-05 read owned QA session snapshot
-         * @description Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose one raw thinking field (null when the provider returned no thinking) and one raw content string. Every assistant message carries its frozen generationOptions, and the snapshot always exposes verified generationOptionsCapabilities for new inputs.
+         * @description Read at most 20 turns ending at the current or selected answer, with page-local citations and sibling navigation. To load older turns, pass the first question’s non-null parentMessageId as answerVersionId. Historical pages do not replace live session metadata or advance the event cursor. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose one raw thinking field (null when the provider returned no thinking) and one raw content string. Every assistant message carries its frozen generationOptions, and the snapshot always exposes verified generationOptionsCapabilities for new inputs.
          */
         get: operations["getQaSession"];
         put?: never;
@@ -2133,7 +2133,7 @@ export interface paths {
         };
         /**
          * QA-03 subscribe QA session SSE
-         * @description On initial connection and reconnect, send the current cumulative snapshot first. Validate Last-Event-ID when supplied. Resume after the snapshot sequence regardless of the client cursor. Recheck ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. Closing the connection does not cancel generation.
+         * @description With X-QA-Stream-Mode set to incremental, open, reconnect and gap recovery send only sync with the current sequence and historyRevision. A path change sends sync with its sequence and empty data. Refresh the latest HTTP page only when behind, including a revision change at the same sequence. Without this header snapshot and path_changed carry at most 20 turns. Validate Last-Event-ID when supplied. Resume after the snapshot sequence regardless of the client cursor. Recheck ownership and deletion watermark before each batch. snapshot replaces the latest page; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. Closing the connection does not cancel generation.
          */
         get: operations["streamQaSessionEvents"];
         put?: never;
@@ -4615,8 +4615,9 @@ export interface components {
             activeGeneration: components["schemas"]["QaActiveGeneration"] | null;
             archivedAt: string | null;
             archiveReason: string | null;
+            /** @description Up to 20 consecutive question/answer pairs in chronological order. The first question’s parentMessageId is the inclusive answerVersionId cursor for the preceding page, or null at the root. */
             messages: components["schemas"]["QaMessage"][];
-            /** @description Full answer-basis citation views for the snapshot path, each with a stable answer-scoped ordinal; finalCitations on terminal events is only the cited subset. */
+            /** @description Full answer-basis citation views for the returned page, each with a stable answer-scoped ordinal; finalCitations on terminal events is only the cited subset. */
             sourceSummaries: components["schemas"]["CitationView"][];
             contextUsage: components["schemas"]["ContextUsage"];
             siblings: components["schemas"]["QaSiblingNavigation"][];
@@ -4811,7 +4812,17 @@ export interface components {
             citations: components["schemas"]["CitationView"][];
         };
         /** @enum {string} */
-        QaSseEventName: "snapshot" | "path_changed" | "sources" | "delta" | "completed" | "failed" | "query_usage_updated" | "session_deleted" | "subscription_closed";
+        QaSseEventName: "sync" | "snapshot" | "path_changed" | "sources" | "delta" | "completed" | "failed" | "query_usage_updated" | "session_deleted" | "subscription_closed";
+        QaSseSyncEvent: {
+            /** @description Unsigned decimal integer encoded as a string. */
+            id: string;
+            /** @constant */
+            event: "sync";
+            data: {
+                /** @description Unsigned decimal integer encoded as a string. */
+                historyRevision?: string;
+            };
+        };
         QaSseSnapshotEvent: {
             /** @description Unsigned decimal integer encoded as a string. */
             id: string;
@@ -4941,7 +4952,7 @@ export interface components {
             event: "subscription_closed";
             data: Record<string, never>;
         };
-        QaSseEvent: components["schemas"]["QaSseSnapshotEvent"] | components["schemas"]["QaSsePathChangedEvent"] | components["schemas"]["QaSseSourcesEvent"] | components["schemas"]["QaSseDeltaEvent"] | components["schemas"]["QaSseCompletedEvent"] | components["schemas"]["QaSseFailedEvent"] | components["schemas"]["QaSseQueryUsageUpdatedEvent"] | components["schemas"]["QaSseSessionDeletedEvent"] | components["schemas"]["QaSseSubscriptionClosedEvent"];
+        QaSseEvent: components["schemas"]["QaSseSyncEvent"] | components["schemas"]["QaSseSnapshotEvent"] | components["schemas"]["QaSsePathChangedEvent"] | components["schemas"]["QaSseSourcesEvent"] | components["schemas"]["QaSseDeltaEvent"] | components["schemas"]["QaSseCompletedEvent"] | components["schemas"]["QaSseFailedEvent"] | components["schemas"]["QaSseQueryUsageUpdatedEvent"] | components["schemas"]["QaSseSessionDeletedEvent"] | components["schemas"]["QaSseSubscriptionClosedEvent"];
         /** @enum {string} */
         BudgetMode: "STUDENT_OR_TEACHER" | "ADMIN_EXEMPT";
         /** @enum {string} */
@@ -10039,6 +10050,7 @@ export interface operations {
             query?: never;
             header?: {
                 "Last-Event-ID"?: string;
+                "X-QA-Stream-Mode"?: "incremental";
             };
             path: {
                 sessionId: string;

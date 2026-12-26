@@ -21,6 +21,7 @@ export function buildMessageAreaProps(
 ): QaMessageListContentProps {
   return {
     snapshot: gateway.snapshot,
+    olderMessages: gateway.conversation.olderMessages,
     loadingSession,
     loadError: gateway.conversation.loadError,
     generating,
@@ -66,7 +67,7 @@ export function buildComposerProps(
     onAttachmentBusyChange: composer.setAttachmentBusy,
     ensureSession: gateway.ensureSession,
     onSubmit: composer.submitGeneration,
-    contextUsage: gateway.snapshot?.contextUsage ?? null,
+    contextUsage: gateway.snapshot?.messages.length ? gateway.snapshot.contextUsage : null,
     streamStatus: gateway.conversation.streamStatus,
     error,
     onEditRejectedAnswer:

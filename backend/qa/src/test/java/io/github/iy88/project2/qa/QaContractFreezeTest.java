@@ -250,6 +250,11 @@ class QaContractFreezeTest {
             }
 
             @Override
+            public QaPorts.StreamCursor readStreamCursor(UUID actorId, UUID sid) {
+                return new QaPorts.StreamCursor(new QaPorts.AccessStamp(ownerId, 7L, 5L), 9L);
+            }
+
+            @Override
             public QaPorts.ConsistentSnapshot readConsistentSnapshot(UUID actorIdValue, UUID sid,
                     UUID answerVersionId) {
                 return new QaPorts.ConsistentSnapshot(snapshot, new QaPorts.AccessStamp(ownerId, 7L, 5L), 9L);
