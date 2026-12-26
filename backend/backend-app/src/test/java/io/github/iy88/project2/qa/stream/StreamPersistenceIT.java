@@ -34,6 +34,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class StreamPersistenceIT {
     private static final StreamPayloadCodec CODEC = new StreamPayloadCodec();
 
+    private static PGSimpleDataSource source;
     private static SessionFactory sessionFactory;
     private static EntityManager entityManager;
     private static StreamRepository repository;
@@ -46,7 +47,7 @@ class StreamPersistenceIT {
         String url = System.getenv("I02_PG_TEST_URL");
         assumeTrue(url != null
                 && url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/issue81_scope_it"));
-        var source = new PGSimpleDataSource();
+        source = new PGSimpleDataSource();
         source.setURL(url);
         source.setUser(System.getenv("I02_PG_TEST_USERNAME"));
         source.setPassword(System.getenv("I02_PG_TEST_PASSWORD"));
@@ -289,6 +290,49 @@ class StreamPersistenceIT {
         assertThat(prune(session, base.plusSeconds(10), 5)).isZero();
         assertThatThrownBy(() -> prune(session, base, 0))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void publicationAndAdmissionSerializeBeforeAnyModelCall() throws Exception {
+        try (var probe = new QaPublicationProbe(source)) {
+            probe.checkAdmissionOrder();
+        }
+    }
+
+    @Test
+    void replacedContentAndLastUnbindingArchiveThroughRealHistoryReads() throws Exception {
+        try (var probe = new QaPublicationProbe(source)) {
+            probe.checkArchives();
+        }
+    }
+
+    static void seedCompleted(UUID session, UUID answer, UUID actor, UUID course, UUID material, SectionRef ref) {
+        transactions.executeWithoutResult(status -> {
+            fixtureSession(session, UUID.randomUUID(), answer);
+            outputStore.openOutputMessageInTx(answer);
+            outputStore.appendChannelInTx(answer, StreamEvents.CHANNEL_CONTENT, "original answer");
+            outputStore.sealOutputMessageInTx(answer, "COMPLETED");
+            if (material == null) {
+                repository.persistSources(new StreamEvents.Sources(answer, false, List.of(), List.of(),
+                        List.of(), List.of(), List.of(ref)));
+            } else {
+                UUID version = UUID.randomUUID();
+                UUID file = UUID.randomUUID();
+                fixtureMaterial(material, version, file);
+                var view = new QaViews.CitationView(UUID.randomUUID(), answer, material, version, file,
+                        "Notes", "a.pdf", "A", List.of(), "AVAILABLE", 1);
+                repository.persistSources(new StreamEvents.Sources(answer, true, List.of(version),
+                        List.of(), List.of(view), List.of()));
+            }
+            entityManager.createNativeQuery("UPDATE qa_answer_version SET state = 'COMPLETED', ended_at = now() WHERE id = ?")
+                    .setParameter(1, answer).executeUpdate();
+            entityManager.createNativeQuery("""
+                    UPDATE qa_session SET owner_id = ?, active_answer_id = ?, origin_type = 'COURSE', course_id = ?,
+                        origin_snapshot = jsonb_build_object('type', 'COURSE', 'courseId', CAST(? AS text),
+                          'titleSnapshots', jsonb_build_object('courseTitle', 'A')) WHERE id = ?
+                    """).setParameter(1, actor).setParameter(2, answer).setParameter(3, course)
+                    .setParameter(4, course).setParameter(5, session).executeUpdate();
+        });
     }
 
     private static void fixtureSession(UUID session, UUID question, UUID answer) {

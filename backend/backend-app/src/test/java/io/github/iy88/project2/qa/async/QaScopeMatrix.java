@@ -242,6 +242,7 @@ final class QaScopeMatrix {
         verify(fixture.streams()).sources(any(), payload.capture());
         var sources = payload.getValue();
         assertThat(sources.sections().size() + sources.sourceSummaries().size()).isEqualTo(expected.length);
+        fixture.assertAdmittedSections(sources.sections());
         return sources.sections();
     }
 

@@ -99,7 +99,9 @@ final class QaStageGuard {
             checkEvidence(lockEvidence(evidence));
         }
         lockAndValidateGeneration(claim);
-        validateDependencies(dependencySet, stamp);
+        // Check current and replayed publications together, after all material locks and before admission commits.
+        validateDependencies(hasEvidence ? dependencySet.withCurrentSections(evidence.sections()) : dependencySet,
+                stamp);
         if (hasEvidence) {
             checkEvidence(validateLockedEvidence(evidence));
         }

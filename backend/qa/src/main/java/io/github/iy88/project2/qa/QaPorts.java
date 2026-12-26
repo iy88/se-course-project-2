@@ -114,7 +114,16 @@ public interface QaPorts {
     }
 
     record DependencySet(UUID actorId, UUID sessionId, List<MessageRef> path,
-            Set<UUID> attachmentIds, Set<UUID> newAttachmentIds) {
+            Set<UUID> attachmentIds, Set<UUID> newAttachmentIds, List<SectionRef> currentSections) {
+        public DependencySet(UUID actorId, UUID sessionId, List<MessageRef> path,
+                Set<UUID> attachmentIds, Set<UUID> newAttachmentIds) {
+            this(actorId, sessionId, path, attachmentIds, newAttachmentIds, List.of());
+        }
+
+        public DependencySet withCurrentSections(List<SectionRef> sections) {
+            return new DependencySet(actorId, sessionId, path, attachmentIds, newAttachmentIds, sections);
+        }
+
         public DependencySet(UUID actorId, UUID sessionId, List<MessageRef> path, Set<UUID> attachmentIds) {
             this(actorId, sessionId, path, attachmentIds, Set.of());
         }
@@ -123,6 +132,7 @@ public interface QaPorts {
             path = List.copyOf(path);
             attachmentIds = Set.copyOf(attachmentIds);
             newAttachmentIds = Set.copyOf(newAttachmentIds);
+            currentSections = List.copyOf(currentSections);
         }
     }
 

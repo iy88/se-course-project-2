@@ -112,6 +112,25 @@ class QaDependencyAccessTest {
     }
 
     @Test
+    void locksCurrentAndReplayedCourseIdentitiesTogetherIncludingFirstTurn() {
+        var first = new SectionRef(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                "SECTION_BODY", 1L, "model", "scope", "first");
+        var next = new SectionRef(first.courseId(), UUID.randomUUID(), first.sectionId(),
+                "SECTION_BODY", 2L, "model", "scope2", "second");
+        var initial = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of()).withCurrentSections(List.of(first));
+        var published = new CoursePorts.ActiveCourseIdentity(first.courseId(), first.contentId(), 1L);
+        when(courses.lockAndCheckPublications(Set.of(published))).thenReturn(true);
+        assertThat(access.validateLockedDependenciesInTx(initial, access.probe(initial)).state())
+                .isEqualTo(QaPorts.DependencyState.VALID);
+        var follow = dependencies().withCurrentSections(List.of(next));
+        when(content.sentCourseSources(List.of(ANSWER))).thenReturn(List.of(first));
+        assertThat(access.validateLockedDependenciesInTx(follow, access.probe(follow)).reason())
+                .isEqualTo("COURSE_CONTENT_UNAVAILABLE");
+        verify(courses).lockAndCheckPublications(Set.of(published,
+                new CoursePorts.ActiveCourseIdentity(next.courseId(), next.contentId(), 2L)));
+    }
+
+    @Test
     void changedMaterialOrExpiredAttachmentBecomesInvalid() {
         var dependencies = dependencies();
         var stamp = access.probe(dependencies);

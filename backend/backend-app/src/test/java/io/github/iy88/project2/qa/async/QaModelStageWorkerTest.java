@@ -704,6 +704,12 @@ public class QaModelStageWorkerTest {
         when(reads.readFrozenPath(eq(generation.id()), eq(sessionId), any())).thenReturn(path);
     }
 
+    void assertAdmittedSections(List<EvidenceSearchPort.SectionRef> expected) {
+        var admitted = ArgumentCaptor.forClass(QaPorts.DependencySet.class);
+        verify(dependencies, org.mockito.Mockito.atLeastOnce()).validateLockedDependenciesInTx(admitted.capture(), any());
+        assertThat(admitted.getValue().currentSections()).containsExactlyElementsOf(expected);
+    }
+
     List<String> rankedTexts() {
         return ranked.stream().map(RagPipeline.RerankCandidate::text).toList();
     }

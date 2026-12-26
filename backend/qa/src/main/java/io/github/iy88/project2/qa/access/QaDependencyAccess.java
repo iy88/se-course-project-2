@@ -138,7 +138,9 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         List<UUID> answers = dependencies.path().stream().filter(ref -> "ASSISTANT".equals(ref.role()))
                 .map(QaPorts.MessageRef::versionId).distinct().toList();
         Set<CoursePorts.ActiveCourseIdentity> expected = new HashSet<>();
-        for (var ref : contentReader.sentCourseSources(answers)) {
+        var sections = new ArrayList<>(dependencies.currentSections());
+        sections.addAll(contentReader.sentCourseSources(answers));
+        for (var ref : sections) {
             expected.add(new CoursePorts.ActiveCourseIdentity(ref.courseId(), ref.contentId(), ref.publicationEpoch()));
         }
         return expected.isEmpty() || courses.lockAndCheckPublications(expected);
