@@ -18,6 +18,7 @@ CITATION_CASES = "backend/qa/src/test/resources/citation-cases.tsv"
 DESIGN_FIXTURE = "docs/design/implementation-plan/iteration-03/contract-fixtures.json"
 
 DEMO = "backend/maintenance/src/main/resources/demo/"
+BENCHMARK_PROMPT = "experiments/rag-mvp/benchmark/question.txt"
 EXPERIMENTS = ("experiments/rag-mvp/", "experiments/rag-mvp-elasticsearch/")
 
 
@@ -29,11 +30,13 @@ def runtime_asset(path: str, suffix: str) -> bool:
         return suffix in {".png", ".jpg", ".jpeg", ".pdf", ".docx", ".xlsx", ".pptx"}
     if path.startswith("frontend/apps/user-web/public/"):
         return suffix == ".png"
+    if path == BENCHMARK_PROMPT:
+        return True
     if path.startswith("loadtest/resources/prompts/"):
-        return suffix == ".txt"
+        return suffix in {".txt", ".mustache"}
     return path.startswith(EXPERIMENTS) and (
         ("/resources/corpus/" in path and suffix == ".md") or
-        ("/resources/prompts/" in path and suffix == ".txt")
+        ("/resources/prompts/" in path and suffix in {".txt", ".st"})
     )
 
 

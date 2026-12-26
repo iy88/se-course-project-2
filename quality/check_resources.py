@@ -3,9 +3,10 @@
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
-from ci_paths import DEMO, EXPERIMENTS, runtime_asset
+from ci_paths import BENCHMARK_PROMPT, DEMO, EXPERIMENTS, runtime_asset
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,12 +14,12 @@ BUNDLE = ROOT / DEMO
 RECEIPT = BUNDLE / "qa/replay-inputs.json"
 
 
-def content(path: Path) -> bytes:
-    if path.is_symlink() or path.resolve() != path or not path.is_relative_to(ROOT):
+def content(path: Path, root: Path = ROOT) -> bytes:
+    if path.is_symlink() or path.resolve() != path or not path.is_relative_to(root):
         raise ValueError(f"Invalid runtime resource: {path}")
     data = path.read_bytes()
     if not data:
-        raise ValueError(f"Empty runtime resource: {path.relative_to(ROOT)}")
+        raise ValueError(f"Empty runtime resource: {path.relative_to(root)}")
     if path.suffix in {".txt", ".md"}:
         return data.decode("utf-8").replace("\r\n", "\n").encode()
     return data
@@ -54,18 +55,64 @@ def replay_inputs():
         yield group, digest.hexdigest()
 
 
+# ReplayPrompts and the Rust driver share inputs. Both RAG prototypes have the same render contract.
+REPLAY_TEXT = ("answer", "conflict", "control-document", "copy-system", "decoy", "failure",
+               "plan", "primary-document", "question", "reasoning", "record-system", "title")
+REPLAY_TEMPLATES = {"record-question.mustache": {"primary", "control", "question"}}
+RAG_TEMPLATES = {
+    "image.st": {"markers", "locator"},
+    "marker.st": {"reference", "nonce"},
+    "material.st": {"title", "section", "text"},
+    "passage.st": {"marker", "material"},
+    "question.st": {"question", "context"},
+}
+
+
+def read_prompt(folder, name):
+    path = folder / name
+    text = content(path, folder).decode("utf-8").strip()
+    if not text or "\0" in text:
+        raise ValueError(f"Invalid prompt: {path}")
+    return text
+
+
+def verify_templates(folder, templates):
+    for name, fields in templates.items():
+        text = read_prompt(folder, name)
+        pattern = r"\{\{\s*(\w+)\s*\}\}" if name.endswith(".mustache") else r"\{(\w+)\}"
+        if set(re.findall(pattern, text)) != fields or re.search(r"[{}]", re.sub(pattern, "", text)):
+            raise ValueError(f"Invalid template parameters: {folder / name}, expected {sorted(fields)}")
+
+
+def verify_prompts(root):
+    read_prompt(root, BENCHMARK_PROMPT)
+    replay = root / "loadtest/resources/prompts"
+    texts = {name: read_prompt(replay, name + ".txt") for name in REPLAY_TEXT}
+    plan = json.loads(texts["plan"])
+    queries = plan.get("subqueries") if isinstance(plan, dict) else None
+    if not isinstance(queries, list) or not queries or any(
+        not isinstance(item, dict) or not isinstance(item.get("query"), str) or not item["query"].strip()
+        for item in queries
+    ):
+        raise ValueError(f"Invalid subqueries in {replay / 'plan.txt'}")
+    verify_templates(replay, REPLAY_TEMPLATES)
+    for app in EXPERIMENTS:
+        folder = root / app / "server/src/main/resources/prompts"
+        for name in ("system.txt", "empty.txt"):
+            read_prompt(folder, name)
+        verify_templates(folder, RAG_TEMPLATES)
+
+
 def verify_resources():
     public = ROOT / "frontend/apps/user-web/public"
     for icon in json.loads((public / "manifest.webmanifest").read_text(encoding="utf-8"))["icons"]:
         image(public / icon["src"].lstrip("/"))
-    folders = [(ROOT / "loadtest/resources/prompts", "*.txt")]
+    verify_prompts(ROOT)
     for app in EXPERIMENTS:
-        base = ROOT / app / "server/src/main/resources"
-        folders.extend([(base / "prompts", "*.txt"), (base / "corpus", "*.md")])
-    for path, pattern in folders:
-        files = list(path.glob(pattern))
+        folder = ROOT / app / "server/src/main/resources/corpus"
+        files = list(folder.glob("*.md"))
         if not files or any(not content(file).strip() for file in files):
-            raise ValueError(f"Missing or blank resources under {path.relative_to(ROOT)}")
+            raise ValueError(f"Missing or blank resources under {folder.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

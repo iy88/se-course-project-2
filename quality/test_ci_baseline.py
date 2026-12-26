@@ -4,6 +4,7 @@ from contextlib import chdir
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,8 @@ from unittest.mock import patch
 import yaml
 
 from backend_shards import QUALITY
+from check_resources import verify_prompts
+from ci_paths import EXPERIMENTS, changed_areas
 from ci_scope import AREAS, job_areas, reconcile, select
 
 
@@ -27,6 +30,34 @@ def commit(path):
     git("add", path)
     git("commit", "-qm", path)
     return git("rev-parse", "HEAD")
+
+
+class PackagedPromptTest(unittest.TestCase):
+    def test_single_missing_or_broken_input_fails_the_selected_check(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        replay = Path("loadtest/resources/prompts")
+        experiments = [Path(app) / "server/src/main/resources/prompts" for app in EXPERIMENTS]
+        for folder in [replay, *experiments]:
+            shutil.copytree(QUALITY.parent / folder, root / folder)
+        benchmark = Path("experiments/rag-mvp/benchmark/question.txt")
+        (root / benchmark.parent).mkdir(parents=True)
+        shutil.copyfile(QUALITY.parent / benchmark, root / benchmark)
+        verify_prompts(root)
+        for path in (benchmark, replay / "reasoning.txt", replay / "record-question.mustache",
+                     experiments[0] / "system.txt", experiments[1] / "empty.txt",
+                     experiments[0] / "material.st", experiments[1] / "question.st"):
+            with self.subTest(path=path):
+                self.assertEqual(changed_areas([path.as_posix()]), {"tooling"})
+                file = root / path
+                original = file.read_bytes()
+                file.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    verify_prompts(root)
+                file.write_bytes(b" " if path.suffix == ".txt" else b"{{unknown}}")
+                with self.assertRaises(ValueError):
+                    verify_prompts(root)
+                file.write_bytes(original)
+        verify_prompts(root)
 
 
 class BaselineTest(unittest.TestCase):
