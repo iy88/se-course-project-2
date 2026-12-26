@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { courseHref } from "@project2/api-client";
 import type { Identity } from "../../identity";
 import { sessionIdentity, useSessionState } from "../../session";
@@ -15,6 +15,7 @@ import {
   type Target,
 } from "./api";
 import { AskPractice, FavoriteButton, NotebookButton } from "./PracticeActions";
+import { AnswerGuide, jump } from "./AnswerGuide";
 import { QuestionCard } from "./QuestionCard";
 import "./practice.css";
 
@@ -28,11 +29,6 @@ type SheetProps = {
   latest: boolean;
   available: boolean;
 };
-function jump(index: number) {
-  const node = document.getElementById(`task-${index}`);
-  node?.focus({ preventScroll: true });
-  node?.scrollIntoView({ block: "start" });
-}
 function SheetHeading({ identity, target, favorite, latest, result, available }: SheetProps) {
   const { courseId, sectionId, courseName, sectionTitle } = target;
   return (
@@ -62,68 +58,14 @@ function SheetHeading({ identity, target, favorite, latest, result, available }:
     </header>
   );
 }
-function answerMark(index: number, choices: number[], result?: Result) {
-  if (result) return result.questions[index]?.answer === choices[index] ? "correct" : "wrong";
-  return typeof choices[index] === "number" ? "chosen" : "none";
-}
-function AnswerGuide({
-  choices,
-  total,
-  result,
-  children,
-}: {
-  choices: number[];
-  total: number;
-  result?: Result;
-  children: React.ReactNode;
-}) {
-  const done = choices.filter(Number.isInteger).length;
-  const correct = result?.summary.correctCount;
-  return (
-    <aside className="work-guide">
-      {correct != null ? (
-        <div className="work-counts" role="status">
-          <span className="work-correct">
-            正确 <b>{correct}</b>
-          </span>
-          <span className="work-wrong">
-            错误 <b>{total - correct}</b>
-          </span>
-        </div>
-      ) : (
-        <>
-          <h2>
-            答题进度{" "}
-            <span>
-              {done} / {total}
-            </span>
-          </h2>
-          <progress max={total} value={done} aria-label="已答题数" />
-        </>
-      )}
-      <nav aria-label="答题卡">
-        {Array.from({ length: total }, (_, i) => {
-          const status = answerMark(i, choices, result);
-          const label = { chosen: "已作答", none: "未作答", correct: "正确", wrong: "错误" }[
-            status
-          ];
-          return (
-            <button
-              type="button"
-              key={i}
-              data-mark={status}
-              aria-label={`第 ${i + 1} 题，${label}`}
-              onClick={() => jump(i)}
-            >
-              {i + 1}
-            </button>
-          );
-        })}
-      </nav>
-      {children}
-      <a href="/practice-history">练习记录</a>
-    </aside>
-  );
+function useQuestionAnchor(attemptId?: string | null) {
+  useEffect(() => {
+    const hash = /^#task-(\d{1,2})$/u.exec(window.location.hash);
+    if (!hash) return;
+    // The requested question mounts only after the attempt has been loaded.
+    const frame = requestAnimationFrame(() => jump(Number(hash[1])));
+    return () => cancelAnimationFrame(frame);
+  }, [attemptId]);
 }
 function AnswerSheet(props: SheetProps) {
   const { identity, target, result, questions, latest, available } = props;
@@ -132,6 +74,7 @@ function AnswerSheet(props: SheetProps) {
   const [missing, setMissing] = useState(false);
   const choices = result?.selections ?? answers;
   const attemptId = result?.summary.attemptId;
+  useQuestionAnchor(attemptId);
   const mistakes = usePaperMistakes(identity, target.versionId, !!attemptId);
   const blank = questions.findIndex((_, i) => choices[i] === undefined);
   function submit() {
@@ -252,7 +195,7 @@ function SheetQuery({
   }
   return (
     <AnswerSheet
-      key={target.versionId}
+      key={attemptId ?? target.versionId}
       identity={identity}
       result={result}
       questions={questions}

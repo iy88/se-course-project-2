@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { LoadingScreen } from "../components/StatusPanel";
+import { PracticeRevision } from "../features/course-review/ReviewPractices";
 import { DecisionForm } from "../features/course-review/DecisionForm";
 import { courseReviewApi } from "../features/course-review/api";
 import { courseReviewErrorMessage } from "../features/course-review/messages";
@@ -65,11 +66,17 @@ export function CourseReviewDetailPage({
       </div>
       <ReviewRequestMeta request={request} courseName={courseName} />
       <PublicationStatusSection request={request} />
-      <ReviewDiffSummary diff={diff} />
-      <ReviewCoverComparison candidate={value.candidate} previous={value.previous} />
-      <TaxonomyView detail={value} />
-      <AttachedMaterialsSection materials={value.attachedMaterials} />
-      <ReviewCandidateContent candidate={value.candidate} diff={diff} />
+      {request.type === "PRACTICE_UPDATE" ? (
+        <PracticeRevision detail={value} />
+      ) : (
+        <>
+          <ReviewDiffSummary diff={diff} />
+          <ReviewCoverComparison candidate={value.candidate} previous={value.previous} />
+          <TaxonomyView detail={value} />
+          <AttachedMaterialsSection materials={value.attachedMaterials} />
+          <ReviewCandidateContent candidate={value.candidate} diff={diff} />
+        </>
+      )}
       <PreviousSnapshotSection previous={value.previous} />
       <DecisionForm
         key={`${request.requestId}-${request.status}-${request.targetRevision ?? ""}`}

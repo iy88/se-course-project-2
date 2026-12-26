@@ -134,7 +134,7 @@ function QuestionField({
   const stem = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   return (
-    <article className="paper-edit-item">
+    <article id={item.id} className="paper-edit-item">
       <header>
         <strong>
           {index + 1} · {item.kind === "SINGLE" ? "单选题" : "判断题"}
@@ -351,6 +351,15 @@ function PracticeFooter({
   onRefresh: Props["onRefresh"];
 }) {
   const { error, message, conflict, change, busy, items, choose, target, local, save } = state;
+  function add(kind: Item["kind"]) {
+    const item = blank(kind);
+    change([...items, item]);
+    requestAnimationFrame(() => {
+      const card = document.getElementById(item.id);
+      card?.querySelector("textarea")?.focus({ preventScroll: true });
+      card?.scrollIntoView({ block: "center" });
+    });
+  }
   return (
     <footer>
       {error && (
@@ -363,14 +372,14 @@ function PracticeFooter({
         <button
           className="button button-secondary"
           disabled={busy || items.length >= 40}
-          onClick={() => change([...items, blank("SINGLE")])}
+          onClick={() => add("SINGLE")}
         >
           ＋ 单选题
         </button>
         <button
           className="button button-secondary"
           disabled={busy || items.length >= 40}
-          onClick={() => change([...items, blank("BOOLEAN")])}
+          onClick={() => add("BOOLEAN")}
         >
           ＋ 判断题
         </button>

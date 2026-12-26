@@ -258,7 +258,7 @@ test("部分重置冲突整批未生效，刷新后重新确认并使用新键",
   await expect(button(page, "重置所选额度")).toBeDisabled();
   const refreshedRow = rowFor(page, selectedEmail);
   await expect(refreshedRow.locator('td[data-field="额度状态"]')).toContainText("5 小时已用完");
-  await expect(refreshedRow.locator('td[data-field="5 小时"]')).toContainText("剩余 0");
+  await expect(refreshedRow.locator('td[data-field="5 小时"]')).toContainText("剩余 0.00");
   await expect(refreshedRow.locator('td[data-field="5 小时"]')).toContainText("已耗尽");
 
   await checkboxIn(refreshedRow).check();
@@ -406,7 +406,7 @@ test("策略二次确认、空 updatedBy 可读及个人用量详情", async ({ 
   await page.getByLabel("操作原因").fill("调整学生额度");
   await capture(page, "policy");
   await button(page, "下一步").click();
-  await expect(page.getByRole("dialog")).toContainText("新额度：5 小时 12，7 天 80");
+  await expect(page.getByRole("dialog")).toContainText("新额度：5 小时 12.00，7 天 80.00");
   await expect(page.getByRole("dialog").getByText(/重置全部账号额度.*不可撤销/)).toBeVisible();
   expect(writes).toHaveLength(0);
   await button(page, "确认更新并重置").click();
@@ -501,12 +501,12 @@ test("列表摘要与详情同口径展示已结算、剩余、在途、暂占�
   const shortCell = row.locator('td[data-field="5 小时"]');
   const weekCell = row.locator('td[data-field="7 天"]');
   const stateCell = row.locator('td[data-field="额度状态"]');
-  await expect(shortCell).toContainText("已结算 4");
-  await expect(shortCell).toContainText("剩余 0");
-  await expect(shortCell).toContainText("在途 6");
+  await expect(shortCell).toContainText("已结算 4.00");
+  await expect(shortCell).toContainText("剩余 0.00");
+  await expect(shortCell).toContainText("在途 6.00");
   await expect(shortCell).toContainText("额度暂被占用");
-  await expect(weekCell).toContainText("已结算 80");
-  await expect(weekCell).toContainText("剩余 0");
+  await expect(weekCell).toContainText("已结算 80.00");
+  await expect(weekCell).toContainText("剩余 0.00");
   await expect(weekCell).toContainText("已耗尽");
   await expect(stateCell).toContainText("5 小时已用完");
   await expect(stateCell).toContainText("策略 7 · 全局 3 · 账号 5");
@@ -549,12 +549,12 @@ test("列表摘要与详情同口径展示已结算、剩余、在途、暂占�
   const shortWindow = detail.getByRole("article", { name: "5 小时滚动额度" });
   const weekWindow = detail.getByRole("article", { name: "7 天滚动额度" });
   await expect(shortWindow.getByRole("progressbar")).toHaveAttribute("value", "0.4");
-  await expect(shortWindow).toContainText("已用 4 credits");
-  await expect(shortWindow).toContainText("在途6 credits");
-  await expect(shortWindow).toContainText("当前可用0 credits");
+  await expect(shortWindow).toContainText("已用 4.00 credits");
+  await expect(shortWindow).toContainText("在途6.00 credits");
+  await expect(shortWindow).toContainText("当前可用0.00 credits");
   await expect(shortWindow).toContainText("额度暂被占用");
   await expect(weekWindow.getByRole("progressbar")).toHaveAttribute("value", "1");
-  await expect(weekWindow).toContainText("已用 80 credits");
+  await expect(weekWindow).toContainText("已用 80.00 credits");
   await expect(weekWindow).toContainText("已用完");
   await expect(detail).toContainText("最近使用 —");
 });
