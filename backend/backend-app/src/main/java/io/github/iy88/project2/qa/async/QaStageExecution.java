@@ -168,8 +168,8 @@ final class QaStageExecution {
         List<RagPipeline.QueryVector> vectors = embeddingVectors(question, embedding, plan, rewrite);
         RagPipeline.RetrievalCandidates retrieved =
                 ragPipeline.retrieveCandidates(path, request(claim), vectors, retrieval);
-        var evidence = RagPipeline.rerankRevalidation(path, retrieved.candidates());
-        var candidates = RagPipeline.candidatesForRerank(retrieved.candidates());
+        var evidence = RagPipeline.rerankRevalidation(path, retrieved.candidates(), retrieved.sections());
+        var candidates = RagPipeline.candidatesForRerank(retrieved.candidates(), retrieved.sections());
         String rerankQuery = rerankQuery(question, plan);
         String fingerprint = GenerationStageFingerprints.rerank(rerankQuery, embedding.fingerprint(),
                 candidates);
@@ -191,7 +191,8 @@ final class QaStageExecution {
                 .toList();
         String payload = resultCodec.encodeRerank(new GenerationStageResultCodec.Rerank(fingerprint,
                 embedding.fingerprint(), candidateRefs, scores, retrieved.sources(),
-                plan == null ? null : plan.fingerprint(), !rerankQuery.equals(question)));
+                plan == null ? null : plan.fingerprint(), !rerankQuery.equals(question),
+                retrieved.sections().stream().map(EvidenceSearchPort.SectionPassage::ref).toList()));
         return QaStageOutcome.succeeded(fingerprint, fingerprint, payload);
     }
 
@@ -212,10 +213,12 @@ final class QaStageExecution {
         RagPipeline.Request request = request(claim);
         List<CandidateRef> references = rerank.candidates();
         List<EvidenceSearchPort.Evidence> restored = ragPipeline.restoreCandidates(references);
+        var sections = rerank.sections().isEmpty() ? List.<EvidenceSearchPort.SectionPassage>of()
+                : ragPipeline.restoreSections(path, rerank.sections());
         if (!matchesCandidateReferences(references, restored)
                 || !GenerationStageFingerprints.rerank(
                         rerank.contextualQuery() ? rerankQuery(question, plan) : question, embedding.fingerprint(),
-                        RagPipeline.candidatesForRerank(restored)).equals(rerank.fingerprint())) {
+                        RagPipeline.candidatesForRerank(restored, sections)).equals(rerank.fingerprint())) {
             throw new GenerationWorkFailure(QaModelStageWorker.FINGERPRINT_MISMATCH, false);
         }
         RetrievalContext selection = new RetrievalContext(settings.retrievalOptions(),
@@ -223,7 +226,7 @@ final class QaStageExecution {
         RagPipeline.Outcome outcome = ragPipeline.prepareFromCandidates(path, request, restored,
                 (query, candidates) -> rerank.scores().stream()
                         .map(score -> new RagPipeline.RerankScore(score.evidenceId(), score.score()))
-                        .toList(), evidence -> { }, selection, rerank.sources());
+                        .toList(), evidence -> { }, selection, rerank.sources(), sections);
         guard.checkDeadline(deadline);
         if (outcome.contextUsage() == null || outcome.contextUsage().usedInputTokens() == null) {
             throw new GenerationWorkFailure(RagException.CONTEXT_COUNT_UNAVAILABLE, false);
@@ -235,7 +238,8 @@ final class QaStageExecution {
         QaPorts.DependencySet generateDependencies = QaStageSupport.dependencies(claim, path);
         EvidenceSearchPort.Revalidation revalidation =
                 ragPipeline.generationRevalidation(path, outcome.evidence());
-        guard.refreshAndValidate(claim, generateDependencies, revalidation);
+        var sent = new EvidenceSearchPort.Revalidation(revalidation.scope(), revalidation.evidence(), outcome.sections());
+        guard.refreshAndValidate(claim, generateDependencies, sent);
         guard.checkDeadline(deadline);
         AtomicBoolean contentDeltaSeen = new AtomicBoolean();
         AtomicBoolean thinkingDeltaSeen = new AtomicBoolean();
@@ -250,11 +254,11 @@ final class QaStageExecution {
         modelGateway.generate(context, outcome.messages(), outcome.contextUsage().usedInputTokens(),
                 deadline, () -> {
                     guard.checkDeadline(deadline);
-                    guard.refreshAndValidate(claim, generateDependencies, revalidation);
+                    guard.refreshAndValidate(claim, generateDependencies, sent);
                     guard.checkDeadline(deadline);
                 }, delta -> {
                     // Keep the send guard free of stream writes. Sources still precede either channel.
-                    publisher.publishSources(outcome.evidence(), fileNames);
+                    publisher.publishSources(outcome.evidence(), fileNames, outcome.sections());
                     if (delta.kind().isContent()) {
                         contentDeltaSeen.set(true);
                     } else if (delta.kind().isThinking()) {
@@ -262,7 +266,7 @@ final class QaStageExecution {
                     }
                     publisher.accept(delta);
                 }, reply -> {
-                    publisher.publishSources(outcome.evidence(), fileNames);
+                    publisher.publishSources(outcome.evidence(), fileNames, outcome.sections());
                     publishFinalAggregate(publisher, reply, contentDeltaSeen.get(),
                             thinkingDeltaSeen.get());
                     publisher.flush();

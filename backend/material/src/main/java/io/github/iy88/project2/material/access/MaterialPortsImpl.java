@@ -307,7 +307,7 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
 
     private static ActiveMaterial active(MaterialActivationFact fact) {
         return new ActiveMaterial(fact.materialId(), fact.versionId(), fact.sourceRevision(),
-                fact.sourceRevision(), fact.fileSetFingerprint(), fact.materialName());
+                fact.sourceRevision(), fact.fileSetFingerprint(), fact.materialName(), fact.mediaType());
     }
 
     private static ActiveMaterial active(MaterialEntity material, MaterialVersionEntity version,
@@ -321,7 +321,7 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
             fingerprint = MaterialExtractions.fingerprint(file);
         }
         return new ActiveMaterial(material.id(), version.id(), material.sourceRevision(),
-                material.sourceRevision(), fingerprint, material.name());
+                material.sourceRevision(), fingerprint, material.name(), file.mediaType());
     }
 
     private static boolean compatible(CoursePorts.DisplayMode mode, String mediaType) {

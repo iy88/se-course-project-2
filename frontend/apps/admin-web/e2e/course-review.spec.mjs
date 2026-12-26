@@ -363,7 +363,8 @@ test("全部课程沿用教师编辑器，保存与章节跳转后恢复原查�
   await page.getByRole("button", { name: "保存课程信息" }).click();
   await expect(page.getByText("课程信息已保存。")).toBeVisible();
   expect(draft.name).toBe("示例课程修订");
-  await page.getByRole("link", { name: "小节正文" }).click();
+  await page.getByRole("tab", { name: "目录结构" }).click();
+  await page.getByRole("link", { name: "小节正文" }).first().click();
   await expect(page.locator(".section-editor-pane")).toContainText("小节正文");
   await page.getByRole("link", { name: "课程设置" }).click();
   await page.getByRole("button", { name: "返回课程列表" }).click();

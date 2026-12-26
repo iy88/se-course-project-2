@@ -526,3 +526,99 @@
   border-radius: 0.5rem;
   justify-content: space-between;
 }
+
+.course-materials :is(header, li, footer) {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.course-materials header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.course-materials select {
+  max-width: 50%;
+  padding: 0.4rem 0.6rem;
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+}
+.course-materials ul {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0;
+}
+.course-materials li {
+  border-bottom: 1px solid var(--line);
+  padding: 0.25rem 0;
+}
+.course-materials li span {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  inline-size: 3.25rem;
+  flex: none;
+  overflow-wrap: anywhere;
+}
+.course-materials li a {
+  flex: 1;
+  color: var(--brand-strong);
+  overflow-wrap: anywhere;
+}
+.course-materials footer {
+  justify-content: flex-end;
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin-top: 0.5rem;
+}
+
+.course-view-tabs,
+.course-materials [role="group"] {
+  display: flex;
+  align-items: center;
+}
+.course-view-tabs {
+  gap: 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+.course-view-tabs button,
+.course-materials [aria-pressed] {
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  font-weight: 500;
+  cursor: pointer;
+}
+.course-view-tabs button {
+  padding: 0.7rem 0.2rem;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.course-view-tabs [aria-selected="true"] {
+  color: var(--brand-strong);
+  border-color: var(--brand);
+  font-weight: 600;
+}
+.course-materials [role="group"] {
+  gap: 0.25rem;
+}
+.course-materials [aria-pressed] {
+  padding: 0.5rem 0.7rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+}
+.course-materials [aria-pressed="true"] {
+  background: var(--brand-50);
+  color: var(--brand-strong);
+  font-weight: 600;
+}
+.course-view-tabs button:hover,
+.course-materials [aria-pressed]:hover {
+  color: var(--brand-strong);
+}
+.course-materials button:disabled {
+  color: var(--muted);
+  cursor: default;
+}

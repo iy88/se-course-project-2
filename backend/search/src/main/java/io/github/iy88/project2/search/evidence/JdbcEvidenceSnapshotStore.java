@@ -29,7 +29,7 @@ public class JdbcEvidenceSnapshotStore implements EvidenceSnapshotStore {
               ON i.kind = s.kind AND i.subject_id = s.subject_id
              AND i.candidate_id = s.candidate_id AND i.publication_epoch = s.publication_epoch
              AND i.attempt = a.attempt
-            WHERE s.kind = 'MATERIAL' AND s.subject_id = ? AND s.candidate_id = ?
+            WHERE s.kind = ? AND s.subject_id = ? AND s.candidate_id = ?
               AND s.publication_epoch = ? AND s.model_generation = ? AND s.chunk_key = ?
             """;
     private final JdbcTemplate jdbc;
@@ -42,20 +42,46 @@ public class JdbcEvidenceSnapshotStore implements EvidenceSnapshotStore {
     @Transactional(readOnly = true)
     public Optional<Row> findMaterialSnapshot(UUID materialId, UUID materialVersionId,
             long publicationEpoch, String modelGeneration, String chunkKey) {
+        return raw("MATERIAL", materialId, materialVersionId, publicationEpoch, modelGeneration, chunkKey)
+                .map(row -> parseRow(row.title(), row.text(), row.locatorJson(), row.documentJson(),
+                        row.sourceRevision(), materialId, materialVersionId, chunkKey));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<EvidenceSearchPort.SectionPassage> findSectionSnapshot(EvidenceSearchPort.SectionRef ref) {
+        return raw("COURSE", ref.courseId(), ref.contentId(), ref.publicationEpoch(),
+                ref.modelGeneration(), ref.chunkKey()).map(row ->
+                        sectionPassage(ref, row.documentJson(), row.text()));
+    }
+
+    static EvidenceSearchPort.SectionPassage sectionPassage(EvidenceSearchPort.SectionRef ref,
+            String documentJson, String text) {
+        var doc = JSON.readValue(documentJson, io.github.iy88.project2.search.index.IndexDocument.class);
+        if (!ref.courseId().equals(doc.courseId()) || !ref.contentId().equals(doc.contentId())
+                || !java.util.Objects.equals(ref.sectionId(), doc.sectionId())
+                || !ref.chunkKey().equals(doc.chunkKey()) || !ref.kind().equals(doc.documentKind())
+                || !text.equals(doc.embeddingText())) {
+            throw new IllegalStateException("Course snapshot identity mismatch");
+        }
+        String title = "SECTION_BODY".equals(ref.kind()) ? doc.sectionTitle() + " · " + doc.title() : doc.title();
+        return new EvidenceSearchPort.SectionPassage(ref, title, text);
+    }
+
+    private Optional<RawRow> raw(String kind, UUID subject, UUID candidate, long epoch,
+            String generation, String chunkKey) {
         List<RawRow> rows = jdbc.query(QUERY,
                 (result, index) -> new RawRow(result.getString("title"), result.getString("text_content"),
                         result.getString("locator_json"), result.getString("document_json"),
                         result.getLong("source_revision")),
-                materialId, materialVersionId, publicationEpoch, modelGeneration, chunkKey);
+                kind, subject, candidate, epoch, generation, chunkKey);
         if (rows.isEmpty()) {
             return Optional.empty();
         }
         if (rows.size() != 1) {
-            throw new IllegalStateException("Material snapshot identity is not unique in the active scope");
+            throw new IllegalStateException("Snapshot identity is not unique in the active scope");
         }
-        RawRow raw = rows.getFirst();
-        return Optional.of(parseRow(raw.title(), raw.text(), raw.locatorJson(), raw.documentJson(),
-                raw.sourceRevision(), materialId, materialVersionId, chunkKey));
+        return Optional.of(rows.getFirst());
     }
 
     static Row parseRow(String title, String text, String locatorJson, String documentJson,

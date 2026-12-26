@@ -1,6 +1,6 @@
 # TASK-001 数据与表设计
 
-表名、字段、键、约束、读写事务和迁移验证属于详细设计。袁尚峰负责问答、索引同步、模型调用、提问活动与 OSS 对象层。用户、课程／节、资料／资料版本、反馈分派、统计聚合和 Flyway 编号使用对应工作包契约。后文用 UUID 表示本包主键，外包标识类型沿用所属模块确认结果。时间使用 `timestamptz`，事件和修订号用 `bigint`，正文用 `text`，可演进的结构化元数据用经应用校验的 `jsonb`。物理结构见文末 V1—V13 清单。PostgreSQL 用 pgvector `vector` 类型保存文档向量但不建 ANN 索引，Elasticsearch 保存可重建检索投影。资料引用与索引统一保存"资料版本＋文件＋文件内定位"，不保存浮动当前版。
+表名、字段、键、约束、读写事务和迁移验证属于详细设计。袁尚峰负责问答、索引同步、模型调用、提问活动与 OSS 对象层。用户、课程／节、资料／资料版本、反馈分派、统计聚合和 Flyway 编号使用对应工作包契约。后文用 UUID 表示本包主键，外包标识类型沿用所属模块确认结果。时间使用 `timestamptz`，事件和修订号用 `bigint`，正文用 `text`，可演进的结构化元数据用经应用校验的 `jsonb`。物理结构见文末迁移表和字段索引。PostgreSQL 用 pgvector `vector` 类型保存文档向量但不建 ANN 索引，Elasticsearch 保存可重建检索投影。资料引用与索引统一保存"资料版本＋文件＋文件内定位"，不保存浮动当前版。
 
 ## 问答、消息和 SSE
 
@@ -48,12 +48,12 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ## 迁移与验证
 
-空库执行 V1—V13 迁移。V10 包含首轮标题任务、恢复索引与终态约束。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。
+空库执行所选发布包的全部迁移。V10 包含首轮标题任务、恢复索引与终态约束。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。
 
 
 ## 迁移表和字段索引
 
-下表按 13 份迁移的 CREATE TABLE 声明列出 124 张表。省略 public 模式前缀。主键按声明顺序列出，其余字段按建表顺序列出。类型、空值、约束、索引、触发器和权限以各节链接的 SQL 为准。维护程序在迁移链之外引导创建的对象不计入此表。
+下表按建表脚本列出 124 张表，后续迁移新增的字段列在对应表的末尾。省略 public 模式前缀。主键按声明顺序列出，其余字段按字段创建顺序列出。类型、空值、约束、索引、触发器和权限以各节链接的 SQL 为准。维护程序在迁移链之外引导创建的对象不计入此表。
 
 ### V1 共享运行时
 
@@ -216,7 +216,7 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 |---|---|---|
 | `qa_session` | `id` | `owner_id, origin_type, origin_snapshot, course_id, section_id, material_version_id, active_answer_id, generated_title, title_question_id, history_revision, last_message_delete_revision, stream_seq, last_activity_at, archived_at, archive_reason, deleted_at` |
 | `qa_question_version` | `id` | `session_id, question_id, version_no, parent_answer_id, prompt_markdown, created_at, deleted_at` |
-| `qa_answer_version` | `id` | `session_id, question_version_id, version_no, state, failure_code, created_at, ended_at, deleted_at` |
+| `qa_answer_version` | `id` | `session_id, question_version_id, version_no, state, failure_code, created_at, ended_at, deleted_at, course_evidence` |
 | `qa_question_attachment` | `question_version_id, ordinal` | `session_id, attachment_id` |
 | `qa_question_activity` | `event_id` | `actor_id, actor_role_snapshot, counts_as_student, session_id, question_id, question_version_id, course_id, section_id, material_version_id, occurred_at` |
 | `qa_feedback_evidence` | `feedback_id` | `session_id, question_version_id, answer_version_id, retained_at, citation_ids` |
@@ -273,3 +273,7 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 | `qa_recovery_tombstone` | `ledger_seq` | `operation_id, entry_digest, pg_txid8, confirmed` |
 | `qa_recovery_checkpoint` | `proof_digest` | `manifest, created_at` |
 | `project2_maintenance.recovery_session` | `epoch` | `previous_epoch, proof, target, system_id, timeline, operator_name, started_at, applied_head, completed_at` |
+
+### V14 问答课程依据
+
+[迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V14__qa_course_evidence.sql)在 `qa_answer_version` 上增加 `course_evidence` 字段，不新增表。

@@ -1,5 +1,4 @@
 import { expect, test } from "@playwright/test";
-import { createReadingDouble, READING_IDS } from "./support/fake-reading-api.mjs";
 import {
   QA_IDS,
   citation,
@@ -143,6 +142,9 @@ test("渲染会话、引用面板、上下文圆环、编辑分支和重新生�
   await input.fill("解释低通滤波（修改版）");
   await page.getByRole("button", { name: "预览" }).click();
   await expect(page.locator(".qa-composer-preview")).toContainText("解释低通滤波（修改版）");
+  await expect(page.locator(".qa-retrieval-scope")).toHaveText(
+    "本会话检索范围：本课程全部资料与章节正文",
+  );
   await page.getByRole("button", { name: "返回编辑" }).click();
   await page.getByRole("button", { name: "发送修改" }).click();
   await expect(page.getByText("修改后的回答：低通滤波用于保留低频信号。")).toBeVisible();
@@ -956,75 +958,4 @@ test("新对话的输入框、附件提示与额度刷新不创建会话", async
   await editor.click();
   await expect(page.getByRole("group", { name: "生成选项" })).toBeHidden();
   expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
-});
-
-test("课程和小节问答在首条消息前显示来源，刷新保留来源，新建问答清除来源", async ({ page }) => {
-  const { qa } = await setup(page);
-  const reading = createReadingDouble();
-  await reading.attach(page);
-  const course = READING_IDS.courseId;
-  const section = READING_IDS.sections.concept;
-  const welcome = page.locator(".qa-welcome");
-  await page.goto(`/qa?courseId=${course}`);
-  await expect(welcome).toContainText("课程问答");
-  await expect(welcome.getByRole("heading")).toHaveText("数据结构示例课");
-  await expect(page.locator(".qa-topbar-left > :first-child")).toHaveAccessibleName("返回课程");
-  await expect(page.getByRole("link", { name: "返回课程" })).toHaveAttribute(
-    "href",
-    `/courses/${course}`,
-  );
-  await page.goto(`/qa?courseId=${course}&sectionId=${section}`);
-  await expect(welcome).toContainText("小节问答");
-  await expect(welcome.getByRole("heading")).toHaveText("1.2 第一个概念");
-  await page.reload();
-  await expect(welcome).toContainText("数据结构示例课");
-  await expect(page.getByRole("link", { name: "返回小节" })).toHaveAttribute(
-    "href",
-    `/courses/${course}/sections/${section}`,
-  );
-  await page.getByRole("link", { name: "新建问答" }).click();
-  await expect(welcome.getByRole("heading")).toHaveText("有什么可以帮你？");
-  await expect(page.locator(".qa-origin-link")).toHaveCount(0);
-  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
-  expect(reading.visitCalls).toHaveLength(0);
-});
-
-test("资料问答校验所在小节和版本，首问只发送资料来源，后续采用会话标题", async ({ page }) => {
-  const { qa } = await setup(page);
-  const reading = createReadingDouble();
-  await reading.attach(page);
-  const courseId = READING_IDS.courseId;
-  const sectionId = READING_IDS.sections.concept;
-  const materialVersionId = READING_IDS.materialVersions.image;
-  const entry = `/qa?courseId=${courseId}&sectionId=${sectionId}&materialVersionId=`;
-  await page.goto(entry + READING_IDS.materialVersions.pdf);
-  const welcome = page.locator(".qa-welcome");
-  await expect(welcome).toContainText("暂时无法显示来源名称");
-  await expect(page.getByRole("link", { name: "返回小节" })).toHaveCount(0);
-  await page.setViewportSize({ width: 375, height: 740 });
-  await page.goto(entry + materialVersionId);
-  await expect(welcome.getByRole("heading")).toHaveText("示意图");
-  await expect(welcome).toContainText("资料问答");
-  await expect(welcome).toContainText("1.2 第一个概念");
-  await expect(welcome).toContainText("数据结构示例课");
-  await expect(page.getByRole("link", { name: "返回小节" })).toHaveAttribute(
-    "href",
-    `/courses/${courseId}/sections/${sectionId}`,
-  );
-  expect(reading.materialOpenRequests).toHaveLength(0);
-  expect(reading.visitCalls).toHaveLength(0);
-  expect(qa.state.requests.some((item) => item.method === "POST")).toBe(false);
-  await page.getByRole("textbox", { name: "输入问题" }).fill("请解释图中的标记");
-  await page.getByRole("button", { name: "发送", exact: true }).click();
-  await expect(page.locator(".qa-topbar h1")).toHaveText("请解释图中的标记");
-  await expect(page.locator(".qa-origin-line")).toContainText("示例资料");
-  await expect(page.getByRole("link", { name: "返回小节" })).toHaveAttribute(
-    "href",
-    `/courses/${courseId}/sections/${sectionId}`,
-  );
-  expect(
-    qa.state.requests.find(
-      (item) => item.method === "POST" && item.pathname === "/api/v1/qa/sessions",
-    ).body,
-  ).toEqual({ origin: "MATERIAL", courseId, materialVersionId });
 });

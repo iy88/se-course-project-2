@@ -70,7 +70,7 @@ class QaSourceAccessTest {
     }
 
     @Test
-    void materialOriginRequiresCurrentOpenabilityAndOptionalCourseBinding() {
+    void materialOriginRequiresCurrentOpenabilityAndExactSourceBinding() {
         var snapshot = new MaterialSourcePorts.VersionSnapshot(MATERIAL, VERSION, FILE, "notes.pdf", "application/pdf", OBJECT, "线性表讲义", "v1", NOW, "AVAILABLE", "fingerprint", 2L, "hash", true);
         when(materials.findVersionSnapshot(VERSION)).thenReturn(Optional.of(snapshot));
         when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
@@ -81,10 +81,20 @@ class QaSourceAccessTest {
         assertThat(origin.materialVersionId()).isEqualTo(VERSION);
         assertThat(origin.titleSnapshots().materialTitle()).isEqualTo("线性表讲义");
         assertThat(origin.titleSnapshots().courseTitle()).isEqualTo("数据结构");
+        var key = new LearningPorts.SectionKey(COURSE, SECTION);
+        when(titles.readCurrentTitles(ACTOR, List.of(COURSE), List.of(key))).thenReturn(
+                new LearningPorts.CourseTitles(Map.of(COURSE, "数据结构"), Map.of(key, "线性表")));
+        assertThat(access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, COURSE, SECTION, VERSION)
+                .sectionId()).isEqualTo(SECTION);
+        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL,
+                COURSE, UUID.randomUUID(), VERSION)).isInstanceOfSatisfying(QaAttachmentFailure.class,
+                        failure -> assertThat(failure.statusCode()).isEqualTo(404));
+        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, null, null, VERSION))
+                .isInstanceOf(QaAttachmentFailure.class);
 
         when(materials.isOpenable(VERSION)).thenReturn(
                 new MaterialSourcePorts.Openable(false, "MATERIAL_OFF_SHELF"));
-        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, null, null, VERSION))
+        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, COURSE, null, VERSION))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
                         failure -> assertThat(failure.statusCode()).isEqualTo(404));
     }
@@ -101,7 +111,7 @@ class QaSourceAccessTest {
                         failure -> assertThat(failure.statusCode()).isEqualTo(404));
 
         when(materials.isOpenable(VERSION)).thenThrow(new IllegalStateException("lookup down"));
-        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, null, null, VERSION))
+        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, COURSE, null, VERSION))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
                         failure -> assertThat(failure.statusCode()).isEqualTo(503));
 
@@ -109,7 +119,7 @@ class QaSourceAccessTest {
                 .when(materials).isOpenable(VERSION);
         org.mockito.Mockito.doThrow(new IllegalStateException("lookup down"))
                 .when(materials).findVersionSnapshot(VERSION);
-        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, null, null, VERSION))
+        assertThatThrownBy(() -> access.verifyOrigin(ACTOR, QaPorts.OriginType.MATERIAL, COURSE, null, VERSION))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
                         failure -> assertThat(failure.statusCode()).isEqualTo(503));
     }

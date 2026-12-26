@@ -12,7 +12,12 @@ public interface MaterialPorts {
     record LogicalFile(UUID materialId, UUID logicalFileId, String fileName, String mediaType) { }
 
     record ActiveMaterial(UUID materialId, UUID materialVersionId, long sourceRevision, long publicationEpoch,
-            String fileSetFingerprint, String name) { }
+            String fileSetFingerprint, String name, String mediaType) {
+        public ActiveMaterial(UUID materialId, UUID materialVersionId, long sourceRevision,
+                long publicationEpoch, String fileSetFingerprint, String name) {
+            this(materialId, materialVersionId, sourceRevision, publicationEpoch, fileSetFingerprint, name, null);
+        }
+    }
 
     record Block(UUID blockId, UUID fileId, int ordinal, String unitRef, String text) { }
 

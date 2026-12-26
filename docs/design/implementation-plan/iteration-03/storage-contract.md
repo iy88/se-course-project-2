@@ -1,8 +1,10 @@
 # I03 PostgreSQL、索引与对象归属
 
-以 [D0 数据表](../../detailed-design/key-designs/TASK-001-数据与表设计.md) 与迁移源码为准。数据库从 V1 顺序迁移至 V13，执行租约与投递状态由各模块直接建表定义。引用直接归属回答版本，不恢复已废弃的段落表和事件。
+以 [D0 数据表](../../detailed-design/key-designs/TASK-001-数据与表设计.md) 与迁移源码为准。数据库按所选发布包的版本顺序执行全部迁移，执行租约与投递状态由各模块直接建表定义。引用直接归属回答版本，不恢复已废弃的段落表和事件。
 
-## 迁移清单（V1—V13）
+## 迁移清单
+
+下表列出当前[迁移目录](../../../../backend/database-migrations/src/main/resources/db/migration)中的脚本。验收时以所选发布包实际包含的脚本为准。
 
 | 文件 | 范围 |
 |---|---|
@@ -19,8 +21,9 @@
 | `V11__semantic_projections.sql` | 课程语料、学习索引、推荐与网络投影、活动网络算法及三族 K、异步任务及回执 |
 | `V12__maintenance_redrive.sql` | 维护角色专用的索引清理重投函数和轮次审计表 |
 | `V13__recovery_ledger.sql` | 业务事务回执、待确认索引、检查点清单和数据库实例标识 |
+| `V14__qa_course_evidence.sql` | 在 `qa_answer_version` 新增 `course_evidence`，记录生成时使用的课程片段标识，允许 SQL 空值或 JSON 数组 |
 
-## 现行存储契约（以 V1—V13 源码为准）
+## 现行存储契约
 
 - **唯一原文**：`qa_llm_message` 实际列为 `message_id, role, message_status, content, thinking, source, source_version_id, answer_version_id, created_at, updated_at, sealed_at`；`role` 为 SYSTEM/USER/ASSISTANT，`message_status` 为 PREPARING/STREAMING/COMPLETED/FAILED/UNKNOWN，`source` 为 SYSTEM_TEMPLATE/APPLICATION_CONTEXT/QUESTION_VERSION/ANSWER_VERSION/PLAN_OUTPUT/ASSISTANT_OUTPUT/EFFECTIVE_INPUT。每回答至多一条原文消息由部分唯一索引 `qa_llm_message_answer_version`（`answer_version_id IS NOT NULL`）约束；`qa_llm_text_is_trace_safe` 约束 content/thinking；CHECK 覆盖来源配对、ASSISTANT thinking、非空 thinking、sealed/status 配对与 COMPLETED 必须有内容或思考；`qa_llm_message_guard` 禁止改写/删除已封存消息，并强制 content/thinking 仅追加、状态合法推进与 updated_at 不回退。回答原文和思考只存在该表，`qa_answer_version` 不存正文副本，缺失思考为 NULL、不得造空串。
 - **回答、会话与活动**：`qa_session` 保存入口来源及 CHECK、归档配对、历史/删除/流序号非负；`(id, active_answer_id)` 延迟复合 FK 指向回答，问题父回答复合 FK `qa_question_parent_answer_fk` 使用 RESTRICT；问题/回答/活动均按会话复合归属，活动保持 `(session_id, question_id)` 唯一。`qa_question_attachment` 以 `(question_version_id, ordinal)` 为 PK、`(question_version_id, attachment_id)` 唯一，并用 `(session_id, attachment_id)` 复合外键关联同会话的已确认附件。
@@ -47,6 +50,6 @@
 
 ## 空库执行与验收边界
 
-1. 空库顺序执行 V1—V13，核验 Flyway 历史恰有 13 条成功的版本记录、Hibernate 结构、两份只读诊断及重复启动幂等。
+1. 在空库顺序执行所选发布包的全部迁移。逐项核对 Flyway 历史中的版本号与脚本名，确保与发布包清单一致且全部成功。核验 Hibernate 结构、两份只读诊断及重复启动幂等。
 2. 开发阶段将网络算法、课程和跨课节的 K 并入 V11，随后又在 V1 调整 Outbox 路由索引。已执行这些改动前的 V1、V2、V4、V6、V10 或 V11 的开发库可能有校验和差异，基线验证使用独立空库。不得修改 Flyway 历史绕过校验。
 3. `QaKContractMigrationTest` 核对脚本版本、模块归属及约束，`QaKContractMigrationIT` 验证空库建表、Outbox 路由索引、租约字段、附件活跃代次索引、邮件状态约束、问答与额度守卫。正式发布前仍须独立登记证据。

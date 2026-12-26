@@ -19,7 +19,10 @@ final class QaOriginCodec {
         ObjectNode root = MAPPER.createObjectNode();
         root.put("type", origin.type().name());
         putUuid(root, "courseId", origin.courseId());
-        putUuid(root, "sectionId", origin.sectionId());
+        // The indexed section column is reserved for SECTION. Material origins retain their
+        // verified source section inside the immutable JSON snapshot.
+        putUuid(root, origin.type() == QaPorts.OriginType.MATERIAL ? "sourceSectionId" : "sectionId",
+                origin.sectionId());
         putUuid(root, "materialVersionId", origin.materialVersionId());
         ObjectNode titles = root.putObject("titleSnapshots");
         QaViews.TitleSnapshots snapshots = origin.titleSnapshots();
@@ -48,6 +51,13 @@ final class QaOriginCodec {
                     || !Objects.equals(sectionId, session.sectionId)
                     || !Objects.equals(materialVersionId, session.materialVersionId)) {
                 throw new IllegalArgumentException("QA origin snapshot does not match the session origin");
+            }
+            UUID sourceSection = uuid(root, "sourceSectionId");
+            if (sourceSection != null) {
+                if (!"MATERIAL".equals(type) || courseId == null || materialVersionId == null) {
+                    throw new IllegalArgumentException("Invalid material source section");
+                }
+                sectionId = sourceSection;
             }
             JsonNode titles = root.get("titleSnapshots");
             QaViews.TitleSnapshots titleSnapshots = new QaViews.TitleSnapshots(

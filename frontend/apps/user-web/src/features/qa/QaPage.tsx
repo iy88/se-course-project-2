@@ -24,13 +24,13 @@ export function QaPage({
 }) {
   const identity = sessionIdentity(useSessionState());
   const initialOrigin = useMemo(
-    () => buildInitialOrigin(search),
+    () => (search.materialVersionId && !search.courseId ? undefined : buildInitialOrigin(search)),
     [search.courseId, search.sectionId, search.materialVersionId],
   );
   if (!identity) {
     return <LoadingScreen label="正在确认登录状态…" />;
   }
-  if (sessionId !== null && !isUuid(sessionId)) {
+  if (sessionId !== null ? !isUuid(sessionId) : !initialOrigin) {
     return (
       <section className="page">
         <header className="page-head">
@@ -51,7 +51,6 @@ export function QaPage({
       identity={identity}
       initialSessionId={sessionId}
       initialOrigin={initialOrigin}
-      sourceSectionId={search.sectionId}
       components={components}
     />
   );

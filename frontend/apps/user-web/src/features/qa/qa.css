@@ -957,6 +957,27 @@
   gap: 0.35rem;
 }
 
+.qa-retrieval-scope {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 0.35rem;
+  margin: 0 0.5rem;
+  color: var(--ink-soft);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.qa-retrieval-scope svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
 .qa-context-actions {
   display: flex;
   flex-wrap: wrap;

@@ -62,7 +62,7 @@ class VectorSourceRecoveryIT {
         try (var context = new AnnotationConfigApplicationContext()) {
             var data = dataSource(url.substring(0, url.lastIndexOf('/') + 1) + database, props);
             var flyway = Flyway.configure().dataSource(data).load();
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(13);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(14);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("semantic-recovery",
                     Map.of("spring.jpa.hibernate.ddl-auto", "none", "spring.flyway.enabled", "false")));

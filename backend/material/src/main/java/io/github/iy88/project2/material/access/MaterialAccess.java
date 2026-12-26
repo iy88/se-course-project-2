@@ -174,7 +174,7 @@ public class MaterialAccess {
         UUID verifiedSection = null;
         UUID contentId = null;
         if (courseId != null) {
-            for (CoursePorts.Binding binding : projection.sectionBindings()) {
+            for (CoursePorts.Binding binding : projection.bindings()) {
                 if (!binding.materialId().equals(materialId)
                         || !binding.section().courseId().equals(courseId)) {
                     continue;
@@ -289,7 +289,7 @@ public class MaterialAccess {
 
     private CoursePorts.ActiveProjection requirePubliclyBound(UUID materialId) {
         CoursePorts.ActiveProjection projection = courses.activeProjection(List.of(), List.of(materialId));
-        if (projection.sectionBindings().isEmpty()) {
+        if (projection.bindings().isEmpty()) {
             throw MaterialFailure.notFound("MATERIAL_NOT_PUBLIC", "The material is not public.");
         }
         return projection;
@@ -300,7 +300,7 @@ public class MaterialAccess {
         if (requestedSource == null || "DIRECT_LINK".equals(requestedSource) || courseId == null) {
             return OpenContext.direct();
         }
-        for (CoursePorts.Binding binding : projection.sectionBindings()) {
+        for (CoursePorts.Binding binding : projection.bindings()) {
             if (!binding.materialId().equals(materialId) || !binding.section().courseId().equals(courseId)) {
                 continue;
             }

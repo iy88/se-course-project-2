@@ -186,7 +186,7 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
         }
         MaterialFileEntity file = files.active(materialVersionId, false).orElse(null);
         MaterialExtractionEntity extraction = extractions.latest(materialVersionId).orElse(null);
-        boolean bound = !courses.activeProjection(List.of(), List.of(material.id())).sectionBindings().isEmpty();
+        boolean bound = !courses.activeProjection(List.of(), List.of(material.id())).bindings().isEmpty();
         return Optional.of(new VersionSnapshot(material.id(), version.id(),
                 file == null ? null : file.id(), file == null ? null : file.fileName(),
                 file == null ? null : file.mediaType(), file == null ? null : file.objectId(),

@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.21
-Version-Datetime: 2026-12-25T00:08:14+08:00
+Version: 0.1.22
+Version-Datetime: 2026-12-26T20:34:00+08:00
 -->
 
 # 课程模块接口契约
@@ -25,7 +25,7 @@ Version-Datetime: 2026-12-25T00:08:14+08:00
 | 名称 | 主要字段 |
 |---|---|
 | `CourseDraftView` | `courseId`、`contentId`、`name`、`intro`、`cover`、`draftRevision`、`maintainers[{accountId,displayName,email?}]`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title,bindingCount}]}]`、`bindings[{bindingId,targetType,targetId,materialId,materialName,materialOpenable}]`、`materials[{materialId,materialName,logicalFileId,fileName,mediaType,availableVersionId,availableVersionNo,targetVersionId,targetVersionNo,targetVersionStatus,targetFileId,targetFileUploadState,targetFileExtractionState,bindable,maintainedByActor,shared,waitingForTargetVersion,inCurrentReview}]`、`previouslyPublished`（是否曾成功上线，曾上线且 `published` 为空时按 `REPUBLISH` 送审）、`published{publishedContentId,publishedAt}`、`openReviewRequest{requestId,type,targetRevision,submittedAt}`、`pendingOfflineRequest{requestId,submittedAt}`、`publication{candidateContentId,status,failureCode,attempt}` |
-| `CourseDetail` | `courseId`、`contentId`（当前上线版）、`name`、`intro`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title}]}]`、`materials[{materialId,materialName,targetType,targetId}]`、`accessSummary{studentCount}` |
+| `CourseDetail` | `courseId`、`contentId`（当前上线版）、`name`、`intro`、`chapters[{chapterId,seq,title,sections[{sectionId,seq,title}]}]`、`materials[{materialId,materialName,targetType,targetId,materialVersionId,mediaType}]`、`materialTypes`、`materialTotal`、`accessSummary{studentCount}` |
 | `SectionBody` | `contentId`（当前上线版）、`sectionId`、`courseId`、`title`、`chapterTitle`、`bodyMarkdown`、`references[{referenceId,logicalFileId,displayMode,materialName,materialVersionId?}]`、`prefetchBytes`、可空 `prev`／`next`（`sectionId,title`） |
 | `ReviewRequestView` | `requestId`、`courseId`、`courseName`、`type`、`status`、`targetRevision`、`applicant{accountId,displayName}`、`reviewer`、`reason`、`requireModification`、`modificationRequirement`、`maintenanceItemId?`、`submittedAt`、`decidedAt`、`publishedContentId`、`snapshotId`、`precheck[]`、`jointReview`、`publicationProgress`；审核结果与发布进度分开 |
 | `FrozenReviewMaterial` | 提交时冻结的 `materialId`、`materialVersionId`、`materialFileId`、`materialName`、`versionNo`、`fileName`、`mediaType`、`sizeBytes`、`materialUploadState`、`materialExtractionState`、`materialVersionStatus`、`previewPath` |
@@ -57,7 +57,7 @@ C-02 保持登录鉴权。空关键词走 PG 浏览，非空关键词按[混合�
 |---|---|---|---|---|---|---|---|---|
 | C-01 | `POST /courses` | 获批教师、管理员 | `{name,intro?}` | 201 `{courseId,draftRevision}` | 401、403（待批教师／学生）、409 | 每次创建产生新课程，不支持重放去重 | 插 `course` + `course_maintainer` + `DRAFT` 内容 | TC-01 |
 | C-02 | `GET /courses` | 登录学生（教师／管理员按权限包含） | [分页及可选版本头](#关键词分页)、`keyword?`、分类／标签筛选 | 200 课程摘要；空关键词按发布时间，关键词按混合排名，附已授权的命中摘要；每课一条 | 400 越界或参数错误；401；429 `MODEL_BUDGET_EXCEEDED`／`MODEL_BUDGET_CONCURRENCY_LIMITED`；关键词检索依赖失败返回 500 `COURSE_SEARCH_UNAVAILABLE` | 只读 | 无 | TC-02、TC-28 |
-| C-03 | `GET /courses/{courseId}` | 学生；教师／管理员 | `page`、`size`（只切分资料列表） | 200 `CourseDetail`，资料按 `bindingCreatedAt ASC, bindingId ASC` | 401、404（未开放或不存在） | 只读 | 无 | TC-02 |
+| C-03 | `GET /courses/{courseId}` | 学生；教师／管理员 | `materialScope`、`mediaType`、`materialVersionId`（定位来源资料）、`page`、`size`（仅资料列表） | 200 `CourseDetail`，资料按 `bindingCreatedAt ASC, bindingId ASC` 排序。PUBLIC 仅课程直接绑定，ALL 合并各节。两栏均取有效资料，按资料去重后筛选、分页，返回 materialVersionId、mediaType、筛选后总数 materialTotal 和栏内类型 materialTypes。省略范围保留绑定明细 | 401、404（未开放或不存在） | 只读 | 无 | TC-02 |
 | C-04 | `GET /courses/{courseId}/sections/{sectionId}` | 学生；教师／管理员 | `contentId?`、`maxBytes?`、`validateOnly?` | 200 `SectionBody` 或预取结果，校验模式为 204 | 400、401、404、409 | 只读 | 无 | TC-02 |
 | C-05 | `GET /courses/{courseId}/draft` | 当前维护教师、管理员 | 无 | 200 `CourseDraftView` | 401、403、404 | 只读 | 无 | TC-03 |
 | C-05b | `POST /courses/{courseId}/draft/materials` | 当前维护教师、管理员 | `{name,versionNote,file:{fileName,mediaType,sizeBytes,checksumAlgorithm?,checksum?}}`，可选 `Idempotency-Key` | 201 `{materialId,versionId,upload:UploadTicket}` | 401、403、404、409、503 | 同请求键同负载复用；不改变课程 `draftRevision` | 通过资料模块公开契约创建资料与首个 `EDITING` 版本并签发票据 | TC-29 |

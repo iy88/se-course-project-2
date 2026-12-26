@@ -44,6 +44,7 @@ export function StructureEditor({
         {chapters.map((chapter, chapterIndex) => (
           <ChapterEditor
             key={chapter.key}
+            courseId={courseId}
             chapter={chapter}
             chapterIndex={chapterIndex}
             chapterCount={chapters.length}

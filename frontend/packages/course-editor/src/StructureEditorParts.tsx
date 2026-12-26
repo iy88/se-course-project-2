@@ -1,3 +1,4 @@
+import { EditorLink } from "./EditorLink";
 import type { EditableChapter, EditableSection, StructureHandlers } from "./structureEditorModel";
 
 export function StructureHeader({
@@ -23,6 +24,7 @@ export function StructureHeader({
 }
 
 function SectionRow({
+  courseId,
   chapterKey,
   chapterIndex,
   section,
@@ -33,6 +35,7 @@ function SectionRow({
   nextChapterKey,
   handlers,
 }: {
+  courseId: string;
   chapterKey: string;
   chapterIndex: number;
   section: EditableSection;
@@ -58,6 +61,17 @@ function SectionRow({
         />
       </label>
       <div className="actions">
+        {section.sectionId && !busy ? (
+          <EditorLink
+            route={{ destination: "sections", courseId, sectionId: section.sectionId }}
+            className="button button-sm"
+            title={`编辑「${section.title}」正文`}
+          >
+            小节正文
+          </EditorLink>
+        ) : (
+          <span className="muted">{busy ? "保存中…" : "保存目录后可编辑正文"}</span>
+        )}
         <button
           type="button"
           className="button button-secondary button-sm"
@@ -110,6 +124,7 @@ function SectionRow({
 }
 
 export function ChapterEditor({
+  courseId,
   chapter,
   chapterIndex,
   chapterCount,
@@ -118,6 +133,7 @@ export function ChapterEditor({
   nextChapterKey,
   handlers,
 }: {
+  courseId: string;
   chapter: EditableChapter;
   chapterIndex: number;
   chapterCount: number;
@@ -179,6 +195,7 @@ export function ChapterEditor({
           {chapter.sections.map((section, sectionIndex) => (
             <SectionRow
               key={section.key}
+              courseId={courseId}
               chapterKey={chapter.key}
               chapterIndex={chapterIndex}
               section={section}

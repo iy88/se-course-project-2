@@ -3,6 +3,7 @@ import type { KeyboardEvent, RefObject } from "react";
 import { QaMarkdown } from "./markdown";
 
 export function ComposerInput({
+  scopeId,
   draft,
   preview,
   editing,
@@ -11,6 +12,7 @@ export function ComposerInput({
   onDraftChange,
   onKeyDown,
 }: {
+  scopeId?: string;
   draft: string;
   preview: boolean;
   editing: boolean;
@@ -33,6 +35,7 @@ export function ComposerInput({
       className="qa-composer-textarea"
       rows={1}
       aria-label="输入问题"
+      aria-describedby={scopeId}
       title="Enter 发送，Shift + Enter 换行"
       placeholder={editing ? "修改你的问题…" : (source?.example ?? "输入问题…")}
       value={draft}

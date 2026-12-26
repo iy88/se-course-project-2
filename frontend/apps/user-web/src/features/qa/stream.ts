@@ -291,15 +291,17 @@ function delta(current: QaConversationState, event: QaStreamEvent, watermark: st
 function sources(current: QaConversationState, event: QaStreamEvent, watermark: string): Applied {
   if (!isSources(event.data)) return reconnectFrom(current);
   const data = event.data;
-  if (!current.snapshot.messages.some((message) => message.messageId === data.answerVersionId)) {
-    return reconnectFrom(current);
-  }
+  const messages = updateAssistant(current.snapshot.messages, data.answerVersionId, (message) => ({
+    ...message,
+    hasCourseEvidence: data.hasCourseEvidence,
+  }));
+  if (messages === null) return reconnectFrom(current);
   const sourceSummaries = replaceAnswerCitations(
     current.snapshot.sourceSummaries,
     data.answerVersionId,
     data.sourceSummaries,
   );
-  return advance(current, { ...current.snapshot, sourceSummaries }, watermark);
+  return advance(current, { ...current.snapshot, messages, sourceSummaries }, watermark);
 }
 
 function terminal(current: QaConversationState, event: QaStreamEvent, watermark: string): Applied {
@@ -440,6 +442,8 @@ function isSources(value: unknown): value is QaSourcesEventData {
   const candidate = value as Partial<QaSourcesEventData>;
   return (
     typeof candidate.answerVersionId === "string" &&
+    (candidate.hasCourseEvidence === undefined ||
+      typeof candidate.hasCourseEvidence === "boolean") &&
     typeof candidate.basisChanged === "boolean" &&
     Array.isArray(candidate.addedVersionIds) &&
     candidate.addedVersionIds.every((item) => typeof item === "string") &&

@@ -20,7 +20,8 @@ export function courseOutlineQuery(courseId: string) {
 export function courseDetailQuery(courseId: string) {
   return queryOptions({
     queryKey: ["reading", "detail", courseId] as const,
-    queryFn: ({ signal }: { signal: AbortSignal }) => loadCourseDetail(courseId, signal),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      loadCourseDetail(courseId, signal, { materialScope: "PUBLIC" }),
     retry: false,
     staleTime: 30_000,
   });

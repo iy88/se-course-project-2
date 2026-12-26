@@ -1,9 +1,10 @@
-import { type FormEvent, type KeyboardEvent } from "react";
+import { useId, type FormEvent, type KeyboardEvent } from "react";
 import type {
   AttachmentPickerProps,
   QaGenerationCapabilities,
   QaGenerationOptionsDraft,
 } from "@project2/api-client";
+import { useQaScope } from "./QaSource";
 import { ComposerInput } from "./ComposerInput";
 import type { ComposerError } from "./composer-actions";
 import { ComposerEditingBanner, ComposerErrorBanner } from "./ComposerPanels";
@@ -51,6 +52,24 @@ function canSubmitComposer(
   return draft.trim() !== "" || attachments.some((item) => item.availability === "AVAILABLE");
 }
 
+function RetrievalScope({ scope, scopeId }: { scope: string; scopeId: string }) {
+  return (
+    <p
+      id={scopeId}
+      className="qa-retrieval-scope"
+      title={
+        scope === "全部可用课程资料" ? undefined : "追问沿用此范围。如需跨课程检索，请新建问答。"
+      }
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="10.5" cy="10.5" r="7" />
+        <path d="m16 16 5 5" />
+      </svg>
+      本会话检索范围：{scope}
+    </p>
+  );
+}
+
 export function QaComposer({
   sessionId,
   disabled = false,
@@ -76,7 +95,8 @@ export function QaComposer({
   onOptionsChange,
   capabilities,
 }: QaComposerProps) {
-  const AttachmentPicker = components.AttachmentPicker;
+  const scope = useQaScope();
+  const scopeId = useId();
   const editor = useComposerEditor(draft, editing);
   const { effectiveOptions, updateOptions } = useComposerOptions(
     options,
@@ -117,10 +137,12 @@ export function QaComposer({
         focusDraft={editor.focusDraft}
         onEditRejectedAnswer={onEditRejectedAnswer}
       />
+      {scope ? <RetrievalScope scope={scope} scopeId={scopeId} /> : null}
       <div className={`qa-composer-box${editing ? " is-editing" : ""}`}>
         {editing ? <ComposerEditingBanner onCancelEdit={onCancelEdit} /> : null}
-        <AttachmentPicker {...pickerProps} />
+        <components.AttachmentPicker {...pickerProps} />
         <ComposerInput
+          scopeId={scope ? scopeId : undefined}
           draft={draft}
           preview={editor.preview}
           editing={editing}

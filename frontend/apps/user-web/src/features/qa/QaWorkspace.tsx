@@ -21,7 +21,6 @@ export type QaWorkspaceProps = {
   identity: Identity;
   initialSessionId: string | null;
   initialOrigin?: QaCreateSessionRequest;
-  sourceSectionId?: string;
   components: QaComponents;
 };
 
@@ -125,7 +124,6 @@ export function QaWorkspace({
   identity,
   initialSessionId,
   initialOrigin,
-  sourceSectionId,
   components,
 }: QaWorkspaceProps) {
   const state = useQaWorkspaceState(identity, initialSessionId, initialOrigin);
@@ -176,7 +174,6 @@ export function QaWorkspace({
         <QaSourceProvider
           identity={identity}
           entry={initialSessionId ? undefined : initialOrigin}
-          sourceSectionId={sourceSectionId}
           origin={snapshot?.origin}
         >
           <QaMainColumn

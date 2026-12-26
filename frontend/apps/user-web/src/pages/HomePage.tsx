@@ -36,7 +36,7 @@ function CourseQuestionsPreview({ standalone = false }: { standalone?: boolean }
         <Heading>边读边问，查看答案出处</Heading>
         <p>点击小节标题旁的问号图标提问。如果回答引用了课程资料，点开引用就能核对原文。</p>
         <Link to="/qa" className="button">
-          进入课程问答
+          进入问答
           <NavigationIcon name="forward" />
         </Link>
       </div>

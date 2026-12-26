@@ -1,5 +1,13 @@
 package io.github.iy88.project2.qa;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
+import io.github.iy88.project2.qa.rag.QaMediaPort;
+import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.rag.RetrievalContext;
+import io.github.iy88.project2.qa.rag.RetrievalOptions;
+import io.github.iy88.project2.qa.rag.RetrievalPlan;
+import io.github.iy88.project2.qa.rag.Utf8UpperBoundTokenCounter;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -75,8 +83,11 @@ class QaGuardsIT {
                 new CreateSessionCommand("SECTION", COURSE, SECTION, null));
         assertThat(section.origin().sectionId()).isEqualTo(SECTION);
         UUID materialVersion = UUID.randomUUID();
+        assertThatThrownBy(() -> service.createSession(OWNER,
+                new CreateSessionCommand("MATERIAL", null, null, materialVersion))).isInstanceOf(QaFailure.class);
         QaViews.SessionSnapshot material = service.createSession(OWNER,
-                new CreateSessionCommand("MATERIAL", null, null, materialVersion));
+                new CreateSessionCommand("MATERIAL", COURSE, SECTION, materialVersion));
+        assertThat(material.origin().sectionId()).isEqualTo(SECTION);
         assertThat(material.origin().type()).isEqualTo("MATERIAL");
         assertThat(material.origin().materialVersionId()).isEqualTo(materialVersion);
         fixture.sourceAccess.unavailable = true;
@@ -229,6 +240,31 @@ class QaGuardsIT {
     }
 
     @Test
+    void replacedPublicationArchivesBeforeNextGenerationWithoutErasingTheAnswer() {
+        var session = fixture.service.createSession(OWNER, new CreateSessionCommand("COURSE", COURSE, null, null));
+        UUID id = session.sessionId();
+        var first = ask(id, "课程正文", null, "0");
+        UUID answer = first.answerVersionId();
+        var ref = new SectionRef(COURSE, UUID.randomUUID(), SECTION, "SECTION_BODY", 1L,
+                "generation", "scope", "chunk");
+        fixture.jdbc.update("UPDATE qa_answer_version SET course_evidence = CAST(? AS jsonb) WHERE id = ?",
+                new io.github.iy88.project2.qa.stream.StreamPayloadCodec().write(List.of(ref)), answer);
+        fixture.content.putContent(answer, null, "保留原回答");
+        fixture.complete(id, answer, "COMPLETED", null);
+        fixture.dependencies.result = new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                "COURSE_CONTENT_UNAVAILABLE");
+        assertThatThrownBy(() -> ask(id, "追问", answer, String.valueOf(fixture.sessionRevision(id))))
+                .isInstanceOf(QaArchivedFailure.class);
+        var archived = fixture.service.getSession(OWNER, id, null);
+        assertThat(archived.archiveReason()).isEqualTo("COURSE_CONTENT_UNAVAILABLE");
+        var message = (QaViews.AssistantMessageView) archived.messages().getLast();
+        assertThat(message.content()).isEqualTo("保留原回答");
+        assertThat(message.hasCourseEvidence()).isTrue();
+        assertThat(archived.sourceSummaries()).isEmpty();
+        assertThat(fixture.intake.created).hasSize(1);
+    }
+
+    @Test
     void archivesSessionAndBlocksFrozenPorts() {
         QaSessionService service = fixture.service;
         QaSessionPorts ports = fixture.ports;
@@ -343,6 +379,58 @@ class QaGuardsIT {
                         failure -> assertThat(failure.code()).isEqualTo("STALE"));
         fixture.intake.finish(id5);
 
+    }
+
+    @Test
+    void everyOperationKeepsTheFrozenScopeForOriginalAndRewrittenQueries() {
+        UUID version = UUID.randomUUID();
+        for (var command : List.of(new CreateSessionCommand("DIRECT", null, null, null),
+                new CreateSessionCommand("COURSE", COURSE, null, null),
+                new CreateSessionCommand("SECTION", COURSE, SECTION, null),
+                new CreateSessionCommand("MATERIAL", COURSE, SECTION, version),
+                new CreateSessionCommand("MATERIAL", COURSE, null, version))) {
+            for (boolean rewrite : List.of(true, false)) {
+                UUID id = fixture.service.createSession(OWNER, command).sessionId();
+                var options = new QaGenerationOptions.Request(rewrite, null);
+                var scope = new EvidenceSearchPort.Scope(command.courseId(), command.sectionId(),
+                        command.sectionId() == null ? null : command.materialVersionId());
+                var first = assertQueries(id, new GenerationCommand(UUID.randomUUID(), "ASK", "initial", null,
+                        new GenerationBase(null, "0"), null, options), scope, false);
+                var follow = assertQueries(id, new GenerationCommand(UUID.randomUUID(), "ASK", "follow", null,
+                        new GenerationBase(first.answerVersionId(), String.valueOf(fixture.sessionRevision(id))),
+                        null, options), scope, false);
+                var edit = assertQueries(id, new GenerationCommand(UUID.randomUUID(), "EDIT", "edited", null,
+                        null, follow.questionVersionId(), options), scope, false);
+                var failed = assertQueries(id, new GenerationCommand(UUID.randomUUID(), "REGENERATE", null, null,
+                        null, edit.answerVersionId(), options), scope, true);
+                assertQueries(id, new GenerationCommand(UUID.randomUUID(), "REGENERATE", null, null,
+                        null, failed.answerVersionId(), options), scope, false);
+            }
+        }
+    }
+
+    private QaViews.GenerationAccepted assertQueries(UUID session, GenerationCommand command,
+            EvidenceSearchPort.Scope expected, boolean fail) {
+        var accepted = fixture.service.acceptGeneration(OWNER, AccessLevel.STUDENT, session, command);
+        fixture.complete(session, accepted.answerVersionId(), fail ? "FAILED" : "COMPLETED", fail ? "MODEL_FAILURE" : null);
+        var task = fixture.intake.created.getLast();
+        var path = fixture.ports.readFrozenPath(task.generationId(), session, task.orderedContext());
+        String original = RagPipeline.currentQuestion(path);
+        var queries = new java.util.ArrayList<String>();
+        var rag = new RagPipeline(query -> {
+            assertThat(query.scope()).isEqualTo(expected);
+            queries.add(query.text());
+            return new EvidenceSearchPort.ChannelResults(List.of());
+        }, org.mockito.Mockito.mock(QaMediaPort.class), new Utf8UpperBoundTokenCounter(100L));
+        var plan = new RetrievalPlan("test", List.of(new RetrievalPlan.QueryPlan("rewritten")), false, null);
+        rag.retrieveCandidates(path, new RagPipeline.Request(session, "system",
+                new RagPipeline.ModelLimits(10000, 8000, 1000)),
+                List.of(new RagPipeline.QueryVector(original, new float[] {1f}),
+                        new RagPipeline.QueryVector("rewritten", new float[] {1f})),
+                new RetrievalContext(RetrievalOptions.defaults(), plan, List.of(), null));
+        assertThat(queries).isEqualTo(command.options().queryRewriteEnabled()
+                ? List.of(original, "rewritten") : List.of(original));
+        return accepted;
     }
 
     @Test

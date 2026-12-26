@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import type { PickerMaterialRow } from "./api";
 import { createDraftMaterialAndUpload } from "./draftMaterialUpload";
 import { courseErrorMessage } from "./messages";
@@ -46,38 +46,96 @@ function MaterialFileField({
   file,
   disabled,
   onChoose,
+  onError,
 }: {
   file: File | null;
   disabled: boolean;
   onChoose: (file: File | null) => void;
+  onError: (message: string) => void;
 }) {
-  const fileInput = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  function select(files: FileList | null) {
+    if (disabled || !files?.length) return;
+    if (files.length !== 1) {
+      onError("每次只能上传一个文件。");
+      return;
+    }
+    const selected = files[0];
+    if (!selected || !/\.(?:pdf|docx|pptx|xlsx|png|jpe?g)$/iu.test(selected.name)) {
+      onError("请选择支持的文件格式。");
+      return;
+    }
+    onChoose(selected);
+  }
   return (
-    <div className="field">
-      <span>文件</span>
-      <div className="file-picker">
-        <button
-          type="button"
-          className="button"
-          disabled={disabled}
-          onClick={() => fileInput.current?.click()}
-        >
-          选择文件
-        </button>
-        <span className="muted file-picker-hint">
-          {file ? file.name : "支持 PDF、DOCX、PPTX、XLSX、PNG、JPG"}
-        </span>
+    <div className="material-file">
+      <label
+        className={`material-dropzone${dragging ? " is-dragging" : ""}`}
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!disabled && event.dataTransfer.types.includes("Files")) {
+            event.dataTransfer.dropEffect = "copy";
+            setDragging(true);
+          }
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragging(false);
+          select(event.dataTransfer.files);
+        }}
+      >
         <input
-          ref={fileInput}
           type="file"
           className="visually-hidden"
           disabled={disabled}
+          accept=".pdf,.docx,.pptx,.xlsx,.png,.jpg,.jpeg"
+          aria-label="选择文件"
           onChange={(event) => {
-            onChoose(event.currentTarget.files?.[0] ?? null);
+            select(event.currentTarget.files);
             event.currentTarget.value = "";
           }}
         />
-      </div>
+        <svg
+          aria-hidden="true"
+          width="28"
+          height="28"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M12 16V3m-5 5 5-5 5 5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" />
+        </svg>
+        <strong>
+          {dragging ? (
+            "松开以选择文件"
+          ) : file ? (
+            file.name
+          ) : (
+            <>
+              拖拽文件到这里，或<span>选择文件</span>
+            </>
+          )}
+        </strong>
+        <small>
+          {file
+            ? `${Math.ceil(file.size / 1024)} KB · 点击或拖拽替换`
+            : "PDF、DOCX、PPTX、XLSX、PNG、JPG"}
+        </small>
+      </label>
+      {file ? (
+        <button
+          className="link-button"
+          type="button"
+          disabled={disabled}
+          onClick={() => onChoose(null)}
+        >
+          移除文件
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -102,6 +160,9 @@ export function NewDraftMaterialForm({
   const [error, setError] = useState("");
 
   function chooseFile(next: File | null) {
+    if (!name.trim() || name === file?.name.replace(/\.[^.]+$/u, "").slice(0, 200)) {
+      setName(next?.name.replace(/\.[^.]+$/u, "").slice(0, 200) ?? "");
+    }
     setFile(next);
     setKey(crypto.randomUUID());
     setError("");
@@ -141,6 +202,7 @@ export function NewDraftMaterialForm({
   const disabled = working || busy;
   return (
     <form className="form" onSubmit={(event) => void submit(event)} aria-label="新建资料">
+      <MaterialFileField file={file} disabled={disabled} onChoose={chooseFile} onError={setError} />
       <MaterialFields
         name={name}
         versionNote={versionNote}
@@ -148,7 +210,6 @@ export function NewDraftMaterialForm({
         onNameChange={setName}
         onVersionNoteChange={setVersionNote}
       />
-      <MaterialFileField file={file} disabled={disabled} onChoose={chooseFile} />
       {working ? (
         <p className="muted" role="status">
           正在上传并确认文件… {progress}%

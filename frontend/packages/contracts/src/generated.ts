@@ -4189,10 +4189,15 @@ export interface components {
                 targetType: "COURSE" | "SECTION";
                 /** Format: uuid */
                 targetId?: string;
+                /** Format: uuid */
+                materialVersionId?: string;
+                mediaType?: string;
             }[];
             accessSummary?: {
                 studentCount: number;
             };
+            materialTotal?: number;
+            materialTypes?: string[];
         };
         CourseDraftSectionBody: {
             draftRevision: number;
@@ -4543,6 +4548,8 @@ export interface components {
         /** @enum {string} */
         QaAssistantStatus: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
         QaAssistantMessage: {
+            /** @description 本轮实际送入生成模型的依据中是否含课程内容片段。历史记录缺省时未知。文件依据另见 sourceSummaries。 */
+            hasCourseEvidence?: boolean;
             /** Format: uuid */
             messageId: string;
             parentMessageId: string | null;
@@ -4663,8 +4670,16 @@ export interface components {
             origin: "MATERIAL";
             /** Format: uuid */
             materialVersionId: string;
-            /** Format: uuid */
-            courseId?: string;
+            /**
+             * Format: uuid
+             * @description 资料问答须有已开放的来源课程。无来源节时检索该课程全部内容。
+             */
+            courseId: string;
+            /**
+             * Format: uuid
+             * @description 可选的来源小节。须绑定所选资料，检索该资料和本小节正文。
+             */
+            sectionId?: string;
         };
         QaAskBase: {
             tailAnswerVersionId: string | null;
@@ -4839,6 +4854,8 @@ export interface components {
         };
         /** @description Evidence basis for this answer version sent before the first delta on either channel. addedVersionIds/removedVersionIds describe source-version changes relative to the previous complete selected answer; sourceSummaries lists the actual evidence items sent with stable 1-based ordinals and is not an access grant. */
         QaSseSourcesData: {
+            /** @description 本轮实际送入生成模型的依据中是否含课程内容片段。历史记录缺省时未知。文件依据另见 sourceSummaries。 */
+            hasCourseEvidence?: boolean;
             /** Format: uuid */
             answerVersionId: string;
             /** @description True when addedVersionIds or removedVersionIds differ from the previous complete selected answer. */
@@ -9129,6 +9146,12 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
+                /** @description PUBLIC 为课程直接绑定的可用资料，ALL 合并所有小节绑定。两者均先按资料去重再分页，省略时沿用原绑定列表。 */
+                materialScope?: "PUBLIC" | "ALL";
+                /** @description 按资料 MIME 类型筛选后分页。 */
+                mediaType?: string;
+                /** @description 按当前资料标识定位来源，筛选先于分页。 */
+                materialVersionId?: string;
             };
             header?: never;
             path: {

@@ -1,3 +1,4 @@
+import { EditorIcon } from "./EditorIcon";
 import type { ReactNode } from "react";
 import type { SectionMaterialReference } from "./api";
 import { MarkdownPreview } from "./MarkdownPreview";
@@ -63,39 +64,36 @@ export function SectionBodyHeader({
   return (
     <div className="panel-heading">
       <h3>{sectionTitle}</h3>
-      <div className="actions">
+      <div className="editor-modes" role="group" aria-label="编辑与预览">
         <button
           type="button"
-          className="button button-secondary button-sm"
+          className="editor-icon-button"
+          title="插入资料"
+          aria-label="插入资料"
           onClick={onOpenPicker}
           disabled={busy || locked}
         >
-          插入资料
+          <EditorIcon name="插入资料" />
         </button>
-        <button
-          type="button"
-          className={mode === "wysiwyg" ? "button button-sm" : "button button-secondary button-sm"}
-          onClick={() => onModeChange("wysiwyg")}
-          aria-pressed={mode === "wysiwyg"}
-        >
-          所见即所得
-        </button>
-        <button
-          type="button"
-          className={mode === "source" ? "button button-sm" : "button button-secondary button-sm"}
-          onClick={() => onModeChange("source")}
-          aria-pressed={mode === "source"}
-        >
-          源码
-        </button>
-        <button
-          type="button"
-          className={mode === "preview" ? "button button-sm" : "button button-secondary button-sm"}
-          onClick={() => onModeChange("preview")}
-          aria-pressed={mode === "preview"}
-        >
-          预览
-        </button>
+        {(
+          [
+            ["wysiwyg", "所见即所得"],
+            ["source", "源码"],
+            ["preview", "预览"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            type="button"
+            key={value}
+            className="editor-icon-button"
+            aria-label={label}
+            title={label}
+            onClick={() => onModeChange(value)}
+            aria-pressed={mode === value}
+          >
+            <EditorIcon name={label} />
+          </button>
+        ))}
       </div>
     </div>
   );

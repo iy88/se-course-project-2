@@ -9,7 +9,7 @@ I03-01—04 合入后固定候选提交。[#111](../09-运行角色隔离.md) �
 合流以 [I02-05 的合入版本和隔离验收记录](../iteration-02/05-release.md#隔离验收)为起点。四个工作包核对模块端口、文件归属、Flyway 编号、跨域外键和 Spring 装配，并对照 OpenAPI、生成的 TypeScript 类型、消息编解码、配置样例和共享路由核查前后端接口。
 
 - [公共契约](00-public-contract.md) D1—D7 覆盖原文、双通道增量、来源、A-32 的重置代次与旧请求拒绝、附件引用和临时结果清理。
-- [存储契约](storage-contract.md)以隔离 PostgreSQL 空库执行 V1—V13，核验原文、引用、只读一致性及业务约束。初始化 Elasticsearch、MQ、OSS 和演示数据后核对业务对象。
+- 在隔离的 PostgreSQL 空库执行所选发布包的全部迁移，按[存储契约](storage-contract.md)核验原文、引用、只读一致性及业务约束。初始化 Elasticsearch、MQ、OSS 和演示数据后核对业务对象。
 - CI 执行 Maven verify、PostgreSQL／Redis／MQ／Elasticsearch 集成测试、前端检查、契约、构建和 Playwright，后端行与分支覆盖率门槛分别为 85% 和 65%。集成人按 D6 在隔离环境使用合成样例验证 OSS 和百炼。
 
 ### 教学样例与故障验证

@@ -50,6 +50,7 @@ import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.qa.rag.PlanSettings;
 import io.github.iy88.project2.qa.rag.QaMediaPort;
 import io.github.iy88.project2.qa.rag.RagException;
+import io.github.iy88.project2.qa.rag.PromptHistory;
 import io.github.iy88.project2.qa.rag.RagMessage;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalOptions;
@@ -103,6 +104,10 @@ public class QaModelStageWorkerTest {
     private final Map<String, EvidenceSearchPort.Evidence> evidenceById = new ConcurrentHashMap<>();
     private String modelReply = "Generated answer";
     private int embeddingCalls;
+    private List<RagPipeline.RerankCandidate> ranked = List.of();
+    private List<RagMessage> outbound = List.of();
+    private String keepOnly;
+    private PromptHistory.Reader history;
     private UUID sessionId;
     private UUID actorId;
     private UUID questionId;
@@ -197,7 +202,9 @@ public class QaModelStageWorkerTest {
         when(gateway.rerank(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
             invocation.getArgument(4, Runnable.class).run();
             List<RagPipeline.RerankCandidate> candidates = invocation.getArgument(2);
+            ranked = List.copyOf(candidates);
             return candidates.stream()
+                    .filter(candidate -> keepOnly == null || keepOnly.equals(candidate.text()))
                     .map(candidate -> new RagPipeline.RerankScore(candidate.evidenceId(), 0.9))
                     .toList();
         });
@@ -213,6 +220,7 @@ public class QaModelStageWorkerTest {
                             new GenerationProvider.GenerationResult("provider-request", "stop",
                                     new GenerationProvider.Usage(10L, 5L, 15L, 0L), "", "");
                     beforeProvider.run();
+                    outbound = invocation.getArgument(1);
                     onDelta.accept(new GenerationProvider.GenerationDelta(
                             GenerationProvider.DeltaKind.CONTENT, modelReply));
                     seal.applyAsLong(result);
@@ -666,9 +674,53 @@ public class QaModelStageWorkerTest {
         return stream;
     }
 
+    void useOrigin(QaPorts.OriginSnapshot origin) {
+        var path = new QaPorts.FrozenPath(actorId, origin, 1L,
+                List.of(new QaPorts.FrozenMessage("USER", questionId, "Explain X", List.of())),
+                Set.of(), List.of(QaPorts.MessageRef.user(questionId)), false, false);
+        when(reads.readFrozenPath(eq(generation.id()), eq(sessionId), any())).thenReturn(path);
+    }
+
+    void rankOnly(String marker) {
+        keepOnly = marker;
+    }
+
+    void continueFrom(QaPorts.OriginSnapshot origin, QaModelStageWorkerTest first) {
+        var previous = first.outbound.stream().map(message -> {
+            String source = "system".equals(message.role()) ? "SYSTEM_TEMPLATE"
+                    : message.kind() == RagMessage.Kind.APPLICATION_CONTEXT ? "APPLICATION_CONTEXT" : "QUESTION_VERSION";
+            return new QaPorts.LlmMessage(UUID.randomUUID(), message.role().toUpperCase(java.util.Locale.ROOT),
+                    source, "QUESTION_VERSION".equals(source) ? first.questionId : null,
+                    message.text(), null, List.of());
+        }).toList();
+        history = mock(PromptHistory.Reader.class);
+        when(history.inputs(sessionId, first.answerId)).thenReturn(previous);
+        var path = new QaPorts.FrozenPath(actorId, origin, 2L,
+                List.of(new QaPorts.FrozenMessage("USER", first.questionId, "Explain X", List.of()),
+                        new QaPorts.FrozenMessage("ASSISTANT", first.answerId, first.modelReply, List.of()),
+                        new QaPorts.FrozenMessage("USER", questionId, "Explain X again", List.of())),
+                Set.of(), List.of(QaPorts.MessageRef.user(first.questionId),
+                        QaPorts.MessageRef.assistant(first.answerId), QaPorts.MessageRef.user(questionId)), false, false);
+        when(reads.readFrozenPath(eq(generation.id()), eq(sessionId), any())).thenReturn(path);
+    }
+
+    void assertAdmittedSections(List<EvidenceSearchPort.SectionRef> expected) {
+        var admitted = ArgumentCaptor.forClass(QaPorts.DependencySet.class);
+        verify(dependencies, org.mockito.Mockito.atLeastOnce()).validateLockedDependenciesInTx(admitted.capture(), any());
+        assertThat(admitted.getValue().currentSections()).containsExactlyElementsOf(expected);
+    }
+
+    List<String> rankedTexts() {
+        return ranked.stream().map(RagPipeline.RerankCandidate::text).toList();
+    }
+
+    String outboundText() {
+        return String.join("\n", outbound.stream().map(RagMessage::text).toList());
+    }
+
     public QaModelStageWorker workerWithSearch(EvidenceSearchPort actualSearch) {
         RagPipeline actualPipeline =
-                new RagPipeline(actualSearch, media, new Utf8UpperBoundTokenCounter(100L));
+                new RagPipeline(actualSearch, media, new Utf8UpperBoundTokenCounter(100L), CLOCK, history);
         return new QaModelStageWorker(transactions, generations, contexts, stageStore, mutations, reads,
                 dependencies, actualSearch, actualPipeline, embedding, gateway, streams, batchPolicy,
                 stream, outbox, settings, CLOCK, 3, Duration.ofSeconds(1), ignored -> List.of(), materials);

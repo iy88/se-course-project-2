@@ -53,6 +53,12 @@ class QaUnitTest {
         assertThat(decoded.titleSnapshots().sectionTitle()).isEqualTo("章节");
         assertThat(QaOriginCodec.snapshot(decoded).type()).isEqualTo(QaPorts.OriginType.SECTION);
 
+        var material = new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, origin.courseId(),
+                origin.sectionId(), UUID.randomUUID(), new QaViews.TitleSnapshots("课程", "小节", "资料"));
+        var fromSection = QaSessionEntity.create(UUID.randomUUID(), UUID.randomUUID(), "MATERIAL",
+                QaOriginCodec.encode(material), material.courseId(), null, material.materialVersionId(), Instant.now());
+        assertThat(QaOriginCodec.snapshot(QaOriginCodec.decode(fromSection))).isEqualTo(material);
+
         QaSessionEntity direct = QaSessionEntity.create(UUID.randomUUID(), UUID.randomUUID(),
                 "DIRECT", "{\"type\":\"DIRECT\",\"titleSnapshots\":{}}", null, null, null, Instant.now());
         assertThat(QaOriginCodec.decode(direct).type()).isEqualTo("DIRECT");

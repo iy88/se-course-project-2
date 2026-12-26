@@ -32,7 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Contract ports consumed by material, learning, feedback and index slices. */
 @Component
 public class CoursePortsAdapter extends CourseSupport
-        implements CoursePorts, PublicCourseTagPort, LearningPorts.CourseRecordTitles, LearningPorts.PublishedSections,
+        implements CoursePorts, CoursePorts.HistoryAccess, PublicCourseTagPort, LearningPorts.CourseRecordTitles, LearningPorts.PublishedSections,
         FeedbackPorts.TargetEvidence {
     private final PublicationPort publications;
     private final CourseIndexOutbox indexOutbox;
@@ -71,6 +71,20 @@ public class CoursePortsAdapter extends CourseSupport
     }
 
     @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean lockAndCheckPublications(Set<ActiveCourseIdentity> expected) {
+        List<UUID> ids = expected.stream().map(ActiveCourseIdentity::courseId).distinct().sorted().toList();
+        for (UUID id : ids) {
+            if (repo.course(id, true).isEmpty()) {
+                return false;
+            }
+        }
+        return repo.publishedCourses(ids).stream()
+                .map(row -> new ActiveCourseIdentity(row.courseId(), row.contentId(), row.publicationEpoch()))
+                .collect(java.util.stream.Collectors.toSet()).equals(expected);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public ActiveProjection activeProjection(List<UUID> courseIds, List<UUID> materialIds) {
         List<UUID> requestedCourses = courseIds == null ? List.of() : courseIds;
@@ -86,7 +100,7 @@ public class CoursePortsAdapter extends CourseSupport
                     .anyMatch(binding -> requestedMaterials.contains(binding.materialId))).toList();
         }
         List<ActiveCourse> active = new ArrayList<>();
-        List<Binding> sectionBindings = new ArrayList<>();
+        List<Binding> bindings = new ArrayList<>();
         Map<UUID, UUID> contentToCourse = new HashMap<>();
         Map<UUID, List<UUID>> tagsByContent = new HashMap<>();
         for (CoursePublicRow row : rows) {
@@ -100,9 +114,8 @@ public class CoursePortsAdapter extends CourseSupport
             return new ActiveProjection(List.of(), List.of(), List.of(), List.of());
         }
         for (CourseBindingEntity binding : repo.bindingsForContents(contentToCourse.keySet())) {
-            if ("SECTION".equals(binding.targetType)
-                    && (requestedMaterials.isEmpty() || requestedMaterials.contains(binding.materialId))) {
-                sectionBindings.add(new Binding(binding.id, new SectionContext(contentToCourse.get(binding.contentId),
+            if (requestedMaterials.isEmpty() || requestedMaterials.contains(binding.materialId)) {
+                bindings.add(new Binding(binding.id, new SectionContext(contentToCourse.get(binding.contentId),
                         binding.contentId, binding.targetId), binding.materialId));
             }
         }
@@ -110,7 +123,7 @@ public class CoursePortsAdapter extends CourseSupport
                 .map(value -> new DirectoryEntry(value.id, value.name)).toList();
         List<DirectoryEntry> tags = repo.activeTags().stream()
                 .map(value -> new DirectoryEntry(value.id, value.name)).toList();
-        return new ActiveProjection(active, sectionBindings, categories, tags);
+        return new ActiveProjection(active, bindings, categories, tags);
     }
 
     @Override

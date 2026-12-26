@@ -305,6 +305,8 @@ class RagBoundaryTest {
     void mapsCourseSectionAndMaterialOriginsToScopes() {
         assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.COURSE, COURSE, null, null, TITLES), new EvidenceSearchPort.Scope(COURSE, null, null));
         assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.SECTION, COURSE, SECTION, null, TITLES), new EvidenceSearchPort.Scope(COURSE, SECTION, null));
+        assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, COURSE, null, VERSION, TITLES),
+                new EvidenceSearchPort.Scope(COURSE, null, null));
         assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, COURSE, SECTION, VERSION, TITLES), new EvidenceSearchPort.Scope(COURSE, SECTION, VERSION));
         assertScope(new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, null, null, VERSION, TITLES), new EvidenceSearchPort.Scope(null, null, VERSION));
     }

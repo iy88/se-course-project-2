@@ -1,3 +1,4 @@
+import { EditorIcon, type EditorAction } from "./EditorIcon";
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -72,7 +73,7 @@ function ToolbarButton({
   disabled,
   onClick,
 }: {
-  label: string;
+  label: EditorAction;
   title?: string;
   pressed?: boolean;
   disabled?: boolean;
@@ -81,17 +82,14 @@ function ToolbarButton({
   return (
     <button
       type="button"
-      className={
-        pressed
-          ? "button button-sm toolbar-button is-active"
-          : "button button-secondary button-sm toolbar-button"
-      }
-      title={title}
+      className="editor-icon-button"
+      aria-label={label}
+      title={title ?? label}
       aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
     >
-      {label}
+      <EditorIcon name={label} />
     </button>
   );
 }

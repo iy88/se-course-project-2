@@ -35,6 +35,7 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
     private final ActiveScopeReader scopes;
     private final EvidenceSnapshotStore snapshots;
     private final CourseEligibility eligibility;
+    private final CoursePassageSearch passages;
 
     public EvidenceSearchService(CoursePorts courses, MaterialPorts materials, SearchProjection projection,
             GenerationReader generations, ActiveScopeReader scopes, EvidenceSnapshotStore snapshots) {
@@ -45,6 +46,7 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         this.scopes = Objects.requireNonNull(scopes, "scopes");
         this.snapshots = Objects.requireNonNull(snapshots, "snapshots");
         this.eligibility = new CourseEligibility(courses, materials);
+        this.passages = new CoursePassageSearch(courses, projection, scopes, snapshots);
     }
 
     @Override
@@ -130,16 +132,18 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
     public ChannelResults searchByChannel(Query query) {
         Objects.requireNonNull(query, "query");
         try {
-            SearchSetup setup = setup(query);
+            IndexGeneration generation = requireGeneration();
+            SearchSetup setup = setup(query, generation);
+            var sections = passages.search(query, generation);
             if (setup == null) {
-                return emptyChannels();
+                return new ChannelResults(emptyChannels().channels(), sections);
             }
             List<ChannelHit> keyword = resolveChannel(
                     projection.bm25(setup.generation().indexName(), setup.esQuery()), setup, query.limit());
             List<ChannelHit> semantic = resolveChannel(
                     projection.knn(setup.generation().indexName(), setup.esQuery()), setup, query.limit());
             return new ChannelResults(List.of(new RankedChannel(Channel.BM25, keyword),
-                    new RankedChannel(Channel.KNN, semantic)));
+                    new RankedChannel(Channel.KNN, semantic)), sections);
         } catch (Unavailable unavailable) {
             throw unavailable;
         } catch (RuntimeException failure) {
@@ -163,9 +167,17 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
                 new RankedChannel(Channel.KNN, List.of())));
     }
 
-    private SearchSetup setup(Query query) {
-        IndexGeneration generation = generations.active().orElseThrow(() ->
+    @Override
+    public List<SectionPassage> restoreSections(Scope scope, List<SectionRef> refs) {
+        return refs.isEmpty() ? List.of() : passages.restore(scope, refs, requireGeneration());
+    }
+
+    private IndexGeneration requireGeneration() {
+        return generations.active().orElseThrow(() ->
                 new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE", "No active index generation"));
+    }
+
+    private SearchSetup setup(Query query, IndexGeneration generation) {
         List<MaterialScope> eligible = eligibleScopes(query.scope(), generation);
         if (eligible.isEmpty()) {
             return null;
@@ -345,8 +357,18 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
     @Override
     public ValidationResult validateLockedEvidenceInTx(Revalidation request) {
         Objects.requireNonNull(request, "request");
+        if (!request.sections().isEmpty()) {
+            try {
+                if (!passages.current(request.scope(), request.sections(), requireGeneration())) {
+                    return ValidationResult.invalid("Course passage is no longer current");
+                }
+            } catch (RuntimeException failure) {
+                return ValidationResult.unavailable("Current course passage scope unavailable");
+            }
+        }
         List<Evidence> evidence = request.evidence();
-        if (evidence.isEmpty()) {
+        // A section-only selection can still originate from a specific material.
+        if (evidence.isEmpty() && (request.sections().isEmpty() || request.scope().materialVersionId() == null)) {
             return ValidationResult.valid();
         }
         Checked<IndexGeneration> generation = activeGeneration();
@@ -430,7 +452,7 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
                     "Evidence course bindings returned no result"));
         }
         List<CoursePorts.Binding> bindings = new ArrayList<>();
-        for (CoursePorts.Binding binding : active.sectionBindings()) {
+        for (CoursePorts.Binding binding : active.bindings()) {
             if (matchesOpenCourse(binding, openCourses)
                     && matchesRequestedSection(request.scope(), binding)) {
                 bindings.add(binding);
@@ -612,7 +634,7 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         CoursePorts.ActiveProjection active = courses.activeProjection(List.copyOf(openCourses.keySet()),
                 List.of());
         List<CoursePorts.Binding> bindings = new ArrayList<>();
-        for (CoursePorts.Binding binding : active.sectionBindings()) {
+        for (CoursePorts.Binding binding : active.bindings()) {
             if (matchesOpenCourse(binding, openCourses) && matchesRequestedSection(requested, binding)) {
                 bindings.add(binding);
             }

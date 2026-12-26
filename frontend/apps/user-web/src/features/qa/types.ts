@@ -51,6 +51,7 @@ export type QaDeltaEventData = {
 
 export type QaSourcesEventData = {
   answerVersionId: string;
+  hasCourseEvidence?: boolean;
   basisChanged: boolean;
   addedVersionIds: string[];
   removedVersionIds: string[];

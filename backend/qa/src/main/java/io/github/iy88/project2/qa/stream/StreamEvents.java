@@ -1,6 +1,8 @@
 package io.github.iy88.project2.qa.stream;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.github.iy88.project2.qa.QaViews;
@@ -52,8 +54,21 @@ public final class StreamEvents {
      */
     public record Sources(UUID answerVersionId, boolean basisChanged, List<UUID> addedVersionIds,
             List<UUID> removedVersionIds, List<QaViews.CitationView> sourceSummaries,
-            List<QaViews.BasisReplacement> replaced) {
+            List<QaViews.BasisReplacement> replaced, @JsonIgnore List<SectionRef> sections) {
+        public Sources(UUID answerVersionId, boolean basisChanged, List<UUID> addedVersionIds,
+                List<UUID> removedVersionIds, List<QaViews.CitationView> sourceSummaries,
+                List<QaViews.BasisReplacement> replaced) {
+            this(answerVersionId, basisChanged, addedVersionIds, removedVersionIds, sourceSummaries,
+                    replaced, List.of());
+        }
+
+        @JsonProperty("hasCourseEvidence")
+        public boolean hasCourseEvidence() {
+            return !sections.isEmpty();
+        }
+
         public Sources {
+            sections = sections == null ? List.of() : List.copyOf(sections);
             addedVersionIds = addedVersionIds == null ? List.of() : List.copyOf(addedVersionIds);
             removedVersionIds = removedVersionIds == null ? List.of() : List.copyOf(removedVersionIds);
             sourceSummaries = sourceSummaries == null ? List.of() : List.copyOf(sourceSummaries);

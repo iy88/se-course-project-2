@@ -7,6 +7,8 @@ import java.util.UUID;
 
 /** Reads exact material evidence from the PostgreSQL vector snapshot under the active scope. */
 public interface EvidenceSnapshotStore {
+    Optional<EvidenceSearchPort.SectionPassage> findSectionSnapshot(EvidenceSearchPort.SectionRef ref);
+
     Optional<Row> findMaterialSnapshot(UUID materialId, UUID materialVersionId, long publicationEpoch,
             String modelGeneration, String chunkKey);
 

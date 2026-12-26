@@ -80,7 +80,8 @@ class QaSnapshotAssembler {
             messages.add(new QaViews.AssistantMessageView(answer.id, question.id, "ASSISTANT",
                     answer.state, content.thinking(), content.content(), usage,
                     answer.createdAt, answer.endedAt, answer.failureCode,
-                    requireProjection(optionsByAnswer.get(answer.id))));
+                    requireProjection(optionsByAnswer.get(answer.id)),
+                    answer.courseEvidence == null ? null : !"[]".equals(answer.courseEvidence)));
             if ("COMPLETED".equals(answer.state)) {
                 meterPath.add(QaPorts.MessageRef.assistant(answer.id));
             }

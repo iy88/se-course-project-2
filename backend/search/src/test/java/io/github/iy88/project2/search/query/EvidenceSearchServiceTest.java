@@ -88,10 +88,56 @@ class EvidenceSearchServiceTest {
             @Override
             public Map<UUID, IndexExecutionStore.ActiveScope> verifiedScopes(PublicationPort.Kind kind,
                     Map<UUID, ExpectedScope> expected) {
+                if (kind == PublicationPort.Kind.COURSE) {
+                    return Map.of(COURSE, new IndexExecutionStore.ActiveScope(CONTENT, 1L, 1L,
+                            GENERATION, 3, "scope-course"));
+                }
                 return Map.of(MATERIAL, activeScope);
             }
         };
         service = new EvidenceSearchService(courses, materials, projection, generations, scopes, snapshots);
+    }
+
+    @Test
+    void sectionWithoutMaterialReadsOnlyItsBodyAndRestoresThePublishedSnapshot() {
+        UUID section = UUID.randomUUID();
+        var scope = new EvidenceSearchPort.Scope(COURSE, section, null);
+        var ref = new EvidenceSearchPort.SectionRef(COURSE, CONTENT, section, "SECTION_BODY",
+                1L, GENERATION, "scope-course", "body-1");
+        var passage = new EvidenceSearchPort.SectionPassage(ref, "第一章", "PG 正文");
+        var hit = new SearchProjection.Hit("id", "body-1", "SECTION_BODY", COURSE.toString(),
+                CONTENT.toString(), section.toString(), null, null, "", "ES 正文", "", "", "", 1.0);
+        when(projection.bm25(eq("idx"), any())).thenReturn(List.of(hit));
+        when(snapshots.findSectionSnapshot(ref)).thenReturn(Optional.of(passage));
+        var result = service.searchByChannel(new EvidenceSearchPort.Query("问题", new float[] {1, 0, 0},
+                scope, 10));
+        assertThat(result.sections().getFirst().hits()).containsExactly(passage);
+        var filter = org.mockito.ArgumentCaptor.forClass(SearchProjection.Query.class);
+        verify(projection).knn(eq("idx"), filter.capture());
+        assertThat(filter.getValue().sectionId()).isEqualTo(section.toString());
+        assertThat(service.restoreSections(scope, List.of(ref))).containsExactly(passage);
+        assertThatThrownBy(() -> service.restoreSections(
+                new EvidenceSearchPort.Scope(COURSE, SECTION, null), List.of(ref)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class);
+    }
+
+    @Test
+    void directCourseBindingIsEligibleForCourseButNotSection() {
+        when(courses.activeProjection(List.of(COURSE), List.of())).thenReturn(
+                new CoursePorts.ActiveProjection(List.of(activeCourse),
+                        List.of(new CoursePorts.Binding(UUID.randomUUID(),
+                                new CoursePorts.SectionContext(COURSE, CONTENT, null), MATERIAL)),
+                        List.of(), List.of()));
+        var scope = new EvidenceSearchPort.Scope(COURSE, null, null);
+        service.searchByChannel(new EvidenceSearchPort.Query("问题", new float[] {1, 0, 0}, scope, 10));
+        var filter = org.mockito.ArgumentCaptor.forClass(SearchProjection.Query.class);
+        verify(projection, org.mockito.Mockito.times(2)).bm25(eq("idx"), filter.capture());
+        assertThat(filter.getAllValues()).extracting(SearchProjection.Query::sectionId).containsOnlyNulls();
+        assertThat(filter.getAllValues()).anySatisfy(item -> assertThat(item.documentKinds())
+                .containsExactlyInAnyOrder("COURSE_METADATA", "COURSE_OUTLINE", "SECTION_BODY"));
+        assertThatThrownBy(() -> service.searchByChannel(new EvidenceSearchPort.Query("问题",
+                new float[] {1, 0, 0}, new EvidenceSearchPort.Scope(COURSE, SECTION, VERSION), 10)))
+                .isInstanceOf(EvidenceSearchPort.Unavailable.class);
     }
 
     @Test

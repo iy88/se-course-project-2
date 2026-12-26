@@ -134,15 +134,6 @@ function MaintenanceDetailContent({
         <div className="panel-heading">
           <h2>{value.courseName}</h2>
           <div className="actions">
-            <Link
-              to="/notifications"
-              className="navigation-icon-link button button-secondary button-sm"
-              aria-label="返回站内通知"
-              title="返回站内通知"
-            >
-              <NavigationIcon name="notifications" />
-            </Link>
-
             {canEditCourse ? (
               <Link
                 to="/teacher/courses/$courseId"

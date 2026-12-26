@@ -5,7 +5,9 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Channel;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelHit;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelResults;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Evidence;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Passage;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.RankedChannel;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionPassage;
 import io.github.iy88.project2.qa.QaPorts;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -29,8 +31,9 @@ final class HybridRetrieval {
         float[] vector(String queryText);
     }
 
-    record Retrieved(List<Evidence> candidates, Map<String, List<EvidenceSource>> sources) {
+    record Retrieved(List<Evidence> candidates, List<SectionPassage> sections, Map<String, List<EvidenceSource>> sources) {
         Retrieved {
+            sections = List.copyOf(sections);
             candidates = candidates == null ? List.of() : List.copyOf(candidates);
             sources = sources == null ? Map.of()
                     : Collections.unmodifiableMap(new LinkedHashMap<>(sources));
@@ -55,7 +58,7 @@ final class HybridRetrieval {
             String question, EvidenceSearchPort.Scope scope, RagPipeline.Request request,
             VectorLookup lookup, RetrievalContext context) {
         if (primary.isEmpty()) {
-            return new Retrieved(List.of(), Map.of());
+            return new Retrieved(List.of(), List.of(), Map.of());
         }
         int limit = Math.min(100, Math.max(20, request.budget().maxEvidence() * 5));
         State state = new State();
@@ -113,6 +116,18 @@ final class HybridRetrieval {
         validateVector(vector);
         EvidenceSearchPort.Query query = new EvidenceSearchPort.Query(queryText, vector, scope, limit);
         ChannelResults results = channels(search, query);
+        for (var ranked : results.sections()) {
+            if (historical && ranked.channel() == Channel.BM25) {
+                continue;
+            }
+            int position = 0;
+            for (var passage : ranked.hits()) {
+                double contribution = weight / (RRF_K + ++position);
+                state.accumulate(state.canonical(passage), passage, new EvidenceSource(queryText,
+                        ranked.channel().name(), position, contribution, historical),
+                        contribution, !historical && queryText.equals(question));
+            }
+        }
         for (RankedChannel ranked : results.channels()) {
             if (ranked == null) {
                 throw unavailable("Evidence search returned no channel");
@@ -183,12 +198,12 @@ final class HybridRetrieval {
         private final Map<String, Accumulator> accumulators = new LinkedHashMap<>();
         private final Map<String, String> chunkCanonical = new HashMap<>();
 
-        private String canonical(Evidence evidence) {
+        private String canonical(Passage evidence) {
             String chunk = evidence.scopeKey() + "\u0000" + evidence.chunkKey();
             return chunkCanonical.computeIfAbsent(chunk, ignored -> evidence.evidenceId());
         }
 
-        private void accumulate(String canonical, Evidence evidence, EvidenceSource source,
+        private void accumulate(String canonical, Passage evidence, EvidenceSource source,
                 double contribution, boolean original) {
             Accumulator accumulator = accumulators.computeIfAbsent(canonical,
                     ignored -> new Accumulator(canonical, evidence));
@@ -203,23 +218,28 @@ final class HybridRetrieval {
                     .thenComparing(item -> item.original, Comparator.reverseOrder())
                     .thenComparing(item -> item.canonical));
             List<Evidence> candidates = new ArrayList<>(ordered.size());
+            List<SectionPassage> sections = new ArrayList<>();
             Map<String, List<EvidenceSource>> sources = new LinkedHashMap<>();
             for (Accumulator item : ordered) {
-                candidates.add(item.evidence);
+                if (item.evidence instanceof Evidence material) {
+                    candidates.add(material);
+                } else {
+                    sections.add((SectionPassage) item.evidence);
+                }
                 sources.put(item.canonical, List.copyOf(item.sources));
             }
-            return new Retrieved(candidates, sources);
+            return new Retrieved(candidates, sections, sources);
         }
     }
 
     private static final class Accumulator {
         private final String canonical;
-        private final Evidence evidence;
+        private final Passage evidence;
         private final List<EvidenceSource> sources = new ArrayList<>();
         private double score;
         private boolean original;
 
-        private Accumulator(String canonical, Evidence evidence) {
+        private Accumulator(String canonical, Passage evidence) {
             this.canonical = canonical;
             this.evidence = evidence;
         }

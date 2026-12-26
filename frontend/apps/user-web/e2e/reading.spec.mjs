@@ -3,7 +3,7 @@ import { expectBackHeading } from "../../../e2e/support/back-heading.mjs";
 import { expect, test } from "@playwright/test";
 import { createAccountDouble } from "./support/fake-account-api.mjs";
 import { createDiscoveryDouble } from "./support/fake-discovery-api.mjs";
-import { READING_IDS, createReadingDouble } from "./support/fake-reading-api.mjs";
+import { READING_IDS, courseBindings, createReadingDouble } from "./support/fake-reading-api.mjs";
 
 const coursePath = `/courses/${READING_IDS.courseId}`;
 const sectionPath = (sectionId) => `${coursePath}/sections/${sectionId}`;
@@ -557,4 +557,47 @@ test("窄屏资料操作在图片下方，关闭反馈回到原处并可就当�
   await expect(page).toHaveURL(
     `/qa?courseId=${READING_IDS.courseId}&sectionId=${READING_IDS.sections.concept}&materialVersionId=${READING_IDS.materialVersions.image}`,
   );
+});
+
+test("课程公共和课程全部各自分页，切换范围或类型后回到第一页", async ({ page }) => {
+  const { reading } = await startReading(page);
+  reading.state.bindings = courseBindings();
+  await page.goto(coursePath);
+  const list = page.getByRole("region", { name: "课程资料" });
+  const home = page.getByRole("tab", { name: "课程主页" });
+  const materials = page.getByRole("tab", { name: "课程资料" });
+  await expect(home).toHaveAttribute("aria-selected", "true");
+  await expect(list).toBeHidden();
+  await materials.click();
+  await expect(page.getByRole("tabpanel", { name: "课程主页" })).toBeHidden();
+  await expect(list.getByRole("listitem")).toHaveCount(5);
+  const link = list.getByRole("link", { name: "课程学习指南" });
+  await expect(link).toHaveAttribute("href", /source=COURSE_PAGE.*courseId=.*visitId=.*versionId=/);
+  await list.getByRole("button", { name: "下一页" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await expect(list).toContainText("期末复习提纲");
+  await materials.press("ArrowLeft");
+  await expect(list).toBeHidden();
+  await home.press("ArrowRight");
+  await expect(list).toContainText("期末复习提纲");
+  await list.getByRole("button", { name: "课程全部" }).click();
+  await expect(link).toBeVisible();
+  await list.getByRole("button", { name: "下一页" }).click();
+  await expect(list.getByRole("listitem")).toHaveCount(3);
+  await expect(list).toContainText("树的遍历示意图");
+  await list.getByLabel("资料类型").selectOption("image/png");
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByRole("button", { name: "下一页" })).toHaveCount(0);
+  await list
+    .getByRole("listitem")
+    .filter({ hasText: "树的遍历示意图" })
+    .getByRole("button", { name: "就本资料提问" })
+    .click();
+  await expect(page).toHaveURL(/\/qa\?/);
+  const params = new URL(page.url()).searchParams;
+  expect(params.get("courseId")).toBe(READING_IDS.courseId);
+  expect(params.get("sectionId")).toBeNull();
+  expect(params.get("materialVersionId")).toBe(courseBindings()[7].materialVersionId);
+  await expect(page.locator(".qa-welcome h2")).toHaveText("树的遍历示意图");
+  await expect(page.locator(".qa-retrieval-scope")).toContainText("本课程全部资料与章节正文");
 });

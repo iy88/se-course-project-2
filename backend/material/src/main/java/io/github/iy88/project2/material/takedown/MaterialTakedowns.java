@@ -355,12 +355,13 @@ public class MaterialTakedowns implements ApplicationEventPublisherAware {
         CoursePorts.TakedownImpact raw = courses.takedownImpact(materialId, target.id());
         CoursePorts.ActiveProjection projection = courses.activeProjection(List.of(), List.of(materialId));
         Map<UUID, List<MaterialViews.TakedownBinding>> bindings = new HashMap<>();
-        for (CoursePorts.Binding binding : projection.sectionBindings()) {
+        for (CoursePorts.Binding binding : projection.bindings()) {
             if (!binding.materialId().equals(materialId)) {
                 continue;
             }
             bindings.computeIfAbsent(binding.section().courseId(), key -> new ArrayList<>())
-                    .add(new MaterialViews.TakedownBinding(MaterialViews.TakedownTargetType.SECTION,
+                    .add(new MaterialViews.TakedownBinding(binding.section().sectionId() == null
+                            ? MaterialViews.TakedownTargetType.COURSE : MaterialViews.TakedownTargetType.SECTION,
                             binding.section().sectionId()));
         }
         List<MaterialViews.PublishedCourse> published = new ArrayList<>();

@@ -39,7 +39,7 @@ test("landing has a single branded home entry, honest discovery, and a shared fo
 });
 
 for (const [entry, target, heading] of [
-  ["进入课程问答", "/qa", "问答"],
+  ["进入问答", "/qa", "问答"],
   ["进入学习空间", "/dashboard", "学习空间"],
 ]) {
   test(`首页示例「${entry}」登录后回到对应页面`, async ({ page }) => {

@@ -21,8 +21,12 @@ public interface CoursePorts {
 
     record DirectoryEntry(UUID id, String name) { }
 
-    record ActiveProjection(List<ActiveCourse> courses, List<Binding> sectionBindings,
-            List<DirectoryEntry> categories, List<DirectoryEntry> tags) { }
+    record ActiveProjection(List<ActiveCourse> courses, List<Binding> bindings,
+            List<DirectoryEntry> categories, List<DirectoryEntry> tags) {
+        public List<Binding> sectionBindings() {
+            return bindings.stream().filter(binding -> binding.section().sectionId() != null).toList();
+        }
+    }
 
     record BrowseFilter(UUID categoryId, List<UUID> tagIds, String cursor, int limit) { }
 
@@ -41,6 +45,11 @@ public interface CoursePorts {
 
     record SectionReference(Binding binding, UUID logicalFileId, DisplayMode displayMode) { }
 
+    interface HistoryAccess {
+        /** Validate immutable publications under course locks after locking any material dependencies. */
+        boolean lockAndCheckPublications(Set<ActiveCourseIdentity> expected);
+    }
+
     record TakedownImpact(List<ActiveCourseIdentity> courses, String fingerprint) { }
 
     FrozenCourse frozenForIndex(PublicationPort.ExecutionKey execution);
@@ -52,7 +61,7 @@ public interface CoursePorts {
         if (materialIds.isEmpty()) {
             return Set.of();
         }
-        return activeProjection(List.of(), List.copyOf(materialIds)).sectionBindings().stream()
+        return activeProjection(List.of(), List.copyOf(materialIds)).bindings().stream()
                 .map(Binding::materialId).filter(materialIds::contains).collect(Collectors.toUnmodifiableSet());
     }
 

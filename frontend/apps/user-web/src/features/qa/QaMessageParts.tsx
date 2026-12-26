@@ -150,10 +150,23 @@ function hasUncitedContent(content: string, validOrdinals: ReadonlySet<number>):
   return flushUnsupportedBlock(state);
 }
 
-function answerScope(content: string, valid: readonly number[]): "general" | "mixed" | "material" {
-  if (valid.length === 0) return "general";
+function answerScope(content: string, valid: readonly number[], files: number, course?: boolean) {
+  if (valid.length === 0) {
+    if (course) return files ? "both" : "course";
+    if (files) return "uncited";
+    return course === false ? "general" : "unknown";
+  }
   return hasUncitedContent(content, new Set(valid)) ? "mixed" : "material";
 }
+
+const scopeNotes = {
+  general: "通用知识补充，无课程资料支持。",
+  course: "本轮参考了课程正文或目录信息。",
+  both: "本轮参考了课程内容和资料，未标注具体引用。",
+  uncited: "本轮提供了相关资料，回答未标注具体引用。",
+  unknown: "此回答未标注资料引用。",
+  mixed: "标注引用处可查阅资料原文，其余内容可能来自课程正文或通用知识。",
+};
 
 function BasisChangeNotice({ change }: { change: BasisChange }) {
   const format = (entries: readonly BasisEntry[]) => entries.map((entry) => entry.title).join("、");
@@ -231,7 +244,9 @@ export function QaAnswerBody({ message }: { message: QaAssistantMessage }) {
   const projection = qaCitationProjection(message.content, citations);
   const markdown = projection.lines.join("\n");
   const hasBody = contentHasBody(markdown);
-  const scope = hasBody ? answerScope(markdown, projection.ordinals) : "material";
+  const scope = hasBody
+    ? answerScope(markdown, projection.ordinals, citations.length, message.hasCourseEvidence)
+    : "material";
   const CitationMark = view.CitationMark;
   const renderCitation = (citation: QaMarkdownCitation, label: string): ReactNode => (
     <CitationMark
@@ -243,14 +258,13 @@ export function QaAnswerBody({ message }: { message: QaAssistantMessage }) {
   return (
     <div className="qa-answer-body" data-answer-scope={scope}>
       {change ? <BasisChangeNotice change={change} /> : null}
-      {hasBody && scope === "general" ? (
-        <p className="qa-scope-notice is-general" data-scope="general" role="note">
-          通用知识补充，无课程资料支持
-        </p>
-      ) : null}
-      {hasBody && scope === "mixed" ? (
-        <p className="qa-scope-notice is-mixed" data-scope="mixed" role="note">
-          混合回答：标注引用处由课程资料支持，其余内容为通用知识补充。
+      {hasBody && scope !== "material" ? (
+        <p
+          className={`qa-scope-notice ${scope === "general" ? "is-general" : "is-mixed"}`}
+          data-scope={scope}
+          role="note"
+        >
+          {scopeNotes[scope]}
         </p>
       ) : null}
       {message.content !== "" ? (

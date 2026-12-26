@@ -211,7 +211,7 @@ export function SectionWorkspaceLayout({
             aria-controls="section-tree-drawer"
             onClick={() => setDrawerOpen(true)}
           >
-            打开章节目录
+            切换小节
           </button>
           <div className="actions">
             <Link

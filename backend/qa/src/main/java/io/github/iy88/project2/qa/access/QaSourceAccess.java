@@ -35,7 +35,7 @@ public class QaSourceAccess implements QaPorts.SourceAccess {
                     new QaViews.TitleSnapshots(null, null, null));
             case COURSE -> courseOrigin(actorId, courseId);
             case SECTION -> sectionOrigin(actorId, courseId, sectionId);
-            case MATERIAL -> materialOrigin(actorId, courseId, materialVersionId);
+            case MATERIAL -> materialOrigin(actorId, courseId, sectionId, materialVersionId);
         };
     }
 
@@ -64,29 +64,31 @@ public class QaSourceAccess implements QaPorts.SourceAccess {
                 new QaViews.TitleSnapshots(sectionTitles.courses().get(courseId), sectionTitle, null));
     }
 
-    private QaPorts.OriginSnapshot materialOrigin(UUID actorId, UUID courseId, UUID materialVersionId) {
-        if (materialVersionId == null) {
-            throw QaAttachmentFailure.invalidRequest("A material version is required.");
+    private QaPorts.OriginSnapshot materialOrigin(UUID actorId, UUID courseId, UUID sectionId,
+            UUID materialVersionId) {
+        if (courseId == null || materialVersionId == null) {
+            throw QaAttachmentFailure.invalidRequest("A course and material version are required.");
         }
         MaterialSourcePorts.VersionSnapshot snapshot = requireOpenableMaterial(materialVersionId);
-        String courseTitle = null;
-        if (courseId != null) {
-            requireActiveCourse(courseId);
-            CoursePorts.ActiveProjection projection;
-            try {
-                projection = courses.activeProjection(List.of(courseId), List.of(snapshot.materialId()));
-            } catch (RuntimeException unavailable) {
-                throw QaAttachmentFailure.unavailable();
-            }
-            boolean bound = projection != null && projection.sectionBindings().stream()
-                    .anyMatch(binding -> binding.materialId().equals(snapshot.materialId()));
-            if (!bound) {
-                throw QaAttachmentFailure.notFound();
-            }
-            courseTitle = readCurrentTitles(actorId, courseId, List.of()).courses().get(courseId);
+        CoursePorts.ActiveProjection projection;
+        try {
+            projection = courses.activeProjection(List.of(courseId), List.of(snapshot.materialId()));
+        } catch (RuntimeException unavailable) {
+            throw QaAttachmentFailure.unavailable();
         }
-        return new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, courseId, null, materialVersionId,
-                new QaViews.TitleSnapshots(courseTitle, null, snapshot.materialName()));
+        boolean bound = projection != null && projection.bindings().stream()
+                .anyMatch(binding -> binding.materialId().equals(snapshot.materialId())
+                        && courseId.equals(binding.section().courseId())
+                        && (sectionId == null || sectionId.equals(binding.section().sectionId())));
+        if (!bound) {
+            throw QaAttachmentFailure.notFound();
+        }
+        QaViews.TitleSnapshots names = sectionId == null
+                ? courseOrigin(actorId, courseId).titleSnapshots()
+                : sectionOrigin(actorId, courseId, sectionId).titleSnapshots();
+        return new QaPorts.OriginSnapshot(QaPorts.OriginType.MATERIAL, courseId, sectionId,
+                materialVersionId, new QaViews.TitleSnapshots(names.courseTitle(), names.sectionTitle(),
+                        snapshot.materialName()));
     }
 
     private MaterialSourcePorts.VersionSnapshot requireOpenableMaterial(UUID materialVersionId) {

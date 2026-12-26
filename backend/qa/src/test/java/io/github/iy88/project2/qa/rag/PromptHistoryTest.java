@@ -69,7 +69,7 @@ class PromptHistoryTest {
         var prefix = history.restore(actor, session, path(question, null), RagPipeline.Budget.defaults(), now);
         var empty = new PromptMedia.Block(new AttachmentContext(1, List.of(), List.of()), List.of());
         var actual = new PromptAssembler().append(prefix.messages(), prefix.suffix(), "next", null,
-                Map.of(), new RagContext(1, List.of()), RagPipeline.EvidenceStatus.EMPTY, List.of(), empty);
+                Map.of(), new RagContext(1, List.of()), RagPipeline.EvidenceStatus.EMPTY, List.of(), empty, List.of());
         assertThat(actual).extracting(RagMessage::text).containsExactly(PromptAssembler.SYSTEM_PROMPT,
                 "origin", "attachment", "weak evidence", "q", "a", "next");
         assertThat(actual.get(2).images().getFirst().content()).containsExactly(1, 2);

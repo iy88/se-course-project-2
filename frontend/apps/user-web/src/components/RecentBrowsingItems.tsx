@@ -1,6 +1,7 @@
 import { NavigationIcon } from "@project2/ui/shell";
-import { useState, type MouseEvent, type ReactNode } from "react";
+import { useState } from "react";
 import { type BrowseCourseItem } from "../learning/records";
+import { CourseMaterialLink } from "./reading/CourseMaterialLink";
 import { ReadingLink } from "./reading/ReadingLink";
 
 const visitTimeFormat = new Intl.DateTimeFormat("zh-CN", {
@@ -44,42 +45,6 @@ export function CourseCover({
   );
 }
 
-function materialOpenHref(materialId: string, courseId: string, visitId: string) {
-  const query = new URLSearchParams({ source: "COURSE_PAGE", courseId, visitId });
-  return `/api/v1/materials/${encodeURIComponent(materialId)}/open?${query}`;
-}
-
-function MaterialHistoryLink({
-  materialId,
-  courseId,
-  className,
-  children,
-}: {
-  materialId: string;
-  courseId: string;
-  className?: string;
-  children: ReactNode;
-}) {
-  const [visitId, setVisitId] = useState(() => crypto.randomUUID());
-  function refreshHref(event: MouseEvent<HTMLAnchorElement>) {
-    const next = crypto.randomUUID();
-    setVisitId(next);
-    event.currentTarget.href = materialOpenHref(materialId, courseId, next);
-  }
-  return (
-    <a
-      href={materialOpenHref(materialId, courseId, visitId)}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={className}
-      onClick={refreshHref}
-      onAuxClick={refreshHref}
-    >
-      {children}
-    </a>
-  );
-}
-
 export function BrowseItemCard({ item }: { item: BrowseCourseItem }) {
   return (
     <article className="browse-card">
@@ -104,13 +69,13 @@ export function BrowseItemCard({ item }: { item: BrowseCourseItem }) {
           <div className="browse-card-material-row">
             <span className="browse-card-label">最近资料</span>
             {item.material ? (
-              <MaterialHistoryLink
+              <CourseMaterialLink
                 materialId={item.material.materialId}
                 courseId={item.courseId}
                 className="browse-card-material"
               >
                 {item.material.title}
-              </MaterialHistoryLink>
+              </CourseMaterialLink>
             ) : (
               <span className="muted">暂无最近资料</span>
             )}
@@ -139,9 +104,9 @@ export function BrowsePreviewItem({ item }: { item: BrowseCourseItem }) {
         {item.material ? (
           <p className="browse-preview-sub">
             <NavigationIcon name="material" />
-            <MaterialHistoryLink materialId={item.material.materialId} courseId={item.courseId}>
+            <CourseMaterialLink materialId={item.material.materialId} courseId={item.courseId}>
               {item.material.title}
-            </MaterialHistoryLink>
+            </CourseMaterialLink>
           </p>
         ) : null}
       </div>

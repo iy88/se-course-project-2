@@ -48,7 +48,7 @@ public class MaterialRecordTitlesAdapter implements LearningPorts.MaterialRecord
         }
         CoursePorts.ActiveProjection projection = courses.activeProjection(List.of(), ids);
         Set<UUID> bound = new HashSet<>();
-        for (CoursePorts.Binding binding : projection.sectionBindings()) {
+        for (CoursePorts.Binding binding : projection.bindings()) {
             if (binding != null && binding.materialId() != null) {
                 bound.add(binding.materialId());
             }
