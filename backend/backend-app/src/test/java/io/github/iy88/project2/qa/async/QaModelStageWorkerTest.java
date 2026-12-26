@@ -5,7 +5,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -37,6 +39,7 @@ import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationStageFingerprints;
 import io.github.iy88.project2.qa.generation.GenerationState;
 import io.github.iy88.project2.qa.generation.GenerationStreamPort;
+import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import io.github.iy88.project2.qa.generation.QaGenerationContextRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationEntity;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity;
@@ -331,8 +334,9 @@ public class QaModelStageWorkerTest {
         assertThat(generateStage.fingerprint()).isEqualTo(expectedFingerprint);
         assertThat(generateStage.resultRef()).isEqualTo(expectedFingerprint);
         assertThat(generateStage.resultPayload()).isNull();
-        verify(streams).sources(any(), any());
-        verify(streams).delta(any(), any());
+        var order = inOrder(streams);
+        order.verify(streams).sources(any(), any());
+        order.verify(streams).delta(any(), any());
         verify(gateway).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
 
         worker.processCompleted(completedReceipt(generateStage));
@@ -498,6 +502,47 @@ public class QaModelStageWorkerTest {
         verify(streams).sources(any(), sources.capture());
         assertThat(sources.getValue().sourceSummaries()).extracting(QaViews.CitationView::fileNameSnapshot)
                 .containsExactlyInAnyOrder(evidenceOne.materialFileId() + ".pdf", evidenceTwo.materialFileId() + ".pdf");
+    }
+
+    @Test
+    void aDefiniteThrottleBeforeTheFirstDeltaDoesNotCommitSourcesOrPreventAnAllowedRetry() {
+        var generate = advanceToGenerateStage();
+        Instant retryAt = NOW.plusSeconds(8);
+        doAnswer(invocation -> {
+            invocation.getArgument(4, Runnable.class).run();
+            throw new GenerationWorkFailure("GENERATION_RATE_LIMITED", true, retryAt);
+        }).when(gateway).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
+
+        worker.processModel(generate.route(), modelTask(generate));
+
+        verify(streams, never()).sources(any(), any());
+        verify(streams, never()).delta(any(), any());
+        assertThat(generate.taskState()).isEqualTo(TaskState.FAILED);
+        assertThat(generate.failureCode()).isEqualTo("GENERATION_RATE_LIMITED");
+        assertThat(generation.dispatchNo()).isEqualTo(2);
+        verify(outbox).dispatchGenerationInTx(generation.id(), generation.stageRevision(), 2,
+                retryAt, generation.generationOptions().frozen());
+    }
+
+    @Test
+    void aggregateOnlyResponsePublishesTheSourcesBeforeItsText() {
+        var generate = advanceToGenerateStage();
+        doAnswer(invocation -> {
+            invocation.getArgument(4, Runnable.class).run();
+            verify(streams, never()).sources(any(), any());
+            var reply = new GenerationProvider.GenerationResult("aggregate", "stop",
+                    new GenerationProvider.Usage(10L, 5L, 15L, 0L), "answer", "");
+            ToLongFunction<GenerationProvider.GenerationResult> seal = invocation.getArgument(6);
+            seal.applyAsLong(reply);
+            return reply;
+        }).when(gateway).generate(any(), any(), anyLong(), any(), any(), any(), any(), any(), any());
+
+        worker.processModel(generate.route(), modelTask(generate));
+
+        assertThat(generate.taskState()).isEqualTo(TaskState.SUCCEEDED);
+        var order = inOrder(streams);
+        order.verify(streams).sources(any(), any());
+        order.verify(streams).delta(any(), any());
     }
 
     @Test

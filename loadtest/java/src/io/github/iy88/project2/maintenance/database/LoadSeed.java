@@ -57,6 +57,12 @@ public final class LoadSeed {
             }
             Files.delete(demo);
         }
+        // Only index calls already present before any role starts belong to the teaching capture.
+        var seeded = jdbc.queryForList("""
+                SELECT call_id::text FROM public.model_attempt
+                WHERE purpose IN ('COURSE_INDEX', 'MATERIAL_INDEX') AND outcome='SUCCEEDED'
+                """, String.class);
+        Files.writeString(directory.resolve("seed-index-calls.json"), JSON.writeValueAsString(seeded));
         var students = new ArrayList<Map<String, String>>();
         for (int index = 1; index <= count; index++) {
             var credentials = new ArrayList<DemoAccountManifest.Credential>();
@@ -147,38 +153,153 @@ public final class LoadSeed {
         } finally {
             Files.writeString(target, JSON.writeValueAsString(samples));
             if (drain) {
+                String seeded = Files.readString(directory.resolve("seed-index-calls.json"));
                 var attempts = jdbc.queryForList("""
+                        WITH seed AS (SELECT jsonb_array_elements_text(?::jsonb)::uuid AS id)
                         SELECT a.purpose, a.outcome, a.error_code, b.reservation_status, b.usage_state,
                             a.outbound_state, a.ended_at IS NOT NULL AS ended, count(*) AS calls,
                             count(a.total_tokens) AS usage_receipts, sum(a.tokens_in) AS tokens_in,
                             sum(a.tokens_out) AS tokens_out, sum(b.reserved_cost) AS reserved_cost,
                             sum(b.settled_cost) AS settled_cost,
-                            count(*) FILTER (WHERE a.provider_request_id LIKE 'replay-%') AS replay_receipts,
+                            count(*) FILTER (WHERE seed.id IS NULL AND a.provider_request_id LIKE 'replay-%') AS replay_receipts,
                             sum(a.total_tokens) AS simulated_tokens,
+                            count(seed.id) AS seed_calls,
                             percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_ms
                         FROM public.model_attempt a
+                        LEFT JOIN seed ON seed.id=a.call_id AND a.outcome='SUCCEEDED' AND a.purpose IN ('COURSE_INDEX','MATERIAL_INDEX')
                         LEFT JOIN public.account_llm_budget_reservation b ON b.attempt_id=a.call_id
                         WHERE a.account_id IN
                             (SELECT id FROM public.account WHERE email_normalized LIKE 'load-%@example.test')
                             OR a.purpose IN ('COURSE_INDEX','MATERIAL_INDEX')
                         GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2, 3, 4, 5, 6, 7
-                        """);
+                        """, seeded);
                 Files.writeString(directory.resolve("model-attempts.json"), JSON.writeValueAsString(attempts));
                 writeQuotaAudit();
+                writeQaDiagnostics();
                 if (attempts.isEmpty()) throw new IllegalStateException("Missing replay evidence");
+                long restored = 0;
                 for (var row : attempts) {
-                    if ("SUCCEEDED".equals(row.get("outcome")) && !row.get("calls").equals(row.get("replay_receipts"))) {
+                    long seedCalls = (long) row.get("seed_calls");
+                    restored += seedCalls;
+                    if ("SUCCEEDED".equals(row.get("outcome"))
+                            && (long) row.get("calls") != (long) row.get("replay_receipts") + seedCalls) {
                         throw new IllegalStateException("Successful call without replay receipt");
                     }
                 }
+                if (restored != JSON.readTree(seeded).size()) {
+                    throw new IllegalStateException("Missing historical index calls");
+                }
             }
+        }
+    }
+
+    private void writeQaDiagnostics() throws Exception {
+        var titles = jdbc.queryForList("""
+                SELECT coalesce(t.task_state, 'MISSING') AS task_state, t.failure_code, count(*) AS tasks,
+                       max(t.dispatch_no) AS max_dispatch,
+                       count(*) FILTER (WHERE s.title_question_id=q.id AND s.generated_title IS NOT NULL
+                          AND m.account_id=g.actor_id AND m.answer_version_id=v.id
+                          AND m.purpose='QA_TITLE' AND m.outcome='SUCCEEDED'
+                          AND m.outbound_state='SENT' AND m.provider_request_id LIKE 'replay-%') AS matched,
+                       percentile_disc(0.95) WITHIN GROUP
+                         (ORDER BY extract(epoch FROM t.ended_at-g.ended_at)) AS p95_seconds,
+                       max(extract(epoch FROM t.ended_at-g.ended_at)) AS max_seconds
+                FROM public.qa_generation g
+                JOIN public.account a ON a.id=g.actor_id
+                JOIN public.qa_session s ON s.id=g.session_id
+                JOIN public.qa_question_version q ON q.id=g.question_version_id
+                JOIN public.qa_answer_version v ON v.id=g.answer_version_id
+                LEFT JOIN public.qa_title_task t ON t.generation_id=g.id
+                LEFT JOIN public.model_attempt m ON m.call_id=t.call_id
+                WHERE a.email_normalized LIKE 'load-%@example.test' AND g.state='COMPLETED'
+                  AND q.parent_answer_id IS NULL AND v.version_no=1
+                GROUP BY 1, 2 ORDER BY 1, 2
+                """);
+        var stages = jdbc.queryForList("""
+                SELECT s.stage, s.task_state, s.failure_code, count(*) AS tasks,
+                       count(m.sent_at) AS sent_stages,
+                       percentile_disc(0.95) WITHIN GROUP
+                         (ORDER BY extract(epoch FROM m.sent_at-s.created_at)) AS p95_to_send_seconds,
+                       percentile_disc(0.95) WITHIN GROUP
+                         (ORDER BY extract(epoch FROM m.ended_at-s.created_at)) AS p95_to_receipt_seconds
+                FROM public.qa_generation_model_stage s
+                JOIN public.qa_generation g ON g.id=s.generation_id
+                JOIN public.account a ON a.id=g.actor_id
+                LEFT JOIN LATERAL (
+                    SELECT min(attempt.sent_at) AS sent_at, max(attempt.ended_at) AS ended_at
+                    FROM public.model_attempt attempt
+                    WHERE attempt.answer_version_id=g.answer_version_id AND attempt.sent_at>=s.created_at
+                      AND attempt.sent_at<=s.updated_at AND attempt.purpose=CASE s.stage
+                        WHEN 'GENERATE' THEN 'QA_GENERATION' WHEN 'RERANK' THEN 'QA_RERANK'
+                        WHEN 'PLAN' THEN 'QA_PLAN' WHEN 'QUERY_EMBEDDING' THEN 'QA_QUERY' END
+                ) m ON true
+                WHERE a.email_normalized LIKE 'load-%@example.test'
+                GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
+                """);
+        Files.writeString(directory.resolve("qa-diagnostics.json"),
+                JSON.writeValueAsString(Map.of("titles", titles, "stages", stages)));
+    }
+
+    private void sampleOutbox(int interval) throws Exception {
+        var stopped = new java.util.concurrent.CountDownLatch(1);
+        Thread.startVirtualThread(() -> {
+            try {
+                System.in.read();
+            } catch (java.io.IOException ignored) {
+                // Parent stopped.
+            } finally {
+                stopped.countDown();
+            }
+        });
+        jdbc.setQueryTimeout(4);
+        var path = directory.resolve("outbox.jsonl");
+        try (var writer = Files.newBufferedWriter(path)) {
+            do {
+                var routes = jdbc.queryForList("""
+                        SELECT destination, routing_key, count(*) AS created,
+                               count(*) FILTER (WHERE publish_state='CONFIRMED') AS confirmed,
+                               count(*) FILTER (WHERE publish_state='PENDING') AS pending,
+                               count(*) FILTER (WHERE publish_state='PENDING' AND next_publish_at<=now()) AS due,
+                               coalesce(sum(publish_attempts),0) AS retries,
+                               greatest(0, extract(epoch FROM now() - min(next_publish_at)
+                                   FILTER (WHERE publish_state='PENDING'))) AS oldest_due_seconds
+                        FROM public.async_outbox
+                        WHERE recovery_epoch=(SELECT recovery_epoch FROM public.async_runtime_state WHERE singleton)
+                        GROUP BY destination, routing_key ORDER BY destination, routing_key
+                        """);
+                long timestamp = System.currentTimeMillis();
+                var stages = jdbc.queryForList("""
+                        SELECT g.stage, coalesce(m.state, 'NONE') AS model_state, count(*) AS active,
+                               max(extract(epoch FROM now()-g.accepted_at)) AS oldest_qa_seconds,
+                               s.task_state AS stage_state,
+                               max(extract(epoch FROM now()-s.created_at)) AS oldest_stage_seconds
+                        FROM public.qa_generation g
+                        LEFT JOIN public.qa_generation_model_stage s ON s.task_id=g.active_model_task_id
+                        LEFT JOIN public.model_task m ON m.id=g.active_model_task_id
+                        WHERE g.state IN ('QUEUED','RUNNING')
+                        GROUP BY 1, 2, 5 ORDER BY 1, 2, 5
+                        """);
+                var titles = jdbc.queryForList("""
+                        SELECT t.task_state, count(*) AS active,
+                               max(extract(epoch FROM now()-g.ended_at)) AS oldest_seconds
+                        FROM public.qa_title_task t
+                        JOIN public.qa_generation g ON g.id=t.generation_id
+                        WHERE t.ended_at IS NULL
+                        GROUP BY 1 ORDER BY 1
+                        """);
+                writer.write(JSON.writeValueAsString(Map.of("timestamp_ms", timestamp,
+                        "routes", routes, "qa_stages", stages, "qa_titles", titles)));
+                writer.newLine();
+                writer.flush();
+            } while (!stopped.await(interval, java.util.concurrent.TimeUnit.SECONDS));
         }
     }
 
     // Preserve SQL NULL and export integer units of 10^-12 credit to avoid floating-point comparisons.
     private void writeQuotaAudit() throws Exception {
         var calls = jdbc.queryForList("""
-                SELECT a.call_id, a.account_id, a.purpose, a.outcome, a.error_code,
+                SELECT a.call_id, a.account_id, a.answer_version_id, a.retry_of_call_id,
+                       a.purpose, a.outcome, a.error_code,
                        a.outbound_state, a.sent_at IS NOT NULL AS sent, a.ended_at IS NOT NULL AS ended,
                        a.provider_request_id LIKE 'replay-%' AS replay, a.tokens_in, a.tokens_out,
                        a.total_tokens, a.cache_hit_input_tokens,
@@ -215,6 +336,7 @@ public final class LoadSeed {
             LoadSeed seed = new LoadSeed(Path.of(args[1]));
             int n = Integer.parseInt(args[2]);
             switch (args[0]) {
+                case "sample" -> seed.sampleOutbox(n);
                 case "seed" -> seed.seed(n);
                 case "publish", "drain" -> seed.observe(args[0].equals("drain"), n);
                 default -> throw new IllegalArgumentException();

@@ -36,7 +36,8 @@ public final class QaTitleWorker {
         try {
             title = gateway.title(claim.input(), claim.callId(), () -> tasks.beforeSend(claim));
         } catch (RuntimeException failure) {
-            tasks.fail(claim, failure instanceof GenerationWorkFailure work && work.retryable());
+            GenerationWorkFailure work = failure instanceof GenerationWorkFailure known ? known : null;
+            tasks.fail(claim, work != null && work.retryable(), work == null ? null : work.retryAfter());
             LOG.warn("Title generation failed ({})", failure.getClass().getSimpleName());
             return DeliveryDisposition.PROCESSED;
         }

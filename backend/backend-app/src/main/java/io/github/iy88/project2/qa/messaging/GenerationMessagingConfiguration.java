@@ -23,9 +23,10 @@ class GenerationMessagingConfiguration {
             Environment environment, ObjectProvider<GenerationWorker> workers,
             ObjectProvider<ModelStageHandler> modelHandlers, ObjectProvider<QaTitleWorker> titleWorkers) {
         var consume = rabbit(environment);
-        var limits = new GenerationMessaging.Limits(
-                positive(environment, "QA_GENERATION_MQ_CONSUMER_CONCURRENCY", 1),
-                positive(environment, "QA_GENERATION_MQ_CONSUMER_PREFETCH", 1));
+        int concurrency = positive(environment, "QA_GENERATION_MQ_CONSUMER_CONCURRENCY", 1);
+        var limits = new GenerationMessaging.Limits(concurrency,
+                positive(environment, "QA_GENERATION_MQ_CONSUMER_PREFETCH", 1),
+                positive(environment, "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", concurrency));
         GenerationWorker worker = workers.getIfAvailable();
         ModelStageHandler modelHandler = modelHandlers.getIfAvailable();
         QaTitleWorker titleWorker = titleWorkers.getIfAvailable();

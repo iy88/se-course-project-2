@@ -313,6 +313,21 @@ class QaFlowIT {
     }
 
     @Test
+    void aTitleRetryWaitsForProviderCapacityAndKeepsItsOwnRoute() {
+        UUID id = readyTitle();
+        var tasks = fixture.context.getBean(QaTitleTasks.class);
+        var first = tasks.claim(id, 1, epoch()).orElseThrow();
+        Instant available = Instant.now().plusSeconds(45).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        tasks.fail(first, true, available);
+        assertThat(fixture.jdbc.queryForObject("""
+                SELECT next_publish_at FROM async_outbox
+                WHERE source_type='qa_title' AND routing_key='qa.title.0' AND dispatch_no=2
+                """, java.sql.Timestamp.class).toInstant()).isEqualTo(available);
+        assertThat(tasks.claim(id, 1, epoch())).isEmpty();
+        assertThat(tasks.claim(id, 2, epoch()).orElseThrow().callId()).isNotEqualTo(first.callId());
+    }
+
+    @Test
     void confirmedDispatchGetsDeliveryGraceButPersistentLossExhaustsThreeAttempts() {
         var id = readyTitle();
         var tasks = fixture.context.getBean(QaTitleTasks.class);

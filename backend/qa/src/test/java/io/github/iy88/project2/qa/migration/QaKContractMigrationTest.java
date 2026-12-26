@@ -64,6 +64,14 @@ class QaKContractMigrationTest {
     }
 
     @Test
+    void pendingRouteIndexBelongsToSharedBaseline() throws IOException {
+        assertThat(stripComments(sql("db/migration/V1__shared_baseline.sql")))
+                .contains("CREATE INDEX async_outbox_route_due",
+                        "(recovery_epoch, destination, routing_key, next_publish_at, message_id)")
+                .doesNotContain("CREATE INDEX async_outbox_due");
+    }
+
+    @Test
     void titleAndLifecycleBelongToExistingBaselines() throws IOException {
         assertThat(stripComments(sql("db/migration/" + MODEL)))
                 .contains("'QA_TITLE'", "reasoning_tokens bigint", "model_attempt_reasoning_tokens_check");

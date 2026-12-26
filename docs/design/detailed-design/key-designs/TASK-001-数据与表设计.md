@@ -66,6 +66,8 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 | `event_consumer_receipt` | `event_or_task_id, consumer_name, scope_key` | `receipt_state, claimed_at, completed_at` |
 | `async_dead_letter_receipt` | `recovery_epoch, dedupe_key, failure_origin` | `message_id, diagnostic_digest, destination, routing_key, reason_code, discovered_at, reconciliation_state` |
 
+调度器按注册路由读取队首和到期批次。V1 仅为待发消息建立一个部分索引 `async_outbox_route_due`，收录 `PENDING` 行，按恢复代、目标、路由键、下次发布时间和消息 ID 排序。待发数量突然上升时，旧的全局到期索引可能让每条冷路由扫描其他路由的积压，因此不再建立。未指定路由的查询仍按到期时间和消息 ID 排序，可能需要单独排序，调度器不使用该查询。
+
 ### V2 账号与额度
 
 [迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V2__account_baseline.sql)

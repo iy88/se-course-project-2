@@ -9,7 +9,9 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -176,6 +178,58 @@ public class JpaOutboxStore implements OutboxStore {
                 .setParameter("routingKey", route.routingKey())
                 .setMaxResults(1)
                 .getResultList().stream().findFirst();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<OutboxRoute, Instant> pendingHeads(UUID recoveryEpoch, List<OutboxRoute> routes) {
+        if (ownership == null) {
+            return OutboxStore.super.pendingHeads(recoveryEpoch, routes);
+        }
+        // One bounded index probe per registered pair. Do not let unowned rows arm the timer.
+        return ownership.inOwnedTransaction(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    SELECT r.destination, r.routing_key, head.next_publish_at
+                    FROM unnest(?::text[], ?::text[]) AS r(destination, routing_key)
+                    CROSS JOIN LATERAL (
+                        SELECT next_publish_at FROM public.async_outbox o
+                        WHERE o.recovery_epoch = ? AND o.publish_state = 'PENDING'
+                          AND o.destination = r.destination AND o.routing_key = r.routing_key
+                        ORDER BY o.next_publish_at, o.message_id LIMIT 1
+                    ) head
+                    """)) {
+                statement.setObject(1, routes.stream().map(OutboxRoute::destination).toArray(String[]::new));
+                statement.setObject(2, routes.stream().map(OutboxRoute::routingKey).toArray(String[]::new));
+                statement.setObject(3, recoveryEpoch);
+                Map<OutboxRoute, Instant> heads = new LinkedHashMap<>();
+                try (ResultSet result = statement.executeQuery()) {
+                    while (result.next()) {
+                        heads.put(new OutboxRoute(result.getString(1), result.getString(2)),
+                                result.getObject(3, OffsetDateTime.class).toInstant());
+                    }
+                }
+                return heads;
+            }
+        });
+    }
+
+    @Override
+    public int confirmBatch(List<UUID> messageIds, UUID recoveryEpoch, Instant confirmedAt) {
+        if (ownership == null) {
+            return OutboxStore.super.confirmBatch(messageIds, recoveryEpoch, confirmedAt);
+        }
+        return ownership.inOwnedTransaction(connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    UPDATE public.async_outbox
+                    SET publish_state = 'CONFIRMED', confirmed_at = ?, last_error_code = NULL
+                    WHERE message_id = ANY(?::uuid[]) AND recovery_epoch = ? AND publish_state = 'PENDING'
+                    """)) {
+                statement.setObject(1, OffsetDateTime.ofInstant(confirmedAt, ZoneOffset.UTC));
+                statement.setArray(2, connection.createArrayOf("uuid", messageIds.toArray()));
+                statement.setObject(3, recoveryEpoch);
+                return statement.executeUpdate();
+            }
+        });
     }
 
     private static void requireLimit(int limit) {

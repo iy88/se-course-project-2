@@ -48,6 +48,31 @@ class SchedulerOwnershipIT {
     private static final Instant NOW = Instant.parse("2026-12-20T08:00:00Z");
 
     @Test
+    void headsAndConfirmationRespectRouteEpochAndPendingState() throws Exception {
+        try (var fixture = Fixture.create();
+                var factory = entityManagerFactory(fixture.source);
+                var lock = new SchedulerLock(fixture.source, NO_MONITOR_MS, () -> { })) {
+            lock.start();
+            var outbox = outbox(factory, lock);
+            var route = SchedulerOutboxRouteRegistry.ACCOUNT_EMAIL_VERIFICATION;
+            var empty = SchedulerOutboxRouteRegistry.COURSE_SEARCH;
+            UUID first = enqueue(factory, outbox, fixture.epoch);
+            UUID second = enqueue(factory, outbox, fixture.epoch);
+            UUID third = enqueue(factory, outbox, fixture.epoch);
+            UUID foreign = enqueue(factory, outbox, UUID.randomUUID());
+            var ids = List.of(first, second, third, foreign);
+            assertThat(outbox.pendingHeads(fixture.epoch, List.of(empty))).isEmpty();
+            assertThat(outbox.pendingHeads(fixture.epoch, List.of(empty, route)))
+                    .containsOnlyKeys(route).containsEntry(route, NOW.minusSeconds(1));
+            assertThat(outbox.recordConfirmed(first, fixture.epoch, NOW)).isTrue();
+            assertThat(outbox.confirmBatch(ids, fixture.epoch, NOW)).isEqualTo(2);
+            assertThat(outbox.confirmBatch(ids, fixture.epoch, NOW)).isZero();
+            assertThat(outbox.pendingHeads(fixture.epoch, List.of(route))).isEmpty();
+            assertThat(publishState(fixture.jdbc, foreign)).isEqualTo("PENDING");
+        }
+    }
+
+    @Test
     void statementFailureRollsBackWithoutLosingTheSchedulerLock() throws Exception {
         try (var fixture = Fixture.create();
                 var lock = new SchedulerLock(fixture.source, NO_MONITOR_MS, () -> { })) {

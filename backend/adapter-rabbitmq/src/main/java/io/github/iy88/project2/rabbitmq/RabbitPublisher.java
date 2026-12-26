@@ -2,9 +2,10 @@ package io.github.iy88.project2.rabbitmq;
 
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageDeliveryMode;
@@ -31,6 +32,19 @@ public final class RabbitPublisher {
 
     public Outcome publish(String exchange, String routingKey, UUID messageId, byte[] envelope, Duration timeout)
             throws InterruptedException {
+        try {
+            return send(exchange, routingKey, messageId, envelope, timeout).get();
+        } catch (ExecutionException failure) {
+            return Outcome.UNKNOWN;
+        }
+    }
+
+    <T> T onChannel(Supplier<T> work) {
+        return template.invoke(operations -> work.get());
+    }
+
+    CompletableFuture<Outcome> send(String exchange, String routingKey, UUID messageId, byte[] envelope,
+            Duration timeout) {
         var properties = new MessageProperties();
         properties.setMessageId(messageId.toString());
         properties.setContentType(MessageProperties.CONTENT_TYPE_JSON);
@@ -38,14 +52,23 @@ public final class RabbitPublisher {
         var correlation = new CorrelationData(UUID.randomUUID().toString());
         try {
             template.send(exchange, routingKey, new Message(envelope, properties), correlation);
-            var confirmation = correlation.getFuture().get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+            return confirmation(correlation, timeout);
+        } catch (AmqpException failure) {
+            return CompletableFuture.completedFuture(Outcome.UNKNOWN);
+        }
+    }
+
+    static CompletableFuture<Outcome> confirmation(CorrelationData correlation, Duration timeout) {
+        // Bound each send independently without completing Spring's own correlation future.
+        return correlation.getFuture().handle((confirmation, failure) -> {
+            if (failure != null || confirmation == null) {
+                return Outcome.UNKNOWN;
+            }
             if (correlation.getReturned() != null) {
                 return Outcome.UNROUTABLE;
             }
             return confirmation.ack() ? Outcome.CONFIRMED : Outcome.REJECTED;
-        } catch (AmqpException | ExecutionException | TimeoutException exception) {
-            return Outcome.UNKNOWN;
-        }
+        }).completeOnTimeout(Outcome.UNKNOWN, timeout.toNanos(), TimeUnit.NANOSECONDS);
     }
 
     /** Opens a channel through the publishing connection to prove broker reachability. */

@@ -34,9 +34,13 @@ import org.springframework.context.event.EventListener;
  * Publication and delivery recovery belong to the single scheduler outbox publisher.
  */
 public final class GenerationMessaging implements QueueSubscriptionSource, AutoCloseable {
-    public record Limits(int consumerConcurrency, int consumerPrefetch) {
+    public record Limits(int consumerConcurrency, int consumerPrefetch, int generateConcurrency) {
+        public Limits(int consumerConcurrency, int consumerPrefetch) {
+            this(consumerConcurrency, consumerPrefetch, consumerConcurrency);
+        }
+
         public Limits {
-            if (consumerConcurrency < 1 || consumerPrefetch < 1) {
+            if (consumerConcurrency < 1 || consumerPrefetch < 1 || generateConcurrency < 1) {
                 throw new IllegalArgumentException("Generation messaging limits must be positive");
             }
         }
@@ -81,11 +85,11 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
     }
 
     public boolean consumerEnabled() {
-        return worker != null || modelHandler != null;
+        return worker != null || modelHandler != null || titleWorker != null;
     }
 
     public synchronized void startConsumer() {
-        if ((worker == null && modelHandler == null) || consumersStarted) {
+        if (!consumerEnabled() || consumersStarted) {
             return;
         }
         consumersStarted = true;
@@ -99,10 +103,17 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
                             topology.taskQueue(QaGenerationTopology.QA_DEADLINE, shard),
                             limits.consumerConcurrency(), limits.consumerPrefetch(), this::processDeadline));
                 }
+                if (titleWorker != null) {
+                    // Never prefetch titles into a foreground delivery slot.
+                    containers.add(pushConsumer.start(topology.taskQueue(QaGenerationTopology.QA_TITLE, shard),
+                            1, 1, this::processTitle));
+                }
                 if (modelHandler != null) {
                     for (String route : QaGenerationTopology.MODEL_TASK_ROUTES) {
+                        int concurrency = QaGenerationTopology.MODEL_GENERATE.equals(route)
+                                ? limits.generateConcurrency() : limits.consumerConcurrency();
                         containers.add(pushConsumer.start(topology.taskQueue(route, shard),
-                                limits.consumerConcurrency(), limits.consumerPrefetch(),
+                                concurrency, limits.consumerPrefetch(),
                                 message -> processModel(route, message)));
                     }
                     containers.add(pushConsumer.start(
@@ -186,7 +197,7 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
         MessageEnvelope envelope = decode(message);
         if (envelope != null && QaGenerationTopology.MODEL_GENERATE.equals(route)
                 && QaGenerationTopology.QA_TITLE_TYPE.equals(envelope.sourceType())) {
-            return processTitle(envelope);
+            return deliverTitle(envelope, route);
         }
         if (envelope == null || !commonEnvelope(envelope, route, QaGenerationTopology.MODEL_TASK_TYPE)) {
             return DeliveryDisposition.STALE;
@@ -223,9 +234,12 @@ public final class GenerationMessaging implements QueueSubscriptionSource, AutoC
         }
     }
 
-    private DeliveryDisposition processTitle(MessageEnvelope envelope) {
-        if (!commonEnvelope(envelope, QaGenerationTopology.MODEL_GENERATE,
-                QaGenerationTopology.QA_TITLE_TYPE)
+    DeliveryDisposition processTitle(ReceivedMessage message) {
+        return deliverTitle(decode(message), QaGenerationTopology.QA_TITLE);
+    }
+
+    private DeliveryDisposition deliverTitle(MessageEnvelope envelope, String route) {
+        if (envelope == null || !commonEnvelope(envelope, route, QaGenerationTopology.QA_TITLE_TYPE)
                 || envelope.sourceVersion() != envelope.dispatchNo()
                 || !envelope.sourceId().toString().equals(envelope.payloadRef())) {
             return DeliveryDisposition.STALE;

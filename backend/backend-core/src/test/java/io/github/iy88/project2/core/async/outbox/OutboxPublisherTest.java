@@ -4,6 +4,7 @@ import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.message.MessageKind;
+import io.github.iy88.project2.core.async.message.MessagePublisher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -135,6 +136,51 @@ class OutboxPublisherTest {
         assertEquals(List.of(record.envelope().messageId()), published);
         assertTrue(store.confirmed.isEmpty());
         assertFalse(store.failureRecorded);
+    }
+
+    @Test
+    void boundsInFlightAndSettlesMixedOutcomesByOriginalId() throws Exception {
+        UUID epoch = UUID.randomUUID();
+        List<OutboxRecord> records = java.util.stream.IntStream.range(0, 70).mapToObj(i -> record(epoch)).toList();
+        var store = new RecordingStore(records);
+        var windows = new ArrayList<Integer>();
+        MessagePublisher transport = new MessagePublisher() {
+            @Override
+            public PublishOutcome publish(MessageEnvelope envelope, byte[] bytes) {
+                return envelope.messageId().equals(records.get(31).envelope().messageId())
+                        ? PublishOutcome.UNKNOWN : PublishOutcome.CONFIRMED;
+            }
+
+            @Override
+            public List<PublishOutcome> publishBatch(List<Publication> items, Runnable beforeSend)
+                    throws InterruptedException {
+                windows.add(items.size());
+                return MessagePublisher.super.publishBatch(items, beforeSend);
+            }
+        };
+        var publisher = new OutboxPublisher(store, transport, new MessageEnvelopeCodec());
+        assertEquals(new OutboxPublisher.BatchResult(69, 1), publisher.publishDue(epoch, 70, Instant.now()));
+        assertEquals(List.of(32, 32, 6), windows);
+        assertEquals("UNKNOWN", store.errorCode);
+        assertFalse(store.confirmed.contains(records.get(31).envelope().messageId()));
+        assertEquals(69, store.confirmed.size());
+    }
+
+    @Test
+    void losingOwnershipStopsTheWindowBeforeTheNextSend() {
+        UUID epoch = UUID.randomUUID();
+        var owned = new AtomicBoolean(true);
+        var store = new RecordingStore(List.of(record(epoch), record(epoch)));
+        var sends = new ArrayList<UUID>();
+        var publisher = new OutboxPublisher(store, (envelope, bytes) -> {
+            sends.add(envelope.messageId());
+            owned.set(false);
+            return PublishOutcome.CONFIRMED;
+        }, new MessageEnvelopeCodec(), ownership(owned));
+        assertThrows(OutboxOwnership.OwnershipLostException.class,
+                () -> publisher.publishDue(epoch, 2, Instant.now()));
+        assertEquals(1, sends.size());
+        assertTrue(store.confirmed.isEmpty());
     }
 
     private static OutboxOwnership ownership(AtomicBoolean owned) {

@@ -26,9 +26,9 @@ class QaGenerationTopologyTest {
                 .isEqualTo("project2.task.qa.generation.3");
         assertThat(topology.eventQueue(QaGenerationTopology.QUESTION_ACCEPTED_STATISTICS, 2))
                 .isEqualTo("project2.event.qa.question-accepted.statistics.2");
-        assertThat(topology.ownedTaskRoutes()).hasSize(6 * 8);
+        assertThat(topology.ownedTaskRoutes()).hasSize(7 * 8);
         assertThat(topology.ownedEventRoutes()).hasSize(8);
-        assertThat(topology.taskBindings()).hasSize(6 * 8);
+        assertThat(topology.taskBindings()).hasSize(7 * 8);
         assertThat(topology.eventBindings()).hasSize(8);
         assertThat(QaGenerationTopology.MODEL_TASK_ROUTES).containsExactly(
                 QaGenerationTopology.MODEL_QUERY_EMBEDDING,
@@ -37,6 +37,7 @@ class QaGenerationTopologyTest {
         assertThat(QaGenerationTopology.TASK_ROUTES).contains(
                 QaGenerationTopology.QA_GENERATION,
                 QaGenerationTopology.QA_DEADLINE,
+                QaGenerationTopology.QA_TITLE,
                 QaGenerationTopology.MODEL_COMPLETED_QA);
         assertThat(topology.taskRoutes(QaGenerationTopology.MODEL_COMPLETED_QA))
                 .anySatisfy(route -> assertThat(route.routingKey()).isEqualTo("model.completed.qa.7"));

@@ -41,7 +41,7 @@ class StreamRecoveryContractTest {
         when(store.due(epoch, route, 1, now)).thenReturn(List.of(new OutboxRecord(request, 0)));
         when(store.due(epoch, route, 1, retry)).thenReturn(List.of(new OutboxRecord(request, 1)));
         when(store.recordFailure(request.messageId(), epoch, "UNKNOWN", retry)).thenReturn(true);
-        when(store.recordConfirmed(request.messageId(), epoch, retry)).thenReturn(true);
+        when(store.confirmBatch(List.of(request.messageId()), epoch, retry)).thenReturn(1);
         var codec = new MessageEnvelopeCodec();
         List<MessageEnvelope> sent = new ArrayList<>();
         MessagePublisher broker = (envelope, bytes) -> {
@@ -52,6 +52,7 @@ class StreamRecoveryContractTest {
         assertThat(scheduler.publishDue(epoch, route, 1, now).retried()).isOne();
         verify(store).recordFailure(request.messageId(), epoch, "UNKNOWN", retry);
         assertThat(scheduler.publishDue(epoch, route, 1, retry).published()).isOne();
+        verify(store).confirmBatch(List.of(request.messageId()), epoch, retry);
         assertThat(sent).containsExactly(request, request);
     }
 

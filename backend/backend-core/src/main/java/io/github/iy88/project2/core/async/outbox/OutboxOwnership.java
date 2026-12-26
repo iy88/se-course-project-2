@@ -21,17 +21,17 @@ public interface OutboxOwnership {
     <T> T inOwnedTransaction(OwnedWork<T> work);
 
     /** Runs broker publication only while ownership is held before and after the send. */
-    default PublishOutcome publish(PublishWork work) throws InterruptedException {
+    default <T> T publish(PublishWork<T> work) throws InterruptedException {
         Objects.requireNonNull(work, "work");
         requireOwned();
-        PublishOutcome outcome = work.send();
+        T outcome = work.send();
         requireOwned();
         return outcome;
     }
 
     @FunctionalInterface
-    interface PublishWork {
-        PublishOutcome send() throws InterruptedException;
+    interface PublishWork<T> {
+        T send() throws InterruptedException;
     }
 
     /** Returns the unrestricted no-op ownership used by explicitly single-owner callers and tests. */

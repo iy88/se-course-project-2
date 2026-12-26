@@ -21,6 +21,7 @@ public final class QaGenerationTopology {
 
     public static final String QA_GENERATION = "qa.generation";
     public static final String QA_DEADLINE = "qa.deadline";
+    public static final String QA_TITLE = "qa.title";
     public static final String MODEL_QUERY_EMBEDDING = "model.query-embedding";
     public static final String MODEL_RERANK = "model.rerank";
     public static final String MODEL_GENERATE = "model.generate";
@@ -30,7 +31,7 @@ public final class QaGenerationTopology {
     public static final List<String> MODEL_TASK_ROUTES = List.of(
             MODEL_QUERY_EMBEDDING, MODEL_RERANK, MODEL_GENERATE);
     public static final List<String> TASK_ROUTES = List.of(
-            QA_GENERATION, QA_DEADLINE, MODEL_QUERY_EMBEDDING, MODEL_RERANK, MODEL_GENERATE,
+            QA_GENERATION, QA_DEADLINE, QA_TITLE, MODEL_QUERY_EMBEDDING, MODEL_RERANK, MODEL_GENERATE,
             MODEL_COMPLETED_QA);
 
     public static final String QA_GENERATION_TYPE = "qa_generation";

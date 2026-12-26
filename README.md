@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.42
-Version-Datetime: 2026-12-25T15:47:02+08:00
+Version: 0.1.43
+Version-Datetime: 2026-12-26T12:20:35+08:00
 -->
 
 # 课笺（Kejian）
@@ -79,7 +79,7 @@ Version-Datetime: 2026-12-25T15:47:02+08:00
 
 ## 生产部署
 
-首次搭建和版本升级请按[生产部署指南](docs/生产部署指南.md)准备依赖、配置权限、初始化数据并验收双站。发布前分别核对[应用配置](backend/.env.prod.example)和[维护配置](backend/.env.maintenance.example)，Jenkins 不会同步源站配置文件。主机安装、切流与回退见[Jenkins 发布手册](scripts/deploy/README.md)。
+从零搭建请按[生产部署指南](docs/生产部署指南.md)准备依赖、配置权限、初始化数据并验收双站。发布前分别核对[应用配置](backend/.env.prod.example)和[维护配置](backend/.env.maintenance.example)，Jenkins 不会同步源站配置文件。主机安装、首次发布和冒烟检查见[Jenkins 首次发布手册](scripts/deploy/README.md)。
 
 <a id="启动与停止"></a>
 

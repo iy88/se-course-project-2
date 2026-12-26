@@ -108,13 +108,14 @@ class QaGenerationConfigurationTest {
         var topology = new QaGenerationTopology(2);
         var contributor = new QaGenerationOutboxRouteContributor(topology);
 
-        assertThat(contributor.routes()).hasSize(14)
+        assertThat(contributor.routes()).hasSize(16)
+                .contains(new OutboxRoute("project2.task", "qa.title.0"))
                 .contains(new OutboxRoute("project2.task", "qa.generation.1"))
                 .contains(new OutboxRoute("project2.task", "model.rerank.0"))
                 .contains(new OutboxRoute("project2.event", "qa.question-accepted.statistics.1"));
 
         var registry = SchedulerOutboxRouteRegistry.withContributors(List.of(contributor));
-        assertThat(registry.routes()).hasSize(26)
+        assertThat(registry.routes()).hasSize(28)
                 .containsAll(SchedulerOutboxRouteRegistry.BASELINE_ROUTES)
                 .containsAll(contributor.routes());
     }

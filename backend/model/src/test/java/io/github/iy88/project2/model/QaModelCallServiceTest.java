@@ -71,6 +71,101 @@ class QaModelCallServiceTest {
     }
 
     @Test
+    void waitingForAdmissionIsOutsideTheAttemptAndCreditReservation() {
+        var time = new MutableClock(NOW);
+        var store = new FakeStore(time);
+        var budget = new FakeBudget(ModelCosting.GENERATION, false);
+        var limiter = new RecordingLimiter(true);
+        limiter.beforeGrant = () -> {
+            assertThat(store.preparedCount).isZero();
+            assertThat(budget.authorizations).isZero();
+            time.set(NOW.plusSeconds(9));
+        };
+        limiter.grantedAt = NOW.plusSeconds(9);
+        var service = new QaModelCallService(store, budget, limiter, "group", time);
+        var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
+        var result = service.call(call, invocation -> {
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.success("test", new ModelBudgetPort.Usage(
+                    100L, 50L, 150L, null, null, null, null));
+        });
+        assertThat(result.succeeded()).isTrue();
+        assertThat(store.preparedAt).isEqualTo(NOW.plusSeconds(9));
+        assertThat(limiter.actualTokens).isEqualTo(150L);
+        assertThat(budget.authorizations).isOne();
+        assertThat(budget.settlements).hasSize(1);
+    }
+
+    @Test
+    void throttledAndIncompleteRepliesKeepTheOriginalEstimate() {
+        var limiter = new RecordingLimiter(true);
+        var service = new QaModelCallService(new FakeStore(clock), new FakeBudget(ModelCosting.GENERATION, false),
+                limiter, "group", clock);
+        service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), invocation -> {
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.failure("GENERATION_RATE_LIMITED", true);
+        });
+        assertThat(limiter.throttled).isTrue();
+        assertThat(limiter.actualTokens).isNull();
+        assertThat(limiter.released).containsExactly(limiter.lastPermit.permitRef());
+        service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), invocation -> {
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.success("partial",
+                    new ModelBudgetPort.Usage(12L, null, null, null, null, null));
+        });
+        assertThat(limiter.throttled).isFalse();
+        assertThat(limiter.actualTokens).isNull();
+    }
+
+    @Test
+    void anUnknownOutcomeIsNotEvidenceOfThrottling() {
+        var limiter = new RecordingLimiter(true);
+        var service = new QaModelCallService(new FakeStore(clock), new FakeBudget(ModelCosting.GENERATION, false),
+                limiter, "group", clock);
+        var result = service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), invocation -> {
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.unknown("GENERATION_RATE_LIMITED");
+        });
+        assertThat(result.retryable()).isFalse();
+        assertThat(limiter.throttled).isFalse();
+        assertThat(limiter.actualTokens).isNull();
+        assertThat(limiter.released).containsExactly(limiter.lastPermit.permitRef());
+    }
+
+    @Test
+    void inconsistentGenerationTotalsCannotReturnTokensToTheSharedWindow() {
+        var limiter = new RecordingLimiter(true);
+        var service = new QaModelCallService(new FakeStore(clock), new FakeBudget(ModelCosting.GENERATION, false),
+                limiter, "group", clock);
+        service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), invocation -> {
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.success("inconsistent",
+                    new ModelBudgetPort.Usage(100L, 50L, 101L, null, null, null));
+        });
+        assertThat(limiter.released).hasSize(1);
+        assertThat(limiter.actualTokens).isNull();
+    }
+
+    @Test
+    void expiredDeadlineWhileWaitingCannotAuthorizeOrDispatch() {
+        var time = new MutableClock(NOW);
+        var store = new FakeStore(time);
+        var budget = new FakeBudget(ModelCosting.GENERATION, false);
+        var limiter = new RecordingLimiter(true);
+        limiter.beforeGrant = () -> time.set(NOW.plusSeconds(60));
+        limiter.grantedAt = NOW.plusSeconds(60);
+        var service = new QaModelCallService(store, budget, limiter, "group", time);
+        var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
+        var result = service.call(call, invocation -> {
+            throw new AssertionError("An expired call cannot dispatch");
+        });
+        assertThat(result.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
+        assertThat(limiter.released).containsExactly(call.callId().toString());
+        assertThat(store.preparedCount).isZero();
+        assertThat(budget.authorizations).isZero();
+    }
+
+    @Test
     void generationRegistersTheClaimedTaskBeforeDispatch() {
         var store = new FakeStore(clock);
         var service = new QaModelCallService(store, new FakeBudget(ModelCosting.GENERATION, false),
@@ -538,6 +633,7 @@ class QaModelCallServiceTest {
         private boolean confirmResult = true;
         private boolean confirmThrows;
         private int preparedCount;
+        private Instant preparedAt;
         private int confirmed;
         private int notSentCount;
         private String notSentError;
@@ -561,6 +657,7 @@ class QaModelCallServiceTest {
             if (!(decision instanceof ModelBudgetPort.Authorized authorized)) {
                 throw new ModelCallRejectedException(ModelCallRejectedException.Code.BUDGET_DENIED, decision);
             }
+            preparedAt = call.startedAt();
             preparedCount++;
             pricingVersion = authorized.authorization().pricingVersion();
             return authorized.authorization();
@@ -629,6 +726,10 @@ class QaModelCallServiceTest {
 
     private static final class RecordingLimiter implements ModelProviderLimiter {
         private final boolean valid;
+        private Runnable beforeGrant = () -> { };
+        private Instant grantedAt = NOW;
+        private Long actualTokens;
+        private boolean throttled;
         private PermitRequest lastRequest;
         private Permit lastPermit;
         private boolean verified;
@@ -639,10 +740,16 @@ class QaModelCallServiceTest {
         }
 
         @Override
+        public Decision acquireWhenReady(PermitRequest request) {
+            beforeGrant.run();
+            return acquire(request);
+        }
+
+        @Override
         public Decision acquire(PermitRequest request) {
             lastRequest = request;
-            lastPermit = Permit.of(request.callId(), request.quotaGroup(), NOW, NOW.plusSeconds(1),
-                    NOW.plusSeconds(5));
+            lastPermit = Permit.of(request.callId(), request.quotaGroup(), grantedAt, grantedAt.plusSeconds(1),
+                    grantedAt.plusSeconds(5));
             return lastPermit;
         }
 
@@ -650,6 +757,13 @@ class QaModelCallServiceTest {
         public boolean verify(Permit permit, Instant now) {
             verified = true;
             return valid;
+        }
+
+        @Override
+        public void release(Permit permit, Long actual, boolean limited) {
+            actualTokens = actual;
+            throttled = limited;
+            release(permit);
         }
 
         @Override

@@ -35,6 +35,21 @@ class OutboxPublishLauncherTest {
     private static final MessageEnvelopeCodec CODEC = new MessageEnvelopeCodec();
 
     @Test
+    void doesNotDequeueEmptyOrDelayedRoutes() {
+        var store = new MemoryOutboxStore();
+        var current = store.enqueue(EPOCH, ROUTE_A, Instant.now().minusSeconds(1));
+        var future = store.enqueue(EPOCH, ROUTE_B, Instant.now().plusSeconds(3600));
+        try (var launcher = launcher(store, (envelope, bytes) -> PublishOutcome.CONFIRMED,
+                new AtomicReference<>(open()), ROUTE_A, ROUTE_B, new OutboxRoute("other", "missing"))) {
+            launcher.recoverNow();
+            launcher.recoverNow();
+        }
+        assertThat(store.confirmed()).containsExactly(current);
+        assertThat(store.pending()).containsExactly(future);
+        assertThat(store.dequeueCalls()).isEqualTo(1);
+    }
+
+    @Test
     void armsForTheEarliestPendingRecordWhenTheNotificationIsForAFutureDue() throws Exception {
         var store = new MemoryOutboxStore();
         Instant due = Instant.now().plusMillis(120);
@@ -162,6 +177,7 @@ class OutboxPublishLauncherTest {
             Thread.sleep(100);
             assertThat(delivered).isEmpty();
             assertThat(store.dequeueCalls()).isZero();
+            assertThat(store.headCalls()).isZero();
             assertThat(store.pending()).containsExactly(messageId);
         }
     }
@@ -262,6 +278,7 @@ class OutboxPublishLauncherTest {
     private static final class MemoryOutboxStore implements OutboxStore {
         private final Map<UUID, Stored> rows = new HashMap<>();
         private int dequeueCalls;
+        private int headCalls;
 
         UUID enqueue(UUID recoveryEpoch, OutboxRoute route, Instant availableAt) {
             UUID messageId = UUID.randomUUID();
@@ -307,7 +324,7 @@ class OutboxPublishLauncherTest {
 
         @Override
         public synchronized Optional<Instant> nextPendingAt(UUID recoveryEpoch, OutboxRoute route) {
-            dequeueCalls++;
+            headCalls++;
             return rows.values().stream()
                     .filter(row -> row.pending && row.envelope.recoveryEpoch().equals(recoveryEpoch))
                     .filter(row -> row.envelope.destination().equals(route.destination())
@@ -350,6 +367,10 @@ class OutboxPublishLauncherTest {
                     .filter(row -> row.pending)
                     .map(row -> row.envelope.messageId())
                     .toList();
+        }
+
+        synchronized int headCalls() {
+            return headCalls;
         }
 
         synchronized int dequeueCalls() {

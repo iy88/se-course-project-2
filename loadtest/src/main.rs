@@ -1,4 +1,5 @@
 //! Run from loadtest/ via ./cli. No credentials pass through this process.
+mod qa_audit;
 mod quota;
 mod runtime;
 use anyhow::{Context, Result, bail, ensure};
@@ -41,13 +42,19 @@ enum Task {
 }
 #[derive(Args, Clone)]
 struct Options {
-  #[arg(long, default_value="smoke",value_parser=["smoke","steady","mixed","capacity","race","sse","resilience","materials","verify"])]
+  #[arg(long, default_value="smoke",value_parser=["smoke","steady","mixed","capacity","race","sse","resilience","materials","verify","acceptance"])]
   suite: String,
+  /// Compare the single-host acceptance profile with adjusted pool and consumer limits.
+  #[arg(long)]
+  tuned: bool,
   #[arg(long, default_value_t=10, value_parser=clap::value_parser!(u32).range(1..=10000))]
+  #[arg(default_value_if("suite", "acceptance", "500"))]
   users: u32,
   #[arg(long,default_value_t=1,value_parser=clap::value_parser!(u16).range(1..=16))]
+  #[arg(default_value_if("suite", "acceptance", "2"))]
   apis: u16,
   #[arg(long,default_value_t=1,value_parser=clap::value_parser!(u16).range(1..=16))]
+  #[arg(default_value_if("suite", "acceptance", "2"))]
   workers: u16,
   #[arg(long,default_value_t=240,value_parser=clap::value_parser!(u32).range(1..=3600))]
   ready_secs: u32,
@@ -61,6 +68,9 @@ struct Options {
   fault: Fault,
   #[arg(long,default_value_t=1,value_parser=clap::value_parser!(u32).range(1..))]
   fault_every: u32,
+  /// Allow one retry after an injected pre-output 429 in the resilience suite.
+  #[arg(long)]
+  retry_rate_limit: bool,
   /// Begin measuring while seed publications are in progress.
   #[arg(long)]
   overlap: bool,
@@ -117,6 +127,50 @@ struct Inputs {
   root: PathBuf,
 }
 impl Options {
+  fn rate_limit_attempts(&self) -> Result<Option<u8>> {
+    let throttle = self.suite == "resilience" && self.fault == Fault::RateLimit;
+    ensure!(
+      !self.retry_rate_limit
+        || (throttle && self.fault_every > 1 && self.expected_qa_failure_code.is_none()),
+      "--retry-rate-limit requires resilience, --fault rate-limit, --fault-every >= 2 and a successful response"
+    );
+    Ok(throttle.then_some(if self.retry_rate_limit { 2 } else { 1 }))
+  }
+
+  fn validate_acceptance(&self) -> Result<()> {
+    if self.suite != "acceptance" {
+      ensure!(!self.tuned, "--tuned requires --suite acceptance");
+      return Ok(());
+    }
+    ensure!(
+      (self.users, self.apis, self.workers) == (500, 2, 2)
+        && self.replay_speed == 1.0
+        && self.fault == Fault::None
+        && self.network_memory_mb == 512
+        && !self.overlap
+        && self.operation.is_none()
+        && self.target_rps.is_none()
+        && self.ordinary_p95_ms.is_none()
+        && self.qa_first_content_p95_ms.is_none()
+        && self.max_error_rate.is_none()
+        && [
+          self.warmup_secs,
+          self.duration_secs,
+          self.iterations,
+          self.min_samples,
+          self.min_samples_per_operation,
+          self.sse_min_heartbeats,
+          self.timeout_secs,
+          self.qa_timeout_secs,
+          self.qa_turns
+        ]
+        .iter()
+        .all(Option::is_none),
+      "fixed single-host profile: use run --suite acceptance [--tuned]"
+    );
+    Ok(())
+  }
+
   fn validate_overlap(&self) -> Result<()> {
     let needs_course = match self.suite.as_str() {
       "steady" | "capacity" => matches!(
@@ -227,6 +281,8 @@ impl Inputs {
         && (opts.expected_qa_failure_code.is_none() || opts.suite == "resilience"),
       "invalid load parameters"
     );
+    opts.validate_acceptance()?;
+    let rate_limit_attempts = opts.rate_limit_attempts()?;
     opts.validate_overlap()?;
     let accounts = runtime::account_count(opts)?;
     let dir = fresh(&self.root)?;
@@ -245,6 +301,8 @@ impl Inputs {
         dir.join("run.json"),
         serde_json::to_vec_pretty(&json!({
             "run_id":id,"suite":opts.suite,"users":opts.users,"seeded_accounts":accounts,"apis":opts.apis,
+            "acceptance_profile":runtime::profile(opts),
+            "rate_limit_attempts":rate_limit_attempts,
             "workers":opts.workers,"scheduler":1,"seed_ms":seed_ms,
             "network_memory_mb":opts.network_memory_mb,
             "provider":"offline-replay","speed":opts.replay_speed,"fault":opts.fault.label(),
@@ -254,6 +312,7 @@ impl Inputs {
       )?;
       interrupt_point()?;
       let mut cluster = Cluster::start(opts, &dir)?;
+      let mut sampler = None;
       let result = (|| {
         let mut publish = fixture("publish", &dir, opts.ready_secs);
         if opts.overlap && opts.suite != "materials" {
@@ -267,6 +326,13 @@ impl Inputs {
           ensure!(settled.success(), "publication failed");
         } else {
           cluster.observe(&mut publish, "publication")?;
+          if opts.suite == "acceptance" {
+            sampler = Some(
+              fixture("sample", &dir, 5)
+                .stdin(std::process::Stdio::piped())
+                .spawn()?,
+            );
+          }
           if opts.suite != "materials" {
             launch_driver(opts, &dir, &mut cluster)?;
           }
@@ -274,9 +340,63 @@ impl Inputs {
         cluster.healthy()
       })();
       let drain = cluster.observe(&mut fixture("drain", &dir, 30), "drain");
+      let sampled = (|| -> Result<()> {
+        if let Some(mut child) = sampler {
+          drop(child.stdin.take());
+          let stop = Instant::now();
+          loop {
+            if let Some(status) = child.try_wait()? {
+              ensure!(status.success(), "outbox sampling failed");
+              break;
+            }
+            if stop.elapsed().as_secs() >= 5 {
+              let _ = child.kill();
+              child.wait()?;
+              bail!("outbox sampling did not stop");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+          }
+        }
+        Ok(())
+      })();
       drop(cluster);
       let audit = audit_run(&dir, opts);
-      result.and(drain).and(audit)
+      let qa = if opts.suite == "acceptance" || opts.retry_rate_limit {
+        qa_audit::verify(&dir, opts.workers as usize)
+      } else {
+        Ok(())
+      };
+      let budget = check_budget(&dir, opts);
+      if opts.suite == "acceptance" {
+        let checks = [
+          ("driver", result),
+          ("sampler", sampled),
+          ("drain", drain),
+          ("audit", audit),
+          ("qa", qa),
+          ("budget", budget),
+        ];
+        let failed: Vec<_> = checks
+          .iter()
+          .filter_map(|(key, r)| r.is_err().then_some(*key))
+          .collect();
+        fs::write(
+          dir.join("acceptance.json"),
+          serde_json::to_vec_pretty(&json!({"failed_checks":failed}))?,
+        )?;
+        for (key, r) in &checks {
+          if let Err(error) = r {
+            eprintln!("[{key}] {error:#}");
+          }
+        }
+        ensure!(
+          failed.is_empty(),
+          "single-host acceptance failed: {}",
+          failed.join(", ")
+        );
+        return Ok(());
+      }
+      result.and(drain).and(audit).and(qa).and(budget)
     })();
     let cleanup = if dir.join("ownership.properties").exists() {
       self.cleanup(&dir)
@@ -302,6 +422,27 @@ impl Inputs {
     }
     result
   }
+}
+
+fn check_budget(dir: &Path, opts: &Options) -> Result<()> {
+  if opts.suite == "acceptance" {
+    let elapsed = dir
+      .join("measurement.start")
+      .metadata()?
+      .modified()?
+      .elapsed()?;
+    fs::write(
+      dir.join("budget.json"),
+      serde_json::to_vec_pretty(&json!({
+        "elapsed_ms":elapsed.as_millis(), "limit_ms":600000
+      }))?,
+    )?;
+    ensure!(
+      elapsed.as_secs_f64() <= 600.,
+      "acceptance exceeded 600 seconds"
+    );
+  }
+  Ok(())
 }
 
 fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
@@ -331,13 +472,12 @@ fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
     .iter()
     .any(|row| row["reservation_status"] == "RESERVED");
   let accounted = prepared == 0 && !reserved;
-  let checked = match opts.fault {
-    Fault::MidStream | Fault::GenerationTimeout if accounted => {
-      Some(quota::verify(dir, opts.fault))
-    }
-    _ => None,
-  }
-  .transpose();
+  let throttling = opts.rate_limit_attempts()?.is_some();
+  let timeouts = matches!(opts.fault, Fault::MidStream | Fault::GenerationTimeout);
+  let checked = (accounted && (opts.suite == "acceptance" || timeouts || throttling))
+    .then(|| quota::verify(dir, opts.fault, opts.retry_rate_limit))
+    .transpose();
+  let verified = checked.as_ref().ok().copied().flatten();
   let complete = accounted
     && checked
       .as_ref()
@@ -346,7 +486,9 @@ fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
     dir.join("audit.json"),
     serde_json::to_vec_pretty(&json!({
       "fault":opts.fault.label(), "injections":injections, "prepared_model_attempts":prepared,
-      "accounting_complete":complete, "verified_timeout_receipts":checked.as_ref().ok().copied().flatten()
+      "accounting_complete":complete,
+      "verified_timeout_receipts":verified.filter(|_| timeouts),
+      "verified_rate_limit_receipts":verified.filter(|_| throttling)
     }))?,
   )?;
   ensure!(
@@ -356,7 +498,7 @@ fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
   if let Some(verified) = checked.context("quota reconciliation failed; see quota-audit.json")? {
     ensure!(
       verified == injections,
-      "timeout count mismatch; see quota-audit.json"
+      "fault count mismatch; see quota-audit.json"
     );
   }
   if opts.fault != Fault::None {
@@ -479,9 +621,81 @@ mod tests {
   }
 
   #[test]
+  fn rate_limit_recovery_is_opt_in_and_cannot_override_acceptance() {
+    let flags = ["--suite", "resilience", "--fault", "rate-limit"];
+    assert_eq!(run_options(&flags).rate_limit_attempts().unwrap(), Some(1));
+    assert!(
+      run_options(&["--suite", "acceptance", "--retry-rate-limit"])
+        .rate_limit_attempts()
+        .is_err()
+    );
+    let mut opts = run_options(&flags);
+    opts.retry_rate_limit = true;
+    assert!(opts.rate_limit_attempts().is_err());
+    opts.fault_every = 2;
+    assert_eq!(opts.rate_limit_attempts().unwrap(), Some(2));
+    opts.expected_qa_failure_code = Some("GENERATION_RATE_LIMITED".into());
+    assert!(opts.rate_limit_attempts().is_err());
+  }
+
+  #[test]
+  fn acceptance_profile_is_fixed() {
+    for flags in [
+      &["--suite", "acceptance"][..],
+      &["--suite", "acceptance", "--tuned"],
+    ] {
+      let opts = run_options(flags);
+      assert!(opts.validate_acceptance().is_ok());
+      let limits = runtime::profile(&opts).unwrap();
+      assert_eq!(limits["QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY"], 2);
+      assert_eq!(limits["QA_GENERATION_MQ_CONSUMER_PREFETCH"], 1);
+      assert_eq!(limits["MODEL_MAX_INFLIGHT"], 4);
+      assert_eq!(limits["MODEL_MAX_ATTEMPTS"], 1);
+      assert_eq!(limits["MODEL_REQUESTS_PER_MINUTE"], 60);
+      assert_eq!(limits["MODEL_TOKENS_PER_MINUTE"], 5_000_000);
+      assert_eq!(limits["LLM_MAX_OUTPUT_TOKENS"], 131_072);
+    }
+    for flag in ["--users", "--duration-secs", "--qa-first-content-p95-ms"] {
+      assert!(
+        run_options(&["--suite", "acceptance", flag, "10"])
+          .validate_acceptance()
+          .is_err()
+      );
+    }
+    assert!(run_options(&["--tuned"]).validate_acceptance().is_err());
+  }
+
+  #[test]
+  fn deployment_examples_match_the_single_host_profile() {
+    let mut expected = runtime::profile(&run_options(&["--suite", "acceptance"])).unwrap();
+    // One loopback client signs in every student. Only deployment permits a safe retry.
+    expected.remove("ACCOUNT_ENTRY_IP_LIMIT");
+    expected.remove("ACCOUNT_LOGIN_IP_LIMIT");
+    expected.insert("MODEL_MAX_ATTEMPTS", 2);
+    expected.insert("API_INSTANCE_COUNT", 2);
+    expected.insert("WORKER_INSTANCE_COUNT", 2);
+    for (name, sample) in [
+      ("dev", include_str!("../../backend/.env.dev.example")),
+      ("prod", include_str!("../../backend/.env.prod.example")),
+    ] {
+      for (key, value) in &expected {
+        let values: Vec<_> = sample
+          .lines()
+          .filter_map(|line| line.split_once('='))
+          .filter_map(|(k, v)| (k == *key).then_some(v))
+          .collect();
+        assert_eq!(values, [value.to_string()], "{name}: {key}");
+      }
+    }
+  }
+
+  #[test]
   fn network_memory_matches_worker_bounds() {
     assert_eq!(run_options(&[]).network_memory_mb, 512);
-    assert_eq!(run_options(&["--network-memory-mb", "1"]).network_memory_mb, 1);
+    assert_eq!(
+      run_options(&["--network-memory-mb", "1"]).network_memory_mb,
+      1
+    );
     for value in ["0", "1025"] {
       assert!(Cli::try_parse_from(["cli", "run", "--network-memory-mb", value]).is_err());
     }

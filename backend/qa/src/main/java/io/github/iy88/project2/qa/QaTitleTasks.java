@@ -87,6 +87,11 @@ public class QaTitleTasks {
 
     @Transactional
     public void fail(Claim claim, boolean retryable) {
+        fail(claim, retryable, null);
+    }
+
+    @Transactional
+    public void fail(Claim claim, boolean retryable, Instant retryAfter) {
         var task = lock(claim.taskId(), claim.recoveryEpoch());
         var now = clock.instant();
         if (!owned(task, claim) || expired(task, now)) {
@@ -95,7 +100,8 @@ public class QaTitleTasks {
         if (!titles.current(claim.input())) {
             task.end("SKIPPED", null, clock.instant());
         } else if (retryable && "CLAIMED".equals(task.taskState)) {
-            retry(task, now, now.plusSeconds(10L * task.dispatchNo));
+            Instant backoff = now.plusSeconds(10L * task.dispatchNo);
+            retry(task, now, retryAfter != null && retryAfter.isAfter(backoff) ? retryAfter : backoff);
         } else {
             task.end("FAILED", "TITLE_CALL_FAILED", clock.instant());
         }

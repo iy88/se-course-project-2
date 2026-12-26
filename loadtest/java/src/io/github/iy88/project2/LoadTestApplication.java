@@ -3,6 +3,9 @@ package io.github.iy88.project2;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.smtp.MailDelivery;
+import io.github.iy88.project2.model.ModelProviderLimiter;
+import io.github.iy88.project2.qa.execution.RedisModelProviderLimiter;
+import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -82,7 +85,19 @@ public final class LoadTestApplication {
                 }
             });
         });
-        application.run(args);
+        var context = application.run(args);
+        if (context.getBeanProvider(ModelProviderLimiter.class).getIfAvailable()
+                instanceof RedisModelProviderLimiter limiter) {
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                Path counts = run.resolve("admission-" + ProcessHandle.current().pid() + ".json");
+                try {
+                    Files.writeString(counts, JsonMapper.builder().build().writeValueAsString(
+                            limiter.admissionCounters()), StandardOpenOption.CREATE_NEW);
+                } catch (IOException failure) {
+                    System.err.println("Failed to write admission totals");
+                }
+            }));
+        }
     }
 
     private static MailDelivery.Result discardMail(String recipient, String subject, String html,

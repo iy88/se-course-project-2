@@ -63,7 +63,9 @@ python3 quality/backend_shards.py --modules it-search
 python3 quality/backend_shards.py it-search
 ```
 
-历史基准为 Surefire 294 类、1,739 例，Failsafe 70 类、287 例。原有 `SearchRabbitWakeIT` 因缺少隔离环境，在初始化时退出且记录 0 例。本次为它准备专用数据库和 RabbitMQ vhost，增加 4 例实际执行。原有 12 个需要另行配置的套件共跳过 21 例。新增的 `RecoveryLiveIT` 使用隔离的 PostgreSQL、真实 OSS 与 Elasticsearch，按[联测说明](../docs/design/test-cases/reports/百炼与跨存储恢复实测.md)显式启用 `it.recoveryLive=true`。百炼图文注入验证与其余五项供应商测试共同由 `qa.live.config` 启用。默认 CI 合计 13 个套件跳过 23 例，各套件仍须生成 XML。允许跳过的模块、类及精确数量见 [KNOWN_SKIPS](shard_reports.py)，含真实邮件、OSS、模型和专用 RabbitMQ 环境探针。历史耗时表不会自动授权新的跳过。任何新增例外都须单独评审。全套本地运行见[仓库说明](../README.md)。
+历史基准为 Surefire 294 类、1,739 例，Failsafe 70 类、287 例。原有 `SearchRabbitWakeIT` 因缺少隔离环境，在初始化时退出且记录 0 例。本次为它准备专用数据库和 RabbitMQ vhost，增加 4 例实际执行。原有 12 个需要另行配置的套件共跳过 21 例。新增的 `RecoveryLiveIT` 使用隔离的 PostgreSQL、真实 OSS 与 Elasticsearch，按[联测说明](../docs/design/test-cases/reports/百炼与跨存储恢复实测.md)显式启用 `it.recoveryLive=true`。百炼图文注入验证与其余五项供应商测试共同由 `qa.live.config` 启用。问答投递测试现在使用 CI 已提供的隔离环境，默认 CI 合计 12 个套件允许跳过 22 例，各套件仍须生成 XML。允许跳过的模块、类及精确数量见 [KNOWN_SKIPS](shard_reports.py)，含真实邮件、OSS、模型和专用 RabbitMQ 环境探针。历史耗时表不会自动授权新的跳过。任何新增例外都须单独评审。全套本地运行见[仓库说明](../README.md)。
+
+问答消息集成测试必须使用独占的本机 RabbitMQ 环境。通过 `-Dit.envFile` 指定测试配置，分别提供管理员、发布者和消费者账号。主机限 `127.0.0.1` 或 `::1`，CI 使用 `sk03-ci`，本地使用 `sk03-qa-it-<唯一后缀>`。后缀以小写字母或数字开头，只含小写字母、数字和短横线，最长 64 位。可用 `it.testRabbitPort`、`it.testRabbitVhost` 额外校验目标。测试会创建和删除任务队列，连接前即拒绝其他目标。发布回执测试使用环境预建的 `project2.event` 交换机，CI 为 direct，部署拓扑为 topic，测试使用精确路由键。
 
 ## Maven 和覆盖率
 

@@ -73,7 +73,7 @@ class GenerationOutboxTest {
     }
 
     @Test
-    void dispatchesOnlyTitleTaskIdentityOnTheExistingGenerateRoute() {
+    void dispatchesOnlyTitleTaskIdentityOnTheTitleRoute() {
         UUID taskId = UUID.randomUUID();
 
         outbox.dispatchTitleInTx(taskId, 1, NOW);
@@ -86,7 +86,7 @@ class GenerationOutboxTest {
         assertThat(envelope.sourceType()).isEqualTo(QaGenerationTopology.QA_TITLE_TYPE);
         assertThat(envelope.destination()).isEqualTo(QaGenerationTopology.TASK_EXCHANGE);
         assertThat(envelope.routingKey()).isEqualTo(
-                topology.taskRoutingKey(QaGenerationTopology.MODEL_GENERATE, taskId));
+                topology.taskRoutingKey(QaGenerationTopology.QA_TITLE, taskId));
         assertThat(envelope.sourceId()).isEqualTo(taskId);
         assertThat(envelope.eventOrTaskId()).isEqualTo(taskId);
         assertThat(envelope.sourceVersion()).isEqualTo(1);
@@ -100,10 +100,27 @@ class GenerationOutboxTest {
     }
 
     @Test
+    void aCurrentTitleDispatchTakesPrecedenceOverTheLegacySharedRoute() {
+        UUID taskId = UUID.randomUUID();
+        var current = topology.taskRoute(QaGenerationTopology.QA_TITLE, taskId);
+        var legacy = topology.taskRoute(QaGenerationTopology.MODEL_GENERATE, taskId);
+        var old = new OutboxStore.Dispatch(1, taskId.toString(), "CONFIRMED", NOW);
+        var active = new OutboxStore.Dispatch(2, taskId.toString(), "PENDING", null);
+        when(store.latestDispatch(EPOCH, legacy, taskId)).thenReturn(Optional.of(old));
+        assertThat(outbox.titleDispatch(EPOCH, taskId, 1)).contains(old);
+        when(store.latestDispatch(EPOCH, current, taskId)).thenReturn(Optional.of(active));
+        assertThat(outbox.titleDispatch(EPOCH, taskId, 1)).isEmpty();
+        assertThat(outbox.titleDispatch(EPOCH, taskId, 2)).contains(active);
+        when(store.latestDispatch(EPOCH, current, taskId)).thenReturn(Optional.of(
+                new OutboxStore.Dispatch(1, taskId.toString(), "SUPERSEDED", null)));
+        assertThat(outbox.titleDispatch(EPOCH, taskId, 1)).isEmpty();
+    }
+
+    @Test
     void rejectsUnknownModelTaskRoutesAndInvalidArguments() {
         GenerationPayloads.ModelTask task = new GenerationPayloads.ModelTask(UUID.randomUUID(), UUID.randomUUID(), 1, FROZEN);
 
-        for (String route : new String[] {null, "", QaGenerationTopology.QA_GENERATION,
+        for (String route : new String[] {null, "", QaGenerationTopology.QA_GENERATION, QaGenerationTopology.QA_TITLE,
                 QaGenerationTopology.MODEL_COMPLETED_QA, "model.other"}) {
             assertThatThrownBy(() -> outbox.dispatchModelInTx(route, task, NOW))
                     .isInstanceOf(IllegalArgumentException.class);

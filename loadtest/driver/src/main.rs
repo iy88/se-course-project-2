@@ -1,3 +1,4 @@
+mod acceptance;
 mod http;
 mod metrics;
 mod scenarios;
@@ -27,6 +28,7 @@ use crate::scenarios::{ORDINARY, Operation, SEMANTIC, User, Workload};
 #[derive(Debug, Clone, Copy, Serialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 enum Suite {
+  Acceptance,
   Smoke,
   Steady,
   Capacity,
@@ -121,6 +123,8 @@ struct Stage {
   failed: u64,
   achieved_rps: f64,
   completed_rps: f64,
+  #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+  window_successes: BTreeMap<&'static str, u64>,
   metrics: BTreeMap<&'static str, Summary>,
 }
 
@@ -159,7 +163,7 @@ struct Plan {
 impl Plan {
   fn needs_course(self) -> bool {
     match self.suite {
-      Suite::Smoke | Suite::Mixed => true,
+      Suite::Acceptance | Suite::Smoke | Suite::Mixed => true,
       Suite::Steady | Suite::Capacity => self.operation.needs_course(),
       _ => false,
     }
@@ -167,6 +171,7 @@ impl Plan {
 
   fn operation(self, sequence: u64) -> Operation {
     match self.suite {
+      Suite::Acceptance => self.operation,
       Suite::Smoke => Operation::Qa,
       Suite::Sse => Operation::SseIdle,
       Suite::Steady | Suite::Capacity => self.operation,
@@ -379,7 +384,7 @@ fn rate_limit_delay(error: Option<&str>, previous: Duration) -> Duration {
 }
 
 async fn closed_loop(
-  plan: Plan,
+  assignment: impl Fn(usize) -> Plan,
   config: Arc<Workload>,
   users: &[Arc<User>],
   window: Duration,
@@ -391,12 +396,14 @@ async fn closed_loop(
   let mut workers = JoinSet::new();
   let user_count = users.len() as u64;
   for (index, user) in users.iter().cloned().enumerate() {
+    let plan = assignment(index);
     let config = config.clone();
     let metrics = metrics.clone();
     workers.spawn(async move {
       let mut attempts = 0u64;
       let mut cooldown = Duration::ZERO;
       let mut succeeded = 0u64;
+      let mut in_window = 0u64;
       while if let Some(limit) = iterations {
         attempts < u64::from(limit)
       } else {
@@ -405,6 +412,7 @@ async fn closed_loop(
         let sequence = attempts * user_count + index as u64;
         let result = plan.run(&user, sequence, &config, &metrics).await;
         succeeded += u64::from(result.is_ok());
+        in_window += u64::from(result.is_ok() && Instant::now() <= deadline);
         attempts += 1;
         cooldown = rate_limit_delay(result.err().as_deref(), cooldown);
         if !cooldown.is_zero() && iterations.is_none_or(|limit| attempts < u64::from(limit)) {
@@ -418,13 +426,15 @@ async fn closed_loop(
         }
         tokio::task::yield_now().await;
       }
-      (attempts, succeeded)
+      (attempts, succeeded, plan.operation, in_window)
     });
   }
   let mut admitted = 0;
   let mut succeeded = 0;
+  let mut window_successes = BTreeMap::new();
   while let Some(result) = workers.join_next().await {
-    let (attempts, successes) = result.context("closed-loop worker failed")?;
+    let (attempts, successes, op, in_window) = result.context("closed-loop worker failed")?;
+    *window_successes.entry(op.name()).or_default() += in_window;
     admitted += attempts;
     succeeded += successes;
   }
@@ -434,7 +444,11 @@ async fn closed_loop(
   } else {
     window
   };
-  Ok(stage(elapsed, admission, admitted, 0, succeeded, &metrics))
+  let mut result = stage(elapsed, admission, admitted, 0, succeeded, &metrics);
+  if matches!(assignment(0).suite, Suite::Acceptance) {
+    result.window_successes = window_successes;
+  }
+  Ok(result)
 }
 
 fn arrival_offset(sequence: u64, rate: f64) -> Duration {
@@ -546,6 +560,7 @@ fn stage(
     failed: admitted - succeeded,
     achieved_rps: admitted as f64 / admission_window_secs,
     completed_rps: admitted as f64 / elapsed_secs,
+    window_successes: BTreeMap::new(),
     metrics: metrics.summarize(),
   }
 }
@@ -577,7 +592,7 @@ async fn run_stage(
     } else {
       args.iterations.unwrap_or(1)
     };
-    return closed_loop(plan, Arc::new(config), users, window, Some(iterations)).await;
+    return closed_loop(|_| plan, Arc::new(config), users, window, Some(iterations)).await;
   }
   let iterations = if warmup {
     None
@@ -590,10 +605,10 @@ async fn run_stage(
       .then_some(1)
     })
   };
-  closed_loop(plan, config, users, window, iterations).await
+  closed_loop(|_| plan, config, users, window, iterations).await
 }
 
-fn write_report(path: &Path, report: &Report) -> Result<()> {
+fn write_report(path: &Path, report: &impl Serialize) -> Result<()> {
   let nonce = request_id().map_err(|error| anyhow::anyhow!(error))?;
   let pending = path.with_extension(format!("{nonce}.tmp"));
   let write = || -> Result<()> {
@@ -641,7 +656,7 @@ async fn main() -> Result<()> {
     .context("invalid account range")?;
   let manifest = read_manifest(&manifest_path, end, plan.needs_course())?;
   let config = Arc::new(Workload {
-    qa_turns: if matches!(args.suite, Suite::Mixed | Suite::Steady) {
+    qa_turns: if matches!(args.suite, Suite::Mixed | Suite::Steady | Suite::Acceptance) {
       args.qa_turns
     } else {
       1
@@ -667,6 +682,9 @@ async fn main() -> Result<()> {
     &preparation,
   )
   .await;
+  if matches!(args.suite, Suite::Acceptance) {
+    return acceptance::run(&args, config, &users, preparation).await;
+  }
   let mut warmup = None;
   let mut measured = Stage::default();
   let mut failures = Vec::new();

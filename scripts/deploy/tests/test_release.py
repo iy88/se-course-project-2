@@ -999,6 +999,7 @@ class ReleaseTest(unittest.TestCase):
         qa_queues = {
             "project2.task.qa.generation.0",
             "project2.task.qa.deadline.0",
+            "project2.task.qa.title.0",
             "project2.task.model.query-embedding.0",
             "project2.task.model.rerank.0",
             "project2.task.model.generate.0",

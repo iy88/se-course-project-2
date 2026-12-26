@@ -64,12 +64,31 @@ class QaModelCallGatewayTraceTest {
         var call = calls.calls.getFirst();
         assertThat(call.purpose()).isEqualTo(ModelUsagePort.Purpose.QA_TITLE);
         assertThat(call.stage()).isEqualTo("TITLE");
-        assertThat(call.requestKey()).isEqualTo("qa:title:" + ctx.sessionId());
+        assertThat(call.requestKey()).isEqualTo("qa:title:" + ctx.sessionId() + ":" + call.callId());
         assertThat(call.estimatedTokens()).isGreaterThan(64);
         assertThat(provider.generationRequest.maxOutputTokens()).isEqualTo(64);
         assertThat(provider.generationRequest.messages()).hasSize(2)
                 .allSatisfy(message -> assertThat(message.images()).isEmpty());
         assertThat(trace.readCall(calls.invocationCallId).orElseThrow().stage()).isEqualTo("TITLE");
+    }
+
+    @Test
+    void aNewPreSendTitleClaimGetsANewTaskKeyWhileADuplicateClaimKeepsItsKey() {
+        var calls = new FakeCalls();
+        var provider = new FakeProvider(new ArrayList<>());
+        provider.generationReply = new GenerationProvider.GenerationResult("title", "stop",
+                GenerationProvider.Usage.EMPTY, "Title");
+        var gateway = new QaModelCallGateway(provider, calls, settings(), null, null, CLOCK);
+        var ctx = context("title");
+        var input = new io.github.iy88.project2.qa.QaSessionTitles.Input(
+                new io.github.iy88.project2.qa.QaSessionTitles.Request(ctx.sessionId(), ctx.generationId(),
+                        ctx.answerVersionId()), ctx.actorId(), ctx.questionVersionId(), "q", "a");
+        UUID claim = UUID.randomUUID();
+        gateway.title(input, claim, () -> { });
+        gateway.title(input, claim, () -> { });
+        gateway.title(input, UUID.randomUUID(), () -> { });
+        assertThat(calls.calls.get(0).requestKey()).isEqualTo(calls.calls.get(1).requestKey())
+                .isNotEqualTo(calls.calls.get(2).requestKey());
     }
 
     @Test
@@ -497,7 +516,7 @@ class QaModelCallGatewayTraceTest {
                 List.of(RagMessage.user("q", List.of())), 10L, DEADLINE, () -> { },
                 ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId))
                 .isInstanceOfSatisfying(GenerationWorkFailure.class, failure ->
-                        assertThat(failure.failureCode()).isEqualTo(QaModelStageWorker.STREAM_WRITE_FAILED));
+                        assertThat(failure.failureCode()).isEqualTo("MODEL_SEND_WINDOW_EXPIRED"));
         var second = trace.readCall(calls.invocationCallId).orElseThrow();
         assertThat(second.status()).isEqualTo(QaPorts.CallStatus.FAILED);
         assertThat(second.failureCode()).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");

@@ -10,7 +10,7 @@ import java.util.UUID;
  */
 public interface ModelProviderLimiter {
 
-    enum DenialReason { REQUEST_LIMIT, TOKEN_LIMIT, IN_FLIGHT, UNAVAILABLE }
+    enum DenialReason { REQUEST_LIMIT, TOKEN_LIMIT, IN_FLIGHT, WAITING_TURN, PACING, PROVIDER_BACKOFF, UNAVAILABLE }
 
     record PermitRequest(UUID callId, String quotaGroup, String provider, String model,
             ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, long estimatedTokens,
@@ -56,6 +56,11 @@ public interface ModelProviderLimiter {
 
     Decision acquire(PermitRequest request);
 
+    /** Wait only for local capacity, before creating an attempt or reserving account credit. */
+    default Decision acquireWhenReady(PermitRequest request) {
+        return acquire(request);
+    }
+
     /** Revalidates the permit immediately before outbound dispatch. Failures are treated as denial. */
     boolean verify(Permit permit, Instant now);
 
@@ -68,4 +73,9 @@ public interface ModelProviderLimiter {
 
     /** Releases a permit using its routed quota group. */
     void release(Permit permit);
+
+    /** A missing receipt keeps the full debit. A confirmed throttle applies to this model group only. */
+    default void release(Permit permit, Long actualTokens, boolean throttled) {
+        release(permit);
+    }
 }

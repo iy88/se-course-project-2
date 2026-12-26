@@ -1,16 +1,18 @@
 package io.github.iy88.project2.core.async.outbox;
 
-import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
 import io.github.iy88.project2.core.async.message.MessagePublisher;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
 public final class OutboxPublisher {
+
+    private static final int MAX_IN_FLIGHT = 32;
 
     public record BatchResult(int published, int retried) {}
 
@@ -61,20 +63,29 @@ public final class OutboxPublisher {
             throws InterruptedException {
         int published = 0;
         int retried = 0;
-        for (OutboxRecord record : records) {
-            var envelope = record.envelope();
-            if (!recoveryEpoch.equals(envelope.recoveryEpoch())) {
-                continue;
+        var current = records.stream().filter(r -> recoveryEpoch.equals(r.envelope().recoveryEpoch())).toList();
+        for (int first = 0; first < current.size(); first += MAX_IN_FLIGHT) {
+            var window = current.subList(first, Math.min(first + MAX_IN_FLIGHT, current.size()));
+            var items = window.stream().map(OutboxRecord::envelope)
+                    .map(e -> new MessagePublisher.Publication(e, codec.encode(e))).toList();
+            var outcomes = ownership.publish(() -> publisher.publishBatch(items, ownership::requireOwned));
+            if (outcomes.size() != window.size()) {
+                throw new IllegalStateException("Incomplete broker confirmation window");
             }
-            byte[] encodedEnvelope = codec.encode(envelope);
-            PublishOutcome outcome = ownership.publish(() -> publisher.publish(envelope, encodedEnvelope));
-            if (outcome == PublishOutcome.CONFIRMED) {
-                if (outbox.recordConfirmed(envelope.messageId(), recoveryEpoch, now)) {
-                    published++;
+            var confirmed = new ArrayList<UUID>(window.size());
+            for (int i = 0; i < window.size(); i++) {
+                OutboxRecord record = window.get(i);
+                UUID id = record.envelope().messageId();
+                PublishOutcome outcome = outcomes.get(i);
+                if (outcome == PublishOutcome.CONFIRMED) {
+                    confirmed.add(id);
+                } else if (outbox.recordFailure(id, recoveryEpoch, outcome.name(),
+                        now.plus(retryDelay(record.publishAttempts())))) {
+                    retried++;
                 }
-            } else if (outbox.recordFailure(envelope.messageId(), recoveryEpoch, outcome.name(),
-                    now.plus(retryDelay(record.publishAttempts())))) {
-                retried++;
+            }
+            if (!confirmed.isEmpty()) {
+                published += outbox.confirmBatch(confirmed, recoveryEpoch, now);
             }
         }
         return new BatchResult(published, retried);

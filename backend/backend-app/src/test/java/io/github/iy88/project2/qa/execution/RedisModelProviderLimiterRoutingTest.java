@@ -42,9 +42,9 @@ class RedisModelProviderLimiterRoutingTest {
         assertThat(keysB).hasSize(3);
 
         assertThat(second.verify(permitA, NOW)).isTrue();
-        assertThat(redis.lastKeys()).containsExactly(keysA[1], keysA[2]);
+        assertThat(redis.lastKeys()).containsExactly(keysA[1], keysA[2], keysA[0]);
         assertThat(first.verify(permitB, NOW)).isTrue();
-        assertThat(redis.lastKeys()).containsExactly(keysB[1], keysB[2]);
+        assertThat(redis.lastKeys()).containsExactly(keysB[1], keysB[2], keysB[0]);
     }
 
     @Test
@@ -62,7 +62,8 @@ class RedisModelProviderLimiterRoutingTest {
 
         limiter.release(permitA.permitRef());
         assertThat(redis.keys).hasSize(1);
-        assertThat(redis.keys.getFirst()).containsExactly(keysA[1], keysA[2]);
+        assertThat(redis.keys.getFirst()).containsExactly(keysA[1], keysA[2], keysA[0],
+                keysA[0] + ":estimates");
         int afterRelease = redis.keys.size();
         limiter.release(UUID.randomUUID().toString());
         assertThat(redis.keys).hasSize(afterRelease);

@@ -52,6 +52,22 @@ class GenerationMessagingTest {
     private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
     private final GenerationPayloadCodec payloads = new GenerationPayloadCodec();
 
+    @Test
+    void realDeliveryRejectsNonTestOrMismatchedBrokersBeforeConnecting() {
+        for (String vhost : new String[] {null, "", "/", "project2", "sk03-", "sk03-other-it", "sk03-qa-it-../../"}) {
+            assertThatThrownBy(() -> QaRabbitSettings.validateTarget("127.0.0.1", "5672", vhost, "5672", vhost))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> QaRabbitSettings.validateTarget("127.0.0.1", "5672", "sk03-ci", null, "sk03-qa-it-a"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> QaRabbitSettings.validateTarget("127.0.0.1", "5672", "sk03-ci", "5673", null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> QaRabbitSettings.validateTarget("example.org", "5672", "sk03-ci", null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        QaRabbitSettings.validateTarget("127.0.0.1", "5672", "sk03-ci", null, null);
+        QaRabbitSettings.validateTarget("::1", "5672", "sk03-qa-it-a1", "5672", "sk03-qa-it-a1");
+    }
+
     @BeforeEach
     void setUp() {
         when(runtime.current()).thenReturn(Optional.of(
@@ -157,7 +173,32 @@ class GenerationMessagingTest {
     }
 
     @Test
-    void consumesTitleTasksThroughModelGenerateAndPreservesWorkerDispositions() {
+    void theDedicatedTitleConsumerChecksRoutePayloadAndRuntimeBeforeClaiming() {
+        UUID taskId = UUID.randomUUID();
+        String route = QaGenerationTopology.QA_TITLE;
+        var message = received(titleEnvelope(route, taskId, 2, taskId.toString()));
+        var messaging = new GenerationMessaging(runtime, topology, mock(CachingConnectionFactory.class),
+                new GenerationMessaging.Limits(2, 1), worker, modelHandler, titleWorker);
+        assertThat(messaging.processModel(QaGenerationTopology.MODEL_GENERATE, message))
+                .isEqualTo(DeliveryDisposition.STALE);
+        assertThat(messaging.processTitle(received(titleEnvelope(taskId, 2, taskId.toString()))))
+                .isEqualTo(DeliveryDisposition.STALE);
+        assertThat(messaging.processTitle(received(titleEnvelope(route, taskId, 2, "wrong"))))
+                .isEqualTo(DeliveryDisposition.STALE);
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.FENCED, EPOCH, "v1")));
+        assertThat(messaging.processTitle(message)).isEqualTo(DeliveryDisposition.DEFERRED);
+        verifyNoInteractions(worker, modelHandler, titleWorker);
+        when(runtime.current()).thenReturn(Optional.of(
+                new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, EPOCH, "v1")));
+        when(titleWorker.process(taskId, 2, EPOCH)).thenReturn(DeliveryDisposition.PROCESSED);
+        assertThat(messaging.processTitle(message)).isEqualTo(DeliveryDisposition.PROCESSED);
+        verify(titleWorker).process(taskId, 2, EPOCH);
+        verifyNoInteractions(worker, modelHandler);
+    }
+
+    @Test
+    void consumesLegacyTitlesThroughModelGenerateAndPreservesWorkerDispositions() {
         UUID taskId = UUID.randomUUID();
         String route = QaGenerationTopology.MODEL_GENERATE;
         var message = received(titleEnvelope(taskId, 2, taskId.toString()));
@@ -434,11 +475,15 @@ class GenerationMessagingTest {
     }
 
     private MessageEnvelope titleEnvelope(UUID taskId, int dispatchNo, String payloadRef) {
+        return titleEnvelope(QaGenerationTopology.MODEL_GENERATE, taskId, dispatchNo, payloadRef);
+    }
+
+    private MessageEnvelope titleEnvelope(String route, UUID taskId, int dispatchNo, String payloadRef) {
         return new MessageEnvelope(UUID.randomUUID(), EPOCH, MessageKind.TASK,
                 QaGenerationTopology.SCHEMA_VERSION, QaGenerationTopology.PRODUCER,
                 QaGenerationTopology.QA_TITLE_TYPE, taskId, dispatchNo, taskId,
                 QaGenerationTopology.TASK_EXCHANGE,
-                topology.taskRoutingKey(QaGenerationTopology.MODEL_GENERATE, taskId),
+                topology.taskRoutingKey(route, taskId),
                 dispatchNo, payloadRef, null, null);
     }
 

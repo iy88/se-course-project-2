@@ -8,8 +8,12 @@ use std::{
   path::Path,
 };
 
-pub fn verify(dir: &Path, fault: Fault) -> Result<u64> {
+pub fn verify(dir: &Path, fault: Fault, retry: bool) -> Result<u64> {
   let report = serde_json::from_slice(&fs::read(dir.join("quota-audit.json"))?)?;
+  if fault == Fault::RateLimit {
+    reconcile(&report, fault, &Value::Null)?;
+    return verify_rate_limit(&report, retry);
+  }
   let tape: Value = serde_json::from_slice(&fs::read("resources/replay/profile.json")?)?;
   let first = tape["answer"]["chunks"]
     .as_array()
@@ -20,6 +24,62 @@ pub fn verify(dir: &Path, fault: Fault) -> Result<u64> {
     })
     .context("missing answer prefix")?;
   reconcile(&report, fault, &first["usage"])
+}
+
+fn verify_rate_limit(report: &Value, retry: bool) -> Result<u64> {
+  let mut rejected = HashMap::new();
+  let mut recovered = HashMap::new();
+  for row in report["calls"]
+    .as_array()
+    .context("missing calls")?
+    .iter()
+    .filter(|r| r["purpose"] == "QA_GENERATION")
+  {
+    let answer = (
+      string(row, "answer_version_id")?,
+      string(row, "account_id")?,
+    );
+    ensure!(
+      row["outbound_state"] == "SENT" && row["sent"] == true && row["replay"] == true,
+      "generation missing a replayed dispatch"
+    );
+    if row["error_code"] == "GENERATION_RATE_LIMITED" {
+      ensure!(
+        row["outcome"] == "FAILED"
+          && row["reservation_status"] == "RELEASED"
+          && row["usage_state"] == "UNKNOWN"
+          && row["retry_of_call_id"].is_null()
+          && ["total_tokens", "tokens_in", "tokens_out", "actual"]
+            .iter()
+            .all(|k| row.get(k) == Some(&Value::Null)),
+        "unexpected charge, usage or repeat throttle"
+      );
+      ensure!(
+        rejected.insert(string(row, "call_id")?, answer).is_none(),
+        "duplicate throttle"
+      );
+    } else {
+      ensure!(
+        row["outcome"] == "SUCCEEDED" && row["reservation_status"] == "SETTLED",
+        "unexpected answer outcome"
+      );
+      if let Some(parent) = row["retry_of_call_id"].as_str() {
+        ensure!(
+          recovered.insert(parent, answer).is_none(),
+          "duplicate retry"
+        );
+      }
+    }
+  }
+  ensure!(
+    if retry {
+      recovered == rejected
+    } else {
+      recovered.is_empty()
+    },
+    "retry did not match the original 429 and answer"
+  );
+  Ok(rejected.len() as u64)
 }
 
 fn string<'a>(row: &'a Value, key: &str) -> Result<&'a str> {
@@ -63,6 +123,10 @@ fn reconcile(report: &Value, fault: Fault, usage: &Value) -> Result<u64> {
         .or_insert(0u128) += settled;
     }
     if row["purpose"] == "QA_GENERATION" && row["outcome"] == "UNKNOWN" {
+      ensure!(
+        matches!(fault, Fault::MidStream | Fault::GenerationTimeout),
+        "unexpected unknown generation outcome"
+      );
       verify_timeout(row, fault, usage).with_context(|| format!("invalid timeout receipt {id}"))?;
       verified += 1;
     }
@@ -164,6 +228,36 @@ pub(crate) mod tests {
       {"window_id":"w","account_id":"student","window_type":"SEVEN_DAY","reserved":0,"settled":398},
       {"window_id":"h","account_id":"student","window_type":"FIVE_HOUR","reserved":0,"settled":398}
     ]})
+  }
+
+  #[test]
+  fn a_simulated_throttle_requires_a_released_attempt_and_exact_retry_link() -> Result<()> {
+    let limited = json!({"call_id":"first","purpose":"QA_GENERATION","account_id":"owner",
+      "answer_version_id":"answer","sent":true,"outbound_state":"SENT","replay":true,
+      "outcome":"FAILED","reservation_status":"RELEASED","usage_state":"UNKNOWN",
+      "total_tokens":null,"tokens_in":null,"tokens_out":null,"actual":null,
+      "error_code":"GENERATION_RATE_LIMITED","retry_of_call_id":null});
+    let success = json!({"call_id":"next","purpose":"QA_GENERATION","account_id":"owner",
+      "answer_version_id":"answer","sent":true,"outbound_state":"SENT","replay":true,
+      "outcome":"SUCCEEDED","reservation_status":"SETTLED","retry_of_call_id":"first"});
+    let mut r = json!({"calls":[limited]});
+    assert_eq!(verify_rate_limit(&r, false)?, 1);
+    assert!(verify_rate_limit(&r, true).is_err());
+    r["calls"] = json!([success, limited]);
+    assert_eq!(verify_rate_limit(&r, true)?, 1);
+    assert!(verify_rate_limit(&r, false).is_err());
+    assert!(verify_rate_limit(&json!({"calls":[limited,success,success]}), true).is_err());
+    for (index, key, value) in [
+      (1, "actual", json!(1)),
+      (0, "answer_version_id", json!("other")),
+      (0, "account_id", json!("other")),
+      (0, "retry_of_call_id", json!("other")),
+    ] {
+      let mut bad = r.clone();
+      bad["calls"][index][key] = value;
+      assert!(verify_rate_limit(&bad, true).is_err());
+    }
+    Ok(())
   }
 
   fn timeout_report() -> Value {

@@ -241,19 +241,20 @@ final class QaStageExecution {
         AtomicBoolean thinkingDeltaSeen = new AtomicBoolean();
         boolean publishSources = claim.committedBatchNo() == 0;
         Map<CitationSource, String> fileNames = publishSources ? citationFileNames(outcome.evidence()) : Map.of();
+        if (publishSources) {
+            UUID previous = QaGenerationStreamPublisher.previousCompleteAnswerVersion(path);
+            if (previous != null) {
+                publisher.notePreviousBasis(basisReader.readAnswerBasis(previous));
+            }
+        }
         modelGateway.generate(context, outcome.messages(), outcome.contextUsage().usedInputTokens(),
                 deadline, () -> {
                     guard.checkDeadline(deadline);
                     guard.refreshAndValidate(claim, generateDependencies, revalidation);
                     guard.checkDeadline(deadline);
-                    if (publishSources) {
-                        UUID previous = QaGenerationStreamPublisher.previousCompleteAnswerVersion(path);
-                        if (previous != null) {
-                            publisher.notePreviousBasis(basisReader.readAnswerBasis(previous));
-                        }
-                        publisher.publishSources(outcome.evidence(), fileNames);
-                    }
                 }, delta -> {
+                    // Keep the send guard free of stream writes. Sources still precede either channel.
+                    publisher.publishSources(outcome.evidence(), fileNames);
                     if (delta.kind().isContent()) {
                         contentDeltaSeen.set(true);
                     } else if (delta.kind().isThinking()) {
@@ -261,6 +262,7 @@ final class QaStageExecution {
                     }
                     publisher.accept(delta);
                 }, reply -> {
+                    publisher.publishSources(outcome.evidence(), fileNames);
                     publishFinalAggregate(publisher, reply, contentDeltaSeen.get(),
                             thinkingDeltaSeen.get());
                     publisher.flush();
