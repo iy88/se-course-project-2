@@ -1,6 +1,5 @@
 import { formatMaintainers } from "./maintainers";
 import { NavigationIcon } from "@project2/ui/shell";
-import { EditorLink as Link } from "./EditorLink";
 import { useCallback, useState } from "react";
 import { LoadingScreen, RetryPanel } from "@project2/ui/status-panel";
 import type { CourseDraftView } from "./api";
@@ -23,16 +22,12 @@ const tabs: { id: DraftTab; label: string }[] = [
 ];
 
 function DraftHeader({
-  courseId,
   draft,
   currentRevision,
-  firstSectionId,
   onBack,
 }: {
-  courseId: string;
   draft: CourseDraftView;
   currentRevision: number;
-  firstSectionId: string | undefined;
   onBack?: () => void;
 }) {
   return (
@@ -60,20 +55,6 @@ function DraftHeader({
             {currentRevision}
           </span>
         </p>
-      </div>
-      <div className="actions">
-        {firstSectionId ? (
-          <Link
-            route={{ destination: "sections", courseId, sectionId: firstSectionId }}
-            className="button button-sm"
-          >
-            小节正文
-          </Link>
-        ) : (
-          <Link route={{ destination: "sections", courseId }} className="button button-sm">
-            小节正文
-          </Link>
-        )}
       </div>
     </div>
   );
@@ -216,10 +197,6 @@ export function CourseDraftEditor({
   );
   const anyDirty = dirtyTabs.metadata || dirtyTabs.structure || dirtyTabs.taxonomy;
   const blocker = useUnsavedSectionGuard(anyDirty);
-  const firstSectionId = draftQuery.data?.chapters
-    .flatMap((chapter) => chapter.sections)
-    .map((section) => section.sectionId)[0];
-
   if (draftQuery.isPending) {
     return <LoadingScreen label="正在加载课程草稿…" />;
   }
@@ -239,13 +216,7 @@ export function CourseDraftEditor({
 
   return (
     <div className="draft-editor">
-      <DraftHeader
-        courseId={courseId}
-        draft={draft}
-        currentRevision={currentRevision}
-        firstSectionId={firstSectionId}
-        onBack={onBack}
-      />
+      <DraftHeader draft={draft} currentRevision={currentRevision} onBack={onBack} />
       <DraftTabs tab={tab} onTabChange={onTabChange} />
       <DraftPanels
         courseId={courseId}

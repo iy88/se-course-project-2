@@ -91,7 +91,8 @@ test.describe("来源跳转与深链", () => {
     await expect.poll(() => activity.state.notificationReadCalls.length).toBe(0);
     await expect.poll(() => activity.state.maintenanceActionCalls.length).toBe(0);
 
-    await page.getByRole("link", { name: "返回站内通知" }).click();
+    await expect(page.getByRole("link", { name: "返回站内通知" })).toHaveCount(0);
+    await page.goBack();
     await expect(page).toHaveURL(/\/notifications$/);
     const retryRow = page
       .locator(".notification-item")

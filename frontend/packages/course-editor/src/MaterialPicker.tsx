@@ -4,10 +4,11 @@ import { courseAuthoringApi, type PickerMaterialRow } from "./api";
 import { courseErrorMessage } from "./messages";
 import { NewDraftMaterialForm } from "./NewDraftMaterialForm";
 
-function mediaLabel(mediaType: string): string {
-  if (mediaType.startsWith("image/")) return "图片";
-  if (mediaType === "application/pdf") return "PDF";
-  return "下载";
+function fileFormat(name: string) {
+  const extension = name.split(".").pop()?.toUpperCase();
+  return extension && ["PDF", "PPTX", "DOCX", "XLSX", "PNG", "JPEG", "JPG"].includes(extension)
+    ? extension
+    : "文件";
 }
 
 function PickerRows({
@@ -24,11 +25,9 @@ function PickerRows({
     <ul className="picker-list">
       {rows.map((row) => (
         <li key={`${row.materialId}-${row.logicalFileId}`} className="picker-row">
+          <span className="picker-format">{fileFormat(row.fileName)}</span>
           <div>
             <strong>{row.fileName}</strong>
-            <p className="muted">
-              {mediaLabel(row.mediaType)} · {row.mediaType}
-            </p>
           </div>
           <button
             type="button"
@@ -190,7 +189,6 @@ export function MaterialPicker({
             关闭
           </button>
         </div>
-        <p className="muted">从已确认资料中选择可绑定文件（当前草稿版本 {draftRevision}）。</p>
         <MaterialModeTabs mode={mode} busy={busy} onModeChange={setMode} />
         {mode === "new" ? (
           <NewDraftMaterialForm

@@ -24,7 +24,8 @@ async function openCourse(page, name) {
 }
 
 async function openSectionWorkspace(page) {
-  await page.getByRole("link", { name: "小节正文" }).click();
+  await page.getByRole("tab", { name: "目录结构" }).click();
+  await page.getByRole("link", { name: "小节正文" }).first().click();
   await expect(page).toHaveURL(/\/sections\/[0-9a-f-]+$/);
   await showSource(page);
 }
@@ -510,7 +511,8 @@ test("未保存的正文和引用在切节与离开时确认", async ({ page }) 
   await dialog.getByRole("button", { name: "确认离开" }).click();
   await expect(page).toHaveURL(new RegExp(`/teacher/courses/${courseId}$`));
 
-  await page.getByRole("link", { name: "小节正文" }).click();
+  await page.getByRole("tab", { name: "目录结构" }).click();
+  await page.getByRole("link", { name: "小节正文" }).first().click();
   await showSource(page);
   await expect(source).toHaveValue(/欢迎/);
   await source.fill('## 已保存正文\n\n::material{ref="r1"}\n');
@@ -855,4 +857,55 @@ test("分类与标签未保存修改在取消时保留并在保存后清除", as
   const savedTaxonomy = courses.state.drafts.get(courseId).taxonomy;
   expect(savedTaxonomy.categoryId).toBeTruthy();
   expect(savedTaxonomy.tagIds.length).toBeGreaterThanOrEqual(1);
+});
+
+test("小节行进入对应正文，窄屏可切换小节，支持拖入和替换资料", async ({ page }) => {
+  const account = createAccountDouble();
+  await account.attach(page);
+  const courses = createCourseAuthoringDouble();
+  await courses.attach(page);
+  await signIn(page);
+  await openCourse(page, "示例课程");
+  await page.getByRole("tab", { name: "目录结构" }).click();
+  const rows = page.locator(".structure-sections li");
+  await expect(rows).toHaveCount(2);
+  await rows.nth(1).getByRole("link", { name: "小节正文" }).click();
+  const second = courses.state.drafts.get(courses.courseIds.draft).chapters[0].sections[1];
+  await expect(page).toHaveURL(new RegExp(`/sections/${second.sectionId}$`));
+  const toolbar = page.getByRole("toolbar", { name: "正文格式工具栏" });
+  await expect(toolbar.locator("button > svg")).toHaveCount(17);
+  await expect(toolbar.getByRole("button", { name: "粗体" })).toHaveAttribute("title", "粗体");
+  const toggle = page.getByRole("button", { name: "切换小节" });
+  await expect(toggle).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await toggle.click();
+  const drawer = page.getByRole("dialog", { name: "章节目录" });
+  await drawer.getByRole("link", { name: "第一节" }).click();
+  await expect(drawer).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`/sections/${courses.sectionId}$`));
+  await page.getByRole("button", { name: "插入资料" }).click();
+  const picker = page.getByRole("dialog");
+  await expect(picker.locator(".picker-row").first()).toBeVisible();
+  expect(await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await picker.getByRole("tab", { name: "新建资料并上传" }).click();
+  async function drop(names) {
+    const transfer = await page.evaluateHandle((values) => {
+      const dt = new DataTransfer();
+      for (const name of values)
+        dt.items.add(new File(["sample"], name, { type: "application/pdf" }));
+      return dt;
+    }, names);
+    await picker.locator(".material-dropzone").dispatchEvent("drop", { dataTransfer: transfer });
+    await transfer.dispose();
+  }
+  await drop(["甲.pdf", "乙.pdf"]);
+  await expect(picker.getByRole("alert")).toContainText("一个文件");
+  await drop(["讲义.pdf"]);
+  await expect(picker.getByLabel("资料名称")).toHaveValue("讲义");
+  await picker.getByLabel("资料名称").fill("手动标题");
+  await drop(["补充.pdf"]);
+  await expect(picker).toContainText("补充.pdf");
+  await expect(picker.getByLabel("资料名称")).toHaveValue("手动标题");
+  await picker.getByRole("button", { name: "移除文件" }).click();
+  await expect(picker).toContainText("选择文件");
 });
