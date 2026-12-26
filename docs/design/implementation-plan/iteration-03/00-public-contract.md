@@ -23,7 +23,7 @@
 | QA-14 | GET /qa/capabilities | 01 | 登录后返回 `{configVersion,generationOptionsCapabilities,attachmentLimits:{maxCount,maxBytes}}`。`configVersion` 是生效的生成选项、附件限制和可选秘密引用版本的 SHA-256 摘要，以 64 个小写十六进制字符返回。读取不创建会话 |
 | QA-01 | POST /qa/sessions | 01 | origin + courseId?/sectionId?/materialVersionId?（按入口必填，禁止无关字段）；201 SessionSnapshot；来源服务核验 |
 | QA-02 | POST /qa/sessions/{sessionId}/generations | 01 | GenerationRequest → 202 GenerationAccepted。已确认写事务回滚的死锁或序列化冲突最多重试一次；耗尽或等待中断返回 503 `TRANSACTION_RETRY_EXHAUSTED` |
-| QA-03 | GET /qa/sessions/{sessionId}/events | 03 | 可选 `Last-Event-ID` 为非负十进制序号。成功返回 200 text/event-stream，非法序号返回 400 |
+| QA-03 | GET /qa/sessions/{sessionId}/events | 03 | 业务端传 `X-QA-Stream-Mode: incremental`，省略模式时兼容快照订阅。可选 `Last-Event-ID` 为非负十进制序号。成功返回 200 text/event-stream，非法模式或序号返回 400 |
 | QA-04 | GET /qa/sessions | 01 | page/size 按公共契约；200 本人非删除且已有提问列表，lastActivityAt/id 降序 |
 | QA-05 | GET /qa/sessions/{sessionId} | 01 | answerVersionId?；200 返回至多 20 轮，首问的 parentMessageId 非空时用作上一页的 answerVersionId |
 | QA-06 | PUT /qa/sessions/{sessionId}/active-answer | 01 | answerVersionId, expectedHistoryRevision；200 snapshot |
@@ -56,7 +56,7 @@ GenerationRequest 为判别联合，各操作可独立携带 `options`：
 - EDIT {requestId,operation:"EDIT",targetMessageId,text,attachmentIds?}；目标为本人用户版本；省略附件继承原集合，[] 清空；原问题已有依赖仍纳入历史校验。
 - REGENERATE {requestId,operation:"REGENERATE",targetMessageId}；目标为未删终态回答；手动失败重试走此操作。
 - options {queryRewriteEnabled?,thinkingLevel?}。查询改写默认关闭。新请求省略思考强度时，保留 requested.thinkingLevel 为 null，effective.thinkingLevel 为 MEDIUM。可选档位为 OFF、LOW、MEDIUM、HIGH，按 QA-14 公布的能力选择。模型不支持解析后的档位时返回 422 QA_MODEL_OPTION_UNSUPPORTED。选项只影响下一次提问、编辑或重新生成。同键重放使用原请求冻结的选项。新 `requestId` 的重新生成按本次 `options` 解析，目标回答保留自己的选项快照。仅支持当前 v2 格式。
-- 202 {questionVersionId,answerVersionId,historyRevision,requestId,sync:"CURRENT"|"REFRESH_REQUIRED",streamUrl,snapshot?}。同会话 requestId + 规范负载 hash 重放返回原 IDs/当前同步视图；异负载 409 REQUEST_ID_REUSED。先去重再判忙；已删除结果不复活（404）。普通 ASK 旧路径/修订仍在服务端当前完整路径后追加并返回 REFRESH_REQUIRED；客户端不得再次发送。引用本人已删 tail 时 409 HISTORY_CHANGED。分支操作返回新路径快照。单活动生成槽覆盖排队、运行和等待重试；冲突 409 GENERATION_IN_PROGRESS。EDIT/REGENERATE 原祖先路径固定；删除只删用户目标及全部后代，不删同级；过期修订 409 HISTORY_CHANGED，助手消息删除 422。
+- 202 `{questionVersionId,answerVersionId,historyRevision,requestId,sync:"CURRENT"|"REFRESH_REQUIRED",streamUrl,generationOptions,snapshot?}`。首次受理与同键重放都返回原请求冻结的 `generationOptions`（`requested`、`effective`、`version`）。同会话 requestId + 规范负载 hash 重放返回原 IDs/当前同步视图；异负载 409 REQUEST_ID_REUSED。先去重再判忙；已删除结果不复活（404）。普通 ASK 旧路径/修订仍在服务端当前完整路径后追加并返回 REFRESH_REQUIRED；客户端不得再次发送。引用本人已删 tail 时 409 HISTORY_CHANGED。分支操作返回新路径快照。单活动生成槽覆盖排队、运行和等待重试；冲突 409 GENERATION_IN_PROGRESS。EDIT/REGENERATE 原祖先路径固定；删除只删用户目标及全部后代，不删同级；过期修订 409 HISTORY_CHANGED，助手消息删除 422。
 - 续作前先区分首次新选附件与历史依赖：新选附件未确认、他人/跨会话不可见按 404，过期返回 410 ATTACHMENT_EXPIRED、确证缺失返回 410 ATTACHMENT_MISSING，规格非法 422 INVALID_REQUEST，存储未知 503；均不修改会话归档状态、不创建版本/任务/预算。历史依赖（完整路径、目标原问题及原回答，包括编辑前的原附件和实际送入但未被正文引用的依据）任一已被替代、撤下、确证缺失或临时附件过期 → 同事务归档、修订/事件推进，409 SESSION_ARCHIVED + snapshot，无新消息/任务/预算；未知故障 503，不归档。读历史/有效原文继续可用；归档禁止生成/编辑/切换写/新问答反馈，删除整会话仍按保留规则。软删除不撤销先绑定的合法反馈证据。已准入请求按 DEC-118 冻结，不在成功终态复核来源。
 - 422 QA_CONTEXT_LIMIT_EXCEEDED（可在受理前确定）；503 QA_CONTEXT_COUNT_UNAVAILABLE；受理后才发现走失败终态。429 MODEL_BUDGET_EXCEEDED（Retry-After 对应耗尽窗）；429 MODEL_BUDGET_CONCURRENCY_LIMITED（非窗口到期承诺）；已受理后走终态失败码。供应商限流与用户额度不可混淆。
 
@@ -66,7 +66,7 @@ SessionSnapshot {sessionId,generatedTitle?,origin:{type,courseId?,sectionId?,mat
 
 AttachmentView {attachmentId,filename,mediaType,sizeBytes,expiresAt|null,availability:AVAILABLE|EXPIRED|MISSING}。仅使用 OSS 报告的生命周期到期时间，未知时留空。签名异常、空签名和未知存储故障返回 503，可重试。仅到期、撤销或确证缺失返回 410。到期或撤销为 EXPIRED，确证原件缺失为 MISSING 并返回 ATTACHMENT_MISSING，临时存储故障不改写为 EXPIRED。
 
-CitationView {citationId,answerVersionId,materialId,materialVersionId,materialFileId,titleSnapshot,fileNameSnapshot,courseTitleSnapshot?,locators:[{unitRef,start?,end?}],availability:AVAILABLE|UNAVAILABLE|UNKNOWN,ordinal}；`ordinal` 是本轮实际发送证据在模型输入中的 1-based 编号，允许稀疏（例如 1、3），同一回答内唯一且稳定。打开按实际权威资格，不在响应提供长期 URL 或裸对象键。`sourceSummaries` 列出这些已发送依据；证据摘录或图预览如需呈现须按当前资格获取，不能仅靠历史来源快照暴露资料正文。首版引用面板只保证名称、定位、状态和打开，不保证额外缩略图 API。
+CitationView {citationId,answerVersionId,materialId,materialVersionId,materialFileId,titleSnapshot,fileNameSnapshot,courseTitleSnapshot?,locators:[{unitRef,start?,end?}],availability:AVAILABLE|UNAVAILABLE|UNKNOWN,ordinal}；`ordinal` 是本轮实际发送证据在模型输入中的 1-based 编号，允许稀疏（例如 1、3），同一回答内唯一且稳定。打开按实际权威资格，不在响应提供长期 URL 或裸对象键。`sourceSummaries` 列出这些已发送依据；证据摘录或图预览如需呈现须按当前资格获取，不能仅靠历史来源快照暴露资料正文。引用面板展示来源文件、定位和可用状态。点击「打开资料」后，系统重新校验资格，再跳转到原件。
 
 **引用位置。** 按 [Q-07](../../decisions/questions/Q-07-问答句末引用位置.md) 和[问答与历史接口](../../detailed-design/interfaces/问答与历史.md)，独立行标记绑定前一段。顶层普通正文行尾的单个标记可放在中英文句号、问号或感叹号前后，如 `正文 [cite:1]。` 和 `正文。[cite:1]`。服务端和双端按完整 Markdown 判断标记归属。引用块和列表续行保留字面标记，脱离这些结构后的普通正文恢复识别。展示保留句末标点，复制与存储保留原文。
 
@@ -92,7 +92,10 @@ CitationView {citationId,answerVersionId,materialId,materialVersionId,materialFi
 }
 ```
 
-QueryTokenUsage {inputTokens|null,outputTokens|null,cacheHitInputTokens|null,inputStatus,outputStatus,cacheHitStatus}，每字段 PENDING|KNOWN|PARTIAL|UNKNOWN；缓存命中是输入子集。ContextUsage {usedInputTokens|null,contextLimitTokens|null,effectiveInputLimitTokens|null,nonThinkingInputLimitTokens?|null,remainingInputTokens|null,maxOutputTokens|null,countKind:EXACT|UPPER_BOUND|UNAVAILABLE}。快照按开启思考的输入上限报告默认余量，关闭时用 nonThinkingInputLimitTokens 重新计算余量和百分比，旧快照缺少该字段时沿用 effectiveInputLimitTokens。maxOutputTokens 是配置上限，按本次剩余上下文动态收紧。未计量不显示零。当前路径仅系统+历史有效消息；发送前再计本轮证据、附件、问题和协议开销。无压缩、截断或摘要替代。
+QueryTokenUsage {inputTokens|null,outputTokens|null,cacheHitInputTokens|null,inputStatus,outputStatus,cacheHitStatus}，每字段 PENDING|KNOWN|PARTIAL|UNKNOWN；缓存命中是输入子集。ContextUsage {usedInputTokens|null,contextLimitTokens|null,effectiveInputLimitTokens|null,nonThinkingInputLimitTokens?|null,remainingInputTokens|null,maxOutputTokens|null,countKind:EXACT|UPPER_BOUND|UNAVAILABLE}。
+
+- 上下文圆环仅在 `countKind=EXACT` 且用量有效时显示 `usedInputTokens / contextLimitTokens`。使用当前分支末端成功回答的唯一生成回执，按生成时的思考设置取 `total_tokens`（关闭）或 `total_tokens - reasoning_tokens`（开启）。切换输入档位不改变历史占比。缺少真实回执时显示用量缺失，不用预估值或零填补。
+- `effectiveInputLimitTokens` 与 `nonThinkingInputLimitTokens` 分别用于开启和关闭思考时的发送预算。关闭思考时若缺少 `nonThinkingInputLimitTokens`，仍用 `effectiveInputLimitTokens`。可精确计量时，快照按开启思考的上限计算 `remainingInputTokens = max(0, effectiveInputLimitTokens - usedInputTokens)`。最终请求保留所选路径各轮已发送的依据和有效附件，追加本轮输入，再连同协议开销一起检查上限。输出上限按配置与可用空间收紧。禁止压缩、截断或摘要替代。
 
 **QA-09 最小投影 ReadOnlyEvidence**：{contentAuthorized:boolean,evidenceCount:int,questionVersionId,answerVersionId,citationIds:[UUID],questionText:string,answerContent:string,citations:[CitationView]}。只含提交时绑定范围内的原问题、回答正文（`answerContent`，强制不含 `thinking`）及绑定引用元数据；`citationIds` 与 `citations` 只保留绑定交集，`answerContent` 是原始 Markdown 字符串并由共同渲染器解析。禁止返回思考、规划输出、系统/应用上下文、未绑定引用、完整供模历史或其他分支；未接手管理员只拿阶段/类型/处理摘要，无正文。撤销或改派后按当前处理资格 403/404，不泄露对象存在性。
 
@@ -172,8 +175,8 @@ data: {"answerVersionId":"30000000-0000-4000-8000-000000000001","state":"COMPLET
 ```
 
 - `delta` 仅含 `{answerVersionId,channel:"CONTENT"|"THINKING",textAppend}`；`textAppend` 非空、逐字符保留 CRLF/空格/空行/中文/emoji/代码围栏/跨帧 cite 标记；同一供应商响应块两通道都有值时分别交付（同帧先 THINKING 后 CONTENT，各自保持原顺序）；无思考时 `thinking=null` 且不产生 THINKING delta；正文允许空串前缀。禁止输出 partId/kind/markdownAppend/citationIds。
-- `completed/failed {answerVersionId,state,historyRevision,finalCitations[],queryTokenUsage,contextUsage,code?,message?,retryable?}`；`finalCitations` 仅为正文有效引用子集，不覆盖完整已发送依据；失败保留已提交正文/思考前缀，`message` 是用户可读失败提示非模型原文。`query_usage_updated {answerVersionId,queryTokenUsage}` 全量替换；`session_deleted` 带序号，`subscription_closed` 无序号无私有载荷。前端以连接代次和水位排除旧回调/旧 HTTP 快照；遇缺口停止拼接重连；快照替换而非追加。页面退出只断订阅，不取消生成。服务端每批发送前核验 Session、所有权、删除水位和连接许可；失败即丢弃队列并断流。
-- 每次回答仅从 `qa_llm_message` 读取原文。流事件只接受 `channel` 和 `textAppend` 的双通道增量，序号缺口通过快照恢复。
+- `completed/failed {answerVersionId,state,historyRevision,finalCitations[],queryTokenUsage,contextUsage,code?,message?,retryable?}`；`finalCitations` 仅为正文有效引用子集，不覆盖完整已发送依据；失败保留已提交正文/思考前缀，`message` 是用户可读失败提示非模型原文。`query_usage_updated {answerVersionId,queryTokenUsage}` 全量替换；`session_deleted` 带序号，`subscription_closed` 无序号无私有载荷。前端以连接代次和水位排除旧回调/旧 HTTP 快照；遇缺口停止拼接并重连，按同步水位补页。最新页替换对应消息，跨过未知事件时丢弃已加载的旧页。页面退出只断订阅，不取消生成。服务端每批发送前核验 Session、所有权和删除水位；失败即丢弃队列并断流。
+- 每次回答仅从 `qa_llm_message` 读取原文。流事件只接受 `channel` 和 `textAppend` 的双通道增量，增量模式的序号缺口通过 `sync` 校对，兼容模式通过最近一页快照恢复。
 
 ## 共享 UI 组件接口
 

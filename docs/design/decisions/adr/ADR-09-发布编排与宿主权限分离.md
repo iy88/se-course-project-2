@@ -1,13 +1,13 @@
 <!--
-Version: 0.1.2
-Version-Datetime: 2026-12-24T19:28:55+08:00
+Version: 0.1.3
+Version-Datetime: 2026-12-26T16:00:53+08:00
 -->
 
 # ADR-09 发布编排与宿主权限分离
 
 | 字段 | 内容 |
 |---|---|
-| 背景 | [三角色发布验收](../../implementation-plan/iteration-03/05-release.md)及 [#121](https://github.com/iy88/se-course-project-2/issues/121)。首次切流时，Nginx 重载后本机请求出现 503，疑似旧配置仍短暂生效。调整探针原本需要替换 root 脚本。 |
+| 背景 | 健康检查、等待时间与切换策略需要随应用迭代。若每次调整都要替换主机特权脚本，常规发布也需要主机管理权限。 |
 | 决定 | Jenkins 交付同版低权限编排器，固定入口管理一次发布事务。编排器选择启动顺序、等待和验收策略，固定入口对每一步独立设限。详见[部署规程](../../../../scripts/deploy/README.md)。 |
 | 比较 | 直接覆盖 root 入口会扩大仓库写入者的主机权限。签名更新需另管密钥。选择分权后，常规策略更新随包发布，特权接口仍需人工审核安装。 |
 | 当前发布策略 | [#144](https://github.com/iy88/se-course-project-2/pull/144) 后，新包的[发布契约](../../../../scripts/deploy/release-contract.json)不再声明 `coexistenceVersion`。预检失败保留旧服务。需要切换版本且预检通过时，两站进入维护窗口并返回 503，停旧、迁移、启动新实例，全部就绪后切流并冒烟。窗口内在途请求可能中断。 |

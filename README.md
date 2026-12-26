@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.43
-Version-Datetime: 2026-12-26T12:20:35+08:00
+Version: 0.1.44
+Version-Datetime: 2026-12-26T16:00:53+08:00
 -->
 
 # 课笺（Kejian）
@@ -14,11 +14,11 @@ Version-Datetime: 2026-12-26T12:20:35+08:00
 | 双端前端 | React 19、TypeScript 7、Rsbuild、TanStack Router / Query | 构建业务端和管理端，管理路由与服务端数据 |
 | 内容与交互 | Tiptap、assistant-ui | 编辑 Markdown 正文、呈现多轮对话 |
 | 后端服务 | Java 27、Spring Boot 4.1、Spring MVC、Spring Data JPA | 提供 REST API，通过 SSE 流式推送问答结果 |
-| 数据持久化 | PostgreSQL、pgvector、Flyway | 存储业务数据与向量快照，管理数据库迁移 |
+| 数据持久化 | PostgreSQL、pgvector、Flyway | 保存业务数据、账号额度与用量、向量快照，管理数据库迁移 |
 | 混合检索 | Elasticsearch、BM25、kNN、RRF | 结合关键词与向量检索，融合多路排名 |
 | 知识图谱 | EJML、Cytoscape.js | 查找相似课程和小节，展示同课与跨课关联 |
 | 智能问答 | 阿里云百炼（DashScope）、应用内 RAG | 查询改写、文本向量化、证据重排与回答生成 |
-| 异步处理与限流 | RabbitMQ、Redis | 分发后台任务，跨实例共享模型调用配额 |
+| 异步处理与限流 | RabbitMQ、Redis | 分发后台任务，跨实例协调模型服务的请求速率和并发数 |
 | 文件存储 | 阿里云 OSS | 存储课程资料、封面和问答附件，支持签名直传与访问 |
 | 测试与交付 | JUnit、Playwright、GitHub Actions、Jenkins、Nginx | 自动化测试、持续集成、部署与反向代理 |
 
@@ -41,7 +41,7 @@ Version-Datetime: 2026-12-26T12:20:35+08:00
 
 ## 知识图谱
 
-登录后，进入「知识网络」查看课程之间的联系。选中一门课，点击「展开章节」查看相关小节。开启「跨课关联」还可以找到其他课程中讨论相似内容的小节，选中小节后点击「打开正文」即可阅读。
+登录后，进入「课程网络」查看课程之间的联系。选中一门课，点击「展开章节」查看相关小节。开启「跨课关联」还可以找到其他课程中讨论相似内容的小节，选中小节后点击「打开正文」即可阅读。
 
 系统复用已上线课程的正文和目录向量，按节、章、课程逐级聚合，由 Worker 使用 EJML 分块计算余弦相似度，保留达到阈值的近邻。pgvector 负责向量存储和个人推荐的精确距离查询。图中用箭头表示课程与小节的归属关系，用无向连线表示内容相似。相似度不代表先修顺序。详见[学习推荐与知识网络](docs/design/detailed-design/key-designs/学习推荐与知识网络.md)。
 
@@ -51,7 +51,7 @@ Version-Datetime: 2026-12-26T12:20:35+08:00
 
 系统在当前问答范围内，用 BM25 和 kNN 检索正文及资料片段，通过 RRF 合并候选片段，再根据问题对片段进行相关性重排（Rerank）。系统复核资料版本与访问权限后，将选中的片段和对话上下文一起交给模型生成回答。
 
-回答中的引用可以展开查看原文片段和来源位置。对于表格数据，引用可定位到工作表和单元格，方便核对数值。
+展开引用可查看来源文件和位置。点击「打开资料」核对原文。表格引用会标出工作表和单元格。
 
 ### 查询改写（Query Rewrite）
 
@@ -73,9 +73,9 @@ Version-Datetime: 2026-12-26T12:20:35+08:00
 
 ### 生产部署拓扑
 
-后端使用同一个应用包，按进程角色分别运行 API、Worker 和 Scheduler，负责处理请求、消费异步任务和调度任务。
+下图展示演示站点的部署方式。API、Worker 和 Scheduler 共用同一个应用包，分别处理请求、消费异步任务和调度任务。新环境可按[部署架构参考](docs/design/architecture/diagrams/production-deployment.png)配置站点入口和应用实例。
 
-[![课笺生产部署拓扑图，展示公网入口、反向代理、后端进程与数据服务](.github/readme/production-deployment.png)](.github/readme/production-deployment.svg)
+[![课笺演示站点部署拓扑图，展示公网入口、反向代理、后端进程与数据服务](.github/readme/production-deployment.png)](.github/readme/production-deployment.svg)
 
 ## 生产部署
 

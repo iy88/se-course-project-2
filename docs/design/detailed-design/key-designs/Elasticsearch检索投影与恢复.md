@@ -69,7 +69,7 @@ BM25 和 kNN 分别请求 Elasticsearch `_search`，禁止部分分片结果。�
 
 - 同一 backend-app JAR 可运行多个同构实例，任意实例可处理 HTTP 与 SSE。共享 PG、RabbitMQ、Redis、ES 和 OSS，不要求会话粘滞或本地索引。
 - PostgreSQL、RabbitMQ、Redis、Elasticsearch 和 OSS 都是生产运行依赖。材料型问答在 Elasticsearch 不可用、投影未验证或资格快照不可取得时返回依赖不可用；不得把空结果当作“资料不足”。
-- 非检索功能不被 Elasticsearch 健康状态无条件拖垮。应用 liveness 只检查进程，readiness 区分通用接入能力、异步投递能力和材料型 RAG 能力；发布后验证分别探测 PG、RabbitMQ、Redis、ES、OSS 和模型 API。
+- Elasticsearch 不参与 `/readyz` 的直接检查。该探针报告实例整体就绪状态，检查项见[进程准入与消息拓扑](../interfaces/公共运行时.md#进程准入与消息拓扑)。发布后分别核对 PostgreSQL、RabbitMQ、Redis、Elasticsearch、OSS 与模型 API，并验证基础访问、异步投递及基于资料的检索问答。
 - 共享 MQ 触发索引阶段；channel 关闭后重投未确认阶段，旧执行代次不能推进终态。启动迁移只有一个受控入口。
 - 索引尝试按恢复代次、领取归属、发布代、索引 scope 和候选资格核对后写回。独立 scope 隔离可能迟到的 Elasticsearch 写入。公共投递、重试和人工补偿见[异步任务与可靠事件](异步任务与可靠事件.md)。
 - Elasticsearch 日志不记录正文、问题、完整向量、密码或 Authorization；应用日志仅记录目标键、计数、摘要前缀、状态和请求 ID。
