@@ -55,7 +55,9 @@ function routeCosts(points: Position[]) {
   const boxes = points.map((point) => obstacle(point));
   const paths = boxes.flatMap((a) =>
     boxes.map((b) => {
-      const path = [a, ...detour(a, b, boxes), b];
+      const bends = detour(a, b, boxes);
+      if (!bends) return { segments: [], cost: 10000 };
+      const path = [a, ...bends, b];
       const segments = path.slice(1).map((end, i) => ({ start: path[i], end }));
       const length = segments.reduce(
         (sum, { start, end }) => sum + Math.hypot((start.x - end.x) / 300, (start.y - end.y) / 160),

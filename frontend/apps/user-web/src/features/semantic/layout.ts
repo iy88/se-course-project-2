@@ -3,7 +3,7 @@ import type { Core, ElementDefinition, NodeSingular, Position } from "cytoscape"
 import type { SemanticEdge } from "./api";
 import { cardSize } from "./NetworkCards";
 import { edgeKey } from "./model";
-import { routeEdges } from "./routing";
+import { routeEdges } from "./edge-renderer";
 import { arrange, expandedLayout, occupiedBy } from "./arrangement";
 
 const EDGE_CLASS: Record<SemanticEdge["edgeType"], string> = {
@@ -180,10 +180,11 @@ function packGroups(graph: Core, groups: ReturnType<typeof groupLayout>[]) {
 
 export function fitGraph(graph: Core) {
   if (graph.nodes().empty()) return;
-  graph.fit(graph.elements(), graph.width() < 560 ? 10 : 22);
+  const bounds = graph.edges(".dense").nonempty() ? graph.nodes() : graph.elements();
+  graph.fit(bounds, graph.width() < 560 ? 10 : 22);
   const limit = graph.nodes().length <= 5 ? 1.13 : 1.28;
   if (graph.zoom() > limit) graph.zoom(limit);
-  graph.center();
+  graph.center(bounds);
   graph.scratch("fitZoom", graph.zoom());
 }
 
@@ -199,8 +200,12 @@ export function settleNode(graph: Core, node: NodeSingular, previous: Position) 
         x < (other.width() + node.width()) / 2 + 12 && y < (other.height() + node.height()) / 2 + 12
       );
     });
-  if (hit) node.position(previous);
-  else node.addClass("placed");
+  if (hit) {
+    node.position(previous);
+    return;
+  }
+  if (node.position().x === previous.x && node.position().y === previous.y) return;
+  node.addClass("placed");
   routeEdges(graph);
 }
 
@@ -232,6 +237,7 @@ export function syncElements(
 ) {
   const definitions = elementsFor(nodes, edges);
   const added: string[] = [];
+  let resized = false;
   const changed = graph.elements().length !== definitions.size;
   const removed = graph.elements().filter((element) => !definitions.has(element.id()));
   graph.batch(() => {
@@ -239,7 +245,10 @@ export function syncElements(
     for (const [id, definition] of definitions) {
       const existing = graph.getElementById(id);
       if (existing.nonempty()) {
-        existing.data(definition.data);
+        const data = definition.data;
+        if (existing.isNode() && existing.data("width") !== data.width) resized = true;
+        if (Object.entries(data).some(([key, value]) => existing.data(key) !== value))
+          existing.data(data);
         continue;
       }
       if (!definition.data.source) added.push(id);
@@ -250,7 +259,7 @@ export function syncElements(
   const reflow =
     graph.nodes(".placed").empty() && (expansionHub(graph) || graph.nodes(".section").empty());
   if (added.length === nodes.length || (resizing && (!anchor || reflow))) layoutGraph(graph);
-  else if (changed || removed.length) {
+  else if (changed || removed.length || resized) {
     if (added.length) placeNew(graph, added.sort(), anchor);
     routeEdges(graph);
     if (added.length || removed.nodes().length) fitGraph(graph);

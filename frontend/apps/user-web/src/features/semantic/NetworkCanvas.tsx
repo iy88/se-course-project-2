@@ -1,8 +1,9 @@
 import type { NetworkNode } from "./use-category-colors";
 import cytoscape, { type Core, type EventObject } from "cytoscape";
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { SemanticEdge } from "./api";
 import { NetworkCards, renderCards } from "./NetworkCards";
+import { cancelRouting } from "./edge-renderer";
 import { graphStyle } from "./canvas-style";
 import { fitGraph, layoutGraph, markSelection, settleNode, syncElements } from "./layout";
 
@@ -25,6 +26,7 @@ export default function NetworkCanvas({
   onDismiss,
   onOpen,
 }: Props) {
+  const [unrouted, setUnrouted] = useState(0);
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<Core | null>(null);
   const layer = useRef<HTMLDivElement>(null);
@@ -46,6 +48,7 @@ export default function NetworkCanvas({
       autounselectify: true,
     });
     graph.current = core;
+    core.on("routesready", () => setUnrouted(core.edges(".unrouted").length));
     core.on("render", () => {
       if (layer.current) renderCards(core, layer.current);
     });
@@ -66,12 +69,18 @@ export default function NetworkCanvas({
     core.on("mouseover", selectable, ({ target }) => {
       markSelection(core, listeners.current.selected, target.id());
     });
-    core.on("mouseout", selectable, () => markSelection(core, listeners.current.selected));
+    const clearHover = () => {
+      if (core.nodes(".hovered").nonempty()) markSelection(core, listeners.current.selected);
+    };
+    core.on("mouseout", selectable, clearHover);
+    element.addEventListener("pointerleave", clearHover);
     const observer = observeCanvas(core, element);
     return () => {
       observer.disconnect();
+      element.removeEventListener("pointerleave", clearHover);
       core.removeListener("onetap", selectable, select);
       core.removeListener("dbltap", selectable, open);
+      cancelRouting(core);
       core.destroy();
       graph.current = null;
     };
@@ -101,7 +110,14 @@ export default function NetworkCanvas({
     <>
       <div className="semantic-canvas" ref={container} role="img" aria-label="课程和章节关系图" />
       <NetworkCards nodes={nodes} layer={layer} />
-      <CanvasZoom graph={graph} />
+      <div className="semantic-canvas-tools">
+        {unrouted > 0 && (
+          <p className="semantic-route-note" role="status">
+            已隐藏 {unrouted} 条连线<span>，移动卡片或重置布局可重新绘制</span>
+          </p>
+        )}
+        <CanvasZoom graph={graph} />
+      </div>
     </>
   );
 }

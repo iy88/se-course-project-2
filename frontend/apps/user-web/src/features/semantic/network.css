@@ -304,10 +304,34 @@
   color: var(--network-muted);
 }
 
-.semantic-zoom {
+.semantic-canvas-tools {
   position: absolute;
-  right: 0.9rem;
-  bottom: 0.9rem;
+  inset: auto 0.9rem 0.9rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+.semantic-route-note {
+  margin: 0;
+  color: var(--network-muted);
+  font-size: 0.8rem;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+@container (width < 35rem) {
+  .semantic-route-note span {
+    display: none;
+  }
+}
+
+.semantic-zoom {
+  margin-left: auto;
+  flex-shrink: 0;
+  pointer-events: auto;
   display: flex;
   align-items: stretch;
   overflow: hidden;
@@ -335,6 +359,13 @@
 
 .semantic-zoom button:nth-child(-n + 2) {
   font-size: 1.14rem;
+}
+
+@container (width < 20rem) {
+  .semantic-route-note + .semantic-zoom button {
+    min-width: 1.8rem;
+    padding-inline: 0.3rem;
+  }
 }
 
 .semantic-zoom button:hover {

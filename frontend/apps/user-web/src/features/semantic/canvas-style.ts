@@ -80,4 +80,8 @@ export const graphStyle: StylesheetStyle[] = [
       width: 2.8,
     },
   },
+  {
+    selector: "edge.pending, edge.unrouted",
+    style: { visibility: "hidden", events: "no" },
+  },
 ];
