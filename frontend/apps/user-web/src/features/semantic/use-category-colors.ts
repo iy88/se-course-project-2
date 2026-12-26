@@ -4,10 +4,10 @@ import { api } from "../../api";
 import type { SemanticNode } from "./api";
 
 const palette = [
-  ["#dcecff", "#6096d1"],
-  ["#fdf3e3", "#bf9658"],
-  ["#f3edfa", "#9c88bb"],
-  ["#e4f5f2", "#46a592"],
+  ["#ebf3ff", "#3378ec"],
+  ["#fef3e7", "#ca741a"],
+  ["#f4efff", "#8554dc"],
+  ["#e8f8f4", "#0a917c"],
   ["#ffeadf", "#cb8255"],
   ["#eae5ff", "#9984d4"],
   ["#e8f5d7", "#86ad50"],

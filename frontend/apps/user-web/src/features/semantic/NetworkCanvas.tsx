@@ -2,6 +2,7 @@ import type { NetworkNode } from "./use-category-colors";
 import cytoscape, { type Core, type EventObject } from "cytoscape";
 import { useEffect, useRef, type RefObject } from "react";
 import type { SemanticEdge } from "./api";
+import { NetworkCards, renderCards } from "./NetworkCards";
 import { graphStyle } from "./canvas-style";
 import { fitGraph, layoutGraph, markSelection, settleNode, syncElements } from "./layout";
 
@@ -26,6 +27,7 @@ export default function NetworkCanvas({
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const graph = useRef<Core | null>(null);
+  const layer = useRef<HTMLDivElement>(null);
   const listeners = useRef({ onSelect, onOpen, onDismiss, selected });
   useEffect(() => {
     listeners.current = { onSelect, onOpen, onDismiss, selected };
@@ -44,6 +46,9 @@ export default function NetworkCanvas({
       autounselectify: true,
     });
     graph.current = core;
+    core.on("render", () => {
+      if (layer.current) renderCards(core, layer.current);
+    });
     const selectable = "node.course, node.section";
     const select = ({ target }: EventObject) => listeners.current.onSelect(target.id());
     const open = ({ target }: EventObject) => listeners.current.onOpen(target.id());
@@ -95,6 +100,7 @@ export default function NetworkCanvas({
   return (
     <>
       <div className="semantic-canvas" ref={container} role="img" aria-label="课程和章节关系图" />
+      <NetworkCards nodes={nodes} layer={layer} />
       <CanvasZoom graph={graph} />
     </>
   );
@@ -102,13 +108,23 @@ export default function NetworkCanvas({
 
 function observeCanvas(core: Core, element: HTMLDivElement) {
   let compact = element.clientWidth < 560;
+  let width = element.clientWidth,
+    height = element.clientHeight;
   const observer = new ResizeObserver(() => {
     core.resize();
-    if (!core.nodes().length) return;
     const nextCompact = element.clientWidth < 560;
-    if (compact !== nextCompact) layoutGraph(core);
-    else fitGraph(core);
+    if (core.nodes().nonempty()) {
+      if (core.zoom() !== core.scratch("fitZoom")) {
+        core.panBy({
+          x: (element.clientWidth - width) / 2,
+          y: (element.clientHeight - height) / 2,
+        });
+      } else if (compact !== nextCompact && core.nodes(".placed").empty()) layoutGraph(core);
+      else fitGraph(core);
+    }
     compact = nextCompact;
+    width = element.clientWidth;
+    height = element.clientHeight;
   });
   observer.observe(element);
   return observer;

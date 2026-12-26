@@ -1,0 +1,94 @@
+.semantic-card-layer {
+  position: absolute;
+  inset: 0 0 3.5rem;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.graph-card {
+  box-sizing: border-box;
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  background: white;
+  border: 1.3px solid color-mix(in srgb, var(--accent) 37%, white);
+  box-shadow:
+    0 4px 10px #24477513,
+    0 1px 3px #24477509;
+  color: #173454;
+  line-height: 1.28;
+}
+.graph-card > div {
+  min-width: 0;
+}
+.graph-card strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  font-size: 16px;
+  font-weight: 620;
+}
+.graph-card.graph-course {
+  border-radius: 15px;
+  gap: 10px;
+  padding: 0 11px 0 13px;
+}
+.graph-card.graph-course > span {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: var(--tint);
+  color: var(--accent);
+  border-radius: 12px;
+}
+.graph-card.graph-course svg {
+  width: 24px;
+  height: 24px;
+}
+.graph-card small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  font-weight: 510;
+  color: color-mix(in srgb, var(--accent) 83%, #162c48);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.graph-card.graph-section {
+  padding: 0 11px;
+  gap: 9px;
+  border-radius: 12px;
+}
+.graph-card.graph-section::before {
+  content: "";
+  flex: 0 0 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--tint);
+}
+.graph-card.graph-section strong {
+  font-weight: 530;
+}
+.graph-card.is-chosen,
+.graph-card.is-hovered {
+  border-color: var(--accent);
+  box-shadow:
+    0 0 0 4px var(--tint),
+    0 4px 15px #24477521;
+}
+.graph-card.is-chosen {
+  outline: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--tint) 45%, white);
+}
+.graph-card.is-faded {
+  opacity: 0.43;
+}

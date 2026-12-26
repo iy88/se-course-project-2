@@ -2,6 +2,7 @@ import type { EmbeddedCourse } from "./SemanticNetworkPage";
 import type { NetworkNode } from "./use-category-colors";
 import { ReadingLink } from "../../components/reading/ReadingLink";
 import type { SemanticEdge } from "./api";
+import { DirectRelations } from "./DirectRelations";
 import { edgeKey, edgeLabels, groupKey } from "./model";
 
 export type Pick = (key: string) => void;
@@ -74,6 +75,15 @@ export function NodeDetails({
           </button>
         ) : null}
       </div>
+      {related.length > 0 && related.length < edges.length && (
+        <DirectRelations
+          key={node.nodeKey}
+          node={node}
+          nodes={nodes}
+          related={related}
+          onPick={onPick}
+        />
+      )}
       <div className="semantic-related-head">
         <h3>{coursesOnly ? "关联课程" : "相关课程与章节"}</h3>
         {related.some((edge) => edge.similarity != null) && <span>相似度</span>}

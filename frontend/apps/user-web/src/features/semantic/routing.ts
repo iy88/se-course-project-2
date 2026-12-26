@@ -1,10 +1,16 @@
 import type { Core, EdgeSingular, Position } from "cytoscape";
 
-export const CARD = { width: 192, height: 68 };
-export const SECTION = { width: 182, height: 62 };
+export const CARD = { width: 250, height: 76 };
+export const SECTION = { width: 186, height: 59 };
 
 type Obstacle = Position & { halfWidth: number; halfHeight: number; corners: Position[] };
-type Step = { point: Position; distance: number; estimate: number; bends: Position[] };
+type Step = {
+  point: Position;
+  card: Obstacle;
+  distance: number;
+  estimate: number;
+  bends: Position[];
+};
 
 export function obstacle({ x, y }: Position, size = CARD): Obstacle {
   const halfWidth = size.width / 2 + 9,
@@ -48,34 +54,139 @@ export function detour(a: Obstacle, b: Obstacle, boxes: Obstacle[]) {
 }
 
 function findBends(a: Obstacle, b: Obstacle, boxes: Obstacle[]) {
-  const open: Step[] = [{ point: a, distance: 0, estimate: 0, bends: [] }];
+  const open: Step[] = [{ point: a, card: a, distance: 0, estimate: 0, bends: [] }];
   const costs = new Map<Position, number>();
-  for (let i = 0; i < 32 && open.length; i++) {
+  for (let i = 0; i < 128 && open.length; i++) {
     const step = open.sort((l, r) => r.estimate - l.estimate).pop()!;
+    if (step.distance > (costs.get(step.point) ?? Infinity)) continue;
     const box = blocker(step.point, b, boxes);
     if (!box) return step.bends;
-    for (const point of box.corners) {
-      const travelled = step.distance + distance(step.point, point) + 16;
-      if (travelled >= (costs.get(point) ?? Infinity) || blocker(step.point, point, boxes))
-        continue;
-      costs.set(point, travelled);
-      open.push({
-        point,
-        distance: travelled,
-        estimate: travelled + distance(point, b),
-        bends: [...step.bends, point],
-      });
+    // Leaving via a different corner of the current card can open a blocked corridor.
+    for (const card of box === step.card ? [box] : [box, step.card]) {
+      for (const point of card.corners) {
+        const travelled = step.distance + distance(step.point, point) + 16;
+        if (travelled >= (costs.get(point) ?? Infinity) || blocker(step.point, point, boxes))
+          continue;
+        costs.set(point, travelled);
+        open.push({
+          point,
+          card,
+          distance: travelled,
+          estimate: travelled + 1.25 * distance(point, b),
+          bends: [...step.bends, point],
+        });
+      }
     }
   }
   return [];
 }
 
-function route(edge: EdgeSingular, a: Obstacle, b: Obstacle, boxes: Obstacle[]) {
+// Approach the near face of a section before trying to route around a column of its siblings.
+function membershipPath(a: Obstacle, b: Obstacle, boxes: Obstacle[]) {
+  if (!blocker(a, b, boxes)) return [];
+  const approaches = [
+    { x: b.x + Math.sign(a.x - b.x) * (b.halfWidth + 10), y: b.y + 18 * Math.sign(a.y - b.y) },
+    { x: b.x + 28 * Math.sign(a.x - b.x), y: b.y + Math.sign(a.y - b.y) * (b.halfHeight + 10) },
+  ];
+  if (Math.abs(b.y - a.y) * b.halfWidth > Math.abs(b.x - a.x) * b.halfHeight) approaches.reverse();
+  const port = approaches.find((p) => !blocker(a, p, boxes) && !blocker(p, b, boxes));
+  return port ? [port] : detour(a, b, boxes);
+}
+
+// Estimate the visible endpoints of a quadratic after clipping at the card borders.
+function boundary(box: Obstacle, control: Position) {
+  const x = control.x - box.x,
+    y = control.y - box.y;
+  const t = Math.min((box.halfWidth - 9) / Math.abs(x), (box.halfHeight - 9) / Math.abs(y));
+  return { x: box.x + x * t, y: box.y + y * t };
+}
+
+function arcClear(a: Obstacle, b: Obstacle, boxes: Obstacle[], offset: number) {
+  const ratio = offset / distance(a, b);
+  const c = { x: (a.x + b.x) / 2 - (b.y - a.y) * ratio, y: (a.y + b.y) / 2 + (b.x - a.x) * ratio };
+  const start = boundary(a, c),
+    end = boundary(b, c);
+  let previous = start;
+  for (let i = 1; i <= 12; i++) {
+    const t = i / 12,
+      u = 1 - t;
+    const point = {
+      x: u * u * start.x + 2 * t * u * c.x + t * t * end.x,
+      y: u * u * start.y + 2 * t * u * c.y + t * t * end.y,
+    };
+    if (
+      boxes.some(
+        (box) =>
+          box !== a && box !== b && intersects(previous, point, box, box.halfWidth, box.halfHeight),
+      )
+    )
+      return false;
+    previous = point;
+  }
+  return true;
+}
+
+function courseArc(a: Obstacle, b: Obstacle, boxes: Obstacle[], center: Position) {
+  const normal = side(a, b, center) > 0 ? -1 : 1;
+  const length = distance(a, b);
+  if (!length) return;
+  for (const height of [Math.min(30, length * 0.075), 72, 138, 210, 286]) {
+    if (height > length * 0.46) break;
+    for (const offset of [normal * height, -normal * height])
+      if (arcClear(a, b, boxes, offset)) return offset;
+  }
+}
+
+// Give consecutive paths around the same corner separate tracks if the corridor allows it.
+function separate(
+  bends: Position[],
+  a: Obstacle,
+  b: Obstacle,
+  boxes: Obstacle[],
+  used: Set<Position>,
+) {
+  const result = [...bends];
+  bends.forEach((point, i) => {
+    if (!used.has(point)) {
+      used.add(point);
+      return;
+    }
+    const start = result[i - 1] ?? a,
+      end = bends[i + 1] ?? b;
+    const dx = end.x - start.x,
+      dy = end.y - start.y;
+    const length = Math.hypot(dx, dy);
+    if (!length) return;
+    for (const shift of [12, -12, 6, -6]) {
+      const candidate = { x: point.x - (shift * dy) / length, y: point.y + (shift * dx) / length };
+      if (!blocker(start, candidate, boxes) && !blocker(candidate, end, boxes)) {
+        result[i] = candidate;
+        return;
+      }
+    }
+  });
+  return result;
+}
+
+type Diagram = { boxes: Obstacle[]; center: Position; used: Set<Position> };
+
+function route(edge: EdgeSingular, a: Obstacle, b: Obstacle, { boxes, center, used }: Diagram) {
+  const arc =
+    edge.hasClass("similar") && !edge.hasClass("dense")
+      ? courseArc(a, b, boxes, center)
+      : undefined;
+  if (arc !== undefined) {
+    edge.data("curve", [arc]);
+    edge.removeClass("routed").addClass("arc");
+    return;
+  }
+  edge.removeClass("arc");
   const dx = b.x - a.x,
     dy = b.y - a.y;
   const length = Math.hypot(dx, dy);
-  const bends = length && detour(a, b, boxes);
-  if (!bends || !bends.length) {
+  const path = (edge.hasClass("membership") ? membershipPath : detour)(a, b, boxes);
+  const bends = edge.hasClass("dense") ? path : separate(path, a, b, boxes, used);
+  if (!length || !bends.length) {
     edge.removeClass("routed");
     return;
   }
@@ -95,16 +206,24 @@ export function routeEdges(graph: Core) {
         (node) =>
           [
             node.id(),
-            obstacle(node.position(), node.hasClass("section") ? SECTION : CARD),
+            obstacle(node.position(), { width: node.data("width"), height: node.data("height") }),
           ] as const,
       ),
   );
   const boxes = [...byId.values()];
+  const center = { x: 0, y: 0 };
+  for (const box of boxes) {
+    center.x += box.x / boxes.length;
+    center.y += box.y / boxes.length;
+  }
+  const diagram = { boxes, center, used: new Set<Position>() };
   graph.batch(() => {
-    graph.edges().forEach((edge) => {
+    const edges = graph.edges();
+    edges.toggleClass("dense", edges.length > 100);
+    edges.forEach((edge) => {
       const a = byId.get(edge.source().id()),
         b = byId.get(edge.target().id());
-      if (a && b) route(edge, a, b, boxes);
+      if (a && b) route(edge, a, b, diagram);
     });
   });
 }

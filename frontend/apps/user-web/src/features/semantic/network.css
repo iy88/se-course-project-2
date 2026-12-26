@@ -243,7 +243,12 @@
   height: var(--stage-height);
   min-width: 0;
   overflow: hidden;
-  background: #f5f9fd;
+  background-color: #f9fbfe;
+  background-image: radial-gradient(#c5d6eb8a 0.9px, transparent 1px);
+  background-size: 22px 22px;
+}
+.semantic-inline:has(.graph-section:nth-child(n + 9)) {
+  --stage-height: clamp(30rem, 58dvh, 37rem);
 }
 .semantic-inline .semantic-stage[data-size="small"] {
   height: min(20rem, var(--stage-height));
@@ -419,6 +424,57 @@
 }
 .semantic-back:hover {
   text-decoration: underline;
+}
+.semantic-focus-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  padding: 0.6rem;
+  background: #edf5fc;
+  color: var(--network-blue);
+  border: 0;
+  border-radius: 0.5rem;
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+.semantic-focus-trigger:hover {
+  background: #dfedfc;
+}
+.semantic-direct {
+  margin: auto;
+  width: min(73rem, 96vw);
+  max-width: 96vw;
+  max-height: 94dvh;
+  border: 1px solid var(--network-border);
+  border-radius: 1rem;
+  padding: 0;
+  color: var(--network-ink);
+  background: white;
+  box-shadow: 0 1.2rem 4rem #071f3a33;
+}
+.semantic-direct:modal,
+.semantic-direct::backdrop {
+  overscroll-behavior: contain;
+}
+.semantic-direct::backdrop {
+  overflow: hidden;
+  background: #102a475c;
+}
+.semantic-direct header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem;
+  border-bottom: 1px solid var(--network-border);
+}
+.semantic-direct header button {
+  flex-shrink: 0;
+}
+.semantic-direct .semantic-stage {
+  height: min(48rem, 73dvh);
 }
 .semantic-related-head {
   display: flex;
@@ -667,6 +723,9 @@
     position: absolute;
     right: 0;
     top: 0.35rem;
+  }
+  .semantic-inline:has(.graph-section:nth-child(n + 9)) {
+    --stage-height: clamp(33rem, 74dvh, 42rem);
   }
   .semantic-inline .semantic-controls {
     justify-content: flex-end;
