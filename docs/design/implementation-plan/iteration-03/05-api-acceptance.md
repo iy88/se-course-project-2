@@ -1,6 +1,6 @@
 # I03 接口逐项验收表
 
-下表列出成功、权限、异常和并发验收条件。执行记录按提交、环境和实际状态归入[合流 PR #128](https://github.com/iy88/se-course-project-2/pull/128)和[双站验收记录](../../acceptance/最终部署验收记录.md)。缺少实测记录的条目标记为 NOT RUN。数据库以空库执行 V1—V13 共 13 份迁移作为验收起点。
+下表列出成功、权限、异常和并发验收条件。执行记录按提交、环境和实际状态归入[合流 PR #128](https://github.com/iy88/se-course-project-2/pull/128)、[双站验收记录](../../acceptance/最终部署验收记录.md)和[分页与增量订阅 PR #152](https://github.com/iy88/se-course-project-2/pull/152)。缺少实测记录的条目标记为 NOT RUN。数据库以空库执行 V1—V13 共 13 份迁移作为验收起点。
 
 | API | 成功 | 拒绝/竞态 |
 |---|---|---|
@@ -70,3 +70,8 @@
 | `9805b852` · T07 | 有权限的用户从两个 API 分别打开新旧回答的引用 | [双站验收](../../acceptance/最终部署验收记录.md)中 4 次读取的 PDF 摘要和页定位一致。撤权后再次申请链接的拒绝场景在该批次记为 NOT RUN |
 | `5c51a15f` · T13 | 临时 PostgreSQL、实际额度模块与模型替身，核对取消、超时及可信部分用量 | 该批 71 项定向测试通过。[结算修订](../../acceptance/阶段准入与合并回溯.md) |
 | `109bc433` · T17 相关浏览器交互 | Chromium 双端回归，检查问答选项与页面操作 | 问答专项 31 项通过。按文件列出[实际执行范围](../../test-cases/reports/frontend-playwright/回归统计.csv) |
+| [`5ed792c2`](https://github.com/iy88/se-course-project-2/pull/152#issuecomment-8087191820) · T04、T05 | 本地 Chromium 使用模拟账号、问答、上传和 SSE 接口，另在桌面和窄屏打开 500 轮样例。独立运行的 `QaFlowIT` 使用真实 PostgreSQL 和生成替身 | 41 项浏览器回归通过，覆盖增量订阅、重连与翻页重试。两种视口首屏均为最近 20 轮，打开和回到最新时距底部 0 px，上翻重试后第 481 问的位置变化为 0 px。数据库测试确认翻页不改变活动分支和生成上下文 |
+| [`5d5c9d88`](https://github.com/iy88/se-course-project-2/pull/152#issuecomment-8087373267) · T04、T05 | 同一 JVM 内两个 Tomcat 端口运行实际 `QaController` 和 `QaStreamController`，共享隔离 PostgreSQL。Node 客户端通过 HTTP 和 SSE 读取 23 轮会话。登录、生成、用量和唤醒使用替身 | 实例 A 的旧页晚于用量更新到达，只重查一次。断线后从实例 B 收到序号 25 的 `sync`，不含历史正文。最新页 40 条、上翻 6 条，补回漏收的用量。序号 26 的增量重复投递只追加一次，合并旧页后序号未回退 |
+| [`00192654`](https://github.com/iy88/se-course-project-2/pull/152#issuecomment-8087441823) · T04、T05 | 前端反向乱序回归，桌面和窄屏使用 500 轮模拟问答及本机 SSE 测试流，另复跑双实例联动 | 历史页序号 1004 的输入用量为 63，迟到的序号 1003 未将其覆盖为 42，序号 1005 到达后更新为 81。流式客户端 10 项测试通过，双实例复验中重复增量仍只追加一次 |
+
+以上三轮 [Q-09](../../decisions/questions/Q-09-问答历史分页与增量订阅.md) 复验仅覆盖表中列出的 T04、T05 检查点，未验证公网部署、真实模型调用或真实 OSS 访问。

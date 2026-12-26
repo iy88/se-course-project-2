@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080" role="img" aria-labelledby="production-deployment-title production-deployment-desc" font-family="Noto Sans CJK SC, PingFang SC, Microsoft YaHei, Source Han Sans CN, sans-serif">
-<title id="production-deployment-title">演示站点部署拓扑</title><desc id="production-deployment-desc">双端经 ESA、ECS 和 FRP 进入内网 Nginx，同一 Spring Boot 应用按三种角色运行，经事务 Outbox 和消息队列执行后台任务。</desc>
+<title id="production-deployment-title">演示站点部署拓扑</title><desc id="production-deployment-desc">双端经 ESA、ECS 和 FRP 进入内网 Nginx，同一 Spring Boot 应用按三种角色运行，经事务 Outbox 和消息队列执行后台任务。Worker 通过 SMTP 发送验证码与激活邀请。</desc>
 <rect x="0" y="0" width="1920" height="1080" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1.6"/>
 <g id="heading">
 <rect x="48" y="31" width="7" height="74" rx="3" fill="#1858A2" stroke="none" stroke-width="1.6"/>
@@ -114,17 +114,25 @@
 </g>
 <g id="external-services">
 <g id="oss">
-<rect x="68" y="493" width="280" height="185" rx="11" fill="#FFF1E1" stroke="#F0BE8F" stroke-width="1.6"/>
+<rect x="68" y="493" width="280" height="166" rx="11" fill="#FFF1E1" stroke="#F0BE8F" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(88 512) scale(1.08333)" d="M7 19H6A5 5 0 1 1 6 9A7 7 0 0 1 20 10A4.6 4.6 0 0 1 18 19H17M12 22V11M8 15L12 11L16 15" stroke="#AD5019" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="126" y="535" font-size="24" font-weight="700" text-anchor="start" fill="#102F51">阿里云 OSS</text>
 <text x="88" y="573" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">课程封面、资料、问答附件</text>
 <text x="88" y="606" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">浏览器凭签名上传与读取</text>
 <text x="88" y="639" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">Worker 读取并处理文件</text>
 </g>
+<g id="smtp">
+<rect x="68" y="677" width="280" height="94" rx="11" fill="#FFF1E1" stroke="#F0BE8F" stroke-width="1.6"/>
+<path aria-hidden="true" d="M89 697H113V715H89Z M89 698L101 707L113 698" stroke="#A34616" fill="none" stroke-width="2" stroke-linejoin="round"/>
+<text x="126" y="715" font-size="24" font-weight="700" text-anchor="start" fill="#102F51">SMTP 邮件服务</text>
+<text x="88" y="749" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">验证码与账号激活邀请</text>
+<path d="M440 585H379Q370 585 370 594V715Q370 724 361 724H348" fill="none" stroke="#1858A2" stroke-width="3" stroke-linecap="round"/>
+<path transform="translate(348 724) rotate(180)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
+</g>
 <g id="bailian">
-<rect x="68" y="773" width="280" height="239" rx="11" fill="#FFF1E1" stroke="#F0BE8F" stroke-width="1.6"/>
-<path aria-hidden="true" transform="translate(88 792) scale(1.08333)" d="M10 3Q11 12 20 13Q11 14 10 23Q9 14 1 13Q9 12 10 3ZM19 1V8M15.5 4.5H22.5" stroke="#AD5019" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="126" y="815" font-size="24" font-weight="700" text-anchor="start" fill="#102F51">阿里云百炼</text>
+<rect x="68" y="789" width="280" height="223" rx="11" fill="#FFF1E1" stroke="#F0BE8F" stroke-width="1.6"/>
+<path aria-hidden="true" transform="translate(88 802) scale(1.08333)" d="M10 3Q11 12 20 13Q11 14 10 23Q9 14 1 13Q9 12 10 3ZM19 1V8M15.5 4.5H22.5" stroke="#AD5019" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="126" y="825" font-size="24" font-weight="700" text-anchor="start" fill="#102F51">阿里云百炼</text>
 <text x="88" y="853" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">API 获取搜索词向量</text>
 <text x="88" y="886" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">Worker 调用 Embedding</text>
 <text x="88" y="919" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">处理索引和问答检索</text>
