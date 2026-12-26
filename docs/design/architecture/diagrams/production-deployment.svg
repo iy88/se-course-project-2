@@ -32,29 +32,29 @@
 <rect x="68" y="196" width="280" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(88 213) scale(1.16667)" d="M4 3H20Q22 3 22 5V19Q22 21 20 21H4Q2 21 2 19V5Q2 3 4 3ZM2 9H22M6 6H6.2M9 6H9.2M6 13H13M6 17H17" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="128" y="238" font-size="26" font-weight="700" text-anchor="start" fill="#102F51">浏览器</text>
-<text x="88" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">学生 / 教师端、管理端</text>
-<text x="88" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">React + TypeScript 双 SPA</text>
+<text x="88" y="276" font-size="17" font-weight="400" text-anchor="start" fill="#203F5F">学生与教师端、管理端双 SPA</text>
+<text x="88" y="305" font-size="16" font-weight="400" text-anchor="start" fill="#203F5F">React 19.3.1 · TypeScript 7.0.2</text>
 </g>
 <g id="https">
 <rect x="422" y="196" width="204" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(442 214) scale(1.12500)" d="M12 2L21 5V11Q21 18 12 22Q3 18 3 11V5ZM8 12L11 15L16 9" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="481" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">HTTPS</text>
-<text x="442" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">站点证书</text>
-<text x="442" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">TLS 加密</text>
+<text x="442" y="276" font-size="17" font-weight="400" text-anchor="start" fill="#203F5F">站点证书</text>
+<text x="442" y="305" font-size="16" font-weight="400" text-anchor="start" fill="#203F5F">TLS 加密</text>
 </g>
 <g id="site-router">
 <rect x="716" y="196" width="226" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(736 215) scale(1.08333)" d="M3 3H21V10H3ZM3 14H21V21H3ZM6.5 6.5H7M6.5 17.5H7M11 6.5H17M11 17.5H17" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="774" y="238" font-size="24" font-weight="700" text-anchor="start" fill="#102F51">站点路由</text>
-<text x="736" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">按主机名分流</text>
-<text x="736" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">隔离登录状态</text>
+<text x="736" y="276" font-size="17" font-weight="400" text-anchor="start" fill="#203F5F">按主机名分流</text>
+<text x="736" y="305" font-size="16" font-weight="400" text-anchor="start" fill="#203F5F">隔离登录状态</text>
 </g>
 <g id="proxy">
 <rect x="1020" y="196" width="194" height="130" rx="11" fill="#FFFFFF" stroke="#BDCEE0" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(1040 214) scale(1.12500)" d="M3 8H21L17 4M21 16H3L7 20M3 4V6M21 18V20" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="1079" y="238" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">请求路由</text>
-<text x="1040" y="276" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">静态资源</text>
-<text x="1040" y="305" font-size="19" font-weight="400" text-anchor="start" fill="#203F5F">同源 API 请求</text>
+<text x="1040" y="276" font-size="17" font-weight="400" text-anchor="start" fill="#203F5F">静态资源</text>
+<text x="1040" y="305" font-size="16" font-weight="400" text-anchor="start" fill="#203F5F">同源 API 请求</text>
 </g>
 <g id="origin">
 <rect x="1294" y="196" width="552" height="130" rx="11" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
@@ -74,8 +74,8 @@
 <path transform="translate(1294 266) rotate(0)" d="M0 0L-12 -6L-12 6Z" fill="#1858A2"/>
 </g>
 <g id="spring-boot-processes">
-<text x="440" y="420" font-size="26" font-weight="700" text-anchor="start" fill="#102F51">Spring Boot</text>
-<text x="622" y="420" font-size="21" font-weight="500" text-anchor="start" fill="#415F78">模块化单体   /   同一 JAR 按角色配置独立启动</text>
+<text x="440" y="420" font-size="26" font-weight="700" text-anchor="start" fill="#102F51">Spring Boot 4.1.2</text>
+<text x="710" y="420" font-size="21" font-weight="500" text-anchor="start" fill="#415F78">Java 27   /   模块化单体   /   同一 JAR 按角色配置独立启动</text>
 <g id="worker">
 <rect x="440" y="449" width="431" height="206" rx="11" fill="#E6F1FF" stroke="#ACC9ED" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(460 465) scale(1.20833)" d="M12 2L21 7V17L12 22L3 17V7ZM3 7L12 12L21 7M12 12V22M7.5 4.5L16.5 9.5" stroke="#1858A2" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
@@ -142,8 +142,8 @@
 <g id="rabbitmq">
 <rect x="545" y="806" width="458" height="144" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(565 824) scale(1.12500)" d="M2 4H15V19H2ZM18.5 6V17M22 8V15M2 5L8.5 11L15 5" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="604" y="848" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">RabbitMQ</text>
-<text x="565" y="886" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">AMQP 消息路由与队列分发</text>
+<text x="604" y="848" font-size="25" font-weight="700" text-anchor="start" fill="#102F51">RabbitMQ 4.4.1</text>
+<text x="565" y="886" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">Erlang/OTP 29 · AMQP 消息路由与分发</text>
 <text x="565" y="919" font-size="20" font-weight="400" text-anchor="start" fill="#203F5F">按队列交付任务，消费完成后确认</text>
 </g>
 <g id="postgresql">
@@ -156,7 +156,7 @@
 <g id="redis">
 <rect x="1530" y="798" width="316" height="101" rx="11" fill="#E3F6F2" stroke="#94CDC3" stroke-width="1.6"/>
 <path aria-hidden="true" transform="translate(1550 819) scale(1.00000)" d="M12 2L22 7L12 12L2 7ZM2 12L12 17L22 12M2 17L12 22L22 17" stroke="#006D67" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
-<text x="1586" y="840" font-size="22" font-weight="700" text-anchor="start" fill="#102F51">Redis</text>
+<text x="1586" y="840" font-size="22" font-weight="700" text-anchor="start" fill="#102F51">Redis 8</text>
 <text x="1550" y="878" font-size="18" font-weight="400" text-anchor="start" fill="#203F5F">会话、搜索快照与模型调用限流</text>
 </g>
 <g id="elasticsearch">
@@ -193,4 +193,5 @@
 <rect x="738.0" y="977" width="246" height="30" rx="5" fill="#F5FBFA" stroke="none" stroke-width="1.6"/>
 <text x="861" y="998" font-size="19" font-weight="500" text-anchor="middle" fill="#203F5F">写回回答、任务结果与用量</text>
 </g>
+<text x="1872" y="1065" text-anchor="end" font-size="17" fill="#415F78" font-family="Noto Sans CJK SC, sans-serif">版本按项目构建配置与部署指南标注。pgvector 0.8.7 为本地复验版本。</text>
 </svg>
