@@ -385,3 +385,34 @@ test("a reconnect gap evicts cached usage and rejects a pre-gap page without mov
   assert.equal(state.snapshot.messages.at(-1).content, "低通");
   assert.equal(state.lastEventId, "12");
 });
+
+test("an older page ahead of SSE protects only its answers while the stream catches up", async () => {
+  const { live, page } = pagedConversation();
+  let state = live;
+  await readHistoryPage(
+    async () => page("13", 63),
+    () => state,
+    (next) => {
+      state = next;
+    },
+  );
+  assert.equal(state.watermark, "10");
+  const usage = (id, answerVersionId, tokens) => {
+    state = applyStreamEvent(state, {
+      event: "query_usage_updated",
+      id,
+      data: { answerVersionId, queryTokenUsage: knownUsage(tokens, 1, 0) },
+    }).state;
+  };
+  usage("11", "previous", 42);
+  assert.equal(state.snapshot.messages[1].queryTokenUsage.inputTokens, 63);
+  assert.equal(state.watermark, "11");
+  state = applyHttpSnapshot(state, { ...live.snapshot, throughSeq: "11" }).state;
+  usage("12", answerId, 5);
+  assert.equal(state.snapshot.messages.at(-1).queryTokenUsage.inputTokens, 5);
+  usage("13", "previous", 63);
+  assert.equal(state.snapshot.messages[1].queryTokenUsage.inputTokens, 63);
+  usage("14", "previous", 81);
+  assert.equal(state.snapshot.messages[1].queryTokenUsage.inputTokens, 81);
+  assert.equal(state.lastEventId, "14");
+});

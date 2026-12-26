@@ -79,6 +79,19 @@ export function retainHistory(current: QaSessionSnapshot, incoming: QaSessionSna
     : incoming;
 }
 
+// A page can be ahead of the live stream. Remember only its answers, never
+// promote the session cursor: intervening events for other messages must run.
+function pageUsageReads(live: QaConversationState, page: QaSessionSnapshot) {
+  const sequence = BigInt(page.throughSeq);
+  const watermark = BigInt(live.watermark);
+  if (sequence <= watermark) return live.usageReadThrough;
+  const reads = new Map([...live.usageReadThrough].filter(([, value]) => value > watermark));
+  for (const message of page.messages) {
+    if (message.role === "ASSISTANT") reads.set(message.messageId, sequence);
+  }
+  return reads;
+}
+
 // Retry only the requested page when a usage update overtook its read. A busy or
 // stale server cannot trigger an unbounded loop. Ordinary token deltas never retry.
 export async function readHistoryPage(
@@ -93,7 +106,7 @@ export async function readHistoryPage(
     if (BigInt(page.throughSeq) < BigInt(live.historyFloor)) continue;
     const snapshot = prependHistory(live.snapshot, page);
     if (!snapshot) break;
-    update({ ...live, snapshot });
+    update({ ...live, snapshot, usageReadThrough: pageUsageReads(live, page) });
     return;
   }
   throw new Error("Stale history page");
