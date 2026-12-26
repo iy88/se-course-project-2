@@ -52,6 +52,22 @@ class GenerationMessagingTest {
     private final MessageEnvelopeCodec codec = new MessageEnvelopeCodec();
     private final GenerationPayloadCodec payloads = new GenerationPayloadCodec();
 
+    @Test
+    void realDeliveryRejectsNonTestOrMismatchedBrokersBeforeConnecting() {
+        for (String vhost : new String[] {null, "", "/", "project2", "sk03-", "sk03-other-it", "sk03-qa-it-../../"}) {
+            assertThatThrownBy(() -> QaRabbitSettings.validateTarget("127.0.0.1", "5672", vhost, "5672", vhost))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> QaRabbitSettings.validateTarget("127.0.0.1", "5672", "sk03-ci", null, "sk03-qa-it-a"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> QaRabbitSettings.validateTarget("127.0.0.1", "5672", "sk03-ci", "5673", null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> QaRabbitSettings.validateTarget("example.org", "5672", "sk03-ci", null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        QaRabbitSettings.validateTarget("127.0.0.1", "5672", "sk03-ci", null, null);
+        QaRabbitSettings.validateTarget("::1", "5672", "sk03-qa-it-a1", "5672", "sk03-qa-it-a1");
+    }
+
     @BeforeEach
     void setUp() {
         when(runtime.current()).thenReturn(Optional.of(

@@ -1,17 +1,30 @@
 package io.github.iy88.project2.qa.execution;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.model.ModelAttemptStore;
 import io.github.iy88.project2.model.ModelProviderLimiter;
 import io.github.iy88.project2.model.ModelProviderLimiter.Decision;
 import io.github.iy88.project2.model.ModelProviderLimiter.DenialReason;
 import io.github.iy88.project2.model.ModelProviderLimiter.Denied;
 import io.github.iy88.project2.model.ModelProviderLimiter.Permit;
 import io.github.iy88.project2.model.ModelProviderLimiter.PermitRequest;
+import io.github.iy88.project2.model.QaModelCallService;
+import io.github.iy88.project2.model.QaModelCalls;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
+import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -244,6 +257,58 @@ class RedisModelProviderLimiterIT {
         assertThat(two.admissionCounters()).containsEntry("QA_GENERATION.wait.PROVIDER_BACKOFF", 1L);
         two.release(resumed, null, true);
         assertThat(redis.hget(key, "throttleMs")).isEqualTo("2000");
+    }
+
+    @Test
+    void aConfirmedThrottleBlocksAnotherWorkerBeforeSettlementEvenWhenSettlementFails() throws Exception {
+        var store = mock(ModelAttemptStore.class);
+        var budget = mock(ModelBudgetPort.class);
+        UUID id = UUID.randomUUID();
+        UUID accountId = UUID.randomUUID();
+        var actor = ModelBudgetPort.Actor.account(accountId);
+        var one = recovered(firstConnection, "qa", 60_000, 100, 4, 30_000);
+        var two = limiter(secondConnection, "qa", 60_000, 100, 4, 30_000);
+        var service = new QaModelCallService(store, budget, one, "qa", Clock.systemUTC());
+        when(store.prepareAuthorized(any(), any(), eq(budget))).thenAnswer(invocation -> {
+            ModelBudgetPort.AuthorizationRequest request = invocation.getArgument(1);
+            return new ModelBudgetPort.Authorization(id, ModelBudgetPort.BudgetMode.STUDENT_OR_TEACHER,
+                    false, accountId, "v1", UUID.randomUUID(), 1L, 1L, 1L, null, null,
+                    BigDecimal.ONE, Instant.now(), request.sendBefore(), ModelCosting.GENERATION);
+        });
+        when(store.confirmDispatch(eq(id), any())).thenReturn(true);
+        var next = turn(ModelUsagePort.Purpose.QA_TITLE);
+        when(store.finishSettled(any(), any(), any(), eq("GENERATION_RATE_LIMITED"), eq(budget),
+                eq(false), isNull())).thenAnswer(invocation -> {
+                    expectDenied(two.acquire(next), DenialReason.PROVIDER_BACKOFF);
+                    throw new IllegalStateException("settlement failed");
+                });
+        alignToSafeWindow(firstConnection);
+        var call = new QaModelCalls.QaCall(null, null, id, null, 0L, null, null, null, null,
+                null, "dashscope", "qwen", ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION,
+                actor, "v1", ModelCosting.GENERATION, 42L, Instant.now().plusSeconds(30), null, null, null);
+        assertThatThrownBy(() -> service.call(call, invocation -> {
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.failure("GENERATION_RATE_LIMITED", true);
+        })).isInstanceOf(IllegalStateException.class).hasMessage("settlement failed");
+        expectDenied(two.acquire(next), DenialReason.PROVIDER_BACKOFF);
+        var key = one.budgetKey("dashscope", "qwen");
+        assertThat(firstConnection.sync().hmget(key, "requests", "tokens", "throttleMs"))
+                .extracting(value -> value.getValue()).containsExactly("1", "42", "1000");
+        assertThat(one.admissionCounters()).containsEntry("provider.throttled", 1L);
+    }
+
+    @Test
+    void aThrottleStopsPreviouslyGrantedDispatchButNotTheRenewalOfAnActiveStream() throws Exception {
+        alignToSafeWindow(firstConnection);
+        var one = recovered(firstConnection, "qa", 60_000, 100, 4, 30_000);
+        var two = limiter(secondConnection, "qa", 60_000, 100, 4, 30_000);
+        var pending = (Permit) two.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_GENERATION));
+        var limited = (Permit) one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_GENERATION));
+        assertThat(two.verify(pending, Instant.now())).isTrue();
+        one.release(limited, null, true);
+        assertThat(two.verify(pending, Instant.now())).isFalse();
+        assertThat(two.renew(pending)).isTrue();
+        two.release(pending);
     }
 
     @Test

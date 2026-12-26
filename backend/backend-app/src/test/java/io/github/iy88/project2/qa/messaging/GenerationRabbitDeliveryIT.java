@@ -10,7 +10,6 @@ import static org.mockito.Mockito.when;
 
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
-import com.rabbitmq.client.ConnectionFactory;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageEnvelopeCodec;
@@ -26,8 +25,6 @@ import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -35,7 +32,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -47,11 +43,10 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 
 /**
- * Opt-in real RabbitMQ delivery for QA model task and completion routes. Uses the loopback broker
- * from {@code -Dit.testRabbitPort=...}. An explicit test vhost uses the isolated IT configuration.
+ * Real delivery with dedicated loopback test queues and separate admin, publishing and consuming identities.
  */
 @ResourceLock("qa-generation-rabbit-queues")
-@EnabledIfSystemProperty(named = "it.testRabbitPort", matches = "[0-9]+")
+@EnabledIfSystemProperty(named = "it.envFile", matches = ".+")
 class GenerationRabbitDeliveryIT {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
     private static final QaGenerationOptions.Frozen FROZEN = QaGenerationOptions.resolve(
@@ -59,9 +54,9 @@ class GenerationRabbitDeliveryIT {
 
     @Test
     void publishesAndConsumesModelTasksTitleTasksAndDuplicateCompletionReceipts() throws Exception {
-        int port = Integer.getInteger("it.testRabbitPort");
+        var rabbit = QaRabbitSettings.load(Path.of(System.getProperty("it.envFile")));
         QaGenerationTopology topology = new QaGenerationTopology(1);
-        try (Connection topologyConnection = connection(port).newConnection();
+        try (Connection topologyConnection = rabbit.adminConnection();
                 Channel channel = topologyConnection.createChannel()) {
             declareTaskTopology(channel, topology);
             UUID epoch = UUID.randomUUID();
@@ -80,24 +75,9 @@ class GenerationRabbitDeliveryIT {
             });
             Map<UUID, AtomicInteger> attempts = new ConcurrentHashMap<>();
             UUID flakyTaskId = UUID.randomUUID();
-            ModelStageHandler handler = new ModelStageHandler() {
-                @Override
-                public void processModel(String route, GenerationPayloads.ModelTask task) {
-                    int attempt = attempts.computeIfAbsent(task.taskId(),
-                            ignored -> new AtomicInteger()).incrementAndGet();
-                    if (task.taskId().equals(flakyTaskId) && attempt == 1) {
-                        throw new IllegalStateException("synthetic transient failure");
-                    }
-                    modelDeliveries.add(new ModelDelivery(route, task));
-                }
-
-                @Override
-                public void processCompleted(GenerationPayloads.ModelCompleted completed) {
-                    completions.add(completed);
-                }
-            };
-            CachingConnectionFactory publishConnection = connectionFactory(port, true);
-            CachingConnectionFactory consumeConnection = connectionFactory(port, false);
+            var handler = recordingHandler(attempts, flakyTaskId, modelDeliveries, completions);
+            CachingConnectionFactory publishConnection = rabbit.publisherConnection();
+            CachingConnectionFactory consumeConnection = rabbit.consumerConnection();
             GenerationMessaging messaging = new GenerationMessaging(runtime, topology, consumeConnection,
                     new GenerationMessaging.Limits(1, 1, 2), null, handler, titleWorker);
             try {
@@ -159,9 +139,34 @@ class GenerationRabbitDeliveryIT {
                 assertThat(completions.poll(10, TimeUnit.SECONDS)).isEqualTo(completed);
             } finally {
                 messaging.close();
-
+                consumeConnection.destroy();
+                publishConnection.destroy();
+                for (var binding : topology.taskBindings()) {
+                    channel.queueDelete(binding.queue());
+                }
             }
         }
+    }
+
+    private static ModelStageHandler recordingHandler(Map<UUID, AtomicInteger> attempts, UUID flakyTaskId,
+            LinkedBlockingQueue<ModelDelivery> modelDeliveries,
+            LinkedBlockingQueue<GenerationPayloads.ModelCompleted> completions) {
+        return new ModelStageHandler() {
+            @Override
+            public void processModel(String route, GenerationPayloads.ModelTask task) {
+                int attempt = attempts.computeIfAbsent(task.taskId(),
+                        ignored -> new AtomicInteger()).incrementAndGet();
+                if (task.taskId().equals(flakyTaskId) && attempt == 1) {
+                    throw new IllegalStateException("synthetic transient failure");
+                }
+                modelDeliveries.add(new ModelDelivery(route, task));
+            }
+
+            @Override
+            public void processCompleted(GenerationPayloads.ModelCompleted completed) {
+                completions.add(completed);
+            }
+        };
     }
 
     private static RuntimeStateStore openRuntime(UUID epoch) {
@@ -213,37 +218,6 @@ class GenerationRabbitDeliveryIT {
             Thread.sleep(50);
         }
         throw new AssertionError("QA model consumers did not start");
-    }
-
-    static ConnectionFactory connection(int port) {
-        ConnectionFactory factory = new ConnectionFactory();
-        factory.setHost("127.0.0.1");
-        factory.setPort(port);
-        String vhost = System.getProperty("it.testRabbitVhost");
-        if (vhost != null) {
-            var properties = new Properties();
-            try (var reader = Files.newBufferedReader(Path.of(System.getProperty("it.envFile")))) {
-                properties.load(reader);
-            } catch (IOException failure) {
-                throw new UncheckedIOException(failure);
-            }
-            if (vhost.isBlank() || "/".equals(vhost) || !vhost.equals(properties.getProperty("RABBITMQ_VHOST"))) {
-                throw new IllegalArgumentException("Isolated test vhost required");
-            }
-            factory.setVirtualHost(vhost);
-            factory.setUsername(properties.getProperty("RABBITMQ_ADMIN_USERNAME"));
-            factory.setPassword(properties.getProperty("RABBITMQ_ADMIN_PASSWORD"));
-        }
-        return factory;
-    }
-
-    static CachingConnectionFactory connectionFactory(int port, boolean publisher) {
-        CachingConnectionFactory factory = new CachingConnectionFactory(connection(port));
-        if (publisher) {
-            factory.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
-            factory.setPublisherReturns(true);
-        }
-        return factory;
     }
 
     private record ModelDelivery(String route, GenerationPayloads.ModelTask task) {

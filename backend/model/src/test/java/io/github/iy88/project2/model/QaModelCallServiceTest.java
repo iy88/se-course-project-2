@@ -107,6 +107,7 @@ class QaModelCallServiceTest {
         });
         assertThat(limiter.throttled).isTrue();
         assertThat(limiter.actualTokens).isNull();
+        assertThat(limiter.released).containsExactly(limiter.lastPermit.permitRef());
         service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), invocation -> {
             invocation.verifySendWindow();
             return QaModelCalls.ProviderReply.success("partial",
@@ -114,6 +115,21 @@ class QaModelCallServiceTest {
         });
         assertThat(limiter.throttled).isFalse();
         assertThat(limiter.actualTokens).isNull();
+    }
+
+    @Test
+    void anUnknownOutcomeIsNotEvidenceOfThrottling() {
+        var limiter = new RecordingLimiter(true);
+        var service = new QaModelCallService(new FakeStore(clock), new FakeBudget(ModelCosting.GENERATION, false),
+                limiter, "group", clock);
+        var result = service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), invocation -> {
+            invocation.verifySendWindow();
+            return QaModelCalls.ProviderReply.unknown("GENERATION_RATE_LIMITED");
+        });
+        assertThat(result.retryable()).isFalse();
+        assertThat(limiter.throttled).isFalse();
+        assertThat(limiter.actualTokens).isNull();
+        assertThat(limiter.released).containsExactly(limiter.lastPermit.permitRef());
     }
 
     @Test

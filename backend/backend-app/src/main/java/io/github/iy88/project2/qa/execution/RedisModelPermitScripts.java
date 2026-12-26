@@ -226,8 +226,12 @@ final class RedisModelPermitScripts {
               return 0
             end
             local renewing = ARGV[3] == 'renew'
-            if not renewing and expires - timeoutMs <= now then
-              return 0
+            if not renewing then
+              -- A different worker can observe a throttle after this grant but before dispatch.
+              local blocked = tonumber(redis.call('HGET', KEYS[3], 'blockedUntil')) or 0
+              if expires - timeoutMs <= now or blocked > now then
+                return 0
+              end
             end
             if redis.call('ZCARD', inflight) ~= activeCount then
               return 0

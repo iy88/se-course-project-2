@@ -210,17 +210,28 @@ public final class QaModelCallService implements QaModelCalls {
     private CallResult dispatchAndComplete(QaCall call, ProviderCallback callback, Instant startedAt,
             ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit,
             Instant effectiveSendBefore) {
-        CallResult completed = null;
+        boolean throttled = false;
+        Long tokens = null;
         try {
-            completed = dispatch(call, callback, startedAt, authorization, permit, effectiveSendBefore);
+            var dispatch = dispatch(call, callback, startedAt, authorization, permit, effectiveSendBefore);
+            if (dispatch.failure() != null) {
+                return dispatch.failure();
+            }
+            ProviderReply reply = dispatch.reply();
+            throttled = !reply.success() && !reply.unknownOutcome() && reply.errorCode().endsWith("_RATE_LIMITED");
+            if (throttled) {
+                // Publish the cooldown before a slow or failed settlement can let another worker send.
+                limiter.release(permit, null, true);
+            }
+            var completed = finish(call.callId(), startedAt, authorization, call.rates(), reply, call.purpose());
+            if (completed.succeeded() && call.operation() == ModelUsagePort.Operation.GENERATION) {
+                tokens = completeTokens(completed.usage());
+            }
             return completed;
         } finally {
-            boolean throttled = completed != null && completed.sent() && completed.errorCode() != null
-                    && completed.errorCode().endsWith("_RATE_LIMITED");
-            Long tokens = completed != null && completed.succeeded()
-                    && call.operation() == ModelUsagePort.Operation.GENERATION
-                    ? completeTokens(completed.usage()) : null;
-            limiter.release(permit, tokens, throttled);
+            if (!throttled) {
+                limiter.release(permit, tokens, false);
+            }
         }
     }
 
@@ -235,12 +246,12 @@ public final class QaModelCallService implements QaModelCalls {
         return total;
     }
 
-    private CallResult dispatch(QaCall call, ProviderCallback callback, Instant startedAt,
+    private DispatchOutcome dispatch(QaCall call, ProviderCallback callback, Instant startedAt,
             ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit,
             Instant effectiveSendBefore) {
         Instant invocationSentAt = clock.instant();
         if (!invocationSentAt.isBefore(effectiveSendBefore)) {
-            return cancelForSendWindow(call.callId(), startedAt, authorization);
+            return new DispatchOutcome(null, cancelForSendWindow(call.callId(), startedAt, authorization));
         }
         DispatchGuard guard = new DispatchGuard(call.callId(), permit, effectiveSendBefore);
         ProviderReply reply = null;
@@ -275,12 +286,13 @@ public final class QaModelCallService implements QaModelCalls {
             }
         }
         if (preDispatchError != null) {
-            return abortPreDispatch(call.callId(), startedAt, authorization, preDispatchError, indeterminate);
+            return new DispatchOutcome(null,
+                    abortPreDispatch(call.callId(), startedAt, authorization, preDispatchError, indeterminate));
         }
         if (reply == null) {
             reply = ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN");
         }
-        return finish(call.callId(), startedAt, authorization, call.rates(), reply, call.purpose());
+        return new DispatchOutcome(reply, null);
     }
 
     private CallResult abortPreDispatch(UUID callId, Instant startedAt, ModelBudgetPort.Authorization authorization,
@@ -374,6 +386,8 @@ public final class QaModelCallService implements QaModelCalls {
             super(code);
         }
     }
+
+    private record DispatchOutcome(ProviderReply reply, CallResult failure) { }
 
     private record PermitOutcome(ModelProviderLimiter.Permit permit, Instant sendBefore,
             CallResult failure) { }

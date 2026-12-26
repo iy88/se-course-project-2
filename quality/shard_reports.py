@@ -33,7 +33,6 @@ KNOWN_SKIPS = {
     ("backend-app", "notification.runtime.NotificationRabbitDeliveryIT"): 3,
     ("backend-app", "qa.attachment.QaAttachmentOssIT"): 1,
     ("backend-app", "qa.bridge.DashScopeLiveIT"): 6,
-    ("backend-app", "qa.messaging.GenerationRabbitDeliveryIT"): 1,
     # Requires explicit it.recoveryLive and an isolated PostgreSQL, OSS and ES environment.
     ("backend-app", "runtime.ledger.RecoveryLiveIT"): 1,
 }

@@ -91,7 +91,7 @@ class RabbitPublisherIT {
                 var topology = connection.createChannel();
                 var consumer = testConnectionFactory("RABBITMQ_CONSUMER").newConnection();
                 var channel = consumer.createChannel()) {
-            topology.exchangeDeclare("project2.event", "topic", true);
+            // Bind a unique key on the fixture's exchange without redefining its type.
             topology.queueDeclare(queue, true, false, false,
                     Map.of("x-queue-type", "quorum", "x-quorum-initial-group-size", 1));
             try {

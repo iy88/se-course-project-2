@@ -235,7 +235,7 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         Keys keys = keysForGroup(permit.quotaGroup());
         try {
             Long verified = redis.eval(RedisModelPermitScripts.VERIFY, ScriptOutputType.INTEGER,
-                    new String[] {keys.inflightKey(), keys.continuityKey()}, permit.permitRef(),
+                    new String[] {keys.inflightKey(), keys.continuityKey(), keys.budgetKey()}, permit.permitRef(),
                     Long.toString(callTimeoutMillis), operation);
             return verified != null && verified == 1L;
         } catch (RuntimeException unavailable) {

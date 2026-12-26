@@ -9,7 +9,6 @@ import static org.mockito.Mockito.when;
 
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
-import com.rabbitmq.client.ConnectionFactory;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.account.enrollment.PendingAdminInvitations;
 import io.github.iy88.project2.core.async.outbox.OutboxRecord;
@@ -66,7 +65,6 @@ import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -116,7 +114,7 @@ class GenerationEventChainIT {
                 "Set I02_REDIS_TEST_URL to an isolated Redis database");
 
         AdminSettings admin = AdminSettings.load(Path.of(adminFile));
-        RabbitSettings rabbit = RabbitSettings.load(Path.of(runtimeFile));
+        QaRabbitSettings rabbit = QaRabbitSettings.load(Path.of(runtimeFile));
         String database = "qa_role_chain_it_" + UUID.randomUUID().toString().replace("-", "");
         JdbcTemplate adminJdbc = new JdbcTemplate(admin.source(admin.database()));
         adminJdbc.execute("CREATE DATABASE " + database);
@@ -186,7 +184,7 @@ class GenerationEventChainIT {
     }
 
     private void exerciseRoleChain(PGSimpleDataSource source, EntityManagerFactory factory,
-            JdbcTemplate jdbc, QaGenerationTopology topology, RabbitSettings rabbit,
+            JdbcTemplate jdbc, QaGenerationTopology topology, QaRabbitSettings rabbit,
             String redisUrl, String namespace, ChainFixture fixture) throws Exception {
         try (SchedulerInstance scheduler = startScheduler(source, factory, topology, rabbit)) {
             int dueAfterBoot = scheduler.outbox().dueCalls();
@@ -208,7 +206,7 @@ class GenerationEventChainIT {
     }
 
     private SchedulerInstance startScheduler(PGSimpleDataSource source, EntityManagerFactory factory,
-            QaGenerationTopology topology, RabbitSettings rabbit) throws InterruptedException {
+            QaGenerationTopology topology, QaRabbitSettings rabbit) throws InterruptedException {
         SchedulerInstance scheduler = schedulerContext(source, factory, topology, rabbit);
         SchedulerOutboxSettings settings = scheduler.context().getBean(SchedulerOutboxSettings.class);
         assertThat(settings.periodicRecoveryEnabled()).isFalse();
@@ -231,7 +229,7 @@ class GenerationEventChainIT {
     }
 
     private WorkerPair startWorkers(EntityManagerFactory factory, QaGenerationTopology topology,
-            RabbitSettings rabbit, String redisUrl, String namespace, ChainFixture fixture) {
+            QaRabbitSettings rabbit, String redisUrl, String namespace, ChainFixture fixture) {
         AtomicLong sequence = new AtomicLong();
         List<String> delivered = java.util.Collections.synchronizedList(new ArrayList<>());
         CountDownLatch handled = new CountDownLatch(2);
@@ -319,7 +317,7 @@ class GenerationEventChainIT {
 
 
     private SchedulerInstance schedulerContext(PGSimpleDataSource source,
-            EntityManagerFactory factory, QaGenerationTopology topology, RabbitSettings rabbit) {
+            EntityManagerFactory factory, QaGenerationTopology topology, QaRabbitSettings rabbit) {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
         properties.put("APP_ROLE", "scheduler");
@@ -366,7 +364,7 @@ class GenerationEventChainIT {
 
     private WorkerInstance workerContext(EntityManagerFactory factory, QaGenerationTopology topology,
             StreamWritingHandler handler, AtomicLong sequence,
-            StatefulRedisConnection<String, String> redisConnection, RabbitSettings rabbit,
+            StatefulRedisConnection<String, String> redisConnection, QaRabbitSettings rabbit,
             String namespace) {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
@@ -702,47 +700,6 @@ class GenerationEventChainIT {
             synchronized (frames) {
                 return List.copyOf(frames);
             }
-        }
-    }
-
-    private record RabbitSettings(String host, String port, String vhost,
-            String adminUsername, String adminPassword,
-            String publisherUsername, String publisherPassword,
-            String consumerUsername, String consumerPassword) {
-        static RabbitSettings load(Path file) throws IOException {
-            var properties = new Properties();
-            try (var reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
-                properties.load(reader);
-            }
-            return new RabbitSettings(
-                    required(properties, "RABBITMQ_HOST"),
-                    required(properties, "RABBITMQ_PORT"),
-                    required(properties, "RABBITMQ_VHOST"),
-                    required(properties, "RABBITMQ_ADMIN_USERNAME"),
-                    required(properties, "RABBITMQ_ADMIN_PASSWORD"),
-                    required(properties, "RABBITMQ_PUBLISHER_USERNAME"),
-                    required(properties, "RABBITMQ_PUBLISHER_PASSWORD"),
-                    required(properties, "RABBITMQ_CONSUMER_USERNAME"),
-                    required(properties, "RABBITMQ_CONSUMER_PASSWORD"));
-        }
-
-        Connection adminConnection() throws IOException, TimeoutException {
-            ConnectionFactory factory = new ConnectionFactory();
-            factory.setHost(host);
-            factory.setPort(Integer.parseInt(port));
-            factory.setVirtualHost(vhost);
-            factory.setUsername(adminUsername);
-            factory.setPassword(adminPassword);
-            factory.setAutomaticRecoveryEnabled(false);
-            return factory.newConnection();
-        }
-
-        private static String required(Properties properties, String key) {
-            String value = properties.getProperty(key);
-            if (value == null || value.isBlank()) {
-                throw new IllegalArgumentException(key + " is required");
-            }
-            return value;
         }
     }
 

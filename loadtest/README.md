@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.7
-Version-Datetime: 2026-12-26T12:13:19+08:00
+Version: 0.1.8
+Version-Datetime: 2026-12-26T12:38:38+08:00
 -->
 
 # Project2 接口与异步链路压测
@@ -9,7 +9,7 @@ Version-Datetime: 2026-12-26T12:13:19+08:00
 
 [问答链路优化实测](../docs/design/evidence/loadtest/问答链路优化.md) · [Outbox 发布优化实测](../docs/design/evidence/loadtest/Outbox发布优化.md) · [修复前的混合负载与参数对照](../docs/design/evidence/loadtest/单机混合验收.md) · [历史 26 档容量数据](../docs/design/evidence/loadtest/capacity-2026-12-24.md)
 
-最新基线复验 `c21da29e335db599` 在 573.618 秒内完成预热至审计。含预热 349 次问答、120 个标题全部成功。单机建议沿用默认验收配置，`--tuned` 作为对照。命令含建环境和清理共 679.513 秒。
+单机建议沿用默认验收配置，`--tuned` 作为对照。[空库复验](../docs/design/evidence/loadtest/问答链路优化.md#空库复验)按代码提交列出四个必测档、进阶混合档和标题核验结果。预热至审计限 600 秒，含准备与清理的命令总用时另列。
 
 ## 首次运行
 
