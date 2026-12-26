@@ -39,11 +39,11 @@ class QaKContractMigrationTest {
         Set<String> migrations = migrationFiles();
         assertThat(migrations).contains(ACCOUNT, MATERIAL, MODEL, QA,
                 "V11__semantic_projections.sql", "V12__maintenance_redrive.sql", "V13__recovery_ledger.sql",
-                "V14__qa_course_evidence.sql");
+                "V14__qa_course_evidence.sql", "V15__course_practice.sql", "V16__mistake_notebook.sql");
         List<String> versions = migrations.stream().map(this::version)
                 .sorted(Comparator.comparingInt(Integer::parseInt)).toList();
         assertThat(versions).doesNotHaveDuplicates();
-        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16");
         assertThat(versions).doesNotContain("90", "91", "92", "93", "100", "101");
         assertThat(version(QA)).isEqualTo("10");
 

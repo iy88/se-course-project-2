@@ -553,7 +553,7 @@ public class CourseAuthoringService extends CourseSupport {
                 CourseCoverUrls.authorizedUrl(course.id, draft.id, draft.coverObjectKey), course.draftRevision,
                 contactsByCourse(repo.maintainers(course.id)).getOrDefault(course.id, List.of()),
                 chapters, bindings, materials, published,
-                course.firstPublishedAt != null, openInfo, offline, publication);
+                course.firstPublishedAt != null, openInfo, offline, publication, practiceDrafts(draft.id));
     }
 
     private List<CourseViews.DraftMaterialView> draftMaterials(Actor actor, CourseContentEntity draft,

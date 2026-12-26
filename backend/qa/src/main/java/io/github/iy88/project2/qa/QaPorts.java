@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa;
 
+import io.github.iy88.project2.contracts.course.CoursePorts.ActiveCourseIdentity;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 
@@ -16,7 +17,7 @@ import java.util.UUID;
  * these interfaces; the session module never reaches into other modules' tables.
  */
 public interface QaPorts {
-    enum OriginType { DIRECT, COURSE, SECTION, MATERIAL }
+    enum OriginType { DIRECT, COURSE, SECTION, MATERIAL, PRACTICE }
 
     enum CountKind { EXACT, UPPER_BOUND, UNAVAILABLE }
 
@@ -74,9 +75,21 @@ public interface QaPorts {
     }
 
     record OriginSnapshot(OriginType type, UUID courseId, UUID sectionId, UUID materialVersionId,
-            QaViews.TitleSnapshots titleSnapshots) { }
+            QaViews.TitleSnapshots titleSnapshots, PracticeSnapshot practice) {
+        public OriginSnapshot(OriginType type, UUID courseId, UUID sectionId, UUID materialVersionId,
+                QaViews.TitleSnapshots titleSnapshots) {
+            this(type, courseId, sectionId, materialVersionId, titleSnapshots, null);
+        }
+    }
+
+    record PracticeSnapshot(UUID versionId, Integer questionIndex, ActiveCourseIdentity publication,
+            String intro, String text) { }
 
     interface SourceAccess {
+        default OriginSnapshot verifyPractice(UUID courseId, UUID sectionId, UUID versionId, Integer questionIndex) {
+            throw QaFailure.unavailable();
+        }
+
         OriginSnapshot verifyOrigin(UUID actorId, OriginType type, UUID courseId, UUID sectionId,
                 UUID materialVersionId);
     }
@@ -386,6 +399,10 @@ public interface QaPorts {
     }
 
     interface ContentReader {
+        default Optional<ActiveCourseIdentity> practicePublication(UUID sessionId) {
+            return Optional.empty();
+        }
+
         List<CitationRecord> citationsByAnswer(UUID answerVersionId);
 
         /** All sent sources, including sources not cited by the answer. */

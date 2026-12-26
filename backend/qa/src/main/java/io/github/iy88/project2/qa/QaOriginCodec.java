@@ -19,11 +19,14 @@ final class QaOriginCodec {
         ObjectNode root = MAPPER.createObjectNode();
         root.put("type", origin.type().name());
         putUuid(root, "courseId", origin.courseId());
-        // The indexed section column is reserved for SECTION. Material origins retain their
+        // Section and practice origins use the indexed section column. Material origins retain their
         // verified source section inside the immutable JSON snapshot.
         putUuid(root, origin.type() == QaPorts.OriginType.MATERIAL ? "sourceSectionId" : "sectionId",
                 origin.sectionId());
         putUuid(root, "materialVersionId", origin.materialVersionId());
+        if (origin.practice() != null) {
+            root.set("practice", MAPPER.valueToTree(origin.practice()));
+        }
         ObjectNode titles = root.putObject("titleSnapshots");
         QaViews.TitleSnapshots snapshots = origin.titleSnapshots();
         putText(titles, "courseTitle", snapshots.courseTitle());
@@ -37,6 +40,14 @@ final class QaOriginCodec {
     }
 
     static QaViews.OriginView decode(QaSessionEntity session) {
+        var origin = frozen(session);
+        var data = origin.practice();
+        return new QaViews.OriginView(origin.type().name(), origin.courseId(), origin.sectionId(),
+                origin.materialVersionId(), origin.titleSnapshots(), data == null ? null : data.versionId(),
+                data == null ? null : data.questionIndex());
+    }
+
+    static QaPorts.OriginSnapshot frozen(QaSessionEntity session) {
         try {
             JsonNode root = MAPPER.readTree(session.originSnapshot);
             if (root == null || !root.isObject() || !root.path("titleSnapshots").isObject()) {
@@ -63,10 +74,24 @@ final class QaOriginCodec {
             QaViews.TitleSnapshots titleSnapshots = new QaViews.TitleSnapshots(
                     text(titles, "courseTitle"), text(titles, "sectionTitle"),
                     text(titles, "materialTitle"));
-            return new QaViews.OriginView(type, courseId, sectionId, materialVersionId, titleSnapshots);
+            var practice = practice(root, type, courseId);
+            return new QaPorts.OriginSnapshot(QaPorts.OriginType.valueOf(type), courseId, sectionId,
+                    materialVersionId, titleSnapshots, practice);
         } catch (JsonProcessingException | IllegalArgumentException failure) {
             throw new IllegalStateException("Unable to decode QA origin snapshot", failure);
         }
+    }
+
+    private static QaPorts.PracticeSnapshot practice(JsonNode root, String type, UUID courseId) {
+        if (!"PRACTICE".equals(type)) {
+            return null;
+        }
+        var data = MAPPER.convertValue(root.required("practice"), QaPorts.PracticeSnapshot.class);
+        if (data == null || data.publication() == null || !Objects.equals(courseId, data.publication().courseId())
+                || data.versionId() == null || data.text() == null || data.text().isBlank()) {
+            throw new IllegalArgumentException("Invalid practice origin");
+        }
+        return data;
     }
 
     static QaPorts.OriginSnapshot snapshot(QaViews.OriginView view) {

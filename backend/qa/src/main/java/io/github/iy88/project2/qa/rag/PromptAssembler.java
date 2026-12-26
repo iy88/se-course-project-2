@@ -117,6 +117,10 @@ public final class PromptAssembler {
         appendElement(out, "course_title", origin.courseTitle());
         appendElement(out, "section_title", origin.sectionTitle());
         appendElement(out, "material_title", origin.materialTitle());
+        if (origin.practice() != null) {
+            appendElement(out, "course_intro", origin.practice().intro());
+            appendElement(out, "practice", origin.practice().text());
+        }
         out.append("</origin_context>\n");
     }
 

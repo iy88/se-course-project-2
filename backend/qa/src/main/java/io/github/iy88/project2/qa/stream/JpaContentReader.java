@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.stream;
 
+import io.github.iy88.project2.contracts.course.CoursePorts.ActiveCourseIdentity;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationAvailability;
@@ -61,6 +62,18 @@ public final class JpaContentReader implements QaPorts.ContentReader {
         }
         return new QaPorts.AnswerContent(answerVersionId, (String) row[1], (String) row[0]);
     }
+
+    @Override
+    public Optional<ActiveCourseIdentity> practicePublication(UUID sessionId) {
+        return em.createQuery("""
+                SELECT s.originSnapshot FROM QaSessionEntity s
+                WHERE s.id = :session AND s.originType = 'PRACTICE'
+                """, String.class).setParameter("session", sessionId).getResultList().stream()
+                .findFirst().map(json -> CODEC.read(json, PracticeOrigin.class).practice().publication());
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    private record PracticeOrigin(QaPorts.PracticeSnapshot practice) { }
 
     @Override
     public List<SectionRef> sentCourseSources(List<UUID> ids) {

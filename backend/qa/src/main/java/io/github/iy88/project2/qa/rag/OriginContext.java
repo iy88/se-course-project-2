@@ -5,7 +5,12 @@ import io.github.iy88.project2.qa.QaViews;
 
 /** Versioned, prompt-safe description of the session origin; identifiers are deliberately omitted. */
 public record OriginContext(int version, QaPorts.OriginType type, String courseTitle,
-        String sectionTitle, String materialTitle) {
+        String sectionTitle, String materialTitle, QaPorts.PracticeSnapshot practice) {
+    public OriginContext(int version, QaPorts.OriginType type, String courseTitle,
+            String sectionTitle, String materialTitle) {
+        this(version, type, courseTitle, sectionTitle, materialTitle, null);
+    }
+
     public static final int CURRENT_VERSION = 1;
 
     public OriginContext {
@@ -34,7 +39,7 @@ public record OriginContext(int version, QaPorts.OriginType type, String courseT
             return new OriginContext(CURRENT_VERSION, snapshot.type(), null, null, null);
         }
         return new OriginContext(CURRENT_VERSION, snapshot.type(), titles.courseTitle(),
-                titles.sectionTitle(), titles.materialTitle());
+                titles.sectionTitle(), titles.materialTitle(), snapshot.practice());
     }
 
     private static String normalize(String value) {

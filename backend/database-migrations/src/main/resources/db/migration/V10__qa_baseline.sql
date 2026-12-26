@@ -3,7 +3,7 @@
 CREATE TABLE public.qa_session (
     id uuid PRIMARY KEY,
     owner_id uuid NOT NULL,
-    origin_type text NOT NULL CHECK (origin_type IN ('DIRECT', 'COURSE', 'SECTION', 'MATERIAL')),
+    origin_type text NOT NULL CHECK (origin_type IN ('DIRECT', 'COURSE', 'SECTION', 'PRACTICE', 'MATERIAL')),
     origin_snapshot jsonb NOT NULL,
     course_id uuid,
     section_id uuid,
@@ -26,6 +26,8 @@ CREATE TABLE public.qa_session (
             AND material_version_id IS NULL)
         OR (origin_type = 'SECTION' AND course_id IS NOT NULL AND section_id IS NOT NULL
             AND material_version_id IS NULL)
+        OR (origin_type = 'PRACTICE' AND course_id IS NOT NULL AND material_version_id IS NULL
+            AND origin_snapshot ? 'practice')
         OR (origin_type = 'MATERIAL' AND material_version_id IS NOT NULL AND section_id IS NULL)
     )
 );

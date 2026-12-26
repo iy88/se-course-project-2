@@ -75,6 +75,7 @@ class CourseReviewNotificationsTest {
         CourseSnapshotEntity snapshot = new CourseSnapshotEntity();
         snapshot.id = UUID.randomUUID();
         when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.course(courseId, true)).thenReturn(Optional.of(course));
         when(repo.isMaintainer(courseId, teacher)).thenReturn(true);
         when(repo.openRequest(courseId)).thenReturn(Optional.empty());
         when(repo.latestPublishedSnapshot(courseId)).thenReturn(Optional.of(snapshot));
@@ -155,6 +156,7 @@ class CourseReviewNotificationsTest {
     private void stubSubmit(CourseEntity course, CourseContentEntity draft,
             List<CourseReviewRequestEntity> requests) {
         when(repo.course(courseId, false)).thenReturn(Optional.of(course));
+        when(repo.course(courseId, true)).thenReturn(Optional.of(course));
         when(repo.isMaintainer(courseId, teacher)).thenReturn(true);
         when(repo.openRequest(courseId)).thenReturn(Optional.empty());
         when(repo.draftContent(courseId)).thenReturn(Optional.of(draft));

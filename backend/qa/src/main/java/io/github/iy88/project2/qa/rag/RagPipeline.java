@@ -236,7 +236,7 @@ public final class RagPipeline {
         Objects.requireNonNull(context, "context");
         SplitPath split = splitPath(path);
         EvidenceSearchPort.Scope scope = scopeFor(path.origin());
-        String question = split.current().text() == null ? "" : split.current().text();
+        String question = currentQuestion(path);
         HybridRetrieval.VectorLookup lookup = query -> embed(queryEmbedder, query);
         HybridRetrieval.Retrieved retrieved = HybridRetrieval.retrieve(evidenceSearch, path, question,
                 scope, request, lookup, context);
@@ -280,7 +280,7 @@ public final class RagPipeline {
         Objects.requireNonNull(context, "context");
         SplitPath split = splitPath(path);
         EvidenceSearchPort.Scope scope = scopeFor(path.origin());
-        String question = split.current().text() == null ? "" : split.current().text();
+        String question = currentQuestion(path);
         List<EvidenceSearchPort.Evidence> restored = List.copyOf(candidates);
         String rerankQuestion = rerankQuestion(question, request, context);
         RankedPassages ranked = rerank(rerankQuestion, restored, sections, reranker, scope, rerankGate, context.options());
@@ -296,7 +296,7 @@ public final class RagPipeline {
         Objects.requireNonNull(context, "context");
         SplitPath split = splitPath(path);
         EvidenceSearchPort.Scope scope = scopeFor(path.origin());
-        String question = split.current().text() == null ? "" : split.current().text();
+        String question = currentQuestion(path);
         Map<String, float[]> byQuery = new HashMap<>();
         for (QueryVector item : vectors) {
             if (item != null) {
@@ -385,7 +385,7 @@ public final class RagPipeline {
                 : EvidenceStatus.STRONG;
         List<String> uncoveredFacts = EvidenceSelector.missingFacts(sentEvidence, plan, sections);
         List<RagMessage> messages = promptAssembler.append(prefix.messages(), prefix.suffix(),
-                question, origin,
+                Objects.toString(split.current().text(), ""), origin,
                 promptMedia.attachments(contextBuilder, attachments.filenames(), prefix.images().size()), rag, status,
                 uncoveredFacts, promptMedia.evidence(contextBuilder), sections);
         QaViews.ContextUsage usage = meter.enforce(messages, request.limits());
@@ -463,7 +463,14 @@ public final class RagPipeline {
 
     public static String currentQuestion(QaPorts.FrozenPath path) {
         String text = splitPath(path).current().text();
-        return text == null ? "" : text;
+        String question = text == null ? "" : text;
+        var practice = path.origin() == null ? null : path.origin().practice();
+        if (practice == null) {
+            return question;
+        }
+        String topic = practice.text();
+        int length = Math.min(512, topic.codePointCount(0, topic.length()));
+        return question + "\n" + topic.substring(0, topic.offsetByCodePoints(0, length));
     }
 
     public static List<RerankCandidate> candidatesForRerank(List<EvidenceSearchPort.Evidence> candidates) {
@@ -761,12 +768,20 @@ public final class RagPipeline {
         return new MediaResult(List.copyOf(images), List.copyOf(segments), List.copyOf(missing));
     }
 
+    private static EvidenceSearchPort.Scope practiceScope(QaPorts.OriginSnapshot origin) {
+        if (origin.courseId() == null || origin.practice() == null) {
+            throw new RagException(RagException.INVALID_PATH, "Missing practice context");
+        }
+        return new EvidenceSearchPort.Scope(origin.courseId(), origin.sectionId(), null);
+    }
+
     private static EvidenceSearchPort.Scope scopeFor(QaPorts.OriginSnapshot origin) {
         if (origin == null || origin.type() == null) {
             throw new RagException(RagException.INVALID_PATH, "The frozen path has no origin");
         }
         return switch (origin.type()) {
             case DIRECT -> EvidenceSearchPort.Scope.all();
+            case PRACTICE -> practiceScope(origin);
             case COURSE -> {
                 if (origin.courseId() == null) {
                     throw new RagException(RagException.INVALID_PATH,

@@ -2001,7 +2001,7 @@ assert.deepEqual(schemas.QaSseEventName.enum, [
   "session_deleted",
   "subscription_closed",
 ]);
-assert.deepEqual(schemas.QaOriginType.enum, ["DIRECT", "COURSE", "SECTION", "MATERIAL"]);
+assert.deepEqual(schemas.QaOriginType.enum, ["DIRECT", "COURSE", "SECTION", "MATERIAL", "PRACTICE"]);
 assert.deepEqual(schemas.QaThinkingLevel.enum, ["OFF", "LOW", "MEDIUM", "HIGH"]);
 assert.equal(schemas.QaEffectiveThinkingLevel, undefined);
 assert.equal(

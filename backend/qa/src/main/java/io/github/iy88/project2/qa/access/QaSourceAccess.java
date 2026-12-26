@@ -3,11 +3,13 @@ package io.github.iy88.project2.qa.access;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
+import io.github.iy88.project2.contracts.course.PracticeSource;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.attachment.QaAttachmentFailure;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /** Verifies QA entry origins against the current formal course and material access. */
@@ -16,12 +18,32 @@ public class QaSourceAccess implements QaPorts.SourceAccess {
     private final CoursePorts courses;
     private final LearningPorts.CourseRecordTitles titles;
     private final MaterialSourcePorts materials;
+    private final PracticeSource practices;
 
     public QaSourceAccess(CoursePorts courses, LearningPorts.CourseRecordTitles titles,
             MaterialSourcePorts materials) {
+        this(courses, titles, materials, null);
+    }
+
+    @Autowired
+    public QaSourceAccess(CoursePorts courses, LearningPorts.CourseRecordTitles titles,
+            MaterialSourcePorts materials, PracticeSource practices) {
+        this.practices = practices;
         this.courses = courses;
         this.titles = titles;
         this.materials = materials;
+    }
+
+    @Override
+    public QaPorts.OriginSnapshot verifyPractice(UUID courseId, UUID sectionId, UUID versionId, Integer questionIndex) {
+        var content = practices.context(courseId, sectionId, versionId, questionIndex);
+        var active = courses.activeProjection(List.of(courseId), List.of()).courses().stream()
+                .filter(c -> c.courseId().equals(courseId) && c.contentId().equals(content.contentId()))
+                .findFirst().orElseThrow(QaAttachmentFailure::notFound);
+        var publication = new CoursePorts.ActiveCourseIdentity(courseId, content.contentId(), active.publicationEpoch());
+        return new QaPorts.OriginSnapshot(QaPorts.OriginType.PRACTICE, courseId, sectionId, null,
+                new QaViews.TitleSnapshots(content.courseName(), content.sectionTitle(), null),
+                new QaPorts.PracticeSnapshot(versionId, questionIndex, publication, content.intro(), content.text()));
     }
 
     @Override
@@ -33,6 +55,7 @@ public class QaSourceAccess implements QaPorts.SourceAccess {
         return switch (type) {
             case DIRECT -> new QaPorts.OriginSnapshot(type, null, null, null,
                     new QaViews.TitleSnapshots(null, null, null));
+            case PRACTICE -> throw QaAttachmentFailure.invalidRequest("A practice version is required.");
             case COURSE -> courseOrigin(actorId, courseId);
             case SECTION -> sectionOrigin(actorId, courseId, sectionId);
             case MATERIAL -> materialOrigin(actorId, courseId, sectionId, materialVersionId);
