@@ -24,6 +24,7 @@ function submissionType(draft: CourseDraftView): CourseReviewSubmission["type"] 
 const reviewLabels = {
   FIRST_PUBLISH: "提交首次上线审核",
   REPUBLISH: "提交重新上线审核",
+  PRACTICE_UPDATE: "仅提交练习审核",
   UPDATE_PUBLISH: "提交更新审核",
 };
 
@@ -36,6 +37,7 @@ function ReviewSubmitSection({
   type,
   joint,
   blockedReason,
+  onPractice,
   onSubmit,
 }: {
   note: string;
@@ -46,6 +48,7 @@ function ReviewSubmitSection({
   type: CourseReviewSubmission["type"];
   joint: boolean;
   blockedReason: string | null;
+  onPractice: () => void;
   onSubmit: () => void;
 }) {
   return (
@@ -70,6 +73,16 @@ function ReviewSubmitSection({
         >
           {busy === "review" ? "正在提交…" : joint ? "提交联合审核" : reviewLabels[type]}
         </button>
+        {type === "UPDATE_PUBLISH" && (
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={busy !== null || hasOpenRequest || hasPendingOffline}
+            onClick={onPractice}
+          >
+            仅提交练习审核
+          </button>
+        )}
       </div>
     </>
   );
@@ -102,13 +115,13 @@ function useReviewPanelActions(
     }
   }
 
-  async function submitReview() {
+  async function submitReview(practiceOnly = false) {
     if (busy) return;
     if (note.trim().length > 500) {
       setError("送审说明不能超过 500 个字。");
       return;
     }
-    const type = submissionType(draft);
+    const type = practiceOnly ? "PRACTICE_UPDATE" : submissionType(draft);
     await runAction("review", async () => {
       const result = await courseAuthoringApi.submitReview(courseId, {
         type,
@@ -209,6 +222,7 @@ export function ReviewPanel({
         type={submissionType(draft)}
         joint={joint}
         blockedReason={blockedReason}
+        onPractice={() => void actions.submitReview(true)}
         onSubmit={() => void actions.submitReview()}
       />
 

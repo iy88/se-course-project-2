@@ -1,5 +1,6 @@
 import { queryOptions, useQuery, type QueryClient } from "@tanstack/react-query";
 import { ApiError, parseQaRouteSearch, qaEntryHref, type components } from "@project2/api-client";
+import { practiceSearch } from "./features/practice/navigation";
 import { api } from "./api";
 import { parseNetworkSearch } from "./features/semantic/route-search";
 
@@ -14,6 +15,10 @@ export type AppPath =
   | "/dashboard"
   | "/semantic-network"
   | "/recent-browsing"
+  | "/favorites"
+  | "/practice-history"
+  | "/mistakes"
+  | `/practice/${string}`
   | "/account"
   | "/notifications"
   | "/feedback"
@@ -105,6 +110,9 @@ export const protectedPaths: readonly AppPath[] = [
   "/dashboard",
   "/semantic-network",
   "/recent-browsing",
+  "/favorites",
+  "/practice-history",
+  "/mistakes",
   "/account",
   "/notifications",
   "/feedback",
@@ -121,6 +129,7 @@ export function isProtectedPath(pathname: string): boolean {
     parseTeacherCoursePath(normalized) !== undefined ||
     parseFeedbackDetailPath(normalized) !== undefined ||
     parseMaintenanceDetailPath(normalized) !== undefined ||
+    normalized.startsWith("/practice/") ||
     normalized.startsWith("/feedback/") ||
     normalized.startsWith("/teacher/maintenance/") ||
     normalized === "/qa" ||
@@ -148,6 +157,9 @@ const exactEntryRules: Record<string, (identity: Identity) => boolean> = {
   "/dashboard": studentEntry,
   "/semantic-network": studentEntry,
   "/recent-browsing": studentEntry,
+  "/favorites": studentEntry,
+  "/practice-history": studentEntry,
+  "/mistakes": studentEntry,
   "/teacher-qualification-applications": studentEntry,
   "/feedback": studentEntry,
   "/teacher/feedback": (identity) => identity.accessLevel === "TEACHER",
@@ -164,6 +176,8 @@ function isQaEntryPath(normalized: string): boolean {
 
 export function canEnter(identity: Identity, path: string): boolean {
   const normalized = normalizeEntryPath(path.split(/[?#]/u)[0] ?? "");
+  if (normalized.startsWith("/practice/"))
+    return resourceId.test(normalized.slice("/practice/".length)) && studentEntry(identity);
   if (parseTeacherCoursePath(normalized)) {
     return canUse(identity, "teacher");
   }
@@ -191,24 +205,24 @@ export function resolvePostLoginPath(identity: Identity, requested: string | und
       : normalizeEntryPath(withoutHash.slice(0, queryIndex));
   if (target && isProtectedPath(target)) {
     if (!canEnter(identity, target)) return "/forbidden";
-    if (target === "/qa" && queryIndex >= 0) {
-      const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
-      return qaEntryHref(parseQaRouteSearch(Object.fromEntries(params.entries())));
-    }
-    if (target === "/semantic-network" && queryIndex >= 0) {
-      const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
-      return targetPath(target, parseNetworkSearch(Object.fromEntries(params.entries())));
-    }
-    if (parseMaintenanceDetailPath(target) && queryIndex >= 0) {
-      const params = new URLSearchParams(withoutHash.slice(queryIndex + 1));
-      const transferId = params.get("transferId");
-      if (transferId && resourceId.test(transferId)) {
-        return `${target}?transferId=${encodeURIComponent(transferId)}`;
-      }
-    }
+    if (queryIndex >= 0)
+      return restoreQuery(target, new URLSearchParams(withoutHash.slice(queryIndex + 1)));
     return target;
   }
   return entryPathOf(identity);
+}
+
+function restoreQuery(target: string, params: URLSearchParams) {
+  const query = Object.fromEntries(params.entries());
+  if (target.startsWith("/practice/")) return targetPath(target, practiceSearch(query));
+  if (target === "/qa") return qaEntryHref(parseQaRouteSearch(query));
+  if (target === "/semantic-network") return targetPath(target, parseNetworkSearch(query));
+  if (parseMaintenanceDetailPath(target)) {
+    const transferId = params.get("transferId");
+    if (transferId && resourceId.test(transferId))
+      return `${target}?transferId=${encodeURIComponent(transferId)}`;
+  }
+  return target;
 }
 
 /** Address of the guarded entry a visitor asked for, keeping list/detail query parameters. */

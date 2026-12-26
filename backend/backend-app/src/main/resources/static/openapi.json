@@ -11092,7 +11092,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     },
     "/courses/{courseId}/practice": {
@@ -11162,7 +11163,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     },
     "/courses/{courseId}/practice/attempts": {
@@ -11239,7 +11241,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     },
     "/me/practice-attempts/{attemptId}": {
@@ -11300,7 +11303,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     },
     "/me/practices": {
@@ -11387,7 +11391,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     },
     "/courses/{courseId}/practice/favorite": {
@@ -11464,7 +11469,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     },
     "/courses/{courseId}/favorite": {
@@ -11525,7 +11531,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       },
       "put": {
         "operationId": "saveCourseFavorite",
@@ -11600,7 +11607,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     },
     "/me/favorite-courses": {
@@ -11670,7 +11678,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     },
     "/me/practice-attempts/{attemptId}/mistakes/{questionIndex}": {
@@ -11747,7 +11756,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     },
     "/me/mistakes/{mistakeId}": {
@@ -11814,7 +11824,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     },
     "/me/mistakes": {
@@ -11893,7 +11904,8 @@
           "422": {
             "$ref": "#/components/responses/InvalidInput"
           }
-        }
+        },
+        "x-feature": "practice"
       }
     }
   },
@@ -14820,6 +14832,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          "practice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecentPractice"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -14959,6 +14981,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/BrowseMaterialVisit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "practice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecentPractice"
               },
               {
                 "type": "null"
@@ -24322,6 +24354,39 @@
           }
         },
         "additionalProperties": false
+      },
+      "RecentPractice": {
+        "type": "object",
+        "properties": {
+          "attemptId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sectionId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "submittedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "attemptId",
+          "sectionId",
+          "title",
+          "submittedAt"
+        ]
       }
     },
     "responses": {

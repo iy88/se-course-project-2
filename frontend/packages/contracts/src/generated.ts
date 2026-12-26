@@ -3230,6 +3230,7 @@ export interface components {
             visitedAt: string;
             resumeSection: components["schemas"]["RecentResumeSection"] | null;
             visitedSectionIds: string[];
+            practice?: components["schemas"]["RecentPractice"] | null;
         };
         RecentResumeSection: {
             /** Format: uuid */
@@ -3263,6 +3264,7 @@ export interface components {
             visitedAt: string;
             section: components["schemas"]["BrowseSectionVisit"] | null;
             material: components["schemas"]["BrowseMaterialVisit"] | null;
+            practice?: components["schemas"]["RecentPractice"] | null;
         };
         BrowseSectionVisit: {
             /** Format: uuid */
@@ -5520,6 +5522,14 @@ export interface components {
         RemovedMistake: {
             /** Format: uuid */
             mistakeId: string;
+        };
+        RecentPractice: {
+            /** Format: uuid */
+            attemptId: string;
+            sectionId: string | null;
+            title: string;
+            /** Format: date-time */
+            submittedAt: string;
         };
     };
     responses: {

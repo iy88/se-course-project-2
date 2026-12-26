@@ -18,6 +18,12 @@ const scopes = {
     example: "例如，能用一个例子解释本节的重点吗？",
     fallback: "当前小节",
   },
+  PRACTICE: {
+    label: "练习问答",
+    icon: "tasks",
+    example: "例如，可以给我一点解题提示吗？",
+    fallback: "当前练习",
+  },
   MATERIAL: {
     label: "资料问答",
     icon: "material",
@@ -76,7 +82,8 @@ async function readTitles(
     .flatMap((chapter) => chapter.sections)
     .find((item) => item.sectionId === sectionId);
   if (!section) return { courseTitle };
-  if (entry.origin === "SECTION") return { courseTitle, sectionTitle: section.title };
+  if (entry.origin === "SECTION" || entry.origin === "PRACTICE")
+    return { courseTitle, sectionTitle: section.title };
 
   // A material ID from the catalogue is not a material version ID.
   const body = await readCourseSection(entry.courseId, sectionId, {
@@ -89,10 +96,23 @@ async function readTitles(
   return { courseTitle, sectionTitle: section.title, materialTitle: match.materialName };
 }
 
+function practiceSource(origin: QaOrigin): Source {
+  const { courseTitle, sectionTitle } = origin.titleSnapshots ?? {};
+  const subject = origin.questionIndex == null ? "整份练习" : `第 ${origin.questionIndex + 1} 题`;
+  return {
+    ...scopes.PRACTICE,
+    title: `${sectionTitle || courseTitle || "练习"} · ${subject}`,
+    detail: sectionTitle && courseTitle ? [courseTitle] : [],
+    href: originHref(origin),
+    backLabel: "返回练习",
+  };
+}
+
 function describeSource(origin: QaOrigin, pending: boolean): Source | null {
   if (origin.type === "DIRECT") return null;
   const scope = scopes[origin.type];
   const { courseTitle, sectionTitle, materialTitle } = origin.titleSnapshots ?? {};
+  if (origin.type === "PRACTICE") return practiceSource(origin);
   const title =
     origin.type === "COURSE"
       ? courseTitle
@@ -121,12 +141,34 @@ function describeSource(origin: QaOrigin, pending: boolean): Source | null {
 
 function scopeLabel(type: QaOrigin["type"], courseId?: string | null, sectionId?: string | null) {
   if (type === "DIRECT") return "全部可用课程资料";
+  if (type === "PRACTICE")
+    return sectionId ? "题目、课程信息与本小节正文及资料" : "题目、本课程全部资料与章节正文";
   if (type === "SECTION") return "本小节正文与资料";
   if (type === "MATERIAL") {
     if (sectionId) return "当前资料与来源小节正文";
     if (!courseId) return "仅当前资料";
   }
   return "本课程全部资料与章节正文";
+}
+
+function previewSource(
+  preview: Exclude<QaCreateSessionRequest, { origin: "DIRECT" }> | undefined,
+  titles: QaTitleSnapshots | null | undefined,
+): QaOrigin | undefined {
+  return (
+    preview && {
+      type: preview.origin,
+      courseId: preview.courseId,
+      sectionId:
+        preview.origin === "COURSE" || (preview.origin === "MATERIAL" && !titles?.sectionTitle)
+          ? undefined
+          : preview.sectionId,
+      ...(preview.origin === "PRACTICE"
+        ? { practiceVersionId: preview.practiceVersionId, questionIndex: preview.questionIndex }
+        : {}),
+      titleSnapshots: titles,
+    }
+  );
 }
 
 export function QaSourceProvider({
@@ -149,17 +191,7 @@ export function QaSourceProvider({
     staleTime: 30_000,
   });
 
-  const current =
-    origin ??
-    (preview && {
-      type: preview.origin,
-      courseId: preview.courseId,
-      sectionId:
-        preview.origin === "COURSE" || (preview.origin === "MATERIAL" && !titles.data?.sectionTitle)
-          ? undefined
-          : preview.sectionId,
-      titleSnapshots: titles.data,
-    });
+  const current = origin ?? previewSource(preview, titles.data);
   const source = current ? describeSource(current, !origin && titles.isLoading) : null;
   const scope = origin
     ? scopeLabel(origin.type, origin.courseId, origin.sectionId)

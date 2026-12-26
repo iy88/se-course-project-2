@@ -24,6 +24,7 @@ import { RecentBrowsingPage } from "./pages/RecentBrowsingPage";
 import { TeacherActivationPage } from "./pages/TeacherActivationPage";
 
 import { courseReadingRoutes, type CourseReading } from "./routing/course-reading-routes";
+import { libraryRoutes } from "./routing/library-routes";
 import { qaWorkspaceRoutes } from "./routing/qa-routes";
 import { requireEntry, requireGuest, requireIdentity } from "./routing/guards";
 import { rootRoute, RouteFailure } from "./routing/root-route";
@@ -313,6 +314,7 @@ export function createAppRouter(queryClient: QueryClient, courseReading?: Course
     dashboardRoute,
     semanticNetworkRoute,
     recentBrowsingRoute,
+    ...libraryRoutes,
     notificationsRoute,
     feedbackRoute,
     feedbackDetailRoute,

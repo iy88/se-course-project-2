@@ -1,3 +1,4 @@
+import { practiceHref } from "../features/practice/navigation";
 import { NavigationIcon } from "@project2/ui/shell";
 import { useState } from "react";
 import { type BrowseCourseItem } from "../learning/records";
@@ -45,6 +46,23 @@ export function CourseCover({
   );
 }
 
+export function RecentPractice({
+  item,
+}: {
+  item: Pick<BrowseCourseItem, "courseId" | "practice">;
+}) {
+  const record = item.practice;
+  return record ? (
+    <a
+      className="learning-practice"
+      href={practiceHref(item.courseId, record.sectionId, record.attemptId)}
+    >
+      <NavigationIcon name="tasks" />
+      <span>最近练习 · {record.title}</span>
+    </a>
+  ) : null;
+}
+
 export function BrowseItemCard({ item }: { item: BrowseCourseItem }) {
   return (
     <article className="browse-card">
@@ -65,6 +83,7 @@ export function BrowseItemCard({ item }: { item: BrowseCourseItem }) {
             <span className="muted">暂无最近章节</span>
           )}
         </p>
+        <RecentPractice item={item} />
         <footer className="browse-card-footer">
           <div className="browse-card-material-row">
             <span className="browse-card-label">最近资料</span>
@@ -101,6 +120,7 @@ export function BrowsePreviewItem({ item }: { item: BrowseCourseItem }) {
             </ReadingLink>
           </p>
         ) : null}
+        <RecentPractice item={item} />
         {item.material ? (
           <p className="browse-preview-sub">
             <NavigationIcon name="material" />

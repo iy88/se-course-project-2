@@ -49,7 +49,10 @@ public final class LearningViews {
     }
 
     public record RecentCourse(UUID courseId, String title, String cover, Instant visitedAt,
-            RecentResumeSection resumeSection, List<UUID> visitedSectionIds) {
+            RecentResumeSection resumeSection, List<UUID> visitedSectionIds, RecentPractice practice) {
+    }
+
+    public record RecentPractice(UUID attemptId, UUID sectionId, String title, Instant submittedAt) {
     }
 
     public record RecentResumeSection(UUID sectionId, String title, Instant visitedAt) {
@@ -64,10 +67,10 @@ public final class LearningViews {
     public enum BrowsePeriod { TODAY, YESTERDAY, LAST_WEEK }
 
     public record BrowseCourseItem(String itemType, UUID courseId, String title, String cover,
-            Instant visitedAt, BrowseSectionVisit section, BrowseMaterialVisit material) {
+            Instant visitedAt, BrowseSectionVisit section, BrowseMaterialVisit material, RecentPractice practice) {
         public BrowseCourseItem(UUID courseId, String title, String cover, Instant visitedAt,
-                BrowseSectionVisit section, BrowseMaterialVisit material) {
-            this("COURSE", courseId, title, cover, visitedAt, section, material);
+                BrowseSectionVisit section, BrowseMaterialVisit material, RecentPractice practice) {
+            this("COURSE", courseId, title, cover, visitedAt, section, material, practice);
         }
     }
 

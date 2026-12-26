@@ -51,6 +51,16 @@ public class LearningVisits {
         }
     }
 
+    /** Only called by the grader, in the transaction that created this attempt on the locked publication. */
+    public void recordPractice(UUID accountId, AccessLevel accessLevel, LearningViews.VisitRequest request,
+            String title, Instant submittedAt) {
+        var visit = new LearningVisitEntity(UUID.randomUUID(), accountId, request.courseId(), request.contentId(),
+                request.sectionId(), request.visitId(), roleOf(accessLevel), accessLevel == AccessLevel.STUDENT,
+                submittedAt);
+        visit.markPractice(title);
+        store.insert(visit);
+    }
+
     private static void replay(LearningVisitEntity stored, LearningViews.VisitRequest request) {
         if (!stored.matches(request.courseId(), request.contentId(), request.sectionId())) {
             throw new LearningFailure(409, "LEARNING_VISIT_CONFLICT",

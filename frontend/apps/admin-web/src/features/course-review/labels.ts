@@ -2,6 +2,7 @@ import type { CourseReviewStatus, CourseReviewType, CourseTaxonomyEntry } from "
 
 export const reviewTypeLabels: Record<CourseReviewType, string> = {
   FIRST_PUBLISH: "首次上线",
+  PRACTICE_UPDATE: "仅更新练习",
   UPDATE_PUBLISH: "更新上线",
   REPUBLISH: "重新上线",
   OFFLINE: "下线",

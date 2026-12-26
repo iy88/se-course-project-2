@@ -262,6 +262,27 @@ class LearningRepository {
         return result;
     }
 
+    Map<UUID, LearningViews.RecentPractice> recentPractices(UUID accountId, Collection<UUID> courseIds,
+            Instant from, Instant to, Instant asOf) {
+        List<Object[]> rows = em.createQuery("""
+                SELECT v.courseId, v.visitId, v.sectionId, v.practiceTitle, v.occurredAt
+                FROM LearningVisitEntity v
+                WHERE v.accountId = :accountId AND v.courseId IN :courseIds AND v.practiceTitle IS NOT NULL
+                AND v.occurredAt >= :from AND v.occurredAt < :to AND v.occurredAt <= :asOf
+                AND NOT EXISTS (SELECT n.eventId FROM LearningVisitEntity n
+                    WHERE n.courseId = v.courseId AND n.accountId = v.accountId AND n.practiceTitle IS NOT NULL
+                    AND n.occurredAt < :to AND n.occurredAt <= :asOf
+                    AND (n.occurredAt > v.occurredAt OR (n.occurredAt = v.occurredAt AND n.visitId > v.visitId)))
+                """, Object[].class).setParameter("accountId", accountId).setParameter("courseIds", courseIds)
+                .setParameter("from", from).setParameter("to", to).setParameter("asOf", asOf).getResultList();
+        Map<UUID, LearningViews.RecentPractice> result = new HashMap<>();
+        for (Object[] row : rows) {
+            result.put((UUID) row[0], new LearningViews.RecentPractice((UUID) row[1], (UUID) row[2],
+                    (String) row[3], (Instant) row[4]));
+        }
+        return result;
+    }
+
     List<Object[]> recentLearningFacts(UUID accountId, Collection<UUID> courseIds, Instant from, Instant to,
             Instant asOf) {
         if (courseIds.isEmpty()) {

@@ -55,8 +55,9 @@ public class PracticeController {
             @PathVariable UUID courseId, @RequestBody PracticeViews.Submission body) {
         var result = practices.submit(identity.accountId(), courseId, body);
         var target = result.summary().target();
-        visits.confirm(identity.accountId(), identity.accessLevel(), new LearningViews.VisitRequest(
-                result.summary().attemptId(), courseId, target.contentId(), target.sectionId()));
+        visits.recordPractice(identity.accountId(), identity.accessLevel(), new LearningViews.VisitRequest(
+                result.summary().attemptId(), courseId, target.contentId(), target.sectionId()),
+                target.sectionId() == null ? "课程作业" : target.sectionTitle(), result.summary().recordedAt());
         return result;
     }
 

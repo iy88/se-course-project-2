@@ -1299,6 +1299,26 @@ assert.deepEqual(
   }),
   { courseId: fx.ids.course, materialVersionId: fx.ids.materialVersion },
 );
+const practiceEntry = {
+  courseId: fx.ids.course,
+  sectionId: fx.ids.section,
+  practiceVersionId: fx.ids.materialVersion,
+  questionIndex: 0,
+};
+const practiceSearch = parseQaRouteSearch(
+  Object.fromEntries(new URL(qaEntryHref(practiceEntry), "https://test.invalid").searchParams),
+);
+assert.deepEqual(practiceSearch, practiceEntry);
+assert.deepEqual(qaCreateSessionRequest(practiceSearch), { origin: "PRACTICE", ...practiceEntry });
+assertMatches(
+  "practice entry",
+  schemas.QaCreateSessionRequest,
+  qaCreateSessionRequest(practiceSearch),
+);
+assert.throws(() => qaCreateSessionRequest({ ...practiceEntry, questionIndex: -1 }));
+assert.throws(() =>
+  qaCreateSessionRequest({ ...practiceEntry, materialVersionId: fx.ids.materialVersion }),
+);
 const sectionMaterial = qaCreateSessionRequest({
   courseId: fx.ids.course,
   sectionId: fx.ids.section,
@@ -2001,7 +2021,13 @@ assert.deepEqual(schemas.QaSseEventName.enum, [
   "session_deleted",
   "subscription_closed",
 ]);
-assert.deepEqual(schemas.QaOriginType.enum, ["DIRECT", "COURSE", "SECTION", "MATERIAL", "PRACTICE"]);
+assert.deepEqual(schemas.QaOriginType.enum, [
+  "DIRECT",
+  "COURSE",
+  "SECTION",
+  "MATERIAL",
+  "PRACTICE",
+]);
 assert.deepEqual(schemas.QaThinkingLevel.enum, ["OFF", "LOW", "MEDIUM", "HIGH"]);
 assert.equal(schemas.QaEffectiveThinkingLevel, undefined);
 assert.equal(

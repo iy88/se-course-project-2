@@ -7,11 +7,16 @@ CREATE TABLE public.learning_visit (
     content_id uuid NOT NULL,
     section_id uuid,
     visit_id uuid NOT NULL,
+    practice_title text CHECK (practice_title IS NULL OR btrim(practice_title) <> ''),
     actor_role varchar(16) NOT NULL CHECK (actor_role IN ('STUDENT', 'TEACHER', 'ADMIN')),
     counts_as_student boolean NOT NULL,
     occurred_at timestamptz NOT NULL,
     CONSTRAINT learning_visit_account_visit_key UNIQUE (account_id, visit_id)
 );
+
+CREATE INDEX learning_visit_practice_recent
+    ON public.learning_visit (account_id, course_id, occurred_at DESC, visit_id DESC)
+    WHERE practice_title IS NOT NULL;
 
 CREATE INDEX learning_visit_course_students
     ON public.learning_visit (course_id, occurred_at, account_id) WHERE counts_as_student;

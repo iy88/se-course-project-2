@@ -294,7 +294,6 @@ public final class RagPipeline {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(vectors, "vectors");
         Objects.requireNonNull(context, "context");
-        SplitPath split = splitPath(path);
         EvidenceSearchPort.Scope scope = scopeFor(path.origin());
         String question = currentQuestion(path);
         Map<String, float[]> byQuery = new HashMap<>();

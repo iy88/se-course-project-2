@@ -303,12 +303,14 @@ class LearningHttpTest {
         when(recentCourses.read(any())).thenReturn(new LearningViews.RecentCourses(List.of(
                 new LearningViews.RecentCourse(course, "Data structures", "/api/v1/public/course-covers/" + course,
                         now, new LearningViews.RecentResumeSection(UUID.randomUUID(), "Section", now),
-                        List.of(UUID.randomUUID())))));
+                        List.of(UUID.randomUUID()),
+                        new LearningViews.RecentPractice(UUID.randomUUID(), null, "课程作业", now)))));
         when(recentBrowsing.read(any(), any(Integer.class), any())).thenReturn(new LearningViews.RecentBrowsing(
                 now, List.of(new LearningViews.BrowseDay(LocalDate.parse("2026-12-17"),
                         LearningViews.BrowsePeriod.TODAY,
                         List.of(new LearningViews.BrowseCourseItem(course, "Data structures", null, now, null,
-                                new LearningViews.BrowseMaterialVisit(UUID.randomUUID(), "Material", now))))),
+                                new LearningViews.BrowseMaterialVisit(UUID.randomUUID(), "Material", now),
+                                new LearningViews.RecentPractice(UUID.randomUUID(), null, "课程作业", now))))),
                 "next-cursor"));
 
         mvc.perform(get("/api/v1/me/recent-courses")).andExpect(status().isUnauthorized());

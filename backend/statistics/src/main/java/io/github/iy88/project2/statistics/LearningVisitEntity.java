@@ -35,6 +35,9 @@ public class LearningVisitEntity {
     @Column(name = "visit_id")
     private UUID visitId;
 
+    @Column(name = "practice_title")
+    private String practiceTitle;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "actor_role")
     private LearningPorts.ActorRole actorRole;
@@ -59,6 +62,10 @@ public class LearningVisitEntity {
         this.actorRole = actorRole;
         this.countsAsStudent = countsAsStudent;
         this.occurredAt = occurredAt;
+    }
+
+    void markPractice(String title) {
+        practiceTitle = java.util.Objects.requireNonNull(title);
     }
 
     public UUID eventId() {
