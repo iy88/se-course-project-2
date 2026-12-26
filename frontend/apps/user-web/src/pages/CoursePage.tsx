@@ -136,62 +136,15 @@ export function CoursePage({ courseId }: { courseId: string }) {
           }}
         />
         {contentId ? (
-          <>
-            <div role="tablist" className="course-view-tabs" aria-label="课程视图">
-              {(["课程主页", "课程资料"] as const).map((label, index) => {
-                const active = materialsOpen === (index === 1);
-                return (
-                  <button
-                    key={label}
-                    id={`course-tab-${index}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    tabIndex={active ? 0 : -1}
-                    aria-controls={`course-panel-${index}`}
-                    onClick={() => setMaterialsOpen(index === 1)}
-                    onKeyDown={(event) => {
-                      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-                      event.preventDefault();
-                      const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index;
-                      setMaterialsOpen(next === 1);
-                      document.getElementById(`course-tab-${next}`)?.focus();
-                    }}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-            <div
-              id="course-panel-0"
-              role="tabpanel"
-              aria-labelledby="course-tab-0"
-              hidden={materialsOpen}
-            >
-              {!materialsOpen && outline.data?.chapters.length ? (
-                <NetworkBoundary key={contentId} label="章节网络" className="reading-network-error">
-                  <CourseNetwork courseId={courseId} entrySectionId={entry?.sectionId} />
-                </NetworkBoundary>
-              ) : null}
-            </div>
-            <div
-              id="course-panel-1"
-              role="tabpanel"
-              aria-labelledby="course-tab-1"
-              hidden={!materialsOpen}
-            >
-              {detail.data?.contentId === contentId ? (
-                <CourseMaterials key={contentId} first={detail.data} />
-              ) : detail.isPending ? (
-                <p role="status">正在读取资料…</p>
-              ) : (
-                <button type="button" className="link-button" onClick={() => void detail.refetch()}>
-                  重新加载课程资料
-                </button>
-              )}
-            </div>
-          </>
+          <CoursePanels
+            courseId={courseId}
+            contentId={contentId}
+            hasChapters={Boolean(outline.data?.chapters.length)}
+            entrySectionId={entry?.sectionId}
+            materialsOpen={materialsOpen}
+            setMaterialsOpen={setMaterialsOpen}
+            detail={detail}
+          />
         ) : null}
       </div>
     </div>
@@ -226,5 +179,82 @@ function LearningEntry({
       {position.resume ? "继续学习" : "开始学习"}
       <NavigationIcon name="forward" />
     </ReadingLink>
+  );
+}
+
+function CoursePanels({
+  courseId,
+  contentId,
+  hasChapters,
+  entrySectionId,
+  materialsOpen,
+  setMaterialsOpen,
+  detail,
+}: {
+  courseId: string;
+  contentId: string;
+  hasChapters: boolean;
+  entrySectionId?: string;
+  materialsOpen: boolean;
+  setMaterialsOpen: (value: boolean) => void;
+  detail: ReturnType<typeof useCourseDetail>;
+}) {
+  return (
+    <>
+      <div role="tablist" className="course-view-tabs" aria-label="课程视图">
+        {(["课程主页", "课程资料"] as const).map((label, index) => {
+          const active = materialsOpen === (index === 1);
+          return (
+            <button
+              key={label}
+              id={`course-tab-${index}`}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              tabIndex={active ? 0 : -1}
+              aria-controls={`course-panel-${index}`}
+              onClick={() => setMaterialsOpen(index === 1)}
+              onKeyDown={(event) => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index;
+                setMaterialsOpen(next === 1);
+                document.getElementById(`course-tab-${next}`)?.focus();
+              }}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      <div
+        id="course-panel-0"
+        role="tabpanel"
+        aria-labelledby="course-tab-0"
+        hidden={materialsOpen}
+      >
+        {!materialsOpen && hasChapters ? (
+          <NetworkBoundary key={contentId} label="章节网络" className="reading-network-error">
+            <CourseNetwork courseId={courseId} entrySectionId={entrySectionId} />
+          </NetworkBoundary>
+        ) : null}
+      </div>
+      <div
+        id="course-panel-1"
+        role="tabpanel"
+        aria-labelledby="course-tab-1"
+        hidden={!materialsOpen}
+      >
+        {detail.data?.contentId === contentId ? (
+          <CourseMaterials key={contentId} first={detail.data} />
+        ) : detail.isPending ? (
+          <p role="status">正在读取资料…</p>
+        ) : (
+          <button type="button" className="link-button" onClick={() => void detail.refetch()}>
+            重新加载课程资料
+          </button>
+        )}
+      </div>
+    </>
   );
 }

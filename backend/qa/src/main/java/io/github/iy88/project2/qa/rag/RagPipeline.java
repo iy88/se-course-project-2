@@ -241,7 +241,7 @@ public final class RagPipeline {
         HybridRetrieval.Retrieved retrieved = HybridRetrieval.retrieve(evidenceSearch, path, question,
                 scope, request, lookup, context);
         String rerankQuestion = rerankQuestion(question, request, context);
-        Ranked ranked = rerank(rerankQuestion, retrieved.candidates(), retrieved.sections(),
+        RankedPassages ranked = rerank(rerankQuestion, retrieved.candidates(), retrieved.sections(),
                 reranker, scope, rerankGate, context.options());
         return complete(path, request, split, question, ranked, context.plan(), retrieved.sources());
     }
@@ -283,7 +283,7 @@ public final class RagPipeline {
         String question = split.current().text() == null ? "" : split.current().text();
         List<EvidenceSearchPort.Evidence> restored = List.copyOf(candidates);
         String rerankQuestion = rerankQuestion(question, request, context);
-        Ranked ranked = rerank(rerankQuestion, restored, sections, reranker, scope, rerankGate, context.options());
+        RankedPassages ranked = rerank(rerankQuestion, restored, sections, reranker, scope, rerankGate, context.options());
         return complete(path, request, split, question, ranked, context.plan(),
                 sources == null ? Map.of() : sources);
     }
@@ -356,7 +356,7 @@ public final class RagPipeline {
     }
 
     private Outcome complete(QaPorts.FrozenPath path, Request request, SplitPath split,
-            String question, Ranked ranked, RetrievalPlan plan,
+            String question, RankedPassages ranked, RetrievalPlan plan,
             Map<String, List<EvidenceSource>> sources) {
         var passages = EvidenceSelector.select(ranked.evidence(), sources, prioritize(plan, question),
                 request.budget(), tokenCounter);
@@ -444,19 +444,11 @@ public final class RagPipeline {
         return "";
     }
 
-    private record Ranked(List<Passage> evidence, int weakExcluded) {
-        private static final Ranked EMPTY = new Ranked(List.of(), 0);
-
-        private Ranked {
-            evidence = List.copyOf(evidence);
-        }
-    }
-
-    private static Ranked rerank(String question,
+    private static RankedPassages rerank(String question,
             List<EvidenceSearchPort.Evidence> candidates, List<SectionPassage> sections, Reranker reranker,
             EvidenceSearchPort.Scope scope, EvidenceGate gate, RetrievalOptions options) {
         if (candidates.isEmpty() && sections.isEmpty()) {
-            return Ranked.EMPTY;
+            return RankedPassages.EMPTY;
         }
         List<RerankCandidate> request = candidatesForRerank(candidates, sections);
         gate.beforeRerank(revalidationForRerank(scope, candidates, sections));
@@ -466,40 +458,7 @@ public final class RagPipeline {
         } catch (RuntimeException failure) {
             throw new RagException(RagException.RERANK_UNAVAILABLE, "Reranking is unavailable", failure);
         }
-        if (scores == null || scores.isEmpty()) {
-            throw new RagException(RagException.RERANK_INVALID,
-                    "Reranker returned no scores; recall order is not a rerank result");
-        }
-        Map<String, Passage> byId = new LinkedHashMap<>();
-        sections.forEach(item -> byId.put(item.evidenceId(), item));
-        for (EvidenceSearchPort.Evidence evidence : candidates) {
-            byId.put(evidence.evidenceId(), evidence);
-        }
-        Map<String, Double> valid = new LinkedHashMap<>();
-        for (RerankScore score : scores) {
-            if (score == null || score.evidenceId() == null || !byId.containsKey(score.evidenceId())
-                    || !Double.isFinite(score.score())) {
-                throw new RagException(RagException.RERANK_INVALID,
-                        "Reranker returned an invalid or unknown candidate");
-            }
-            if (valid.putIfAbsent(score.evidenceId(), score.score()) != null) {
-                throw new RagException(RagException.RERANK_INVALID,
-                        "Reranker returned a duplicate candidate score");
-            }
-        }
-        List<Map.Entry<String, Double>> ordered = new ArrayList<>(valid.entrySet());
-        ordered.sort(Comparator.comparingDouble((Map.Entry<String, Double> entry) ->
-                entry.getValue()).reversed().thenComparing(Map.Entry::getKey));
-        List<Passage> kept = new ArrayList<>();
-        int weakExcluded = 0;
-        for (Map.Entry<String, Double> entry : ordered) {
-            if (options.rerankMinScore() != null && entry.getValue() < options.rerankMinScore()) {
-                weakExcluded++;
-            } else {
-                kept.add(byId.get(entry.getKey()));
-            }
-        }
-        return new Ranked(kept, weakExcluded);
+        return RankedPassages.fromScores(candidates, sections, scores, options);
     }
 
     public static String currentQuestion(QaPorts.FrozenPath path) {

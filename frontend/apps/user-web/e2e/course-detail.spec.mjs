@@ -77,11 +77,13 @@ for (const [target, title] of [
     const { account } = await attachDoubles(page);
     account.signInAs("student@example.test");
     await createReadingDouble().attach(page);
-    await page.route(`**/api/v1${target}`, (route) =>
-      route.fulfill({
-        status: 401,
-        json: { code: "AUTHENTICATION_REQUIRED", message: "需要登录。" },
-      }),
+    await page.route(
+      (url) => url.pathname === `/api/v1${target}`,
+      (route) =>
+        route.fulfill({
+          status: 401,
+          json: { code: "AUTHENTICATION_REQUIRED", message: "需要登录。" },
+        }),
     );
 
     await page.goto(target);

@@ -16,8 +16,60 @@ function typeLabel(type: string) {
   return formats[type] ?? (type.split("/").pop() || type).toUpperCase();
 }
 
+type MaterialScope = "PUBLIC" | "ALL";
+
+function MaterialFilters({
+  types,
+  scope,
+  mediaType,
+  onScope,
+  onType,
+}: {
+  types: string[];
+  scope: MaterialScope;
+  mediaType: string;
+  onScope: (value: MaterialScope) => void;
+  onType: (value: string) => void;
+}) {
+  return (
+    <header>
+      <div role="group" aria-label="资料范围">
+        {(["PUBLIC", "ALL"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={scope === value}
+            onClick={() => {
+              if (scope !== value) onScope(value);
+            }}
+          >
+            {value === "PUBLIC" ? "课程公共" : "课程全部"}
+          </button>
+        ))}
+      </div>
+
+      {types.length > 1 || mediaType ? (
+        <select
+          aria-label="资料类型"
+          value={mediaType}
+          onChange={(event) => {
+            onType(event.target.value);
+          }}
+        >
+          <option value="">全部类型</option>
+          {types.map((type) => (
+            <option key={type} value={type}>
+              {typeLabel(type)}
+            </option>
+          ))}
+        </select>
+      ) : null}
+    </header>
+  );
+}
+
 export function CourseMaterials({ first }: { first: CourseDetail }) {
-  const [scope, setScope] = useState<"PUBLIC" | "ALL">("PUBLIC");
+  const [scope, setScope] = useState<MaterialScope>("PUBLIC");
   const [page, setPage] = useState(1);
   const [mediaType, setMediaType] = useState("");
   const { courseId, contentId } = first;
@@ -39,72 +91,22 @@ export function CourseMaterials({ first }: { first: CourseDetail }) {
   const current = data?.contentId === contentId;
   return (
     <section className="course-materials" aria-label="课程资料">
-      <header>
-        <div role="group" aria-label="资料范围">
-          {(["PUBLIC", "ALL"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={scope === value}
-              onClick={() => {
-                if (scope !== value) {
-                  setScope(value);
-                  setMediaType("");
-                  setPage(1);
-                }
-              }}
-            >
-              {value === "PUBLIC" ? "课程公共" : "课程全部"}
-            </button>
-          ))}
-        </div>
-
-        {types.length > 1 || mediaType ? (
-          <select
-            aria-label="资料类型"
-            value={mediaType}
-            onChange={(event) => {
-              setPage(1);
-              setMediaType(event.target.value);
-            }}
-          >
-            <option value="">全部类型</option>
-            {types.map((type) => (
-              <option key={type} value={type}>
-                {typeLabel(type)}
-              </option>
-            ))}
-          </select>
-        ) : null}
-      </header>
+      <MaterialFilters
+        types={types}
+        scope={scope}
+        mediaType={mediaType}
+        onScope={(value) => {
+          setScope(value);
+          setMediaType("");
+          setPage(1);
+        }}
+        onType={(value) => {
+          setPage(1);
+          setMediaType(value);
+        }}
+      />
       {current && data ? (
-        data.materials.length ? (
-          <ul>
-            {data.materials.map((item) => (
-              <li key={item.materialId}>
-                {item.mediaType ? <span>{typeLabel(item.mediaType)}</span> : null}
-                <CourseMaterialLink
-                  courseId={courseId}
-                  materialId={item.materialId}
-                  versionId={item.materialVersionId}
-                >
-                  {item.materialName}
-                </CourseMaterialLink>
-                {item.materialVersionId ? (
-                  <QaEntryButton courseId={courseId} materialVersionId={item.materialVersionId} />
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted" role="status">
-            {mediaType || page > 1
-              ? "暂无符合条件的资料"
-              : scope === "PUBLIC"
-                ? "暂无课程公共资料"
-                : "暂无课程资料"}
-          </p>
-        )
+        <MaterialRows data={data} scope={scope} filtered={Boolean(mediaType) || page > 1} />
       ) : data ? (
         <p role="alert">课程内容已更新，请刷新页面。</p>
       ) : query.isError ? (
@@ -141,5 +143,43 @@ export function CourseMaterials({ first }: { first: CourseDetail }) {
         </footer>
       ) : null}
     </section>
+  );
+}
+
+function MaterialRows({
+  data,
+  scope,
+  filtered,
+}: {
+  data: CourseDetail;
+  scope: MaterialScope;
+  filtered: boolean;
+}) {
+  if (!data.materials.length) {
+    return (
+      <p className="muted" role="status">
+        {filtered ? "暂无符合条件的资料" : scope === "PUBLIC" ? "暂无课程公共资料" : "暂无课程资料"}
+      </p>
+    );
+  }
+  const { courseId } = data;
+  return (
+    <ul>
+      {data.materials.map((item) => (
+        <li key={item.materialId}>
+          {item.mediaType ? <span>{typeLabel(item.mediaType)}</span> : null}
+          <CourseMaterialLink
+            courseId={courseId}
+            materialId={item.materialId}
+            versionId={item.materialVersionId}
+          >
+            {item.materialName}
+          </CourseMaterialLink>
+          {item.materialVersionId ? (
+            <QaEntryButton courseId={courseId} materialVersionId={item.materialVersionId} />
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }
