@@ -1,6 +1,8 @@
 # I03 接口逐项验收表
 
-下表列出成功、权限、异常和并发验收条件。执行记录按提交、环境和实际状态归入[合流 PR #128](https://github.com/iy88/se-course-project-2/pull/128)、[双站验收记录](../../acceptance/最终部署验收记录.md)和[分页与增量订阅 PR #152](https://github.com/iy88/se-course-project-2/pull/152)。缺少实测记录的条目标记为 NOT RUN。数据库以空库执行 V1—V13 共 13 份迁移作为验收起点。
+下表列出成功、权限、异常和并发验收条件。执行记录按提交、环境和实际状态归入[合流 PR #128](https://github.com/iy88/se-course-project-2/pull/128)、[双站验收记录](../../acceptance/最终部署验收记录.md)和[分页与增量订阅 PR #152](https://github.com/iy88/se-course-project-2/pull/152)。缺少实测记录的条目标记为 NOT RUN。
+
+验收从独立空库开始，按所选发布包的[迁移清单](storage-contract.md#迁移清单)顺序执行全部迁移。
 
 | API | 成功 | 拒绝/竞态 |
 |---|---|---|
@@ -54,7 +56,7 @@
 | T15 | BR-73：生成与 Query Rewrite 分别按真实 callId 回读有序有效输入与输出；正文/思考/PLAN 原文逐字一致；关闭/本地回退无调用；重试新 calls/retried；无二进制/Base64/签名/对象键；TTL 后 objectId 可定位但不可重授权 |
 | T16 | RAG/图文/覆盖/预算：实际发送来源含未引用依据、稀疏编号、跨页/跨文件、缺证据提示、授权漂移、上下文上限、逐轮已发送依据与图片随选中路径按原序保留，分页不缩短供模历史；D5 清理不影响 I02 向量快照与已发送依据 |
 | T17 | 双端共享渲染：模型思考/正文/表格公式代码 Mermaid 安全回退、复制源文、来源增删替换首段前、移动/键盘/虚拟长列表；管理端与业务端同解析器且无 thinking 证据泄漏 |
-| T18 | 迁移/角色/现行基线：空库执行 V1—V13 共 13 份基线、现行原文/引用与只读一致性检查（`qa_integrity_inventory.sql`/`qa_read_only_consistency.sql`）、业务约束/attempt/顺序/无二进制；不保留旧版本/旧数据兼容用例；三角色装配；I01/I02 回归与通知/统计/额度 |
+| T18 | 逐项核对空库的 Flyway 版本记录与发布包迁移清单，所有迁移均应成功。用 `qa_integrity_inventory.sql` 和 `qa_read_only_consistency.sql` 只读核验原文、引用和一致性。检查业务约束、attempt、顺序和无二进制存储，验证三角色装配及 I01/I02、通知、统计和额度回归。旧版本和旧数据兼容性不在验收范围内。 |
 
 ### 附件并发和衍生图清理
 
