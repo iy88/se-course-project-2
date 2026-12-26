@@ -20140,6 +20140,10 @@
           "generationOptions"
         ],
         "properties": {
+          "hasCourseEvidence": {
+            "type": "boolean",
+            "description": "本轮实际送入生成模型的依据中是否含课程内容片段。历史记录缺省时未知。文件依据另见 sourceSummaries。"
+          },
           "messageId": {
             "type": "string",
             "format": "uuid"
@@ -21334,6 +21338,10 @@
           "sourceSummaries"
         ],
         "properties": {
+          "hasCourseEvidence": {
+            "type": "boolean",
+            "description": "本轮实际送入生成模型的依据中是否含课程内容片段。历史记录缺省时未知。文件依据另见 sourceSummaries。"
+          },
           "answerVersionId": {
             "type": "string",
             "format": "uuid"

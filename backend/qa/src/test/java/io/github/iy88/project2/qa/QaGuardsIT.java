@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -229,6 +230,31 @@ class QaGuardsIT {
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.status()).isEqualTo(404));
 
+    }
+
+    @Test
+    void replacedPublicationArchivesBeforeNextGenerationWithoutErasingTheAnswer() {
+        var session = fixture.service.createSession(OWNER, new CreateSessionCommand("COURSE", COURSE, null, null));
+        UUID id = session.sessionId();
+        var first = ask(id, "课程正文", null, "0");
+        UUID answer = first.answerVersionId();
+        var ref = new SectionRef(COURSE, UUID.randomUUID(), SECTION, "SECTION_BODY", 1L,
+                "generation", "scope", "chunk");
+        fixture.jdbc.update("UPDATE qa_answer_version SET course_evidence = CAST(? AS jsonb) WHERE id = ?",
+                new io.github.iy88.project2.qa.stream.StreamPayloadCodec().write(List.of(ref)), answer);
+        fixture.content.putContent(answer, null, "保留原回答");
+        fixture.complete(id, answer, "COMPLETED", null);
+        fixture.dependencies.result = new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
+                "COURSE_CONTENT_UNAVAILABLE");
+        assertThatThrownBy(() -> ask(id, "追问", answer, String.valueOf(fixture.sessionRevision(id))))
+                .isInstanceOf(QaArchivedFailure.class);
+        var archived = fixture.service.getSession(OWNER, id, null);
+        assertThat(archived.archiveReason()).isEqualTo("COURSE_CONTENT_UNAVAILABLE");
+        var message = (QaViews.AssistantMessageView) archived.messages().getLast();
+        assertThat(message.content()).isEqualTo("保留原回答");
+        assertThat(message.hasCourseEvidence()).isTrue();
+        assertThat(archived.sourceSummaries()).isEmpty();
+        assertThat(fixture.intake.created).hasSize(1);
     }
 
     @Test

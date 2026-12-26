@@ -1,5 +1,7 @@
 package io.github.iy88.project2.qa.access;
 
+import io.github.iy88.project2.contracts.course.CoursePorts;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -56,6 +58,7 @@ class QaDependencyAccessTest {
     private final QaAttachmentEntity attachment = attachment();
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     private QaAttachmentLifecycle lifecycle;
+    private final CoursePorts.HistoryAccess courses = mock(CoursePorts.HistoryAccess.class);
     private QaDependencyAccess access;
 
     @BeforeEach
@@ -64,7 +67,7 @@ class QaDependencyAccessTest {
         when(transactionManager.getTransaction(any(TransactionDefinition.class)))
                 .thenReturn(new SimpleTransactionStatus());
         lifecycle = new QaAttachmentLifecycle(attachments, storage, tasks, transactionManager, objects);
-        access = new QaDependencyAccess(content, materials, attachments, objects, lifecycle, clock);
+        access = new QaDependencyAccess(content, materials, attachments, objects, lifecycle, clock, courses);
         when(content.sentSources(ANSWER)).thenReturn(List.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=1", null, null)), "AVAILABLE", null)));
         when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
         when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment));
@@ -88,6 +91,24 @@ class QaDependencyAccessTest {
 
         verify(materials).lockSources(List.of(VERSION));
         verify(attachments).lockOwned(SESSION, Set.of(ATTACHMENT));
+    }
+
+    @Test
+    void courseOnlyHistoryRequiresTheSamePublishedContentButSharedFilesRemainGlobal() {
+        var identity = new CoursePorts.ActiveCourseIdentity(UUID.randomUUID(), UUID.randomUUID(), 2L);
+        var ref = new SectionRef(identity.courseId(), identity.contentId(), UUID.randomUUID(),
+                "SECTION_BODY", 2L, "model", "scope", "chunk");
+        var path = new QaPorts.DependencySet(ACTOR, SESSION, List.of(QaPorts.MessageRef.assistant(ANSWER)), Set.of());
+        var stamp = access.probe(path);
+        assertThat(access.validateLockedDependenciesInTx(path, stamp).state()).isEqualTo(QaPorts.DependencyState.VALID);
+        verify(courses, never()).lockAndCheckPublications(any());
+
+        when(content.sentSources(ANSWER)).thenReturn(List.of());
+        when(content.sentCourseSources(List.of(ANSWER))).thenReturn(List.of(ref));
+        when(courses.lockAndCheckPublications(Set.of(identity))).thenReturn(true, false);
+        var courseStamp = access.probe(path);
+        assertThat(access.validateLockedDependenciesInTx(path, courseStamp).state()).isEqualTo(QaPorts.DependencyState.VALID);
+        assertThat(access.validateLockedDependenciesInTx(path, courseStamp).reason()).isEqualTo("COURSE_CONTENT_UNAVAILABLE");
     }
 
     @Test
@@ -205,7 +226,7 @@ class QaDependencyAccessTest {
             time.set(earlier);
             return List.of(attachment);
         });
-        var atCutoff = new QaDependencyAccess(content, materials, attachments, objects, lifecycle, validationClock);
+        var atCutoff = new QaDependencyAccess(content, materials, attachments, objects, lifecycle, validationClock, courses);
         assertThat(atCutoff.validateLockedDependenciesInTx(dependencies(), beforeCutoff).state())
                 .isEqualTo(QaPorts.DependencyState.INVALID);
         verify(storage, org.mockito.Mockito.times(2)).probe("prefix/key");

@@ -103,9 +103,17 @@ public class StreamRepository {
             throw invalid("sources answer version is required");
         }
         List<QaViews.CitationView> summaries = sources.sourceSummaries();
-        // Every sent evidence item is retained with its original ordinal and metadata, including
-        // items not referenced by the answer body.
         persistCitations(sources.answerVersionId(), summaries);
+        String sections = codec.write(sources.sections());
+        int written = em.createNativeQuery("""
+                UPDATE public.qa_answer_version SET course_evidence = CAST(? AS jsonb)
+                WHERE id = ? AND (course_evidence IS NULL OR course_evidence = CAST(? AS jsonb))
+                """).setParameter(1, sections)
+                .setParameter(2, sources.answerVersionId())
+                .setParameter(3, sections).executeUpdate();
+        if (written != 1) {
+            throw invalid("answer course evidence conflicts with the committed basis");
+        }
         // Native upserts keep answer-basis deduplication atomic and current material_id authoritative.
         for (QaViews.CitationView source : summaries) {
             em.createNativeQuery("""

@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.access;
 
+import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.attachment.QaAttachmentEntity;
@@ -40,10 +41,12 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
     private final QaAttachmentObjectRepository objects;
     private final QaAttachmentLifecycle lifecycle;
     private final Clock clock;
+    private final CoursePorts.HistoryAccess courses;
 
     public QaDependencyAccess(QaPorts.ContentReader contentReader, MaterialSourcePorts materials,
             QaAttachmentRepository attachments, QaAttachmentObjectRepository objects,
-            QaAttachmentLifecycle lifecycle, Clock clock) {
+            QaAttachmentLifecycle lifecycle, Clock clock, CoursePorts.HistoryAccess courses) {
+        this.courses = courses;
         this.contentReader = contentReader;
         this.materials = materials;
         this.attachments = attachments;
@@ -110,6 +113,9 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
             if (resolution.invalid()) {
                 return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, resolution.reason());
             }
+            if (!currentPublications(dependencies)) {
+                return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "COURSE_CONTENT_UNAVAILABLE");
+            }
             if (missingStamp) {
                 if (expectedBinding == null
                         || !fingerprint(resolution.bindingDigest()).equals(expectedBinding)) {
@@ -126,6 +132,16 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         } catch (RuntimeException unavailable) {
             return new QaPorts.DependencyResult(QaPorts.DependencyState.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE");
         }
+    }
+
+    private boolean currentPublications(QaPorts.DependencySet dependencies) {
+        List<UUID> answers = dependencies.path().stream().filter(ref -> "ASSISTANT".equals(ref.role()))
+                .map(QaPorts.MessageRef::versionId).distinct().toList();
+        Set<CoursePorts.ActiveCourseIdentity> expected = new HashSet<>();
+        for (var ref : contentReader.sentCourseSources(answers)) {
+            expected.add(new CoursePorts.ActiveCourseIdentity(ref.courseId(), ref.contentId(), ref.publicationEpoch()));
+        }
+        return expected.isEmpty() || courses.lockAndCheckPublications(expected);
     }
 
     private Resolution inspect(QaPorts.DependencySet dependencies, boolean probeStorage) {

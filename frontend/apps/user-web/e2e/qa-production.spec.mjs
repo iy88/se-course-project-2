@@ -155,6 +155,68 @@ const assistantMessage = (overrides = {}) => ({
   ...overrides,
 });
 
+for (const [scope, hasCourseEvidence, hasFile] of [
+  ["course", true, false],
+  ["general", false, false],
+  ["uncited", false, true],
+  ["both", true, true],
+]) {
+  test(`实时终态和历史快照按实际依据显示 ${scope}`, async ({ page }) => {
+    const answerVersionId = QA_IDS.answer;
+    const content = "低通滤波保留低频信号。";
+    const sourceSummaries = hasFile
+      ? [citation(QA_IDS.citation, answerVersionId, { ordinal: 1 })]
+      : [];
+    const snapshot = completedSnapshot({
+      historyRevision: "10",
+      throughSeq: "10",
+      activeGeneration: { answerVersionId, state: "RUNNING" },
+      messages: [userMessage(), assistantMessage({ status: "RUNNING", endedAt: undefined })],
+      sourceSummaries: [],
+    });
+    const { qa } = await setupProductionQa(page, snapshot);
+    qa.scriptStream(QA_IDS.session, ({ connection }) =>
+      connection === 1
+        ? [
+            sseFrame("10", "snapshot", snapshot),
+            sseFrame("11", "sources", {
+              answerVersionId,
+              hasCourseEvidence,
+              basisChanged: false,
+              addedVersionIds: [],
+              removedVersionIds: [],
+              sourceSummaries,
+            }),
+            sseFrame("12", "delta", { answerVersionId, channel: "CONTENT", textAppend: content }),
+            sseFrame("13", "completed", {
+              answerVersionId,
+              state: "COMPLETED",
+              historyRevision: "12",
+              finalCitations: [],
+              queryTokenUsage: knownUsage(30, 12, 4),
+            }),
+          ].join("")
+        : new Promise(() => {}),
+    );
+    qa.seedSession(
+      completedSnapshot({
+        sessionId: QA_IDS.earlierSession,
+        messages: [userMessage(), assistantMessage({ content, hasCourseEvidence })],
+        sourceSummaries,
+      }),
+      { title: "历史依据" },
+    );
+    for (const id of [QA_IDS.session, QA_IDS.earlierSession]) {
+      await page.goto(`/qa/${id}`);
+      await expect(page.locator(".qa-answer-body")).toHaveAttribute("data-answer-scope", scope);
+      await expect(page.getByRole("button", { name: /查看引用/ })).toHaveCount(0);
+      await expect(page.getByText(/通用知识补充，无课程资料支持/)).toHaveCount(
+        scope === "general" ? 1 : 0,
+      );
+    }
+  });
+}
+
 function scriptDualChannelStream(qa, snapshot, citationOne, citationThree, content) {
   qa.scriptStream(QA_IDS.session, ({ connection }) =>
     connection === 1
@@ -279,7 +341,10 @@ test("general and mixed answers show scope notices and thinking null stays hidde
   const general = completedSnapshot({
     sessionId: QA_IDS.yesterdaySession,
     origin: { type: "DIRECT" },
-    messages: [userMessage(), assistantMessage({ content: "通用说明，无课程资料支持。" })],
+    messages: [
+      userMessage(),
+      assistantMessage({ content: "通用说明，无课程资料支持。", hasCourseEvidence: false }),
+    ],
     sourceSummaries: [],
   });
   const mixed = completedSnapshot({
@@ -294,7 +359,7 @@ test("general and mixed answers show scope notices and thinking null stays hidde
   const { qa } = await setupProductionQa(page, general);
   qa.seedSession(mixed, { title: "混合回答" });
   await page.goto(`/qa/${QA_IDS.yesterdaySession}`);
-  await expect(page.getByText("未标注资料引用，回答可能包含通用知识补充。")).toBeVisible();
+  await expect(page.getByText("通用知识补充，无课程资料支持。")).toBeVisible();
   await expect(page.getByRole("button", { name: /模型思考/ })).toHaveCount(0);
 
   await page.goto(`/qa/${QA_IDS.earlierSession}`);
@@ -764,7 +829,7 @@ test("引用块、代码、公式和转义示例不得触发回答引用", async
   await setupProductionQa(page, snapshot);
   await page.goto("/qa/" + QA_IDS.session);
   const body = page.locator(".qa-answer-body");
-  await expect(body).toHaveAttribute("data-answer-scope", "general");
+  await expect(body).toHaveAttribute("data-answer-scope", "uncited");
   await expect(body.getByRole("button", { name: "查看引用 1" })).toHaveCount(0);
   await expect(body.locator("blockquote")).toContainText("示例。[cite:1]");
   await expect(body).toContainText("未绑定。[cite:9]");

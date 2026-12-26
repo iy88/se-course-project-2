@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -477,6 +478,11 @@ final class QaTestDoubles {
         @Override
         public List<QaPorts.CitationRecord> citationsByAnswer(UUID answerVersionId) {
             return byAnswer.getOrDefault(answerVersionId, List.of());
+        }
+
+        @Override
+        public List<SectionRef> sentCourseSources(List<UUID> ids) {
+            return List.of();
         }
 
         @Override

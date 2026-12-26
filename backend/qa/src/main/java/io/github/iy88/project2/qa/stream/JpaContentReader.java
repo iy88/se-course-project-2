@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.stream;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationAvailability;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
@@ -25,6 +26,7 @@ import java.util.UUID;
  * metadata. Current answers read the content and thinking channels from qa_llm_message.
  */
 public final class JpaContentReader implements QaPorts.ContentReader {
+    private static final StreamPayloadCodec CODEC = new StreamPayloadCodec();
     private final EntityManager em;
     private final JpaAnswerBasisRepository basis;
     private final MaterialSourcePorts materials;
@@ -58,6 +60,19 @@ public final class JpaContentReader implements QaPorts.ContentReader {
             return new QaPorts.AnswerContent(answerVersionId, null, "");
         }
         return new QaPorts.AnswerContent(answerVersionId, (String) row[1], (String) row[0]);
+    }
+
+    @Override
+    public List<SectionRef> sentCourseSources(List<UUID> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        List<?> rows = em.createNativeQuery("""
+                SELECT CAST(course_evidence AS text) FROM public.qa_answer_version
+                WHERE id IN (:ids) AND course_evidence IS NOT NULL
+                """).setParameter("ids", ids).getResultList();
+        return rows.stream().flatMap(row -> java.util.Arrays.stream(
+                CODEC.read(row.toString(), SectionRef[].class))).toList();
     }
 
     @Override

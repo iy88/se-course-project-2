@@ -64,6 +64,25 @@ public class QaModelStageElasticsearchIT {
             QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
 
     @Test
+    void realPostgresAndElasticsearchDistinguishQaOriginsAndSharedBindings() throws IOException {
+        String url = System.getenv("SK07_ES_TEST_URL");
+        assumeTrue(url != null, "Requires the isolated Elasticsearch shard");
+        URI origin = URI.create(url);
+        assertThat(origin.getHost()).isIn("127.0.0.1", "[::1]");
+        String username = required("SK07_ES_TEST_USERNAME");
+        String password = required("SK07_ES_TEST_PASSWORD");
+        String index = "project2-qa-matrix-it-" + UUID.randomUUID();
+        try (var projection = new ElasticsearchProjection(origin, username, password, 5000)) {
+            projection.ensureIndex(index, 2);
+            try {
+                QaScopeMatrix.run(index, projection);
+            } finally {
+                removeIndex(origin, username, password, index);
+            }
+        }
+    }
+
+    @Test
     void realElasticsearchRecallRunsOnceAndGenerationRestoresPersistedCandidates()
             throws Exception {
         String url = System.getenv("SK07_ES_TEST_URL");
@@ -229,18 +248,18 @@ public class QaModelStageElasticsearchIT {
                 GENERATION, row.chunkKey()), row);
     }
 
-    private static QaGenerationModelStageEntity activeStage(QaModelStageWorkerTest fixture) {
+    static QaGenerationModelStageEntity activeStage(QaModelStageWorkerTest fixture) {
         UUID taskId = fixture.generation().activeModelTaskId();
         return fixture.stages().stream().filter(row -> row.taskId().equals(taskId))
                 .findFirst().orElseThrow();
     }
 
-    private static GenerationPayloads.ModelTask modelTask(QaGenerationModelStageEntity row) {
+    static GenerationPayloads.ModelTask modelTask(QaGenerationModelStageEntity row) {
         return new GenerationPayloads.ModelTask(row.taskId(), row.itemId(), row.dispatchNo(),
                 DEFAULT_OPTIONS.frozen());
     }
 
-    private static GenerationPayloads.ModelCompleted completedReceipt(QaGenerationEntity generation,
+    static GenerationPayloads.ModelCompleted completedReceipt(QaGenerationEntity generation,
             QaGenerationModelStageEntity row) {
         return new GenerationPayloads.ModelCompleted(row.taskId(), generation.id(),
                 row.taskState().name(), row.resultRef());

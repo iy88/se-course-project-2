@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.stream;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -71,6 +72,27 @@ class StreamPersistenceIT {
             sessionFactory.close();
             sessionFactory = null;
         }
+    }
+
+    @Test
+    void courseBasisSurvivesWithoutFileCitationsAndNeverExposesChunkKeysOverSse() {
+        UUID answer = UUID.randomUUID();
+        var ref = new SectionRef(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                "SECTION_BODY", 3L, "generation", "scope", "chunk-private");
+        var payload = new StreamEvents.Sources(answer, false, List.of(), List.of(),
+                List.of(), List.of(), List.of(ref));
+        transactions.executeWithoutResult(status -> {
+            fixtureSession(UUID.randomUUID(), UUID.randomUUID(), answer);
+            repository.persistSources(payload);
+        });
+        assertThat(contentReader.sentCourseSources(List.of(answer))).containsExactly(ref);
+        assertThat(contentReader.sentSources(answer)).isEmpty();
+        assertThat(CODEC.write(payload)).contains("\"hasCourseEvidence\":true")
+                .doesNotContain("chunk-private", "sections", ref.contentId().toString());
+        assertThatThrownBy(() -> transactions.executeWithoutResult(status -> repository.persistSources(
+                new StreamEvents.Sources(answer, false, List.of(), List.of(), List.of(), List.of()))))
+                .isInstanceOf(StreamException.class);
+        assertThat(contentReader.sentCourseSources(List.of(answer))).containsExactly(ref);
     }
 
     @Test

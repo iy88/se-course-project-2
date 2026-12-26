@@ -1,5 +1,6 @@
 package io.github.iy88.project2.feedback;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import static org.mockito.Mockito.mock;
 
 import io.github.iy88.project2.contracts.course.FeedbackPorts;
@@ -385,6 +386,11 @@ final class PausingContentReader implements QaPorts.ContentReader {
             }
         }
         return target().citationsByAnswer(answerVersionId);
+    }
+
+    @Override
+    public List<SectionRef> sentCourseSources(List<UUID> ids) {
+        return target().sentCourseSources(ids);
     }
 
     @Override

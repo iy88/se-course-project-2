@@ -56,6 +56,19 @@ class CoursePortsAdapterTest {
         return new CoursePortsAdapter(repo, names, materials, publications, indexOutbox);
     }
 
+    @Test
+    void historyRequiresTheLockedPublicationEvenWhenCourseIdIsUnchanged() {
+        var publication = new ActiveCourseIdentity(id(1), id(2), 2L);
+        var row = new CoursePublicRow(id(1), id(2), 2L, NOW, "Course", "Intro", null, null);
+        when(repo.course(id(1), true)).thenReturn(Optional.of(course(id(1), id(2))));
+        when(repo.publishedCourses(List.of(id(1)))).thenReturn(List.of(row));
+        assertThat(adapter().lockAndCheckPublications(Set.of(publication))).isTrue();
+        assertThat(adapter().lockAndCheckPublications(Set.of(new ActiveCourseIdentity(id(1), id(3), 2L)))).isFalse();
+        assertThat(adapter().lockAndCheckPublications(Set.of(new ActiveCourseIdentity(id(1), id(2), 1L)))).isFalse();
+        when(repo.publishedCourses(List.of(id(1)))).thenReturn(List.of());
+        assertThat(adapter().lockAndCheckPublications(Set.of(publication))).isFalse();
+    }
+
     private static UUID id(int suffix) {
         return UUID.fromString(String.format("00000000-0000-4000-8000-%012d", suffix));
     }

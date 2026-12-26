@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 
 import java.time.Instant;
@@ -379,6 +380,8 @@ public interface QaPorts {
 
         /** All sent sources, including sources not cited by the answer. */
         List<CitationRecord> sentSources(UUID answerVersionId);
+
+        List<SectionRef> sentCourseSources(List<UUID> answerVersionIds);
 
         /** Projects the source summaries for one snapshot in answer and source order. */
         default List<QaViews.CitationView> sourceSummaries(List<UUID> answerVersionIds) {

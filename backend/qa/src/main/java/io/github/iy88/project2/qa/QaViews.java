@@ -104,11 +104,21 @@ public final class QaViews {
         private final Instant endedAt;
         private final String failureCode;
         private final GenerationOptionsView generationOptions;
+        private final Boolean hasCourseEvidence;
 
         public AssistantMessageView(UUID messageId, UUID parentMessageId, String role,
                 String status, String thinking, String content, QueryTokenUsage queryTokenUsage,
                 Instant createdAt, Instant endedAt, String failureCode,
                 GenerationOptionsView generationOptions) {
+            this(messageId, parentMessageId, role, status, thinking, content, queryTokenUsage,
+                    createdAt, endedAt, failureCode, generationOptions, null);
+        }
+
+        public AssistantMessageView(UUID messageId, UUID parentMessageId, String role,
+                String status, String thinking, String content, QueryTokenUsage queryTokenUsage,
+                Instant createdAt, Instant endedAt, String failureCode,
+                GenerationOptionsView generationOptions, Boolean hasCourseEvidence) {
+            this.hasCourseEvidence = hasCourseEvidence;
             this.messageId = messageId;
             this.parentMessageId = parentMessageId;
             this.role = role == null || role.isBlank() ? "ASSISTANT" : role;
@@ -138,6 +148,12 @@ public final class QaViews {
         @JsonProperty("role")
         public String role() {
             return role;
+        }
+
+        @JsonProperty("hasCourseEvidence")
+        @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+        public Boolean hasCourseEvidence() {
+            return hasCourseEvidence;
         }
 
         @JsonProperty("status")
@@ -194,13 +210,14 @@ public final class QaViews {
                     && Objects.equals(createdAt, view.createdAt)
                     && Objects.equals(endedAt, view.endedAt)
                     && Objects.equals(failureCode, view.failureCode)
-                    && Objects.equals(generationOptions, view.generationOptions);
+                    && Objects.equals(generationOptions, view.generationOptions)
+                    && Objects.equals(hasCourseEvidence, view.hasCourseEvidence);
         }
 
         @Override
         public int hashCode() {
             return Objects.hash(messageId, parentMessageId, role, status, thinking, content,
-                    queryTokenUsage, createdAt, endedAt, failureCode, generationOptions);
+                    queryTokenUsage, createdAt, endedAt, failureCode, generationOptions, hasCourseEvidence);
         }
     }
 

@@ -175,6 +175,10 @@ class QaAnswerVersionEntity {
     @Column(name = "deleted_at")
     Instant deletedAt;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "course_evidence", insertable = false, updatable = false)
+    String courseEvidence;
+
     protected QaAnswerVersionEntity() {
     }
 

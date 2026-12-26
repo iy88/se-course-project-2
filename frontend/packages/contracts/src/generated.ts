@@ -4548,6 +4548,8 @@ export interface components {
         /** @enum {string} */
         QaAssistantStatus: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
         QaAssistantMessage: {
+            /** @description 本轮实际送入生成模型的依据中是否含课程内容片段。历史记录缺省时未知。文件依据另见 sourceSummaries。 */
+            hasCourseEvidence?: boolean;
             /** Format: uuid */
             messageId: string;
             parentMessageId: string | null;
@@ -4852,6 +4854,8 @@ export interface components {
         };
         /** @description Evidence basis for this answer version sent before the first delta on either channel. addedVersionIds/removedVersionIds describe source-version changes relative to the previous complete selected answer; sourceSummaries lists the actual evidence items sent with stable 1-based ordinals and is not an access grant. */
         QaSseSourcesData: {
+            /** @description 本轮实际送入生成模型的依据中是否含课程内容片段。历史记录缺省时未知。文件依据另见 sourceSummaries。 */
+            hasCourseEvidence?: boolean;
             /** Format: uuid */
             answerVersionId: string;
             /** @description True when addedVersionIds or removedVersionIds differ from the previous complete selected answer. */

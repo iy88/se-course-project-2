@@ -32,7 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** Contract ports consumed by material, learning, feedback and index slices. */
 @Component
 public class CoursePortsAdapter extends CourseSupport
-        implements CoursePorts, PublicCourseTagPort, LearningPorts.CourseRecordTitles, LearningPorts.PublishedSections,
+        implements CoursePorts, CoursePorts.HistoryAccess, PublicCourseTagPort, LearningPorts.CourseRecordTitles, LearningPorts.PublishedSections,
         FeedbackPorts.TargetEvidence {
     private final PublicationPort publications;
     private final CourseIndexOutbox indexOutbox;
@@ -68,6 +68,20 @@ public class CoursePortsAdapter extends CourseSupport
         ActiveCourseIdentity identity = new ActiveCourseIdentity(course.id, content.id,
                 candidate.publicationEpoch());
         return new FrozenCourse(identity, content.name, content.intro, content.revision, digest, expected, sections);
+    }
+
+    @Override
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public boolean lockAndCheckPublications(Set<ActiveCourseIdentity> expected) {
+        List<UUID> ids = expected.stream().map(ActiveCourseIdentity::courseId).distinct().sorted().toList();
+        for (UUID id : ids) {
+            if (repo.course(id, true).isEmpty()) {
+                return false;
+            }
+        }
+        return repo.publishedCourses(ids).stream()
+                .map(row -> new ActiveCourseIdentity(row.courseId(), row.contentId(), row.publicationEpoch()))
+                .collect(java.util.stream.Collectors.toSet()).equals(expected);
     }
 
     @Override

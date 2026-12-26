@@ -258,7 +258,7 @@ final class QaStageExecution {
                     guard.checkDeadline(deadline);
                 }, delta -> {
                     // Keep the send guard free of stream writes. Sources still precede either channel.
-                    publisher.publishSources(outcome.evidence(), fileNames);
+                    publisher.publishSources(outcome.evidence(), fileNames, outcome.sections());
                     if (delta.kind().isContent()) {
                         contentDeltaSeen.set(true);
                     } else if (delta.kind().isThinking()) {
@@ -266,7 +266,7 @@ final class QaStageExecution {
                     }
                     publisher.accept(delta);
                 }, reply -> {
-                    publisher.publishSources(outcome.evidence(), fileNames);
+                    publisher.publishSources(outcome.evidence(), fileNames, outcome.sections());
                     publishFinalAggregate(publisher, reply, contentDeltaSeen.get(),
                             thinkingDeltaSeen.get());
                     publisher.flush();

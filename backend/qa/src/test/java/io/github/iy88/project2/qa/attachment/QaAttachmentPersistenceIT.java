@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.attachment;
 
+import io.github.iy88.project2.contracts.course.CoursePorts;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -184,7 +185,7 @@ class QaAttachmentPersistenceIT {
         storage.delete(storage.lastKey);
         var access = new QaDependencyAccess(mock(QaPorts.ContentReader.class), mock(MaterialSourcePorts.class),
                 context.getBean(QaAttachmentRepository.class), context.getBean(QaAttachmentObjectRepository.class),
-                context.getBean(QaAttachmentLifecycle.class), clock);
+                context.getBean(QaAttachmentLifecycle.class), clock, mock(CoursePorts.HistoryAccess.class));
         var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         var set = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of(id), Set.of(id));
         tx.executeWithoutResult(status -> {
@@ -259,7 +260,7 @@ class QaAttachmentPersistenceIT {
 
         var access = new QaDependencyAccess(mock(QaPorts.ContentReader.class), mock(MaterialSourcePorts.class),
                 context.getBean(QaAttachmentRepository.class), context.getBean(QaAttachmentObjectRepository.class),
-                context.getBean(QaAttachmentLifecycle.class), clock);
+                context.getBean(QaAttachmentLifecycle.class), clock, mock(CoursePorts.HistoryAccess.class));
         var historical = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of(attachmentId));
         var selection = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of(attachmentId),
                 Set.of(attachmentId));

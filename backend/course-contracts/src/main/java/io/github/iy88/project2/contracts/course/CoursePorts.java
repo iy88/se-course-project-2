@@ -45,6 +45,11 @@ public interface CoursePorts {
 
     record SectionReference(Binding binding, UUID logicalFileId, DisplayMode displayMode) { }
 
+    interface HistoryAccess {
+        /** Validate immutable publications under course locks after locking any material dependencies. */
+        boolean lockAndCheckPublications(Set<ActiveCourseIdentity> expected);
+    }
+
     record TakedownImpact(List<ActiveCourseIdentity> courses, String fingerprint) { }
 
     FrozenCourse frozenForIndex(PublicationPort.ExecutionKey execution);

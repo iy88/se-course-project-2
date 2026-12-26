@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.bridge;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.qa.QaPorts;
@@ -124,6 +125,11 @@ public final class QaGenerationStreamPublisher {
     }
 
     public StreamWriter.WriteResult publishSources(List<RagEvidence> evidence, Map<CitationSource, String> fileNames) {
+        return publishSources(evidence, fileNames, List.of());
+    }
+
+    public StreamWriter.WriteResult publishSources(List<RagEvidence> evidence, Map<CitationSource, String> fileNames,
+            List<SectionRef> sections) {
         if (sourcesPublished) {
             return sourcesResult != null ? sourcesResult
                     : new StreamWriter.WriteResult(0, 0, committedBatchNo(), true);
@@ -152,7 +158,7 @@ public final class QaGenerationStreamPublisher {
                 .toList();
         StreamEvents.Sources payload = new StreamEvents.Sources(answerVersionId,
                 basisChange.basisChanged(), basisChange.addedVersionIds(),
-                basisChange.removedVersionIds(), summaries, replaced);
+                basisChange.removedVersionIds(), summaries, replaced, sections);
         StreamWriter.WriteResult result = writeBatch(StreamEvents.SOURCES, payload,
                 credentials -> writer.sources(credentials, payload));
         sourcesResult = result;
@@ -245,6 +251,9 @@ public final class QaGenerationStreamPublisher {
     private StreamWriter.WriteResult writeBatch(String eventType, Object payload,
             Function<StreamBatchCredentials, StreamWriter.WriteResult> action) {
         String json = codec.write(payload);
+        if (payload instanceof StreamEvents.Sources sources && sources.hasCourseEvidence()) {
+            json += "\n" + codec.write(sources.sections());
+        }
         String hash = sha256(eventType + "\n" + json);
         StreamBatchCredentials credentials = new StreamBatchCredentials(generationId, sessionId,
                 answerVersionId, attemptId, producerExecutionEpoch, nextBatchNo, hash);
