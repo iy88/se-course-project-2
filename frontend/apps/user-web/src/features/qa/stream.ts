@@ -1,3 +1,4 @@
+import { retainHistory } from "#qa-message-pages";
 import type {
   QaAssistantMessage,
   QaCitationView,
@@ -86,6 +87,9 @@ export type QaStreamDecision = "continue" | "reconnect" | "stop";
 export type QaConversationState = {
   snapshot: QaSessionSnapshot;
   watermark: string;
+  // Older pages read before a missed event or unloaded usage update are unsafe to prepend.
+  historyFloor: string;
+  usageReadThrough: ReadonlyMap<string, bigint>;
   lastEventId: string | null;
   answerNotices: Record<string, { message?: string; retryable?: boolean }>;
 };
@@ -123,9 +127,24 @@ export function initialConversation(snapshot: QaSessionSnapshot): QaConversation
   return {
     snapshot: normalized,
     watermark: normalized.throughSeq,
+    historyFloor: normalized.throughSeq,
+    usageReadThrough: new Map(),
     lastEventId: normalized.throughSeq === "0" ? null : normalized.throughSeq,
     answerNotices: {},
   };
+}
+
+function replacePage(current: QaConversationState, page: QaSessionSnapshot, continuous: boolean) {
+  const snapshot = continuous ? retainHistory(current.snapshot, page) : page;
+  const usageReadThrough = new Map<string, bigint>();
+  if (snapshot !== page && current.usageReadThrough.size) {
+    const watermark = seq(page.throughSeq);
+    for (const message of snapshot.messages) {
+      const read = current.usageReadThrough.get(message.messageId);
+      if (read !== undefined && read > watermark) usageReadThrough.set(message.messageId, read);
+    }
+  }
+  return { snapshot, usageReadThrough };
 }
 
 /** Applies an HTTP snapshot unless an already applied stream moved past it. */
@@ -147,7 +166,9 @@ export function applyHttpSnapshot(
   const normalizedIncoming = initialConversation(incoming);
   const next: QaConversationState = {
     ...current,
-    snapshot: normalizedIncoming.snapshot,
+    // A jump can hide usage changes anywhere in the prefix. Refetch it lazily on scroll.
+    ...replacePage(current, normalizedIncoming.snapshot, incomingSeq === currentSeq),
+    historyFloor: incomingSeq > currentSeq ? normalizedIncoming.watermark : current.historyFloor,
     watermark: normalizedIncoming.watermark,
     lastEventId:
       normalizedIncoming.watermark !== "0" ? normalizedIncoming.watermark : current.lastEventId,
@@ -214,13 +235,11 @@ function reconnectFrom(current: QaConversationState): Applied {
 
 function applySnapshotEvent(current: QaConversationState, event: QaStreamEvent): Applied {
   if (!isSnapshot(event.data)) return reconnectFrom(current);
+  if (seq(event.id) > seq(event.data.throughSeq)) return reconnectFrom(current);
   const applied = applyHttpSnapshot(current, event.data);
   if (!applied.applied) return continueEffect(current);
-  const eventSeq = event.id === null ? seq(event.data.throughSeq) : seq(event.id);
-  const currentSeq = seq(applied.state.watermark);
-  const watermark = eventSeq > currentSeq ? eventSeq.toString() : applied.state.watermark;
   const notices = filterNotices(applied.state.answerNotices, applied.state.snapshot.messages);
-  return advance(current, { ...applied.state.snapshot, throughSeq: watermark }, watermark, notices);
+  return advance(applied.state, applied.state.snapshot, applied.state.watermark, notices);
 }
 
 function filterNotices(
@@ -243,10 +262,8 @@ function pathChanged(
   return {
     state: {
       ...current,
-      snapshot: {
-        ...normalized.snapshot,
-        historyRevision: normalizeSeq(event.data.historyRevision),
-      },
+      ...replacePage(current, normalized.snapshot, finalWatermark === watermark),
+      historyFloor: finalWatermark,
       watermark: finalWatermark,
       lastEventId: finalWatermark,
       answerNotices: filterNotices(current.answerNotices, normalized.snapshot.messages),
@@ -338,11 +355,15 @@ function terminal(current: QaConversationState, event: QaStreamEvent, watermark:
 function usage(current: QaConversationState, event: QaStreamEvent, watermark: string): Applied {
   if (!isUsageUpdate(event.data)) return reconnectFrom(current);
   const data = event.data;
+  const read = current.usageReadThrough.get(data.answerVersionId);
+  if (read !== undefined && BigInt(watermark) <= read)
+    return advance(current, current.snapshot, watermark);
   const messages = updateAssistant(current.snapshot.messages, data.answerVersionId, (message) => ({
     ...message,
     queryTokenUsage: data.queryTokenUsage,
   }));
-  if (messages === null) return reconnectFrom(current);
+  if (messages === null)
+    return advance({ ...current, historyFloor: watermark }, current.snapshot, watermark);
   return advance(current, { ...current.snapshot, messages }, watermark);
 }
 

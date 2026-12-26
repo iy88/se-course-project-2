@@ -1949,7 +1949,24 @@ assert.equal(
   schemas.GenerationAccepted.properties.streamUrl.pattern,
   "^/api/v1/qa/sessions/[0-9a-fA-F-]{36}/events$",
 );
+assert.equal(schemas.SessionSnapshot.properties.messages.maxItems, 40);
+assertMatches("QA sync at connection", schemas.QaSseEvent, {
+  id: "10",
+  event: "sync",
+  data: { historyRevision: "5" },
+});
+assertMatches("QA sync after path change", schemas.QaSseEvent, {
+  id: "11",
+  event: "sync",
+  data: {},
+});
+assertRejects("QA sync must not carry messages", schemas.QaSseEvent, {
+  id: "11",
+  event: "sync",
+  data: { messages: [] },
+});
 assert.deepEqual(schemas.QaSseEventName.enum, [
+  "sync",
   "snapshot",
   "path_changed",
   "sources",

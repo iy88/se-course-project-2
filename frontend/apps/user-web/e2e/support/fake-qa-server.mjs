@@ -328,7 +328,20 @@ class QaFakeServer {
     if (viewAnswer && this.state.historicalSnapshot[viewAnswer]) {
       return json(route, 200, this.state.historicalSnapshot[viewAnswer]);
     }
-    return json(route, 200, entry.snapshot);
+    const { snapshot } = entry;
+    const end = viewAnswer
+      ? snapshot.messages.findIndex((m) => m.messageId === viewAnswer) + 1
+      : snapshot.messages.length;
+    if (viewAnswer && !end) return json(route, 404, { code: "QA_NOT_FOUND" });
+    const messages = snapshot.messages.slice(Math.max(0, end - 40), end);
+    const ids = new Set(messages.map((m) => m.messageId));
+    return json(route, 200, {
+      ...snapshot,
+      tailAnswerVersionId: viewAnswer ?? snapshot.tailAnswerVersionId,
+      messages,
+      sourceSummaries: snapshot.sourceSummaries.filter((item) => ids.has(item.answerVersionId)),
+      siblings: snapshot.siblings.filter((item) => ids.has(item.messageId)),
+    });
   }
 
   deleteSession({ route, match }) {

@@ -2,7 +2,6 @@ package io.github.iy88.project2.qa.stream;
 
 import io.github.iy88.project2.qa.QaFailure;
 import io.github.iy88.project2.qa.QaPorts;
-import io.github.iy88.project2.qa.QaViews;
 
 import java.time.Clock;
 import java.util.Objects;
@@ -40,15 +39,20 @@ public final class SseSubscriptionService {
 
     public SseSession open(UUID actorId, UUID sessionId, SseTransport transport,
             BooleanSupplier authenticated) {
+        return open(actorId, sessionId, transport, authenticated, false);
+    }
+
+    public SseSession open(UUID actorId, UUID sessionId, SseTransport transport,
+            BooleanSupplier authenticated, boolean incremental) {
         Objects.requireNonNull(actorId, "actorId is required");
         Objects.requireNonNull(sessionId, "sessionId is required");
         Objects.requireNonNull(transport, "transport is required");
         Objects.requireNonNull(authenticated, "authenticated is required");
         QaPorts.QaReadPort readPort = reads.get();
         UUID guardRef = UUID.randomUUID();
-        QaPorts.ConsistentSnapshot view;
+        SseCheckpoint view;
         try {
-            view = coordinator.read(() -> readPort.readConsistentSnapshot(actorId, sessionId, null));
+            view = coordinator.read(() -> SseCheckpoint.read(readPort, actorId, sessionId, incremental));
         } catch (RuntimeException failure) {
             if (failure instanceof QaFailure qaFailure
                     && qaFailure.status() == 404 && "QA_NOT_FOUND".equals(qaFailure.code())) {
@@ -57,14 +61,11 @@ public final class SseSubscriptionService {
             throw new StreamException(StreamException.Code.SUBSCRIPTION_UNAVAILABLE,
                     "subscription authorization is unavailable", failure);
         }
-        if (view == null || view.snapshot() == null || view.access() == null
-                || !actorId.equals(view.ownerId())) {
+        if (view == null || !view.ownedBy(actorId)) {
             throw new StreamException(StreamException.Code.ACCESS_DENIED, "subscription is not authorized");
         }
-        QaViews.SessionSnapshot snapshot = view.snapshot();
-        QaPorts.AccessStamp stamp = view.access();
         var session = new SseSession(actorId, sessionId, guardRef, transport, readPort, coordinator,
-                codec, settings, clock, snapshot, stamp, authenticated);
+                codec, settings, clock, view, authenticated);
         coordinator.join(session);
         return session;
     }

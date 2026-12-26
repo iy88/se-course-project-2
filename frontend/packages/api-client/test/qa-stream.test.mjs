@@ -1,3 +1,7 @@
+import {
+  prependHistory,
+  readHistoryPage,
+} from "../../../apps/user-web/src/features/qa/message-pages.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -248,4 +252,167 @@ test("terminal, failed, path_changed, closed and deleted events update conversat
   assert.equal(deleted.result.effect, "deleted");
   assert.equal(normalizeSeq("00012"), "12");
   assert.equal(frame("1", "snapshot", {}).startsWith("id: 1"), true);
+});
+
+test("older pages add citations and navigation without overwriting a concurrent stream", () => {
+  const live = streamingConversation();
+  live.snapshot.messages[0].parentMessageId = "prior-answer";
+  const older = completedSnapshot({
+    sessionId: live.snapshot.sessionId,
+    historyRevision: live.snapshot.historyRevision,
+    throughSeq: "8",
+    tailAnswerVersionId: "prior-answer",
+    messages: [
+      { role: "USER", messageId: "prior-question", parentMessageId: null },
+      { role: "ASSISTANT", messageId: "prior-answer", parentMessageId: "prior-question" },
+    ],
+    siblings: [{ messageId: "prior-answer" }],
+    sourceSummaries: [citation("prior-citation", "prior-answer")],
+  });
+  const latest = applyStreamEvent(live, { id: "11", event: "delta", data: delta }).state;
+  const merged = prependHistory(latest.snapshot, older);
+  assert.equal(merged.messages.length, 4);
+  assert.equal(merged.messages.at(-1).content, "低通");
+  assert.equal(merged.throughSeq, "11");
+  assert.equal(merged.tailAnswerVersionId, answerId);
+  assert.equal(merged.activeGeneration, latest.snapshot.activeGeneration);
+  assert.equal(merged.contextUsage, latest.snapshot.contextUsage);
+  assert.deepEqual(merged.siblings, older.siblings);
+  assert.deepEqual(merged.sourceSummaries, older.sourceSummaries);
+  assert.equal(prependHistory(merged, older), null);
+  for (const changes of [
+    { sessionId: "different" },
+    { historyRevision: "9" },
+    { tailAnswerVersionId: "unrelated-answer" },
+    { messages: [{ ...older.messages[0], parentMessageId: answerId }, older.messages[1]] },
+  ])
+    assert.equal(prependHistory(latest.snapshot, { ...older, ...changes }), null);
+
+  const cached = { ...latest, snapshot: merged };
+  const refreshed = applyHttpSnapshot(cached, latest.snapshot).state;
+  assert.deepEqual(refreshed.snapshot.messages, merged.messages);
+  const switched = applyHttpSnapshot(cached, {
+    ...latest.snapshot,
+    historyRevision: "12",
+    tailAnswerVersionId: "other",
+    messages: [latest.snapshot.messages[0], { ...latest.snapshot.messages[1], messageId: "other" }],
+  }).state;
+  assert.equal(switched.snapshot.messages.length, 2);
+});
+
+function pagedConversation() {
+  const live = streamingConversation();
+  live.snapshot.messages[0].parentMessageId = "previous";
+  const page = (throughSeq, tokens) =>
+    completedSnapshot({
+      sessionId: live.snapshot.sessionId,
+      historyRevision: live.snapshot.historyRevision,
+      throughSeq,
+      tailAnswerVersionId: "previous",
+      messages: [
+        { role: "USER", messageId: "older", parentMessageId: null },
+        {
+          role: "ASSISTANT",
+          messageId: "previous",
+          parentMessageId: "older",
+          queryTokenUsage: knownUsage(tokens, 1, 0),
+        },
+      ],
+    });
+  return { live, page };
+}
+
+test("an unloaded usage update overtaking HTTP retries just that page, not later text deltas", async () => {
+  const { live, page } = pagedConversation();
+  let state = live;
+  let reads = 0;
+  await readHistoryPage(
+    async () => {
+      reads++;
+      if (reads === 1) {
+        state = applyStreamEvent(state, {
+          event: "query_usage_updated",
+          id: "11",
+          data: { answerVersionId: "previous", queryTokenUsage: knownUsage(42, 1, 0) },
+        }).state;
+        return page("10", 1);
+      }
+      state = applyStreamEvent(state, { event: "delta", id: "12", data: delta }).state;
+      return page("11", 42);
+    },
+    () => state,
+    (next) => {
+      state = next;
+    },
+  );
+  assert.equal(reads, 2);
+  assert.equal(state.snapshot.messages[1].queryTokenUsage.inputTokens, 42);
+  assert.equal(state.watermark, "12");
+  assert.equal(state.snapshot.throughSeq, "12");
+  assert.equal(state.snapshot.messages.at(-1).content, "低通");
+});
+
+test("a reconnect gap evicts cached usage and rejects a pre-gap page without moving the watermark", async () => {
+  const { live, page } = pagedConversation();
+  const cached = { ...live, snapshot: prependHistory(live.snapshot, page("10", 1)) };
+  const tail = { ...live.snapshot, throughSeq: "11" };
+  let state = applyStreamEvent(cached, { event: "snapshot", id: "11", data: tail }).state;
+  assert.deepEqual(state.snapshot.messages, tail.messages);
+  assert.equal(state.historyFloor, "11");
+  const read = (fetch) =>
+    readHistoryPage(
+      fetch,
+      () => state,
+      (next) => {
+        state = next;
+      },
+    );
+  let reads = 0;
+  await assert.rejects(
+    read(async () => {
+      reads++;
+      return page("10", 1);
+    }),
+    /Stale history page/,
+  );
+  assert.equal(reads, 2);
+  assert.equal(state.snapshot.messages.length, 2);
+  await read(async () => page("11", 63));
+  assert.equal(state.snapshot.messages[1].queryTokenUsage.inputTokens, 63);
+  const update = { event: "delta", id: "12", data: delta };
+  state = applyStreamEvent(state, update).state;
+  state = applyStreamEvent(state, update).state;
+  assert.equal(state.snapshot.messages.at(-1).content, "低通");
+  assert.equal(state.lastEventId, "12");
+});
+
+test("an older page ahead of SSE protects only its answers while the stream catches up", async () => {
+  const { live, page } = pagedConversation();
+  let state = live;
+  await readHistoryPage(
+    async () => page("13", 63),
+    () => state,
+    (next) => {
+      state = next;
+    },
+  );
+  assert.equal(state.watermark, "10");
+  const usage = (id, answerVersionId, tokens) => {
+    state = applyStreamEvent(state, {
+      event: "query_usage_updated",
+      id,
+      data: { answerVersionId, queryTokenUsage: knownUsage(tokens, 1, 0) },
+    }).state;
+  };
+  usage("11", "previous", 42);
+  assert.equal(state.snapshot.messages[1].queryTokenUsage.inputTokens, 63);
+  assert.equal(state.watermark, "11");
+  state = applyHttpSnapshot(state, { ...live.snapshot, throughSeq: "11" }).state;
+  usage("12", answerId, 5);
+  assert.equal(state.snapshot.messages.at(-1).queryTokenUsage.inputTokens, 5);
+  usage("13", "previous", 63);
+  assert.equal(state.snapshot.messages[1].queryTokenUsage.inputTokens, 63);
+  usage("14", "previous", 81);
+  assert.equal(state.snapshot.messages[1].queryTokenUsage.inputTokens, 81);
+  assert.equal(state.lastEventId, "14");
 });

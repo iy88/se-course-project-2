@@ -9562,7 +9562,7 @@
       "get": {
         "operationId": "getQaSession",
         "summary": "QA-05 read owned QA session snapshot",
-        "description": "Read the current path snapshot and sibling navigation. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose one raw thinking field (null when the provider returned no thinking) and one raw content string. Every assistant message carries its frozen generationOptions, and the snapshot always exposes verified generationOptionsCapabilities for new inputs.",
+        "description": "Read at most 20 turns ending at the current or selected answer, with page-local citations and sibling navigation. To load older turns, pass the first question’s non-null parentMessageId as answerVersionId. Historical pages do not replace live session metadata or advance the event cursor. answerVersionId selects a historical branch view without changing the active pointer. Assistant messages expose one raw thinking field (null when the provider returned no thinking) and one raw content string. Every assistant message carries its frozen generationOptions, and the snapshot always exposes verified generationOptionsCapabilities for new inputs.",
         "security": [
           {
             "session": []
@@ -9789,7 +9789,7 @@
       "get": {
         "operationId": "streamQaSessionEvents",
         "summary": "QA-03 subscribe QA session SSE",
-        "description": "On initial connection and reconnect, send the current cumulative snapshot first. Validate Last-Event-ID when supplied. Resume after the snapshot sequence regardless of the client cursor. Recheck ownership and deletion watermark before each batch. snapshot replaces accumulated state; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. Closing the connection does not cancel generation.",
+        "description": "With X-QA-Stream-Mode set to incremental, open, reconnect and gap recovery send only sync with the current sequence and historyRevision. A path change sends sync with its sequence and empty data. Refresh the latest HTTP page only when behind, including a revision change at the same sequence. Without this header snapshot and path_changed carry at most 20 turns. Validate Last-Event-ID when supplied. Resume after the snapshot sequence regardless of the client cursor. Recheck ownership and deletion watermark before each batch. snapshot replaces the latest page; sources precedes the first delta on either channel; delta appends raw text to THINKING or CONTENT with decimal ids; completed/failed carry final usage, context and the valid finalCitations subset; query_usage_updated replaces usage for an answer; subscription_closed has no id or private payload. Closing the connection does not cancel generation.",
         "security": [
           {
             "session": []
@@ -9815,6 +9815,17 @@
               "type": "string",
               "pattern": "^(0|[1-9][0-9]*)$",
               "description": "Unsigned decimal integer encoded as a string."
+            }
+          },
+          {
+            "name": "X-QA-Stream-Mode",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "incremental"
+              ]
             }
           }
         ],
@@ -20410,14 +20421,16 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/QaMessage"
-            }
+            },
+            "maxItems": 40,
+            "description": "Up to 20 consecutive question/answer pairs in chronological order. The first question’s parentMessageId is the inclusive answerVersionId cursor for the preceding page, or null at the root."
           },
           "sourceSummaries": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CitationView"
             },
-            "description": "Full answer-basis citation views for the snapshot path, each with a stable answer-scoped ordinal; finalCitations on terminal events is only the cited subset."
+            "description": "Full answer-basis citation views for the returned page, each with a stable answer-scoped ordinal; finalCitations on terminal events is only the cited subset."
           },
           "contextUsage": {
             "$ref": "#/components/schemas/ContextUsage"
@@ -21169,6 +21182,7 @@
       "QaSseEventName": {
         "type": "string",
         "enum": [
+          "sync",
           "snapshot",
           "path_changed",
           "sources",
@@ -21179,6 +21193,37 @@
           "session_deleted",
           "subscription_closed"
         ]
+      },
+      "QaSseSyncEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "event",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Unsigned decimal integer encoded as a string."
+          },
+          "event": {
+            "type": "string",
+            "const": "sync"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "historyRevision": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$",
+                "description": "Unsigned decimal integer encoded as a string."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
       },
       "QaSseSnapshotEvent": {
         "type": "object",
@@ -21582,6 +21627,9 @@
       },
       "QaSseEvent": {
         "oneOf": [
+          {
+            "$ref": "#/components/schemas/QaSseSyncEvent"
+          },
           {
             "$ref": "#/components/schemas/QaSseSnapshotEvent"
           },

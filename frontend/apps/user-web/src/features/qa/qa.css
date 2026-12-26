@@ -1543,11 +1543,6 @@
     inset-inline-start: var(--composer-inset);
     bottom: var(--composer-inset);
   }
-
-  .qa-attach-button {
-    background: var(--brand-50);
-    color: var(--brand-strong);
-  }
 }
 
 @media (min-width: 761px) {

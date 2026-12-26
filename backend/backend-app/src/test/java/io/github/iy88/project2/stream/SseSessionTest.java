@@ -70,6 +70,31 @@ class SseSessionTest {
     }
 
     @Test
+    void incrementalOpenPathChangeAndGapNeverSendHistoryOrReadASnapshot() {
+        when(reads.readStreamCursor(actorId, sessionId))
+                .thenReturn(new QaPorts.StreamCursor(stamp(2), 5), new QaPorts.StreamCursor(stamp(2), 12));
+        StreamEvent change = new StreamEvent(6, StreamEvents.PATH_CHANGED, null,
+                "{\"messages\":[\"old history\"]}", clock.instant());
+        StreamEvent delta = new StreamEvent(7, StreamEvents.DELTA, UUID.randomUUID(),
+                "{\"textAppend\":\"新内容\"}", clock.instant());
+        when(stream.readAfter(sessionId, 5, 10, 2)).thenReturn(StreamReader.Result.of(List.of(change, delta)));
+        when(stream.readAfter(sessionId, 7, 10, 2)).thenReturn(StreamReader.Result.gapFound());
+        try (SseSession session = service.open(actorId, sessionId, transport, () -> true, true)) {
+            session.pump();
+            session.drain();
+            hub.signal(sessionId, 12);
+            session.pump();
+            session.drain();
+            assertThat(transport.frames).extracting(SseFrame::event)
+                    .containsExactly("sync", "sync", "delta", "sync");
+            assertThat(transport.frames).extracting(SseFrame::id).containsExactly("5", "6", "7", "12");
+            assertThat(transport.frames).extracting(SseFrame::data)
+                    .containsExactly("{\"historyRevision\":\"1\"}", "{}", delta.data(), "{\"historyRevision\":\"1\"}");
+            verify(reads, never()).readConsistentSnapshot(any(), any(), any());
+        }
+    }
+
+    @Test
     void sendsSnapshotThenOrderedBusinessEventsAndHeartbeatComments() {
         SseSession session = service.open(actorId, sessionId, transport, () -> true);
         StreamEvent delta = new StreamEvent(6, StreamEvents.DELTA, UUID.randomUUID(),

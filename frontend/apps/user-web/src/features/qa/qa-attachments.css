@@ -21,6 +21,10 @@
 
 .qa-tool-hint.qa-attachment-hint {
   max-width: min(27rem, 100vw - 4rem);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 4px 16px rgb(16 32 58 / 10%);
   text-wrap: balance;
 }
 
@@ -29,12 +33,17 @@
   height: 20px;
 }
 
-.qa-attachment-picker-tools .qa-attach-button:is(:hover, :focus-visible):not(:disabled) {
-  cursor: pointer;
+.qa-attachment-picker-tools .qa-attach-button:focus-visible {
+  background: transparent;
+}
+
+.qa-attachment-picker-tools .qa-attach-button:hover:not(:disabled),
+.qa-attachment-picker:has(.qa-selected-attachments) .qa-attach-button {
   background: var(--brand-50);
   color: var(--brand-strong);
 }
 
+.qa-attach-button:focus-visible,
 .qa-attachment-card-name:focus-visible,
 .qa-attachment-remove:focus-visible {
   outline: 2px solid var(--brand);

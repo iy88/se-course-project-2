@@ -8,6 +8,7 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -139,7 +140,8 @@ public class QaSessionService implements ApplicationEventPublisherAware {
         return new QaViews.SessionPage(items, page, size, repo.ownedSessionCount(actorId));
     }
 
-    @Transactional(readOnly = true)
+    // Keep the page and its stream position consistent while a worker is appending deltas.
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public QaViews.SessionSnapshot getSession(UUID actorId, UUID sessionId, UUID answerVersionId) {
         QaSessionEntity session = requireOwned(actorId, sessionId);
         return snapshots.snapshot(session, answerVersionId, actorId);

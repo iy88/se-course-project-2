@@ -72,6 +72,53 @@ class QaUnitTest {
     }
 
     @Test
+    void displayPagesStopAtTwentyTurnsWhileGenerationKeepsTheFullBranch() {
+        Instant now = Instant.now();
+        UUID id = UUID.randomUUID();
+        QaSessionEntity session = QaSessionEntity.create(id, UUID.randomUUID(), "DIRECT",
+                "{\"type\":\"DIRECT\",\"titleSnapshots\":{}}", null, null, null, now);
+        QaRepository repo = mock(QaRepository.class);
+        QaPorts.ContentReader content = mock(QaPorts.ContentReader.class);
+        QaPorts.GenerationOptionsReader options = mock(QaPorts.GenerationOptionsReader.class);
+        var policy = QaGenerationOptions.Policy.dashScopeVerified();
+        var frozen = QaGenerationOptions.view(QaGenerationOptions.resolve(null, policy));
+        when(options.capabilities()).thenReturn(QaGenerationOptions.capabilities(policy));
+        Map<UUID, QaViews.GenerationOptionsView> views = new java.util.HashMap<>();
+        for (int turn = 1; turn <= 43; turn++) {
+            UUID q = UUID.randomUUID();
+            UUID a = UUID.randomUUID();
+            var question = QaQuestionVersionEntity.create(q, id, q, 1, session.activeAnswerId, "Q" + turn, now);
+            var answer = QaAnswerVersionEntity.create(a, id, q, 1, now);
+            answer.state = "COMPLETED";
+            when(repo.findQuestionIncludingDeleted(id, q)).thenReturn(Optional.of(question));
+            when(repo.findAnswerIncludingDeleted(id, a)).thenReturn(Optional.of(answer));
+            when(content.readAnswerContent(a)).thenReturn(new QaPorts.AnswerContent(a, null, "A" + turn));
+            views.put(a, frozen);
+            session.activeAnswerId = a;
+        }
+        when(options.readByAnswers(any())).thenReturn(views);
+        var assembler = new QaSnapshotAssembler(repo, content, new QaTestDoubles.FakeUsageProjection(),
+                new QaTestDoubles.FakeContextMeter(), new QaTestDoubles.FakeAttachments(), options);
+        UUID cursor = null;
+        for (int first : List.of(24, 4, 1)) {
+            var page = assembler.snapshot(session, cursor, session.ownerId);
+            assertThat(page.messages()).hasSize(first == 1 ? 6 : 40);
+            var question = (QaViews.UserMessageView) page.messages().getFirst();
+            assertThat(question.text()).isEqualTo("Q" + first);
+            assertThat(page.tailAnswerVersionId()).isEqualTo(cursor == null ? session.activeAnswerId : cursor);
+            cursor = question.parentMessageId();
+            if (first == 24) {
+                verify(repo, org.mockito.Mockito.never()).findAnswerIncludingDeleted(id, cursor);
+                verify(content, org.mockito.Mockito.times(20)).readAnswerContent(any());
+            }
+        }
+        assertThat(cursor).isNull();
+        assertThat(assembler.pathEntries(session, session.activeAnswerId, true)).hasSize(43);
+        assertThatThrownBy(() -> assembler.snapshot(session, UUID.randomUUID(), session.ownerId))
+                .isInstanceOfSatisfying(QaFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
+    }
+
+    @Test
     void queuedAnswerSnapshotRequiresRealProjectionsAndAllowsEmptyOutput() {
         UUID sessionId = UUID.randomUUID();
         UUID ownerId = UUID.randomUUID();

@@ -519,6 +519,80 @@ class QaFlowIT {
                         failure -> assertThat(failure.code()).isEqualTo("GENERATION_IN_PROGRESS"));
     }
 
+    private UUID seedLongSession(UUID sessionId) {
+        UUID tail = null;
+        for (int turn = 1; turn <= 22; turn++) {
+            var accepted = ask(sessionId, "问题 " + turn, tail, Integer.toString(2 * (turn - 1)));
+            tail = accepted.answerVersionId();
+            fixture.complete(sessionId, tail, "COMPLETED", null);
+            fixture.content.put(tail, null, "回答 " + turn, List.of(citation(tail)));
+        }
+        return tail;
+    }
+
+    @Test
+    void pagesByAnswerWithoutChangingActiveBranchOrTruncatingGenerationContext() {
+        UUID sessionId = createDirect(fixture.service).sessionId();
+        var tail = seedLongSession(sessionId);
+        var service = fixture.service;
+        var latest = service.getSession(OWNER, sessionId, null);
+        assertThat(latest.messages()).hasSize(40);
+        assertThat(latest.sourceSummaries()).hasSize(20);
+        var first = (QaViews.UserMessageView) latest.messages().getFirst();
+        assertThat(first.text()).isEqualTo("问题 3");
+        UUID cursor = first.parentMessageId();
+        var older = service.getSession(OWNER, sessionId, cursor);
+        assertThat(older.tailAnswerVersionId()).isEqualTo(cursor);
+        assertThat(older.messages()).hasSize(4);
+        assertThat(older.sourceSummaries()).hasSize(2);
+        assertThat(((QaViews.UserMessageView) older.messages().getFirst()).parentMessageId()).isNull();
+        assertThat(service.getSession(OWNER, sessionId, null).tailAnswerVersionId()).isEqualTo(tail);
+        assertThat(fixture.ports.readStreamCursor(OWNER, sessionId).access().historyRevision()).isEqualTo(44);
+        assertThatThrownBy(() -> service.getSession(OTHER, sessionId, cursor))
+                .isInstanceOfSatisfying(QaFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
+        assertThatThrownBy(() -> fixture.ports.readStreamCursor(OTHER, sessionId))
+                .isInstanceOfSatisfying(QaFailure.class, failure -> assertThat(failure.status()).isEqualTo(404));
+        ask(sessionId, "继续", tail, latest.historyRevision());
+        assertThat(fixture.intake.createdFor(sessionId).getLast().orderedContext()).hasSize(45);
+    }
+
+    @Test
+    void resumesPagedSessionOnAnotherInstanceAfterMissingUsage() {
+        var session = createDirect(fixture.service).sessionId();
+        seedLongSession(session);
+        var tail = fixture.service.getSession(OWNER, session, null);
+        var cursor = ((QaViews.UserMessageView) tail.messages().getFirst()).parentMessageId();
+        var earlier = fixture.service.getSession(OWNER, session, cursor);
+        var writer = new QaPageStreamFixture(fixture);
+        try (var original = writer.subscribe(OWNER, session)) {
+            original.drain();
+            writer.assertCheckpoint(tail);
+        }
+        try (var other = QaPersistenceIT.Fixture.open(fixture.dataSource, fixture.intake, fixture.activityRoute)) {
+            var reader = new QaPageStreamFixture(other);
+            var usage = new QaViews.QueryTokenUsage(42L, 3L, 0L, "KNOWN", "KNOWN", "KNOWN");
+            other.usage.put(cursor, usage);
+            writer.appendUsage(session, cursor, usage);
+            try (var resumed = reader.subscribe(OWNER, session)) {
+                resumed.drain();
+                var recovered = other.service.getSession(OWNER, session, null);
+                reader.assertCheckpoint(recovered);
+                assertThat(recovered.messages()).hasSize(40);
+                assertThat(recovered.historyRevision()).isEqualTo(earlier.historyRevision());
+                assertThat(Long.parseLong(recovered.throughSeq()))
+                        .isEqualTo(Long.parseLong(earlier.throughSeq()) + 1);
+                var refreshed = other.service.getSession(OWNER, session, cursor);
+                assertThat(refreshed.messages()).hasSize(4);
+                assertThat(refreshed.throughSeq()).isEqualTo(recovered.throughSeq());
+                assertThat(((QaViews.AssistantMessageView) refreshed.messages().getLast()).queryTokenUsage())
+                        .isEqualTo(usage);
+                writer.appendUsage(session, cursor, new QaViews.QueryTokenUsage(
+                        43L, 4L, 0L, "KNOWN", "KNOWN", "KNOWN"));
+                reader.drainTwice(resumed, session, Long.parseLong(recovered.throughSeq()) + 1);
+            }
+        }
+    }
+
     @Test
     void completesAnswerAndAppendsStalePathAskWithRefresh() {
         QaSessionService service = fixture.service;

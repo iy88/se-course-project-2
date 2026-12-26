@@ -86,7 +86,7 @@ function usePendingTitleRefresh(
   archived: boolean,
   invalidateHistory: () => void,
 ) {
-  const firstAnswer = snapshot?.messages[1];
+  const firstAnswer = snapshot?.messages[0]?.parentMessageId ? null : snapshot?.messages[1];
   const titlePendingSince =
     firstAnswer?.role === "ASSISTANT" &&
     firstAnswer.status === "COMPLETED" &&

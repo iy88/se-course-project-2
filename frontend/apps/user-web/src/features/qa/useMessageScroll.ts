@@ -7,6 +7,7 @@ export function useMessageScroll(
   activeSessionId: string | null,
 ) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const jumpRef = useRef<(() => void) | null>(null);
   const [atBottom, setAtBottom] = useState(true);
   const atBottomRef = useRef(true);
   const loadedSessionRef = useRef<string | null>(null);
@@ -17,7 +18,6 @@ export function useMessageScroll(
     if (!container || !snapshot) return;
     if (loadedSessionRef.current !== activeSessionId) {
       loadedSessionRef.current = activeSessionId;
-      container.scrollTop = container.scrollHeight;
       atBottomRef.current = true;
       setAtBottom(true);
       return;
@@ -44,13 +44,11 @@ export function useMessageScroll(
   }
 
   function jumpToLatest() {
-    const container = scrollRef.current;
-    if (!container) return;
-    container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
+    jumpRef.current?.();
     atBottomRef.current = true;
     setAtBottom(true);
   }
 
   const showJump = !atBottom && snapshot !== null && snapshot.messages.length > 0;
-  return { scrollRef, showJump, onScroll, jumpToLatest };
+  return { scrollRef, jumpRef, showJump, onScroll, jumpToLatest };
 }

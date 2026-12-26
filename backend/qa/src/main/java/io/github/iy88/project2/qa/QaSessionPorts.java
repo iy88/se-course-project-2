@@ -130,18 +130,32 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
     @Transactional
     public QaPorts.ConsistentSnapshot readConsistentSnapshot(UUID actorId, UUID sessionId,
             UUID answerVersionId) {
+        QaSessionEntity session = ownedSharedSession(actorId, sessionId);
+        QaViews.SessionSnapshot snapshot = snapshots.snapshot(session, answerVersionId, actorId);
+        return new QaPorts.ConsistentSnapshot(snapshot, stamp(session), session.streamSeq);
+    }
+
+    @Override
+    @Transactional
+    public QaPorts.StreamCursor readStreamCursor(UUID actorId, UUID sessionId) {
+        QaSessionEntity session = ownedSharedSession(actorId, sessionId);
+        return new QaPorts.StreamCursor(stamp(session), session.streamSeq);
+    }
+
+    private QaSessionEntity ownedSharedSession(UUID actorId, UUID sessionId) {
         if (sessionId == null) {
             throw QaFailure.notFound();
         }
         // Serialize against writers through the session row so snapshot, watermark and delete
         // revision all belong to one consistent view.
-        QaSessionEntity session = repo.findSessionShared(sessionId)
+        return repo.findSessionShared(sessionId)
                 .filter(item -> item.ownedBy(actorId) && item.deletedAt == null)
                 .orElseThrow(QaFailure::notFound);
-        QaViews.SessionSnapshot snapshot = snapshots.snapshot(session, answerVersionId, actorId);
-        QaPorts.AccessStamp access = new QaPorts.AccessStamp(session.ownerId,
-                session.lastMessageDeleteRevision, session.historyRevision);
-        return new QaPorts.ConsistentSnapshot(snapshot, access, session.streamSeq);
+    }
+
+    private static QaPorts.AccessStamp stamp(QaSessionEntity session) {
+        return new QaPorts.AccessStamp(session.ownerId, session.lastMessageDeleteRevision,
+                session.historyRevision);
     }
 
     @Override
@@ -150,8 +164,7 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
         QaSessionEntity session = repo.findSession(sessionId)
                 .filter(item -> item.ownedBy(actorId) && item.deletedAt == null)
                 .orElseThrow(QaFailure::notFound);
-        return new QaPorts.AccessStamp(session.ownerId, session.lastMessageDeleteRevision,
-                session.historyRevision);
+        return stamp(session);
     }
 
     @Override

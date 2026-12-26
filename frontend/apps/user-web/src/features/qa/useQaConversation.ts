@@ -12,6 +12,7 @@ import {
 import { applyHttpSnapshot, type QaConversationState } from "./stream";
 import type { QaStreamHandle } from "./sse-client";
 import type { QaSessionSnapshot, QaSseStatus } from "./types";
+import { useOlderMessages } from "./useOlderMessages";
 
 type ConnectionArgs = {
   queryClient: ReturnType<typeof useQueryClient>;
@@ -91,6 +92,7 @@ function useConversationConnection(args: ConnectionArgs) {
       });
     return () => {
       cancellation.cancelled = true;
+      cancellation.controller.abort();
       verification.id += 1;
       epochRef.current += 1;
       streamRef.current?.close();
@@ -167,9 +169,16 @@ export function useQaConversation(
     setters,
   });
 
+  const olderMessages = useOlderMessages(
+    conversation?.snapshot ?? null,
+    conversationRef,
+    epochRef,
+    updateConversation,
+  );
   const reload = useCallback(() => setReloadTick((value) => value + 1), []);
   return {
     conversation,
+    olderMessages,
     snapshot: conversation?.snapshot ?? null,
     watermark: conversation?.watermark ?? "0",
     answerNotices: conversation?.answerNotices ?? {},

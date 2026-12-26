@@ -1,3 +1,4 @@
+import { ApiError } from "@project2/api-client";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   clearProtectedCaches,
@@ -13,7 +14,7 @@ import { applyHttpSnapshot, applyStreamEvent, type QaConversationState } from ".
 import { markQaPerformance, measureQaPerformance } from "./telemetry";
 import type { QaSseStatus } from "./types";
 
-export type Cancellation = { cancelled: boolean };
+export type Cancellation = { cancelled: boolean; controller: AbortController };
 
 export type StreamCallbacks = {
   update: (state: QaConversationState) => void;
@@ -108,19 +109,66 @@ function dispatchStreamEvent(
   return "continue" as const;
 }
 
+function needsPage(current: QaConversationState, event: StreamEvent) {
+  if (event.id === null || !/^[0-9]+$/u.test(event.id)) throw new Error("Invalid sync cursor");
+  const revision = (event.data as { historyRevision?: string } | null)?.historyRevision;
+  return (
+    BigInt(event.id) > BigInt(current.watermark) ||
+    (revision !== undefined && BigInt(revision) > BigInt(current.snapshot.historyRevision))
+  );
+}
+
+// Only a contiguous path notification proves that no usage event was skipped.
+// Checkpoints carry historyRevision and may span arbitrary events during a disconnect.
+function isSinglePathChange(current: QaConversationState, event: StreamEvent, throughSeq: string) {
+  return (
+    event.id === throughSeq &&
+    BigInt(throughSeq) === BigInt(current.watermark) + 1n &&
+    (event.data as { historyRevision?: string } | null)?.historyRevision === undefined
+  );
+}
+
+function syncFailure(callbacks: StreamCallbacks, error: unknown) {
+  if (!(error instanceof ApiError)) throw error;
+  if (error.status === 401) callbacks.onUnauthorized();
+  else if ([403, 404, 410].includes(error.status ?? 0))
+    callbacks.onAccessLost("会话不可用或已失效。");
+  else throw error;
+  return "stop" as const;
+}
+
 export function streamEventHandler(
   callbacks: StreamCallbacks,
   conversationRef: { current: QaConversationState | null },
   streamRef: { current: QaStreamHandle | null },
   cancellation: Cancellation,
 ) {
-  return (event: StreamEvent, generation: number) => {
-    if (cancellation.cancelled || streamRef.current?.generation() !== generation) {
-      return "continue" as const;
-    }
+  return async (event: StreamEvent, generation: number, signal: AbortSignal) => {
+    const stale = () =>
+      signal.aborted || cancellation.cancelled || streamRef.current?.generation() !== generation;
     const current = conversationRef.current;
-    if (!current) return "continue" as const;
-    return dispatchStreamEvent(callbacks, current, event);
+    if (stale() || !current) return "continue" as const;
+    if (event.event !== "sync") return dispatchStreamEvent(callbacks, current, event);
+    if (needsPage(current, event)) {
+      try {
+        const page = await api.qa.getSession(current.snapshot.sessionId, undefined, signal);
+        const latest = conversationRef.current;
+        if (stale() || !latest) return "continue" as const;
+        const decision = dispatchStreamEvent(callbacks, latest, {
+          event: isSinglePathChange(latest, event, page.throughSeq) ? "path_changed" : "snapshot",
+          id: page.throughSeq,
+          data: page,
+        });
+        if (conversationRef.current && needsPage(conversationRef.current, event))
+          return "reconnect" as const;
+        return decision;
+      } catch (error) {
+        if (stale()) return "continue" as const;
+        return syncFailure(callbacks, error);
+      }
+    }
+    observeStreamEvent(callbacks, "snapshot");
+    return "continue" as const;
   };
 }
 
@@ -133,7 +181,10 @@ export async function openSession(
   epochRef: { current: number },
   sessionEpoch: number,
 ) {
-  const snapshot = await api.qa.getSession(sessionId);
+  // StrictMode replays setup and cleanup synchronously. Only start the surviving request.
+  await Promise.resolve();
+  if (cancellation.cancelled || epochRef.current !== sessionEpoch) return;
+  const snapshot = await api.qa.getSession(sessionId, undefined, cancellation.controller.signal);
   if (cancellation.cancelled || epochRef.current !== sessionEpoch) return;
   const applied = applyHttpSnapshot(conversationRef.current, snapshot);
   const initial = applied.state;
@@ -172,7 +223,11 @@ async function verifyAfterClose(context: VerifyContext) {
       context.onLost();
       return;
     }
-    const snapshot = await api.qa.getSession(context.sessionId);
+    const snapshot = await api.qa.getSession(
+      context.sessionId,
+      undefined,
+      context.cancellation.controller.signal,
+    );
     if (context.cancellation.cancelled || !context.isCurrent()) return;
     const restored = applyHttpSnapshot(context.priorState, snapshot);
     context.onRestore(
@@ -298,7 +353,7 @@ export function beginConversation(args: {
   args.streamRef.current?.close();
   args.streamRef.current = null;
   return {
-    cancellation: { cancelled: false } as Cancellation,
+    cancellation: { cancelled: false, controller: new AbortController() },
     verification: { id: 0 },
     sessionEpoch: args.epochRef.current,
     clearConversation: () => {

@@ -46,7 +46,7 @@ export function ComposerToolbar({
           连接中断，正在重连…
         </span>
       ) : null}
-      <ContextRing usage={contextUsage} />
+      {contextUsage ? <ContextRing usage={contextUsage} /> : null}
       {generationOptions}
       <button
         type="button"

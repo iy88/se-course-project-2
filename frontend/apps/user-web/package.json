@@ -2,6 +2,9 @@
   "name": "user-web",
   "private": true,
   "type": "module",
+  "imports": {
+    "#qa-message-pages": "./src/features/qa/message-pages.ts"
+  },
   "scripts": {
     "dev": "node ../../dev.mjs",
     "build": "rsbuild build --mode production --no-env && node pwa/build.mjs",

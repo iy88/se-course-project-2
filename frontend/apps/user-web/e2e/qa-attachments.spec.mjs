@@ -121,6 +121,10 @@ test("窄屏首问上传失败、重试和移除附件时输入区保持原位",
   const send = page.locator(".qa-send-button");
   const positions = async () => Promise.all([editor.boundingBox(), send.boundingBox()]);
   await editor.fill("请总结这份笔记");
+  const attach = page.getByRole("button", { name: "添加附件" });
+  const usage = page.getByRole("button", { name: /上下文用量/ });
+  await expect(usage).toHaveCount(0);
+  await expect(attach).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   const initial = await positions();
   qa.failNextUpload();
   await page.locator("input[type=file]").setInputFiles({
@@ -143,6 +147,8 @@ test("窄屏首问上传失败、重试和移除附件时输入区保持原位",
   await expect(filename).toHaveAttribute("target", "_blank");
   await expect(filename).toHaveCSS("text-decoration-line", "none");
   await filename.hover();
+  await expect(usage).toHaveCount(0);
+  await expect(attach).toHaveCSS("background-color", "rgb(234, 243, 255)");
   await expect(filename).toHaveCSS("text-decoration-line", "underline");
   await filename.focus();
   await page.keyboard.press("Tab");
@@ -151,6 +157,7 @@ test("窄屏首问上传失败、重试和移除附件时输入区保持原位",
   await remove.click();
   await expect(remove).toHaveCount(0);
   await expect(editor).toHaveValue("请总结这份笔记");
+  await expect(attach).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   expect(await positions()).toEqual(initial);
 });
 

@@ -480,6 +480,8 @@ public interface QaPorts {
                 String failureCode, Instant endedAt);
     }
 
+    record StreamCursor(AccessStamp access, long throughSeq) { }
+
     record AccessStamp(UUID ownerId, long deleteRevision, long historyRevision) { }
 
     record FrozenMessage(String role, UUID versionId, String text, List<AttachmentRef> attachments) { }
@@ -515,6 +517,9 @@ public interface QaPorts {
         FrozenPath readFrozenPath(UUID generationId, UUID sessionId, List<MessageRef> orderedRefs);
 
         FrozenPath readCurrentPath(UUID sessionId, List<MessageRef> orderedRefs);
+
+        /** Reads the authorized stream position without loading message bodies. */
+        StreamCursor readStreamCursor(UUID actorId, UUID sessionId);
 
         /** Reads snapshot and access stamp in one consistent view. */
         ConsistentSnapshot readConsistentSnapshot(UUID actorId, UUID sessionId, UUID answerVersionId);
