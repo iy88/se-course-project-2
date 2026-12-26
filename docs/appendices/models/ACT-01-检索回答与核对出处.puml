@@ -1,6 +1,6 @@
 @startuml ACT-01
-' Version: 0.1.4
-' Version-Datetime: 2026-12-24T10:08:07+08:00
+' Version: 0.1.5
+' Version-Datetime: 2026-12-26T19:53:29+08:00
 skinparam defaultFontName "PingFang SC"
 skinparam dpi 200
 skinparam shadowing false
@@ -15,7 +15,7 @@ title ACT-01 检索回答与核对出处
 |学生|
 start
 :注册或登录学生账户;
-:从课程进入或直接提问;
+:独立提问，或从课程、节、资料发起问答;
 
 |系统|
 label 检索与生成
@@ -23,7 +23,8 @@ if (历史依赖已确认失效？) then (是)
   :原会话归档为只读，保留历史依据;
   stop
 endif
-:跨课程检索具备有效上线绑定的当前可用资料;
+:核验当前资料版本和有效上线绑定;
+:独立问答可跨课检索\n其他入口限本课程、本节或指定资料版本;
 :流式呈现回答;
 
 if (生成是否失败?) then (是)
@@ -62,7 +63,7 @@ if (历史资料或附件已确认失效？) then (是)
   :原会话归档为只读，保留原消息和来源;
   stop
 endif
-:结合原对话重新检索符合访问条件的资料;
+:在原会话范围内重新检索符合条件的资料;
 if (新回答依据是否与旧回答不同?) then (是)
   :提示依据变化;
 endif

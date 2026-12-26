@@ -1,6 +1,6 @@
 <!--
 Version: 0.1.11
-Version-Datetime: 2026-12-24T10:32:38+08:00
+Version-Datetime: 2026-12-26T19:54:24+08:00
 -->
 
 # 图源渲染索引
@@ -9,7 +9,7 @@ PNG 使用单一字体 PingFang SC（苹方），中文与西文均按该字体�
 
 | 图名称 | 可编辑源文件 | PNG | 像素尺寸 | DPI |
 |---|---|---|---|---|
-| ACT-01-检索回答与核对出处 | [PlantUML](../../appendices/models/ACT-01-检索回答与核对出处.puml) | [PNG](ACT-01-检索回答与核对出处.png) | 2719 × 4759 | 200 |
+| ACT-01-检索回答与核对出处 | [PlantUML](../../appendices/models/ACT-01-检索回答与核对出处.puml) | [PNG](ACT-01-检索回答与核对出处.png) | 2705 × 4918 | 200 |
 | ACT-02-资料供给与课程开放 | [PlantUML](../../appendices/models/ACT-02-资料供给与课程开放.puml) | [PNG](ACT-02-资料供给与课程开放.png) | 3744 × 4772 | 200 |
 | ACT-03-反馈处理与共享资料修订 | [PlantUML](../../appendices/models/ACT-03-反馈处理与共享资料修订.puml) | [PNG](ACT-03-反馈处理与共享资料修订.png) | 3838 × 3460 | 200 |
 | CL-01-资料-版本-引用-回答-会话 | [PlantUML](../../appendices/models/CL-01-资料-版本-引用-回答-会话.puml) | [PNG](CL-01-资料-版本-引用-回答-会话.png) | 2200 × 2782 | 200 |

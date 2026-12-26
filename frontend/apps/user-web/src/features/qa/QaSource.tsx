@@ -33,10 +33,17 @@ type Source = (typeof scopes)[keyof typeof scopes] & {
   backLabel: string;
 };
 
-const QaSourceContext = createContext<Source | null>(null);
+const QaSourceContext = createContext<{
+  source: Source | null;
+  originType?: QaOrigin["type"];
+}>({ source: null });
 
 export function useQaSource() {
-  return useContext(QaSourceContext);
+  return useContext(QaSourceContext).source;
+}
+
+export function useQaOriginType() {
+  return useContext(QaSourceContext).originType;
 }
 
 // Resolve display names only. The server validates the origin on the first send or upload.
@@ -146,5 +153,8 @@ export function QaSourceProvider({
         titleSnapshots: titles.data,
       };
   const source = current ? describeSource(current, !origin && titles.isLoading) : null;
-  return <QaSourceContext.Provider value={source}>{children}</QaSourceContext.Provider>;
+  const originType = origin?.type ?? entry?.origin;
+  return (
+    <QaSourceContext.Provider value={{ source, originType }}>{children}</QaSourceContext.Provider>
+  );
 }

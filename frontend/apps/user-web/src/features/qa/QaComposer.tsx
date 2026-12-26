@@ -1,9 +1,10 @@
-import { type FormEvent, type KeyboardEvent } from "react";
+import { useId, type FormEvent, type KeyboardEvent } from "react";
 import type {
   AttachmentPickerProps,
   QaGenerationCapabilities,
   QaGenerationOptionsDraft,
 } from "@project2/api-client";
+import { useQaOriginType } from "./QaSource";
 import { ComposerInput } from "./ComposerInput";
 import type { ComposerError } from "./composer-actions";
 import { ComposerEditingBanner, ComposerErrorBanner } from "./ComposerPanels";
@@ -13,6 +14,13 @@ import type { QaComponents } from "./component-types";
 import type { QaAttachmentView, QaContextUsage, QaSseStatus } from "./types";
 import { useComposerEditor } from "./useComposerEditor";
 import { useComposerOptions } from "./useComposerOptions";
+
+const retrievalScopes = {
+  DIRECT: "全部可用课程资料",
+  COURSE: "仅本课程资料",
+  SECTION: "仅本小节资料",
+  MATERIAL: "仅当前资料",
+} as const;
 
 export type QaComposerProps = {
   sessionId: string | null;
@@ -77,6 +85,8 @@ export function QaComposer({
   capabilities,
 }: QaComposerProps) {
   const AttachmentPicker = components.AttachmentPicker;
+  const originType = useQaOriginType();
+  const scopeId = useId();
   const editor = useComposerEditor(draft, editing);
   const { effectiveOptions, updateOptions } = useComposerOptions(
     options,
@@ -117,10 +127,26 @@ export function QaComposer({
         focusDraft={editor.focusDraft}
         onEditRejectedAnswer={onEditRejectedAnswer}
       />
+      {originType ? (
+        <p
+          id={scopeId}
+          className="qa-retrieval-scope"
+          title={
+            originType === "DIRECT" ? undefined : "追问沿用此范围。如需跨课程检索，请新建问答。"
+          }
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="7" />
+            <path d="m16 16 5 5" />
+          </svg>
+          本会话检索范围：{retrievalScopes[originType]}
+        </p>
+      ) : null}
       <div className={`qa-composer-box${editing ? " is-editing" : ""}`}>
         {editing ? <ComposerEditingBanner onCancelEdit={onCancelEdit} /> : null}
         <AttachmentPicker {...pickerProps} />
         <ComposerInput
+          scopeId={originType ? scopeId : undefined}
           draft={draft}
           preview={editor.preview}
           editing={editing}
