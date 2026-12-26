@@ -1,5 +1,7 @@
 package io.github.iy88.project2.search.index;
 
+import io.github.iy88.project2.contracts.course.PublicationPort;
+import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -30,6 +32,34 @@ public class SnapshotStore {
                 parse(row.getString("vector_text"))),
                 attempt.kind().name(), attempt.subjectId(), attempt.candidateId(), attempt.publicationEpoch(),
                 generation, inputDigest);
+        return matching(rows, expected);
+    }
+
+    /** An exercise-only revision changes the publication ID but keeps every embedding input. */
+    @Transactional(readOnly = true)
+    public Optional<List<float[]>> previousCourse(IndexAttempt next, EmbeddingSettings model,
+            List<SnapshotInput> expected) {
+        if (next.kind() != PublicationPort.Kind.COURSE || next.expectedPublishedContentId() == null) {
+            return Optional.empty();
+        }
+        var rows = jdbc.query("""
+                SELECT s.chunk_key, s.text_content, s.embedding::text AS vector_text
+                FROM search_vector_snapshot s
+                WHERE s.kind = 'COURSE' AND s.subject_id = ? AND s.candidate_id = ?
+                  AND s.model_generation = ? AND s.model_id = ? AND s.vector_dimensions = ?
+                  AND EXISTS (
+                      SELECT 1 FROM search_index_attempt a
+                      WHERE a.kind = s.kind AND a.subject_id = s.subject_id AND a.candidate_id = s.candidate_id
+                        AND a.publication_epoch = s.publication_epoch AND a.input_digest = s.input_digest
+                        AND a.status = 'VERIFIED' AND a.model_generation = s.model_generation
+                        AND a.actual_document_count = ?)
+                """, (row, index) -> new Row(row.getString(1), row.getString(2), parse(row.getString(3))),
+                next.subjectId(), next.expectedPublishedContentId(), model.generation(), model.model(),
+                model.dimensions(), expected.size());
+        return matching(rows, expected);
+    }
+
+    private static Optional<List<float[]>> matching(List<Row> rows, List<SnapshotInput> expected) {
         if (rows.size() != expected.size()) {
             return Optional.empty();
         }
