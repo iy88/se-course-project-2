@@ -48,7 +48,7 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 
 ## 迁移与验证
 
-本版在 V3 增加 `PRACTICE_UPDATE` 审核与快照事件，V7 扩展 `learning_visit.practice_title` 和最近练习索引，V10 接纳 `PRACTICE` 来源及快照约束。V15、V16 新建五张表。旧版已执行的 V3、V7、V10 与本版校验和不同。开发演示库从空库初始化，已有数据的环境先制定迁移与备份方案，不直接重置或只修改校验和。
+本版在 V3 增加 `PRACTICE_UPDATE` 审核与快照事件，V7 扩展 `learning_visit.practice_title` 和最近练习索引，约束提交行不计入学生阅读统计，V10 接纳 `PRACTICE` 来源及快照约束，`course_evidence` 与类型约束直接定义在 `qa_answer_version`。V14 至 V17 按业务类型新建五张表。旧版已执行的 V3、V7、V10 与本版校验和不同。开发演示库从空库初始化，已有数据的环境先制定迁移与备份方案，不直接重置或只修改校验和。
 
 空库执行所选发布包的全部迁移。V10 包含首轮标题任务、恢复索引与终态约束。V2 定义邮件投递结果 `delivery_outcome`，V4 和 V10 分别定义资料和问答附件的提取心跳 `lease_heartbeat_at`，V6 定义模型尝试租约 `lease_expires_at`，V10 同时定义生成受理期限 `intake_deadline`、当前到期预约 `scheduled_deadline` 和附件活跃代次索引。见 [存储契约](../../implementation-plan/iteration-03/storage-contract.md)。用隔离空库验证外键、唯一索引、无二进制扫描、事件重放与裁剪，异常只计数和定位。并发用目标 PostgreSQL 多连接覆盖生成槽竞争、实际 attempt/消息关联、MQ 重投后的执行代次隔离、反馈绑定同时删除、同票据确认及绑定/清理竞争。见 [TASK-001 测试设计](../../test-cases/TASK-001-详细设计验证.md)。
 
@@ -276,26 +276,40 @@ Elasticsearch 使用 attempt 隔离的确定性文档 ID、每 attempt manifest�
 | `qa_recovery_checkpoint` | `proof_digest` | `manifest, created_at` |
 | `project2_maintenance.recovery_session` | `epoch` | `previous_epoch, proof, target, system_id, timeline, operator_name, started_at, applied_head, completed_at` |
 
-### V14 问答课程依据
+### V14 课程练习
 
-[迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V14__qa_course_evidence.sql)在 `qa_answer_version` 上增加 `course_evidence` 字段，不新增表。
-
-### V15 课程练习、作答与收藏
-
-[迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V15__course_practice.sql)
+[迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V14__course_practice.sql)
 
 | 表 | 主键 | 其他字段 |
 |---|---|---|
 | `course_practice` | `id` | `content_id, section_id, questions` |
+
+同一内容版本与可选节仅一份试卷，空节代表整门课。复合外键验证节与内容归属。`UNIQUE NULLS NOT DISTINCT` 同时限制整课和小节位置。详见[练习与学习记录](课程练习与学习记录.md)。
+
+### V15 作答记录
+
+[迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V15__practice_attempt.sql)
+
+| 表 | 主键 | 其他字段 |
+|---|---|---|
 | `practice_attempt` | `id` | `account_id, version_id, selections, correct_count, submitted_at` |
+
+每次提交独立关联原试卷版本，按题序保存选择及正确数。错误数为题数减去正确数。
+
+### V16 个人收藏
+
+[迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V16__learning_favorites.sql)
+
+| 表 | 主键 | 其他字段 |
+|---|---|---|
 | `practice_favorite` | `id` | `account_id, course_id, section_id, saved_at` |
 | `course_favorite` | `id` | `account_id, course_id, saved_at` |
 
-同一内容版本与可选节仅一份试卷，空节代表整门课。复合外键验证节与内容归属。`UNIQUE NULLS NOT DISTINCT` 同时限制整课和小节位置。作答关联不可变试卷，收藏按逻辑对象定位。详见[练习与学习记录](课程练习与学习记录.md)。
+按本人和课程或练习位置保持唯一，读取时定位目前上线版本。
 
-### V16 错题本
+### V17 错题本
 
-[迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V16__mistake_notebook.sql)
+[迁移定义](../../../../backend/database-migrations/src/main/resources/db/migration/V17__mistake_notebook.sql)
 
 | 表 | 主键 | 其他字段 |
 |---|---|---|
