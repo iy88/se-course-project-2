@@ -6,7 +6,7 @@
 
 | 文件 | 范围 |
 |---|---|
-| `V1__shared_baseline.sql` | 共享异步运行状态、Outbox、消费回执、死信回执 |
+| `V1__shared_baseline.sql` | 共享异步运行状态、Outbox 及其全局和分路由到期索引、消费回执、死信回执 |
 | `V2__account_baseline.sql` | 账号、会话守卫/撤销、邀请/资格/安全、验证码投递结果 `delivery_outcome`、额度策略/窗口/状态/预留/用量/reset event/幂等命令、`pg_trgm` 与 `account_llm_quota_consumption` 视图 |
 | `V3__course_baseline.sql` | 课程、章节节、资料绑定、审核/维护/发布快照 |
 | `V4__material_baseline.sql` | 资料版本、对象、上传票、文件、审核、提取块/图像、提取心跳 `lease_heartbeat_at`、撤下与打开事实 |
@@ -49,4 +49,4 @@
 
 1. 空库顺序执行 V1—V13，核验 Flyway 历史恰有 13 条成功的版本记录、Hibernate 结构、两份只读诊断及重复启动幂等。
 2. 开发阶段将网络算法、课程和跨课节的 K 并入 V11。已执行旧版 V2、V4、V6、V10 或 V11 的开发库会有校验和差异，基线验证使用独立空库。不得修改 Flyway 历史绕过校验。
-3. `QaKContractMigrationTest` 核对脚本版本、模块归属及约束，`QaKContractMigrationIT` 验证空库建表、租约字段、附件活跃代次索引、邮件状态约束、问答与额度守卫。正式发布前仍须独立登记证据。
+3. `QaKContractMigrationTest` 核对脚本版本、模块归属及约束，`QaKContractMigrationIT` 验证空库建表、Outbox 路由索引、租约字段、附件活跃代次索引、邮件状态约束、问答与额度守卫。正式发布前仍须独立登记证据。

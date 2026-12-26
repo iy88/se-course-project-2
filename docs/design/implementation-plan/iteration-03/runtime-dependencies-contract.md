@@ -8,7 +8,8 @@
 | qa.deadline | 03 → 03 | generationId,deadline；延迟检查，终态 no-op |
 | model.query-embedding | 03 → 03 | taskId,itemId,dispatchNo；QUERY |
 | model.rerank | 03 → 03 | taskId,itemId,dispatchNo |
-| model.generate | 03 → 03 | 规划和流式生成读取 `taskId,itemId,dispatchNo` 与冻结选项；同路由的 `qa_title` 载荷仅为标题任务 ID，分派号由信封携带 |
+| model.generate | 03 → 03 | 规划和流式生成读取 `taskId,itemId,dispatchNo` 与冻结选项。兼容升级前已投递的旧标题 |
+| qa.title | 03 → 03 | `qa_title` 只携带标题任务 ID，信封携带分派号与恢复代次。独立消费者，单分片每 Worker 并发 1、预取 1 |
 | model.completed.qa | 03 → 03 | taskId,businessRef,state,resultRef；当前阶段/任务 |
 | qa.question-accepted.statistics | 01 → 04 | eventId 指向 qa_question_activity；去重 |
 | qa.attachment.cleanup（无分片） | 02 → 02 | payloadRef 为 `attachment:<attachmentId>`／`upload:<uploadId>`／`object:<objectId>`；覆盖票据过期、附件到期后的提取缓存回收、会话撤销与孤儿派生对象清理。已确认附件自然到期时，OSS 生命周期负责删除原件和派生对象，已缺失对象幂等成功 |
@@ -25,13 +26,15 @@ Worker 提交阶段结果、业务状态、后续 Outbox 和消费回执后 ACK�
 | P:qa:stream:wake:v1（Pub/Sub channel） | sessionId,throughSeq；无持久 TTL；提交后提示 | 唤醒丢失有界 PG 补查/快照；不靠 Redis 恢复正文 |
 | `P:{model:<effectiveGroup>}:budget`、`:inflight`、`:continuity` | 供应商组、provider 和 model 组成有效共享配额组，以 Redis TIME 在同槽执行请求数、Token 预算与并发准入。许可按 callId 标识并包含发送期限与失效时间 | 断连、重启或部分键丢失导致连续性不明时暂停新出站，待完整计数窗和最长许可生命周期后恢复。实际发送前复核期限 |
 
+同一模型还使用上述 `budget` 键的 `:foreground`、`:titles`、`:waiters` 后缀保存等待次序与短租约，`:estimates` 只保存当分钟的调用预扣量，到分钟边界过期。等待键不代表出站授权，丢失预扣明细时保留预算中已扣的数量。规则见[问答模型准入](../../detailed-design/key-designs/模型服务与异步任务.md#问答模型准入)。
+
 Embedding 沿现有 P:{embedding:<group>} 键与 #112 修复，同模型共享一个准入组，不为 QA 另造配额。账号 5h/7d 权威 PG，不新增 Redis 账号预算账本。不按账号、会话或 API 实例限制 SSE 连接数。模型并发、用户额度与供应商速率限制仅在实际模型请求链路执行。同一 API 实例按会话合并事件读取，提交后通知主动唤醒，带抖动的低频补查用于恢复丢失的通知。各连接独立复核身份、权限与删除水位，独立维护游标和有界发送队列。账号退出、停用或删除会话即断流。慢订阅有界队列/背压关闭，不取消生成。代理 no buffering、no-store，断线 snapshot 恢复。流事件保留及裁剪只移连续前缀，不能回退 seq。
 
 ## 生效配置
 
 | 能力 | 应用读取的配置与约束 |
 | --- | --- |
-| MQ 与执行 | `QA_MQ_SHARD_COUNT`、`QA_GENERATION_DEADLINE_MS`、`QA_GENERATION_MQ_CONSUMER_CONCURRENCY`、`QA_GENERATION_MQ_CONSUMER_PREFETCH`、`QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS`、`QA_GENERATION_RECOVERY_SCAN_LIMIT`。不同角色按运行配置装配。 |
+| MQ 与执行 | `QA_MQ_SHARD_COUNT`、`QA_GENERATION_DEADLINE_MS`、`QA_GENERATION_MQ_CONSUMER_CONCURRENCY`、`QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY`（仅覆盖规划和正文队列，缺省沿用前一项）、`QA_GENERATION_MQ_CONSUMER_PREFETCH`、`QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS`、`QA_GENERATION_RECOVERY_SCAN_LIMIT`。不同角色按运行配置装配。 |
 | 流写入及 SSE | `QA_STREAM_BATCH_MAX_MS`、`QA_STREAM_BATCH_MAX_BYTES`、`QA_STREAM_BATCH_MAX_ITEMS`、`QA_STREAM_EVENT_RETENTION_SECONDS` 控制批次与事件保留。`QA_SSE_HEARTBEAT_SECONDS`、`QA_SSE_MAX_PENDING_BYTES`、`QA_SSE_CATCHUP_LIMIT` 控制心跳、队列和单页读取量。`QA_SSE_MAX_CONCURRENT_READS` 限制每实例同时执行的订阅读取，默认 2，必须为正数且最多为 API 生效连接池容量减 2，为普通 HTTP 和应急操作各留一个连接。启动时优先读取 `API_DATABASE_POOL_MAX_SIZE`，其次取 `DATABASE_POOL_MAX_SIZE`，两者均未配置则按 16 校验。配置越界时 API 启动失败，其他角色不装配此许可。 |
 | 附件与媒体 | `QA_ATTACHMENT_UPLOAD_WINDOW_SECONDS`、`QA_ATTACHMENT_UPLOAD_URL_TTL_SECONDS`、`QA_ATTACHMENT_READ_URL_TTL_SECONDS`、`QA_ATTACHMENT_MAX_BYTES`、`QA_ATTACHMENT_MAX_COUNT` 控制上传、确认和打开。独立 `OSS_QA_BUCKET` 使用 `OSS_QA_REGION` 与 `OSS_QA_ENDPOINT`，后两项同时未配置时采用公共 `OSS_REGION` 与 `OSS_ENDPOINT`。生成供模媒体预算由 `RagPipeline.Budget.defaults()` 提供。 |
 | 模型与计量 | `DASHSCOPE_GENERAL_MODEL`、`DASHSCOPE_RERANKER_MODEL`、`DASHSCOPE_EMBEDDING_MODEL` 选择供应商模型。`LLM_CONTEXT_LIMIT_TOKENS`、`LLM_INPUT_LIMIT_TOKENS`、`LLM_THINKING_INPUT_LIMIT_TOKENS`、`LLM_MAX_OUTPUT_TOKENS` 控制生成上下文；`QA_PLAN_*`、`QA_RERANK_MIN_SCORE`、`QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED`、`QA_HISTORY_VECTOR_WEIGHT` 控制检索规划、重排与历史召回。 |
@@ -45,7 +48,7 @@ Embedding 沿现有 P:{embedding:<group>} 键与 #112 修复，同模型共享�
 
 ## 单机开发配置与复验
 
-`backend/.env.dev.example` 以 16 GiB、20 vCPU 的 Ubuntu 主机为起点。两个 API 进程、两个 Worker 进程和一个 Scheduler 的应用连接池上限合计为 62，另给维护命令、运维和 PostgreSQL 保留连接。单分片下每个 Worker 的每个问答生成阶段有两个消费者，每个消费者预取一条。模型调用仍受共享并发、每分钟请求数和 Token 预算约束。Embedding 同时在途上限为 16。资料提取保持每个 Worker 一条，避免大文档解析同时挤占堆内存。
+开发与生产样例采用[单机基线](../../evidence/loadtest/问答链路优化.md#单机参数对照)。两个 API、两个 Worker 和一个 Scheduler 的连接池上限分别为 16、22、8，合计 84 个连接，另给维护命令、运维和 PostgreSQL 保留连接。每路 Outbox 每批最多 40 条。单分片下每个 Worker 的规划与正文队列有两个消费者，标题及其余问答队列各一个，每个消费者预取一条。每个 API 最多并发读取两批 SSE 事件。模型调用在实例间共享 4 个在途名额、每分钟 60 次请求及 500 万 Token，满足安全条件时最多重试一次。Embedding 同时在途上限为 16。资料提取保持每个 Worker 一条，避免大文档解析同时挤占堆内存。
 
 规划输入与输出上限分别为 4096 和 512 Token。规划仍有独立的阶段限制，开发样例为 30 秒，生产样例为 15 秒。
 
