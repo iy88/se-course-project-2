@@ -155,6 +155,17 @@ public class JpaQaLlmTrace implements QaLlmTrace {
         }
         String status = outputStatus == QaPorts.OutputStatus.COMPLETE ? "COMPLETED" : "FAILED";
         Instant now = createdAt == null ? clock.instant() : createdAt;
+        if (matchesAuxiliaryOutput(messageId, status, body, thought, outputSource)) {
+            return;
+        }
+        if (!insertMessage(messageId, "ASSISTANT", status, body, thought, null, outputSource, null, now)
+                && !matchesAuxiliaryOutput(messageId, status, body, thought, outputSource)) {
+            throw new IllegalStateException("QA_CALL_TRACE_FAILED");
+        }
+    }
+
+    private boolean matchesAuxiliaryOutput(UUID messageId, String status, String body, String thought,
+            String outputSource) {
         List<?> rows = entities.createNativeQuery("""
                 SELECT role, content, thinking, answer_version_id, message_status, source,
                        source_version_id
@@ -168,10 +179,9 @@ public class JpaQaLlmTrace implements QaLlmTrace {
                     || uuid(row[6]) != null) {
                 throw new IllegalStateException("MESSAGE_IMMUTABLE_CONFLICT");
             }
-            return;
+            return true;
         }
-        insertMessage(messageId, "ASSISTANT", status, body, thought, null,
-                outputSource, null, now);
+        return false;
     }
 
     @Override
@@ -240,6 +250,32 @@ public class JpaQaLlmTrace implements QaLlmTrace {
 
     private void upsertInputMessage(UUID messageId, String role, String content, String thinking,
             PersistedSource source, Instant now) {
+        if (matchesInput(messageId, role, content, thinking, source)) {
+            return;
+        }
+        if (source.answerVersionId() != null) {
+            List<?> answerRows = entities.createNativeQuery("""
+                    SELECT message_id FROM public.qa_llm_message
+                    WHERE answer_version_id = :answerVersionId
+                    """).setParameter("answerVersionId", source.answerVersionId()).getResultList();
+            for (Object item : answerRows) {
+                if (!messageId.equals(uuid(item))) {
+                    throw new IllegalStateException("MESSAGE_IMMUTABLE_CONFLICT");
+                }
+            }
+        }
+        String status = !content.isEmpty() || thinking != null ? "COMPLETED" : "FAILED";
+        // Two workers can see the same deterministic prompt ID for the first time concurrently.
+        // After the unique-index wait, READ COMMITTED sees the winner in a fresh statement.
+        if (!insertMessage(messageId, role, status, content, thinking, source.answerVersionId(),
+                source.source(), source.sourceVersionId(), now)
+                && !matchesInput(messageId, role, content, thinking, source)) {
+            throw new IllegalStateException("QA_CALL_TRACE_FAILED");
+        }
+    }
+
+    private boolean matchesInput(UUID messageId, String role, String content, String thinking,
+            PersistedSource source) {
         List<?> rows = entities.createNativeQuery("""
                 SELECT message_id, role, content, thinking, source, source_version_id,
                        answer_version_id, message_status
@@ -257,25 +293,12 @@ public class JpaQaLlmTrace implements QaLlmTrace {
                     || !Objects.equals(source.answerVersionId(), existingAnswer)) {
                 throw new IllegalStateException("MESSAGE_IMMUTABLE_CONFLICT");
             }
-            return;
+            return true;
         }
-        if (source.answerVersionId() != null) {
-            List<?> answerRows = entities.createNativeQuery("""
-                    SELECT message_id FROM public.qa_llm_message
-                    WHERE answer_version_id = :answerVersionId
-                    """).setParameter("answerVersionId", source.answerVersionId()).getResultList();
-            for (Object item : answerRows) {
-                if (!messageId.equals(uuid(item))) {
-                    throw new IllegalStateException("MESSAGE_IMMUTABLE_CONFLICT");
-                }
-            }
-        }
-        String status = !content.isEmpty() || thinking != null ? "COMPLETED" : "FAILED";
-        insertMessage(messageId, role, status, content, thinking, source.answerVersionId(),
-                source.source(), source.sourceVersionId(), now);
+        return false;
     }
 
-    private void insertMessage(UUID messageId, String role, String status, String content,
+    private boolean insertMessage(UUID messageId, String role, String status, String content,
             String thinking, UUID answerVersionId, String source, UUID sourceVersionId,
             Instant now) {
         int inserted = entities.createNativeQuery("""
@@ -284,6 +307,7 @@ public class JpaQaLlmTrace implements QaLlmTrace {
                      source_version_id, answer_version_id, created_at, updated_at, sealed_at)
                 VALUES (:messageId, :role, :status, :content, :thinking, :source,
                         :sourceVersionId, :answerVersionId, :createdAt, :updatedAt, :sealedAt)
+                ON CONFLICT (message_id) DO NOTHING
                 """)
                 .setParameter("messageId", messageId)
                 .setParameter("role", role)
@@ -297,9 +321,7 @@ public class JpaQaLlmTrace implements QaLlmTrace {
                 .setParameter("updatedAt", now)
                 .setParameter("sealedAt", now)
                 .executeUpdate();
-        if (inserted != 1) {
-            throw new IllegalStateException("QA_CALL_TRACE_FAILED");
-        }
+        return inserted == 1;
     }
 
     private void upsertCallInput(UUID callId, int ordinal, UUID messageId) {

@@ -82,6 +82,9 @@ class RabbitMqProvisionerTest {
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.qa.deadline.0",
                 "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
                         + "project2.task.qa.deadline.0",
+                "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.qa.title.0",
+                "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
+                        + "project2.task.qa.title.0",
                 "PUT http://127.0.0.1:15672/api/queues/%2Fproject2/project2.task.model.query-embedding.0",
                 "POST http://127.0.0.1:15672/api/bindings/%2Fproject2/e/project2.task/q/"
                         + "project2.task.model.query-embedding.0",
@@ -160,6 +163,9 @@ class RabbitMqProvisionerTest {
                 "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.qa.deadline.0",
                 "{\"routing_key\":\"qa.deadline.0\",\"arguments\":{}}");
         assertRequestBody(requests,
+                "/api/bindings/%2Fproject2/e/project2.task/q/project2.task.qa.title.0",
+                "{\"routing_key\":\"qa.title.0\",\"arguments\":{}}");
+        assertRequestBody(requests,
                 "/api/bindings/%2Fproject2/e/project2.event/q/project2.event.qa.question-accepted.statistics.0",
                 "{\"routing_key\":\"qa.question-accepted.statistics.0\",\"arguments\":{}}");
     }
@@ -233,7 +239,7 @@ class RabbitMqProvisionerTest {
         assertEquals("/api/vhosts//project2", requests.getFirst().uri().getPath());
         org.junit.jupiter.api.Assertions.assertTrue(requests.stream()
                 .noneMatch(request -> request.uri().getPath().startsWith("/api/users/")));
-        assertEquals(75, requests.size());
+        assertEquals(77, requests.size());
     }
 
     @Test

@@ -11,7 +11,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.DataSource;
 import io.github.iy88.project2.core.async.outbox.OutboxOwnership;
-import io.github.iy88.project2.core.async.outbox.PublishOutcome;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -153,7 +152,7 @@ public final class SchedulerLock implements OutboxOwnership, AutoCloseable {
     }
 
     @Override
-    public PublishOutcome publish(PublishWork work) throws InterruptedException {
+    public <T> T publish(PublishWork<T> work) throws InterruptedException {
         Objects.requireNonNull(work, "work");
         // Keep takeover fenced on a second session even if the owner session disconnects mid-send.
         try (Connection barrier = dataSource.getConnection()) {
@@ -163,7 +162,7 @@ public final class SchedulerLock implements OutboxOwnership, AutoCloseable {
                     throw new IllegalStateException("Scheduler publication handoff is in progress");
                 }
                 requireOwned();
-                PublishOutcome outcome = work.send();
+                T outcome = work.send();
                 requireOwned();
                 return outcome;
             } finally {

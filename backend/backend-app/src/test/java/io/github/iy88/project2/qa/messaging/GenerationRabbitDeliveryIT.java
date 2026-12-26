@@ -26,12 +26,16 @@ import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.rabbitmq.RabbitPublisher;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -39,12 +43,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 
 /**
  * Opt-in real RabbitMQ delivery for QA model task and completion routes. Uses the loopback broker
- * from {@code -Dit.testRabbitPort=...} with guest credentials and synthetic identifiers only.
+ * from {@code -Dit.testRabbitPort=...}. An explicit test vhost uses the isolated IT configuration.
  */
+@ResourceLock("qa-generation-rabbit-queues")
 @EnabledIfSystemProperty(named = "it.testRabbitPort", matches = "[0-9]+")
 class GenerationRabbitDeliveryIT {
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
@@ -93,10 +99,14 @@ class GenerationRabbitDeliveryIT {
             CachingConnectionFactory publishConnection = connectionFactory(port, true);
             CachingConnectionFactory consumeConnection = connectionFactory(port, false);
             GenerationMessaging messaging = new GenerationMessaging(runtime, topology, consumeConnection,
-                    new GenerationMessaging.Limits(1, 1), null, handler, titleWorker);
+                    new GenerationMessaging.Limits(1, 1, 2), null, handler, titleWorker);
             try {
                 messaging.startConsumer();
                 awaitConsumers(channel, topology);
+                assertThat(channel.consumerCount(topology.taskQueue(QaGenerationTopology.QA_TITLE, 0))).isOne();
+                assertThat(channel.consumerCount(topology.taskQueue(QaGenerationTopology.MODEL_GENERATE, 0)))
+                        .isEqualTo(2);
+                assertThat(channel.consumerCount(topology.taskQueue(QaGenerationTopology.MODEL_RERANK, 0))).isOne();
 
                 List<GenerationPayloads.ModelTask> tasks = new ArrayList<>();
                 for (String route : QaGenerationTopology.MODEL_TASK_ROUTES) {
@@ -181,12 +191,14 @@ class GenerationRabbitDeliveryIT {
     static void awaitConsumers(Channel channel, QaGenerationTopology topology) throws Exception {
         List<String> queues = new ArrayList<>(QaGenerationTopology.MODEL_TASK_ROUTES);
         queues.add(QaGenerationTopology.MODEL_COMPLETED_QA);
+        queues.add(QaGenerationTopology.QA_TITLE);
         Instant deadline = Instant.now().plusSeconds(15);
         while (Instant.now().isBefore(deadline)) {
             boolean ready = true;
             for (String route : queues) {
                 try {
-                    if (channel.queueDeclarePassive(topology.taskQueue(route, 0)).getConsumerCount() == 0) {
+                    int expected = QaGenerationTopology.MODEL_GENERATE.equals(route) ? 2 : 1;
+                    if (channel.queueDeclarePassive(topology.taskQueue(route, 0)).getConsumerCount() < expected) {
                         ready = false;
                         break;
                     }
@@ -207,8 +219,21 @@ class GenerationRabbitDeliveryIT {
         ConnectionFactory factory = new ConnectionFactory();
         factory.setHost("127.0.0.1");
         factory.setPort(port);
-        factory.setUsername("guest");
-        factory.setPassword("guest");
+        String vhost = System.getProperty("it.testRabbitVhost");
+        if (vhost != null) {
+            var properties = new Properties();
+            try (var reader = Files.newBufferedReader(Path.of(System.getProperty("it.envFile")))) {
+                properties.load(reader);
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+            if (vhost.isBlank() || "/".equals(vhost) || !vhost.equals(properties.getProperty("RABBITMQ_VHOST"))) {
+                throw new IllegalArgumentException("Isolated test vhost required");
+            }
+            factory.setVirtualHost(vhost);
+            factory.setUsername(properties.getProperty("RABBITMQ_ADMIN_USERNAME"));
+            factory.setPassword(properties.getProperty("RABBITMQ_ADMIN_PASSWORD"));
+        }
         return factory;
     }
 

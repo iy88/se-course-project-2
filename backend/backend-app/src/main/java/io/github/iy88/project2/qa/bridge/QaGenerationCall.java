@@ -34,6 +34,7 @@ final class QaGenerationCall {
     private final AtomicReference<RuntimeException> traceFailureRef = new AtomicReference<>();
     private final AtomicReference<UUID> actualCallId = new AtomicReference<>();
     private final AtomicBoolean tracePrepared = new AtomicBoolean();
+    private final AtomicBoolean dispatchConfirmed = new AtomicBoolean();
     private final AtomicBoolean sentRecorded = new AtomicBoolean();
     private final AtomicBoolean contentObserved = new AtomicBoolean();
     private final AtomicBoolean outputObserved = new AtomicBoolean();
@@ -61,7 +62,8 @@ final class QaGenerationCall {
                 outcomeFallback);
         RuntimeException abort = abortRef.get();
         if (abort != null) {
-            if (QaModelCallTrace.isTraceFailure(abort)) {
+            if (QaModelCallTrace.isTraceFailure(abort)
+                    || !dispatchConfirmed.get() && abort instanceof GenerationWorkFailure) {
                 QaModelCallTrace.attachSuppressed(abort, traceFailureRef.get());
                 throw abort;
             }
@@ -122,9 +124,16 @@ final class QaGenerationCall {
     private void authorize(QaModelCalls.ProviderInvocation invocation) {
         try {
             beforeProvider.run();
-            invocation.verifySendWindow();
         } catch (RuntimeException failure) {
-            throw abort(failure);
+            throw abort(failure instanceof GenerationWorkFailure ? failure
+                    : new GenerationWorkFailure(GENERATION_FAILED, false, failure));
+        }
+        try {
+            invocation.verifySendWindow();
+            dispatchConfirmed.set(true);
+        } catch (RuntimeException failure) {
+            throw abort(new GenerationWorkFailure(QaModelCallTrace.failureCode(failure, GENERATION_FAILED),
+                    false, failure));
         }
     }
 

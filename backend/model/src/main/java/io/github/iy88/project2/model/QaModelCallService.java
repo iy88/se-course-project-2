@@ -87,13 +87,18 @@ public final class QaModelCallService implements QaModelCalls {
     private CallResult call(QaCall call, ProviderCallback callback, boolean streamingTask) {
         Objects.requireNonNull(call);
         Objects.requireNonNull(callback);
-        Instant startedAt = clock.instant();
-        if (!startedAt.isBefore(call.deadline())) {
+        if (!clock.instant().isBefore(call.deadline())) {
             return notSent(call.callId(), "MODEL_DEADLINE_EXPIRED");
         }
-        PermitOutcome permitOutcome = acquirePermit(call, startedAt);
+        PermitOutcome permitOutcome = acquirePermit(call);
         if (permitOutcome.failure() != null) {
             return permitOutcome.failure();
+        }
+        // Waiting for a local turn is not provider latency or a budget reservation.
+        Instant startedAt = clock.instant();
+        if (!startedAt.isBefore(permitOutcome.sendBefore())) {
+            limiter.release(permitOutcome.permit());
+            return notSent(call.callId(), SEND_WINDOW_EXPIRED);
         }
         AuthorizationOutcome authorizationOutcome = authorize(call, startedAt, permitOutcome.permit(),
                 permitOutcome.sendBefore(), streamingTask);
@@ -104,10 +109,10 @@ public final class QaModelCallService implements QaModelCalls {
                 permitOutcome.permit(), authorizationOutcome.effectiveSendBefore());
     }
 
-    private PermitOutcome acquirePermit(QaCall call, Instant startedAt) {
+    private PermitOutcome acquirePermit(QaCall call) {
         ModelProviderLimiter.Decision admission;
         try {
-            admission = limiter.acquire(new ModelProviderLimiter.PermitRequest(call.callId(), quotaGroup,
+            admission = limiter.acquireWhenReady(new ModelProviderLimiter.PermitRequest(call.callId(), quotaGroup,
                     call.provider(), call.model(), call.operation(), call.purpose(), call.estimatedTokens(),
                     call.deadline()));
         } catch (RuntimeException unavailable) {
@@ -125,11 +130,7 @@ public final class QaModelCallService implements QaModelCalls {
                     notSent(call.callId(), "MODEL_PROVIDER_PERMIT_INVALID"));
         }
         Instant sendBefore = earliest(permit.sendBefore(), call.deadline());
-        if (!startedAt.isBefore(sendBefore) || !permit.expiresAt().isAfter(startedAt)) {
-            limiter.release(permit);
-            return new PermitOutcome(null, null, notSent(call.callId(), SEND_WINDOW_EXPIRED));
-        }
-        return new PermitOutcome(permit, sendBefore, null);
+        return new PermitOutcome(permit, earliest(sendBefore, permit.expiresAt()), null);
     }
 
     private static PermitOutcome permitFailure(UUID callId, String errorCode, Instant retryAt) {
@@ -209,9 +210,36 @@ public final class QaModelCallService implements QaModelCalls {
     private CallResult dispatchAndComplete(QaCall call, ProviderCallback callback, Instant startedAt,
             ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit,
             Instant effectiveSendBefore) {
+        CallResult completed = null;
+        try {
+            completed = dispatch(call, callback, startedAt, authorization, permit, effectiveSendBefore);
+            return completed;
+        } finally {
+            boolean throttled = completed != null && completed.sent() && completed.errorCode() != null
+                    && completed.errorCode().endsWith("_RATE_LIMITED");
+            Long tokens = completed != null && completed.succeeded()
+                    && call.operation() == ModelUsagePort.Operation.GENERATION
+                    ? completeTokens(completed.usage()) : null;
+            limiter.release(permit, tokens, throttled);
+        }
+    }
+
+    // Do not release an estimate on incomplete, contradictory or partial provider usage.
+    private static Long completeTokens(ModelBudgetPort.Usage usage) {
+        Long total = usage.totalTokens();
+        if (total == null || total <= 0 || usage.tokensIn() == null || usage.tokensOut() == null
+                || total - usage.tokensIn() != usage.tokensOut()
+                || usage.reasoningTokens() != null && usage.reasoningTokens() > usage.tokensOut()) {
+            return null;
+        }
+        return total;
+    }
+
+    private CallResult dispatch(QaCall call, ProviderCallback callback, Instant startedAt,
+            ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit,
+            Instant effectiveSendBefore) {
         Instant invocationSentAt = clock.instant();
         if (!invocationSentAt.isBefore(effectiveSendBefore)) {
-            limiter.release(permit);
             return cancelForSendWindow(call.callId(), startedAt, authorization);
         }
         DispatchGuard guard = new DispatchGuard(call.callId(), permit, effectiveSendBefore);
@@ -245,8 +273,6 @@ public final class QaModelCallService implements QaModelCalls {
                 preDispatchError = guard.errorCodeOr(DISPATCH_NOT_CONFIRMED);
                 indeterminate = guard.indeterminate();
             }
-        } finally {
-            limiter.release(permit);
         }
         if (preDispatchError != null) {
             return abortPreDispatch(call.callId(), startedAt, authorization, preDispatchError, indeterminate);

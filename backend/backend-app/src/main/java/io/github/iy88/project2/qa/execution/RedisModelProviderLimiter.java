@@ -1,15 +1,21 @@
 package io.github.iy88.project2.qa.execution;
 
+import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.model.ModelProviderLimiter;
 import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 import io.lettuce.core.ScriptOutputType;
 import io.lettuce.core.api.sync.RedisCommands;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.LongAdder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,239 +25,6 @@ import org.slf4j.LoggerFactory;
  */
 public final class RedisModelProviderLimiter implements ModelProviderLimiter {
     private static final Logger LOG = LoggerFactory.getLogger(RedisModelProviderLimiter.class);
-    private static final String SCRIPT = """
-            local budget = KEYS[1]
-            local inflight = KEYS[2]
-            local continuity = KEYS[3]
-            local permit = ARGV[1]
-            local tokensArg = ARGV[2]
-            local maxRequests = tonumber(ARGV[3])
-            local maxTokens = tonumber(ARGV[4])
-            local maxInflight = tonumber(ARGV[5])
-            local amountField = 'tokens'
-            """ + RedisAdmissionContinuity.CHECK + """
-            if inflightType == 'zset' then
-              redis.call('ZREMRANGEBYSCORE', inflight, '-inf', now)
-              local prunedCard = redis.call('ZCARD', inflight)
-              local highest = redis.call('ZRANGE', inflight, -1, -1, 'WITHSCORES')
-              local prunedUntil = 0
-              if highest[2] then
-                prunedUntil = tonumber(highest[2])
-              end
-              redis.call('HSET', continuity, 'activeCount', asInt(prunedCard),
-                  'activeUntil', asInt(prunedUntil))
-              activeCount = prunedCard
-              activeUntil = prunedUntil
-            end
-            local active = redis.call('ZSCORE', inflight, permit)
-            if active then
-              local expires = tonumber(active)
-              if expires ~= nil and expires > now then
-                local sendBefore = expires - timeoutMs
-                return {1, sendBefore - sendWindowMs, sendBefore, expires}
-              end
-            end
-
-            local minute = math.floor(now / windowMs)
-            local windowEnd = (minute + 1) * windowMs
-            local budgetExpireAt = windowEnd + windowMs
-            local requests = 0
-            local used = 0
-            local currentMinute = false
-            if budgetType == 'hash' then
-              currentMinute = redis.call('HGET', budget, 'minute')
-            end
-            if currentMinute == tostring(minute) then
-              requests = tonumber(redis.call('HGET', budget, 'requests'))
-              used = tonumber(redis.call('HGET', budget, 'tokens'))
-            else
-              redis.call('HSET', budget, 'minute', tostring(minute), 'requests', '0', 'tokens', '0')
-              redis.call('PEXPIREAT', budget, asInt(budgetExpireAt))
-              redis.call('HSET', continuity, 'budgetUntil', asInt(budgetExpireAt))
-            end
-
-            if requests + 1 > maxRequests then
-              return {2, windowEnd, 0, 0}
-            end
-            if used + tonumber(tokensArg) > maxTokens then
-              return {4, windowEnd, 0, 0}
-            end
-            local inFlight = redis.call('ZCARD', inflight)
-            if inFlight >= maxInflight then
-              local earliest = redis.call('ZRANGE', inflight, 0, 0, 'WITHSCORES')
-              local retryAt = now + sendWindowMs
-              if earliest[2] then
-                retryAt = tonumber(earliest[2])
-              end
-              return {3, retryAt, 0, 0}
-            end
-
-            redis.call('HINCRBY', budget, 'requests', 1)
-            redis.call('HINCRBY', budget, 'tokens', tokensArg)
-            redis.call('PEXPIREAT', budget, asInt(budgetExpireAt))
-            redis.call('HSET', continuity, 'budgetUntil', asInt(budgetExpireAt))
-            local sendBefore = now + sendWindowMs
-            local expires = sendBefore + timeoutMs
-            redis.call('ZADD', inflight, asInt(expires), permit)
-            local pttl = redis.call('PTTL', inflight)
-            local existingExpireAt = 0
-            if pttl and pttl > 0 then
-              existingExpireAt = now + pttl
-            end
-            local card = redis.call('ZCARD', inflight)
-            local highest = redis.call('ZRANGE', inflight, -1, -1, 'WITHSCORES')
-            local maxExpiry = expires
-            if highest[2] then
-              local top = tonumber(highest[2])
-              if top ~= nil and top > maxExpiry then
-                maxExpiry = top
-              end
-            end
-            local inflightExpireAt = maxExpiry + windowMs
-            if existingExpireAt > inflightExpireAt then
-              inflightExpireAt = existingExpireAt
-            end
-            redis.call('PEXPIREAT', inflight, asInt(inflightExpireAt))
-            redis.call('HSET', continuity, 'quarantineUntil', '0',
-                'inflightUntil', asInt(inflightExpireAt),
-                'activeCount', asInt(card),
-                'activeUntil', asInt(maxExpiry))
-            return {1, now, sendBefore, expires}
-            """;
-    private static final String VERIFY_SCRIPT = """
-            local inflight = KEYS[1]
-            local continuity = KEYS[2]
-            local permit = ARGV[1]
-            local timeoutMs = tonumber(ARGV[2])
-            local time = redis.call('TIME')
-            local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
-            local info = redis.call('INFO', 'server')
-            local runId = string.match(info, 'run_id:([%x]+)')
-            if not runId then
-              return 0
-            end
-            local function keyType(key)
-              local value = redis.call('TYPE', key)
-              if type(value) == 'table' then
-                return value.ok
-              end
-              return value
-            end
-            local function nonNegativeInteger(value)
-              if value == nil or value == false then
-                return nil
-              end
-              local parsed = tonumber(value)
-              if parsed == nil or parsed < 0 or parsed ~= math.floor(parsed) then
-                return nil
-              end
-              return parsed
-            end
-            if keyType(continuity) ~= 'hash' or keyType(inflight) ~= 'zset' then
-              return 0
-            end
-            if redis.call('PTTL', inflight) <= 0 then
-              return 0
-            end
-            local state = redis.call('HMGET', continuity,
-                'version', 'runId', 'quarantineUntil', 'activeCount', 'activeUntil')
-            if state[1] ~= '1' or state[2] ~= runId then
-              return 0
-            end
-            local quarantineUntil = nonNegativeInteger(state[3])
-            local activeCount = nonNegativeInteger(state[4])
-            local activeUntil = nonNegativeInteger(state[5])
-            if quarantineUntil == nil or activeCount == nil or activeUntil == nil then
-              return 0
-            end
-            if quarantineUntil > now then
-              return 0
-            end
-            local score = redis.call('ZSCORE', inflight, permit)
-            if not score then
-              return 0
-            end
-            local expires = tonumber(score)
-            if expires == nil or expires <= now then
-              return 0
-            end
-            local renewing = ARGV[3] == 'renew'
-            if not renewing and expires - timeoutMs <= now then
-              return 0
-            end
-            if redis.call('ZCARD', inflight) ~= activeCount then
-              return 0
-            end
-            local highest = redis.call('ZRANGE', inflight, -1, -1, 'WITHSCORES')
-            local top = 0
-            if highest[2] then
-              top = tonumber(highest[2])
-              if top == nil then
-                return 0
-              end
-            end
-            if top ~= activeUntil then
-              return 0
-            end
-            if renewing and now + timeoutMs > expires then
-              -- A refreshed score minus timeoutMs is never in the future: dispatch stays closed.
-              local renewed = now + timeoutMs
-              local newTop = math.max(top, renewed)
-              redis.call('ZADD', inflight, 'XX', renewed, permit)
-              redis.call('PEXPIREAT', inflight, newTop + 60000)
-              redis.call('HSET', continuity, 'activeUntil', string.format('%.0f', newTop),
-                  'inflightUntil', string.format('%.0f', newTop + 60000))
-            end
-            return 1
-            """;
-    private static final String RELEASE_SCRIPT = """
-            local inflight = KEYS[1]
-            local continuity = KEYS[2]
-            local permit = ARGV[1]
-            local function keyType(key)
-              local value = redis.call('TYPE', key)
-              if type(value) == 'table' then
-                return value.ok
-              end
-              return value
-            end
-            local function nonNegativeInteger(value)
-              if value == nil or value == false then
-                return nil
-              end
-              local parsed = tonumber(value)
-              if parsed == nil or parsed < 0 or parsed ~= math.floor(parsed) then
-                return nil
-              end
-              return parsed
-            end
-            if keyType(inflight) ~= 'zset' then
-              return 0
-            end
-            local canUpdate = false
-            if keyType(continuity) == 'hash' then
-              local state = redis.call('HMGET', continuity, 'version', 'activeCount', 'activeUntil')
-              local count = nonNegativeInteger(state[2])
-              local activeUntil = nonNegativeInteger(state[3])
-              if state[1] == '1' and count ~= nil and activeUntil ~= nil
-                  and count == redis.call('ZCARD', inflight) then
-                canUpdate = true
-              end
-            end
-            redis.call('ZREM', inflight, permit)
-            if not canUpdate then
-              return 0
-            end
-            local remaining = redis.call('ZCARD', inflight)
-            local highest = redis.call('ZRANGE', inflight, -1, -1, 'WITHSCORES')
-            local activeUntil = 0
-            if highest[2] then
-              activeUntil = tonumber(highest[2])
-            end
-            redis.call('HSET', continuity, 'activeCount', string.format('%.0f', remaining),
-                'activeUntil', string.format('%.0f', activeUntil))
-            return 1
-            """;
     private final RedisCommands<String, String> redis;
     private final String namespace;
     private final String quotaGroup;
@@ -259,6 +32,7 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
     private final long tokensPerMinute;
     private final int maxInFlight;
     private final long callTimeoutMillis;
+    private final Map<String, LongAdder> counters = new ConcurrentHashMap<>();
     private final Map<String, String> permitGroups = new ConcurrentHashMap<>();
     private final Set<String> knownGroups = ConcurrentHashMap.newKeySet();
 
@@ -291,12 +65,108 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
     private void prepare(RedisAdmissionContinuity.Bootstrap bootstrap, RedisAdmissionContinuity.Kind kind,
             String provider, String model) {
         Keys keys = keysForGroup(effectiveGroup(provider, model));
-        bootstrap.initialize(kind, fresh -> RedisAdmissionContinuity.prepare(redis, SCRIPT,
+        bootstrap.initialize(kind, fresh -> RedisAdmissionContinuity.prepare(redis, RedisModelPermitScripts.ACQUIRE,
                 new String[] {keys.budgetKey(), keys.inflightKey(), keys.continuityKey()}, callTimeoutMillis, fresh));
     }
 
     @Override
     public Decision acquire(PermitRequest request) {
+        return acquire(request, false);
+    }
+
+    /** One waiter per active delivery, outside any database transaction or provider permit. */
+    @Override
+    public Decision acquireWhenReady(PermitRequest request) {
+        Objects.requireNonNull(request, "request");
+        String purpose = request.purpose().name();
+        if (request.estimatedTokens() > tokensPerMinute) {
+            count(purpose + ".denied.TOKEN_LIMIT", 1);
+            return new Denied(DenialReason.TOKEN_LIMIT, null);
+        }
+        long start = System.nanoTime();
+        long stop = start + TimeUnit.SECONDS.toNanos(60);
+        var reasons = EnumSet.noneOf(DenialReason.class);
+        boolean granted = false;
+        try {
+            while (true) {
+                if (Thread.currentThread().isInterrupted() || System.nanoTime() - stop >= 0
+                        || !Instant.now().isBefore(request.deadline())) {
+                    return unavailable();
+                }
+                Decision decision = acquire(request, true);
+                if (decision instanceof Permit) {
+                    granted = true;
+                    count(purpose + ".granted", 1);
+                    count(purpose + ".estimated_tokens", Math.max(1L, request.estimatedTokens()));
+                    return decision;
+                }
+                Denied denied = (Denied) decision;
+                if (denied.reason() == DenialReason.UNAVAILABLE) {
+                    count(purpose + ".denied.UNAVAILABLE", 1);
+                    return denied;
+                }
+                reasons.add(denied.reason());
+                long sleep = retryDelayMillis(denied, stop, request.deadline());
+                if (sleep == 0) {
+                    count(purpose + ".denied." + denied.reason(), 1);
+                    return denied;
+                }
+                Thread.sleep(sleep);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return unavailable();
+        } finally {
+            if (!reasons.isEmpty()) {
+                count(purpose + ".waited", 1);
+                count(purpose + ".wait_ms", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+                for (var reason : reasons) {
+                    count(purpose + ".wait." + reason, 1);
+                }
+                if (!granted) {
+                    leaveQueue(request);
+                }
+            }
+        }
+    }
+
+    private static long retryDelayMillis(Denied denied, long stop, Instant deadline) {
+        Instant now = Instant.now();
+        long remaining = Math.min(TimeUnit.NANOSECONDS.toMillis(stop - System.nanoTime()),
+                Duration.between(now, deadline).toMillis());
+        // Only in-flight slots and token reservations can be freed before the given retry time.
+        if (denied.reason() == DenialReason.IN_FLIGHT || denied.reason() == DenialReason.TOKEN_LIMIT) {
+            return remaining > 80 ? 80 : 0;
+        }
+        long next = Duration.between(now, denied.retryAt()).toMillis();
+        return Math.max(next, 5) < remaining ? Math.clamp(next, 5, 750) : 0;
+    }
+
+    private void leaveQueue(PermitRequest request) {
+        var keys = keysForGroup(effectiveGroup(request.provider(), request.model()));
+        String id = request.callId().toString();
+        try {
+            redis.eval(RedisModelPermitScripts.LEAVE, ScriptOutputType.INTEGER,
+                    new String[] {keys.lane(request.purpose() == ModelUsagePort.Purpose.QA_TITLE),
+                            keys.leases()}, id);
+        } catch (RuntimeException unavailable) {
+            // Interrupted and dead workers also lose their place through expiry.
+            LOG.debug("Admission waiter will expire");
+        }
+    }
+
+    private void count(String key, long count) {
+        counters.computeIfAbsent(key, ignored -> new LongAdder()).add(count);
+    }
+
+    /** Only bounded purpose and outcome labels, never request identities or provider keys. */
+    public Map<String, Long> admissionCounters() {
+        Map<String, Long> snapshot = new HashMap<>();
+        counters.forEach((key, counter) -> snapshot.put(key, counter.sum()));
+        return Map.copyOf(snapshot);
+    }
+
+    private Decision acquire(PermitRequest request, boolean queued) {
         Objects.requireNonNull(request, "request");
         if (!quotaGroup.equals(request.quotaGroup())) {
             return new Denied(DenialReason.UNAVAILABLE, null);
@@ -311,32 +181,40 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         knownGroups.add(effectiveGroup);
         long tokens = Math.max(1L, request.estimatedTokens());
         try {
-            List<?> result = redis.eval(SCRIPT, ScriptOutputType.MULTI,
-                    new String[] {keys.budgetKey(), keys.inflightKey(), keys.continuityKey()},
-                    callIdRef, Long.toString(tokens),
-                    Integer.toString(requestsPerMinute), Long.toString(tokensPerMinute),
-                    Integer.toString(maxInFlight), Long.toString(callTimeoutMillis));
-            if (result == null || result.size() < 4) {
-                return unavailable();
-            }
-            long code = number(result.get(0));
-            long first = number(result.get(1));
-            return switch ((int) code) {
-                case 1 -> {
-                    permitGroups.put(callIdRef, effectiveGroup);
-                    yield Permit.of(request.callId(), effectiveGroup, Instant.ofEpochMilli(first),
-                            Instant.ofEpochMilli(number(result.get(2))),
-                            Instant.ofEpochMilli(number(result.get(3))));
-                }
-                case 2 -> new Denied(DenialReason.REQUEST_LIMIT, Instant.ofEpochMilli(first));
-                case 3 -> new Denied(DenialReason.IN_FLIGHT, Instant.ofEpochMilli(first));
-                case 4 -> new Denied(DenialReason.TOKEN_LIMIT, Instant.ofEpochMilli(first));
-                case 5 -> new Denied(DenialReason.UNAVAILABLE, Instant.ofEpochMilli(first));
-                default -> unavailable();
-            };
+            String[] args = {callIdRef, Long.toString(tokens), Integer.toString(requestsPerMinute),
+                    Long.toString(tokensPerMinute), Integer.toString(maxInFlight), Long.toString(callTimeoutMillis),
+                    "", request.purpose().name()};
+            List<?> result = redis.eval(RedisModelPermitScripts.ACQUIRE, ScriptOutputType.MULTI, keys.admission(queued),
+                    queued ? args : java.util.Arrays.copyOf(args, 6));
+            return admissionDecision(request, effectiveGroup, result);
         } catch (RuntimeException unavailable) {
             return unavailable();
         }
+    }
+
+    private Decision admissionDecision(PermitRequest request, String effectiveGroup, List<?> result) {
+        if (result == null || result.size() < 4) {
+            return unavailable();
+        }
+        long code = number(result.get(0));
+        long first = number(result.get(1));
+        return switch ((int) code) {
+            case 1 -> {
+                Permit permit = Permit.of(request.callId(), effectiveGroup, Instant.ofEpochMilli(first),
+                        Instant.ofEpochMilli(number(result.get(2))),
+                        Instant.ofEpochMilli(number(result.get(3))));
+                permitGroups.put(permit.permitRef(), effectiveGroup);
+                yield permit;
+            }
+            case 2 -> new Denied(DenialReason.REQUEST_LIMIT, Instant.ofEpochMilli(first));
+            case 3 -> new Denied(DenialReason.IN_FLIGHT, Instant.ofEpochMilli(first));
+            case 4 -> new Denied(DenialReason.TOKEN_LIMIT, Instant.ofEpochMilli(first));
+            case 5 -> new Denied(DenialReason.UNAVAILABLE, Instant.ofEpochMilli(first));
+            case 7 -> new Denied(DenialReason.WAITING_TURN, Instant.ofEpochMilli(first));
+            case 8 -> new Denied(DenialReason.PACING, Instant.ofEpochMilli(first));
+            case 9 -> new Denied(DenialReason.PROVIDER_BACKOFF, Instant.ofEpochMilli(first));
+            default -> unavailable();
+        };
     }
 
     @Override
@@ -356,7 +234,7 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         knownGroups.add(permit.quotaGroup());
         Keys keys = keysForGroup(permit.quotaGroup());
         try {
-            Long verified = redis.eval(VERIFY_SCRIPT, ScriptOutputType.INTEGER,
+            Long verified = redis.eval(RedisModelPermitScripts.VERIFY, ScriptOutputType.INTEGER,
                     new String[] {keys.inflightKey(), keys.continuityKey()}, permit.permitRef(),
                     Long.toString(callTimeoutMillis), operation);
             return verified != null && verified == 1L;
@@ -380,6 +258,11 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
 
     @Override
     public void release(Permit permit) {
+        release(permit, null, false);
+    }
+
+    @Override
+    public void release(Permit permit, Long actualTokens, boolean throttled) {
         if (permit == null) {
             return;
         }
@@ -389,7 +272,7 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         }
         knownGroups.add(permit.quotaGroup());
         permitGroups.remove(permit.permitRef());
-        releaseInGroup(permit.quotaGroup(), permit.permitRef());
+        releaseInGroup(permit.quotaGroup(), permit.permitRef(), actualTokens, throttled);
     }
 
     private void releaseFromKnownGroup(String permitRef) {
@@ -408,10 +291,23 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
     }
 
     private void releaseInGroup(String effectiveGroup, String permitRef) {
+        releaseInGroup(effectiveGroup, permitRef, null, false);
+    }
+
+    private void releaseInGroup(String effectiveGroup, String permitRef, Long actualTokens, boolean throttled) {
         Keys keys = keysForGroup(effectiveGroup);
         try {
-            redis.eval(RELEASE_SCRIPT, ScriptOutputType.INTEGER,
-                    new String[] {keys.inflightKey(), keys.continuityKey()}, permitRef);
+            Long adjustment = redis.eval(RedisModelPermitScripts.RELEASE, ScriptOutputType.INTEGER,
+                    new String[] {keys.inflightKey(), keys.continuityKey(), keys.budgetKey(), keys.estimates()},
+                    permitRef, actualTokens == null ? "" : actualTokens.toString(), throttled ? "throttled" : "",
+                    Long.toString((Math.min(maxInFlight, 4) - 1) * 60_000L / requestsPerMinute));
+            if (adjustment != null && adjustment != 0) {
+                count("tokens.reconciled", 1);
+                count("tokens.difference", adjustment);
+            }
+            if (throttled) {
+                count("provider.throttled", 1);
+            }
         } catch (RuntimeException unavailable) {
             LOG.debug("Model provider permit release was not confirmed; the permit expires by TTL");
         }
@@ -478,5 +374,23 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         return Long.parseLong(String.valueOf(value));
     }
 
-    private record Keys(String budgetKey, String inflightKey, String continuityKey) { }
+    private record Keys(String budgetKey, String inflightKey, String continuityKey) {
+        String lane(boolean title) {
+            return budgetKey + (title ? ":titles" : ":foreground");
+        }
+
+        String leases() {
+            return budgetKey + ":waiters";
+        }
+
+        String estimates() {
+            return budgetKey + ":estimates";
+        }
+
+        String[] admission(boolean queued) {
+            return queued
+                    ? new String[] {budgetKey, inflightKey, continuityKey, lane(false), lane(true), leases(), estimates()}
+                    : new String[] {budgetKey, inflightKey, continuityKey};
+        }
+    }
 }

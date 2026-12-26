@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.rabbitmq.client.Channel;
 import io.github.iy88.project2.core.async.consumer.DeliveryDisposition;
+import io.github.iy88.project2.core.async.message.MessageEnvelope;
+import io.github.iy88.project2.core.async.message.MessageKind;
+import io.github.iy88.project2.core.async.message.MessagePublisher.Publication;
+import io.github.iy88.project2.core.async.outbox.PublishOutcome;
 import io.github.iy88.project2.core.async.runtime.GuardedWork;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,6 +16,7 @@ import com.rabbitmq.client.Delivery;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
@@ -69,6 +74,49 @@ class RabbitPublisherIT {
         } finally {
             factory.destroy();
         }
+    }
+
+    @Test
+    void confirmsOnlyRoutableItemsInOneWindow() throws Exception {
+        var factory = new CachingConnectionFactory(testConnectionFactory());
+        factory.setPublisherConfirmType(CachingConnectionFactory.ConfirmType.CORRELATED);
+        factory.setPublisherReturns(true);
+        var timeout = Duration.ofSeconds(5);
+        var transport = new OutboxRabbitTransport(new RabbitPublisher(factory), timeout);
+        var queue = "project2.event.sk03." + UUID.randomUUID();
+        var key = "sk03." + UUID.randomUUID() + ".0";
+        var first = event(key);
+        var second = event(key);
+        try (var connection = testConnectionFactory("RABBITMQ_ADMIN").newConnection();
+                var topology = connection.createChannel();
+                var consumer = testConnectionFactory("RABBITMQ_CONSUMER").newConnection();
+                var channel = consumer.createChannel()) {
+            topology.exchangeDeclare("project2.event", "topic", true);
+            topology.queueDeclare(queue, true, false, false,
+                    Map.of("x-queue-type", "quorum", "x-quorum-initial-group-size", 1));
+            try {
+                topology.queueBind(queue, "project2.event", key);
+                var results = transport.publishBatch(List.of(first, event(key + ".missing"), second), () -> { });
+                assertThat(results).containsExactly(PublishOutcome.CONFIRMED,
+                        PublishOutcome.UNROUTABLE, PublishOutcome.CONFIRMED);
+                for (var sent : List.of(first, second)) {
+                    var received = channel.basicGet(queue, true);
+                    assertThat(received).isNotNull();
+                    assertThat(received.getProps().getMessageId()).isEqualTo(sent.envelope().messageId().toString());
+                }
+            } finally {
+                topology.queueDelete(queue);
+            }
+        } finally {
+            factory.destroy();
+        }
+    }
+
+    private static Publication event(String key) {
+        var id = UUID.randomUUID();
+        var envelope = new MessageEnvelope(id, UUID.randomUUID(), MessageKind.EVENT, "1", "test",
+                "test", id, 1, id, "project2.event", key, 1, id.toString(), null, null);
+        return new Publication(envelope, new byte[] {'{', '}'});
     }
 
     @Test

@@ -139,32 +139,35 @@ public final class OutboxPublishLauncher implements AutoCloseable {
             }
             UUID epoch = state.recoveryEpoch();
             Instant now = clock.instant();
-            Optional<Instant> earliest = earliestPending(epoch);
-            if (earliest.isPresent() && earliest.get().isAfter(now)) {
-                finishCycle(earliest.get(), observed);
+            var heads = outbox.pendingHeads(epoch, routes);
+            Optional<Instant> earliest = heads.values().stream().min(Instant::compareTo);
+            if (earliest.isEmpty() || earliest.get().isAfter(now)) {
+                finishCycle(earliest.orElse(null), observed);
                 return;
             }
             boolean failed = false;
-            if (earliest.isPresent()) {
-                for (OutboxRoute route : routes) {
-                    try {
-                        ownership.requireOwned();
-                        publisher.publishDue(epoch, route, batchSize, now);
-                    } catch (OutboxOwnership.OwnershipLostException lost) {
-                        throw lost;
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                        finishCycle(null, observed);
-                        return;
-                    } catch (RuntimeException failure) {
-                        failed = true;
-                        LOGGER.log(Level.WARNING, "Outbox publish batch failed", failure);
-                    }
+            for (OutboxRoute route : routes) {
+                Instant due = heads.get(route);
+                if (due == null || due.isAfter(now)) {
+                    continue;
+                }
+                try {
+                    ownership.requireOwned();
+                    publisher.publishDue(epoch, route, batchSize, now);
+                } catch (OutboxOwnership.OwnershipLostException lost) {
+                    throw lost;
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    finishCycle(null, observed);
+                    return;
+                } catch (RuntimeException failure) {
+                    failed = true;
+                    LOGGER.log(Level.WARNING, "Outbox publish batch failed", failure);
                 }
             }
             Instant after = clock.instant();
             ownership.requireOwned();
-            Optional<Instant> next = earliestPending(epoch);
+            Optional<Instant> next = outbox.pendingHeads(epoch, routes).values().stream().min(Instant::compareTo);
             if (failed) {
                 Instant retry = after.plusSeconds(1);
                 finishCycle(next.filter(nextDue -> nextDue.isBefore(retry)).orElse(retry), observed);
@@ -179,18 +182,6 @@ public final class OutboxPublishLauncher implements AutoCloseable {
         } finally {
             publishLock.unlock();
         }
-    }
-
-    private Optional<Instant> earliestPending(UUID epoch) {
-        Instant earliest = null;
-        for (OutboxRoute route : routes) {
-            ownership.requireOwned();
-            Optional<Instant> candidate = outbox.nextPendingAt(epoch, route);
-            if (candidate.isPresent() && (earliest == null || candidate.get().isBefore(earliest))) {
-                earliest = candidate.get();
-            }
-        }
-        return Optional.ofNullable(earliest);
     }
 
     private void finishCycle(Instant nextDue, long observed) {

@@ -118,6 +118,197 @@ class RedisModelProviderLimiterIT {
     }
 
     @Test
+    void sharedQueueGrantsThreeForegroundCallsThenATitleInFifoOrderWithoutChargingWaiters()
+            throws Exception {
+        alignToSafeWindow(firstConnection);
+        var one = recovered(firstConnection, "qa", 60_000, 100, 1, 30_000);
+        var two = limiter(secondConnection, "qa", 60_000, 100, 1, 30_000);
+        var redis = firstConnection.sync();
+        String key = one.budgetKey("dashscope", "qwen");
+        var active = (Permit) one.acquire(turn(ModelUsagePort.Purpose.QA_GENERATION));
+        var requests = List.of(turn(ModelUsagePort.Purpose.QA_TITLE), turn(ModelUsagePort.Purpose.QA_GENERATION),
+                turn(ModelUsagePort.Purpose.QA_PLAN), turn(ModelUsagePort.Purpose.QA_GENERATION),
+                turn(ModelUsagePort.Purpose.QA_GENERATION), turn(ModelUsagePort.Purpose.QA_GENERATION));
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var pending = new ArrayList<java.util.concurrent.Future<Decision>>();
+            for (var request : requests) {
+                var worker = pending.size() % 2 == 0 ? two : one;
+                pending.add(executor.submit(() -> worker.acquireWhenReady(request)));
+                awaitWaiter(key, request);
+            }
+            assertThat(redis.hmget(key, "requests", "tokens")).extracting(value -> value.getValue())
+                    .containsExactly("1", "2");
+            one.release(active);
+            for (int i : List.of(1, 2, 3, 0, 4, 5)) {
+                var permit = (Permit) pending.get(i).get(3, TimeUnit.SECONDS);
+                assertThat(permit.permitId()).isEqualTo(requests.get(i).callId());
+                assertThat(redis.zcard(one.inflightKey("dashscope", "qwen"))).isOne();
+                (i % 2 == 0 ? two : one).release(permit);
+            }
+            assertThat(redis.exists(key + ":waiters", key + ":foreground", key + ":titles")).isZero();
+            assertThat(redis.hmget(key, "requests", "tokens")).extracting(value -> value.getValue())
+                    .containsExactly("7", "14");
+            assertThat(two.admissionCounters()).containsEntry("QA_TITLE.waited", 1L)
+                    .containsEntry("QA_TITLE.granted", 1L);
+        }
+    }
+
+    @Test
+    void titleCannotFillOtherSlotsAndExpiredWaitersCannotBlockTheNextAnswer() throws Exception {
+        var one = recovered(firstConnection, "qa", 60_000, 100, 2, 30_000);
+        var two = limiter(secondConnection, "qa", 60_000, 100, 2, 30_000);
+        String key = one.budgetKey("dashscope", "qwen");
+        var first = (Permit) one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_TITLE));
+        var waiting = turn(ModelUsagePort.Purpose.QA_TITLE);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var next = executor.submit(() -> two.acquireWhenReady(waiting));
+            awaitWaiter(key, waiting);
+            firstConnection.sync().zadd(key + ":foreground", 0, "lost-lease");
+            firstConnection.sync().zadd(key + ":foreground", 1, "dead-worker");
+            firstConnection.sync().zadd(key + ":waiters", 1, "dead-worker");
+            var answer = (Permit) one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_GENERATION));
+            assertThat(next.isDone()).isFalse();
+            one.release(first);
+            two.release((Permit) next.get(3, TimeUnit.SECONDS));
+            one.release(answer);
+            assertThat(firstConnection.sync().exists(key + ":waiters", key + ":foreground", key + ":titles"))
+                    .isZero();
+        }
+    }
+
+    @Test
+    void anInterruptedWaiterDoesNotConsumeCapacityOrKeepItsPlace() throws Exception {
+        alignToSafeWindow(firstConnection);
+        var one = recovered(firstConnection, "qa", 60_000, 100, 1, 30_000);
+        var two = limiter(secondConnection, "qa", 60_000, 100, 1, 30_000);
+        String key = one.budgetKey("dashscope", "qwen");
+        var active = (Permit) one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_GENERATION));
+        var waiting = turn(ModelUsagePort.Purpose.QA_TITLE);
+        var result = new java.util.concurrent.CompletableFuture<Decision>();
+        var waiter = Thread.startVirtualThread(() -> result.complete(two.acquireWhenReady(waiting)));
+        awaitWaiter(key, waiting);
+        waiter.interrupt();
+        expectDenied(result.get(3, TimeUnit.SECONDS), DenialReason.UNAVAILABLE);
+        assertThat(firstConnection.sync().hget(key, "requests")).isEqualTo("1");
+        assertThat(firstConnection.sync().hget(key, "tokens")).isEqualTo("2");
+        one.release(active);
+        var next = (Permit) one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_TITLE));
+        one.release(next);
+        assertThat(firstConnection.sync().exists(key + ":titles", key + ":waiters")).isZero();
+    }
+
+    @Test
+    void confirmedReceiptReleasesOnlyUnusedTokensOnceAndWakesAnotherWorker() throws Exception {
+        alignToSafeWindow(firstConnection);
+        var one = recovered(firstConnection, "qa", 60_000, 100, 2, 30_000);
+        var two = limiter(secondConnection, "qa", 60_000, 100, 2, 30_000);
+        var redis = firstConnection.sync();
+        String key = one.budgetKey("dashscope", "qwen");
+        var active = (Permit) one.acquireWhenReady(request("qa", UUID.randomUUID(), "dashscope", "qwen",
+                ModelUsagePort.Purpose.QA_GENERATION, 100));
+        var waiting = turn(ModelUsagePort.Purpose.QA_TITLE);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var pending = executor.submit(() -> two.acquireWhenReady(waiting));
+            awaitWaiter(key, waiting);
+            assertThat(redis.hget(key, "tokens")).isEqualTo("100");
+            one.release(active, 5L, false);
+            var title = (Permit) pending.get(3, TimeUnit.SECONDS);
+            one.release(active, 1L, false);
+            assertThat(redis.hget(key, "requests")).isEqualTo("2");
+            assertThat(redis.hget(key, "tokens")).isEqualTo("7");
+            two.release(title, 4L, false);
+            assertThat(redis.hget(key, "tokens")).isEqualTo("9");
+            assertThat(two.admissionCounters()).containsEntry("QA_TITLE.wait.TOKEN_LIMIT", 1L);
+            assertThat(redis.pttl(key + ":estimates")).isPositive().isLessThanOrEqualTo(60_000L);
+        }
+    }
+
+    @Test
+    void staleOrMissingReceiptsCannotCreditANewWindowAndThrottlingIsShared() throws Exception {
+        alignToSafeWindow(firstConnection);
+        var one = recovered(firstConnection, "qa", 60_000, 100, 2, 30_000);
+        var two = limiter(secondConnection, "qa", 60_000, 100, 2, 30_000);
+        var redis = firstConnection.sync();
+        String key = one.budgetKey("dashscope", "qwen");
+        var expired = (Permit) one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_GENERATION));
+        redis.del(key + ":estimates");
+        one.release(expired, 1L, false);
+        assertThat(redis.hget(key, "tokens")).isEqualTo("2");
+        var throttled = (Permit) one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_TITLE));
+        one.release(throttled, null, true);
+        var next = turn(ModelUsagePort.Purpose.QA_GENERATION);
+        expectDenied(two.acquire(next), DenialReason.PROVIDER_BACKOFF);
+        assertThat(redis.hget(key, "requests")).isEqualTo("2");
+        assertThat(redis.hget(key, "tokens")).isEqualTo("4");
+        var resumed = (Permit) two.acquireWhenReady(next);
+        assertThat(two.admissionCounters()).containsEntry("QA_GENERATION.wait.PROVIDER_BACKOFF", 1L);
+        two.release(resumed, null, true);
+        assertThat(redis.hget(key, "throttleMs")).isEqualTo("2000");
+    }
+
+    @Test
+    void workersRetainTheirFifoOrderAcrossAProviderCooldownLongerThanTheWaiterLease() throws Exception {
+        alignToSafeWindow(firstConnection);
+        var one = recovered(firstConnection, "qa", 60_000, 100, 1, 30_000);
+        var two = limiter(secondConnection, "qa", 60_000, 100, 1, 30_000);
+        var redis = firstConnection.sync();
+        String key = one.budgetKey("dashscope", "qwen");
+        var active = (Permit) one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_GENERATION));
+        redis.hset(key, "lastThrottle", Long.toString(redisNowMillis(firstConnection)));
+        redis.hset(key, "throttleMs", "2000");
+        one.release(active, null, true);
+        assertThat(redis.hget(key, "throttleMs")).isEqualTo("4000");
+        var earlier = turn(ModelUsagePort.Purpose.QA_GENERATION);
+        var later = turn(ModelUsagePort.Purpose.QA_PLAN);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = executor.submit(() -> two.acquireWhenReady(earlier));
+            awaitWaiter(key, earlier);
+            var second = executor.submit(() -> one.acquireWhenReady(later));
+            awaitWaiter(key, later);
+            assertThat(redis.zrange(key + ":foreground", 0, -1))
+                    .containsExactly(earlier.callId().toString(), later.callId().toString());
+            assertThat(redis.hget(key, "requests")).isEqualTo("1");
+            var granted = (Permit) first.get(6, TimeUnit.SECONDS);
+            assertThat(second.isDone()).isFalse();
+            two.release(granted);
+            one.release((Permit) second.get(3, TimeUnit.SECONDS));
+            assertThat(redis.exists(key + ":waiters", key + ":foreground")).isZero();
+        }
+    }
+
+    @Test
+    void stopsBeforeDeadlineAndNeverEnqueuesImpossibleOrQuarantinedRequests() throws Exception {
+        alignToSafeWindow(firstConnection);
+        var one = recovered(firstConnection, "qa", 1, 100, 1, 30_000);
+        String key = one.budgetKey("dashscope", "qwen");
+        var active = (Permit) one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_GENERATION));
+        var shortCall = new PermitRequest(UUID.randomUUID(), "qa", "dashscope", "qwen",
+                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION, 2,
+                Instant.now().plusSeconds(1));
+        expectDenied(one.acquireWhenReady(shortCall), DenialReason.PACING);
+        expectDenied(one.acquireWhenReady(request("qa", UUID.randomUUID(), "dashscope", "qwen",
+                ModelUsagePort.Purpose.QA_TITLE, 101)), DenialReason.TOKEN_LIMIT);
+        assertThat(firstConnection.sync().hget(key, "requests")).isEqualTo("1");
+        one.release(active);
+        firstConnection.sync().del(one.continuityKey("dashscope", "qwen"));
+        expectDenied(one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_TITLE)), DenialReason.UNAVAILABLE);
+        assertThat(firstConnection.sync().exists(key + ":waiters", key + ":foreground", key + ":titles"))
+                .isZero();
+    }
+
+    private static PermitRequest turn(ModelUsagePort.Purpose purpose) {
+        return request("qa", UUID.randomUUID(), "dashscope", "qwen", purpose, 2);
+    }
+
+    private void awaitWaiter(String key, PermitRequest request) throws InterruptedException {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (firstConnection.sync().zscore(key + ":waiters", request.callId().toString()) == null) {
+            assertThat(System.nanoTime()).isLessThan(until);
+            Thread.sleep(10);
+        }
+    }
+
+    @Test
     void freshAuthorizationCannotErasePartialStateOrShortenAnExistingBarrier() {
         var limiter = limiter(firstConnection, "incomplete", 10, 100, 1, 60000);
         var redis = firstConnection.sync();

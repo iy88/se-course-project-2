@@ -39,7 +39,52 @@ fn isolated(program: &str) -> Command {
   cmd
 }
 pub fn java(class: &str) -> Command {
+  jvm(class, None)
+}
+
+pub fn profile(opts: &Options) -> Option<std::collections::BTreeMap<&'static str, u32>> {
+  if opts.suite != "acceptance" {
+    return None;
+  }
+  let (api, worker, consumers, reads) = if opts.tuned {
+    (20, 18, 2, 4)
+  } else {
+    (16, 22, 1, 2)
+  };
+  Some(std::collections::BTreeMap::from([
+    // A single loopback client prepares all accounts before measurement.
+    ("ACCOUNT_ENTRY_IP_LIMIT", 500),
+    ("ACCOUNT_LOGIN_IP_LIMIT", 500),
+    ("API_DATABASE_POOL_MAX_SIZE", api),
+    ("WORKER_DATABASE_POOL_MAX_SIZE", worker),
+    ("SCHEDULER_DATABASE_POOL_MAX_SIZE", 8),
+    ("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", consumers),
+    ("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", 2),
+    ("QA_GENERATION_MQ_CONSUMER_PREFETCH", 1),
+    ("QA_MQ_SHARD_COUNT", 1),
+    ("OUTBOX_PUBLISH_BATCH_SIZE", 40),
+    ("QA_SSE_MAX_CONCURRENT_READS", reads),
+    ("LLM_MAX_OUTPUT_TOKENS", 131072),
+    ("MODEL_MAX_ATTEMPTS", 1),
+    ("MODEL_REQUESTS_PER_MINUTE", 60),
+    ("MODEL_TOKENS_PER_MINUTE", 5000000),
+    ("MODEL_MAX_INFLIGHT", 4),
+  ]))
+}
+
+fn jvm(class: &str, role: Option<&str>) -> Command {
   let mut cmd = isolated("java");
+  if let Some(role) = role {
+    let (heap, cores) = match role {
+      "api" => (1024, 4),
+      "worker" => (1792, 5),
+      "scheduler" => (768, 2),
+      _ => unreachable!(),
+    };
+    cmd
+      .arg(format!("-Xmx{heap}m"))
+      .arg(format!("-XX:ActiveProcessorCount={cores}"));
+  }
   let app = "target/backend-app/BOOT-INF/classes:target/backend-app/BOOT-INF/lib/*";
   let maintenance = "target/maintenance/BOOT-INF/classes:target/maintenance/BOOT-INF/lib/*";
   let cp = if class.starts_with("loadtest.env.") || class.ends_with(".LoadSeed") {
@@ -80,6 +125,7 @@ struct Service {
 pub struct Cluster {
   services: Vec<Service>,
   samples: File,
+  acceptance_deadline: Option<Instant>,
   start: Instant,
   last: Option<Instant>,
 }
@@ -87,6 +133,7 @@ impl Cluster {
   pub fn start(opts: &Options, dir: &Path) -> Result<Self> {
     let mut cluster = Self {
       services: vec![],
+      acceptance_deadline: None,
       samples: File::create(dir.join("processes.jsonl"))?,
       start: Instant::now(),
       last: None,
@@ -105,11 +152,26 @@ impl Cluster {
         let socket = ports.next().unwrap();
         let port = socket.local_addr()?.port();
         let name = format!("{role}-{index}");
-        let mut cmd = java("io.github.iy88.project2.LoadTestApplication");
+        let limits = profile(opts);
+        let mut cmd = jvm(
+          "io.github.iy88.project2.LoadTestApplication",
+          limits.as_ref().map(|_| role),
+        );
+        if let Some(attempts) = opts.rate_limit_attempts()? {
+          cmd.env("MODEL_MAX_ATTEMPTS", attempts.to_string());
+        }
+        if let Some(limits) = limits {
+          for (key, value) in limits {
+            cmd.env(key, value.to_string());
+          }
+        }
         cmd
           .env("APP_BACKEND_PORT", port.to_string())
           .env("APP_ROLE", role)
-          .env("SEMANTIC_NETWORK_MEMORY_MB", opts.network_memory_mb.to_string())
+          .env(
+            "SEMANTIC_NETWORK_MEMORY_MB",
+            opts.network_memory_mb.to_string(),
+          )
           .arg(format!(
             "--env-file={}",
             dir.join(".env.loadtest").display()
@@ -171,7 +233,22 @@ impl Cluster {
       thread::sleep(Duration::from_millis(200));
     }
   }
+  fn track_budget(&mut self, dir: &Path) -> Result<()> {
+    let marker = dir.join("measurement.start");
+    if self.acceptance_deadline.is_none() && marker.try_exists()? {
+      let elapsed = marker.metadata()?.modified()?.elapsed()?;
+      self.acceptance_deadline =
+        Some(Instant::now() + Duration::from_secs(600).saturating_sub(elapsed));
+    }
+    Ok(())
+  }
   pub fn healthy(&mut self) -> Result<()> {
+    if let Some(deadline) = self.acceptance_deadline {
+      ensure!(
+        deadline.saturating_duration_since(Instant::now()) > Duration::from_secs(3),
+        "single-host acceptance deadline reached"
+      );
+    }
     for service in &mut self.services {
       if let Some(status) = service.child.try_wait()? {
         bail!("{} stopped early: {status}", service.name);
@@ -220,6 +297,9 @@ impl Drop for Cluster {
     for service in &mut self.services {
       while matches!(service.child.try_wait(), Ok(None))
         && start.elapsed() < Duration::from_secs(40)
+        && self
+          .acceptance_deadline
+          .is_none_or(|d| d.saturating_duration_since(Instant::now()) > Duration::from_secs(2))
       {
         thread::sleep(Duration::from_millis(100));
       }
@@ -376,7 +456,13 @@ fn run_stage(
       ensure!(status.success(), "driver returned {status}, check {output}");
       return Ok(());
     }
-    if let Err(e) = interrupt_point().and_then(|_| cluster.healthy()) {
+    let health = interrupt_point().and_then(|_| {
+      if opts.suite == "acceptance" {
+        cluster.track_budget(dir)?;
+      }
+      cluster.healthy()
+    });
+    if let Err(e) = health {
       let _ = child.kill();
       let _ = child.wait();
       return Err(e);

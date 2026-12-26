@@ -3,7 +3,6 @@ package io.github.iy88.project2.qa.generation;
 import io.github.iy88.project2.core.async.message.MessageEnvelope;
 import io.github.iy88.project2.core.async.message.MessageIntent;
 import io.github.iy88.project2.core.async.message.MessageKind;
-import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
@@ -64,9 +63,10 @@ public final class GenerationOutbox {
     }
 
     public Optional<OutboxStore.Dispatch> titleDispatch(UUID epoch, UUID taskId, int dispatchNo) {
-        var route = new OutboxRoute(QaGenerationTopology.TASK_EXCHANGE,
-                topology.taskRoutingKey(QaGenerationTopology.MODEL_GENERATE, taskId));
-        return store.latestDispatch(epoch, route, taskId)
+        // A deployment may still have a title in the previous shared queue.
+        return store.latestDispatch(epoch, topology.taskRoute(QaGenerationTopology.QA_TITLE, taskId), taskId)
+                .or(() -> store.latestDispatch(epoch,
+                        topology.taskRoute(QaGenerationTopology.MODEL_GENERATE, taskId), taskId))
                 .filter(dispatch -> dispatch.dispatchNo() == dispatchNo)
                 .filter(dispatch -> !"SUPERSEDED".equals(dispatch.publishState()));
     }
@@ -74,8 +74,7 @@ public final class GenerationOutbox {
     public void dispatchTitleInTx(UUID taskId, int dispatchNo, Instant availableAt) {
         Objects.requireNonNull(taskId, "taskId");
         Objects.requireNonNull(availableAt, "availableAt");
-        // Titles share generation capacity and carry only a reference to their own task row.
-        persist(QaGenerationTopology.QA_TITLE_TYPE, QaGenerationTopology.MODEL_GENERATE, taskId, dispatchNo,
+        persist(QaGenerationTopology.QA_TITLE_TYPE, QaGenerationTopology.QA_TITLE, taskId, dispatchNo,
                 taskId, dispatchNo, taskId.toString(), availableAt);
     }
 

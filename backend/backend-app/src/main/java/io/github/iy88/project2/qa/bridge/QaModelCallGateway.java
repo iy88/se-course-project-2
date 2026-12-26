@@ -95,7 +95,8 @@ public final class QaModelCallGateway {
         var request = new GenerationProvider.GenerationRequest(providerMessages(messages),
                 model, output, null, null, thinking);
         var turn = input.request();
-        String key = "qa:title:" + turn.sessionId();
+        // A pre-send capacity retry receives a new, durably claimed call ID.
+        String key = "qa:title:" + turn.sessionId() + ":" + callId;
         var call = new QaModelCalls.QaCall(null, null, callId, null, 1,
                 turn.answerId(), turn.generationId(), CALLER, turn.generationId().toString(), "TITLE",
                 provider.provider(), model, ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_TITLE,

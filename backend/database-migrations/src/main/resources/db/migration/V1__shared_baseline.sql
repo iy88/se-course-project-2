@@ -39,6 +39,11 @@ CREATE INDEX async_outbox_due
     ON public.async_outbox (recovery_epoch, next_publish_at, message_id)
     WHERE publish_state = 'PENDING';
 
+-- Per-route polling must not scan another route's pending backlog.
+CREATE INDEX async_outbox_route_due
+    ON public.async_outbox (recovery_epoch, destination, routing_key, next_publish_at, message_id)
+    WHERE publish_state = 'PENDING';
+
 CREATE TABLE public.event_consumer_receipt (
     event_or_task_id uuid NOT NULL,
     consumer_name text NOT NULL CHECK (btrim(consumer_name) <> ''),

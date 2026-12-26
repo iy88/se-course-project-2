@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.call;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
@@ -36,6 +37,9 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
@@ -110,6 +114,88 @@ class QaLlmTracePersistenceIT {
         if (adminJdbc != null && database != null) {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
         }
+    }
+
+    @Test
+    void concurrentFirstUseOfOnePromptKeepsBothCallsAndValidatesTheWinningMessage() throws Exception {
+        UUID first = seedTraceCall(seed());
+        UUID second = seedTraceCall(seed());
+        UUID messageId = UUID.randomUUID();
+        var prompt = new QaPorts.LlmMessage(messageId, "SYSTEM", "SYSTEM_TEMPLATE", null,
+                "shared prompt", null, List.of());
+        overlapMessageInserts(() -> trace.recordInputsInTx(first, List.of(prompt)),
+                () -> trace.recordInputsInTx(second, List.of(prompt)));
+        assertThat(jdbc.queryForObject("SELECT count(DISTINCT call_id) FROM public.qa_llm_call_input"
+                + " WHERE message_id = ?", Integer.class, messageId)).isEqualTo(2);
+        var different = new QaPorts.LlmMessage(messageId, "SYSTEM", "SYSTEM_TEMPLATE", null,
+                "different prompt", null, List.of());
+        assertThatThrownBy(() -> tx.executeWithoutResult(transaction ->
+                trace.recordInputsInTx(second, List.of(different))))
+                .isInstanceOf(IllegalStateException.class).hasMessage("MESSAGE_IMMUTABLE_CONFLICT");
+    }
+
+    @Test
+    void concurrentTitleOutputReplaysVerifyTheWinningMessage() throws Exception {
+        UUID messageId = UUID.randomUUID();
+        Runnable save = () -> trace.recordAuxiliaryOutputMessageInTx("TITLE", messageId, "title", null,
+                QaPorts.OutputStatus.COMPLETE, NOW);
+        overlapMessageInserts(save, save);
+        assertThat(jdbc.queryForObject("SELECT content FROM public.qa_llm_message WHERE message_id = ?",
+                String.class, messageId)).isEqualTo("title");
+        assertThatThrownBy(() -> tx.executeWithoutResult(transaction ->
+                trace.recordAuxiliaryOutputMessageInTx("TITLE", messageId, "other", null,
+                        QaPorts.OutputStatus.COMPLETE, NOW)))
+                .isInstanceOf(IllegalStateException.class).hasMessage("MESSAGE_IMMUTABLE_CONFLICT");
+    }
+
+    private void overlapMessageInserts(Runnable firstWrite, Runnable secondWrite) throws Exception {
+        var inserted = new CountDownLatch(1);
+        var commit = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var owner = executor.submit(() -> tx.executeWithoutResult(transaction -> {
+                firstWrite.run();
+                inserted.countDown();
+                try {
+                    assertThat(commit.await(10, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                }
+            }));
+            assertThat(inserted.await(5, TimeUnit.SECONDS)).isTrue();
+            var contender = executor.submit(() -> tx.executeWithoutResult(transaction ->
+                    secondWrite.run()));
+            try {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (jdbc.queryForObject("""
+                        SELECT count(*) FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                            AND query LIKE '%INSERT INTO public.qa_llm_message%'
+                        """, Integer.class) == 0) {
+                    assertThat(System.nanoTime()).isLessThan(deadline);
+                    Thread.sleep(10);
+                }
+            } finally {
+                commit.countDown();
+            }
+            owner.get(5, TimeUnit.SECONDS);
+            contender.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    private UUID seedTraceCall(Seeded data) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO public.model_attempt
+                    (call_id, provider, model, operation, purpose, started_at, outcome,
+                     answer_version_id, execution_epoch, outbound_state, pricing_version, request_key)
+                VALUES (?, 'test', 'fixture', 'GENERATION', 'QA_GENERATION', ?, 'PREPARED',
+                        ?, 1, 'AUTHORIZED', 'test', ?)
+                """, id, Timestamp.from(NOW), data.currentAnswerId(), id.toString());
+        tx.executeWithoutResult(transaction -> trace.recordCallInTx(new QaPorts.LlmCall(
+                id, data.currentAnswerId(), null, null, "QA_GENERATION", "GENERATE", "test", "fixture", "test",
+                QaPorts.CallStatus.OUTBOUND_AUTHORIZED, null, QaPorts.OutputStatus.NONE, NOW, null, null, null)));
+        return id;
     }
 
     @Test

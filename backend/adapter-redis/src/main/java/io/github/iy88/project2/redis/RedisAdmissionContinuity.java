@@ -18,7 +18,7 @@ public final class RedisAdmissionContinuity {
 
     public static final String CHECK = """
             local timeoutMs = tonumber(ARGV[6])
-            local startup = ARGV[7]
+            local startup = ARGV[7] ~= '' and ARGV[7]
             local windowMs = 60000
             local sendWindowMs = 1000
             local time = redis.call('TIME')

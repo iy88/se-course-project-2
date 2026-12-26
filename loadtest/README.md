@@ -1,13 +1,15 @@
 <!--
-Version: 0.1.4
-Version-Datetime: 2026-12-24T11:23:33+08:00
+Version: 0.1.7
+Version-Datetime: 2026-12-26T12:13:19+08:00
 -->
 
 # Project2 接口与异步链路压测
 
 从仓库根进入 `loadtest/`。Rust 控制器管理环境、进程和清理，独立的 Rust 驱动只拿本轮学生账号，通过 HTTP、Session、CSRF 和 SSE 访问 API。测试专用 Java 入口复用已有的 maintenance 初始化、教学 seed 和 Spring 应用。所有测试类与模型资源都在此目录，生产构建不包含这些文件。
 
-[本机压测结果与 26 档容量数据](../docs/design/evidence/loadtest/capacity-2026-12-24.md)
+[问答链路优化实测](../docs/design/evidence/loadtest/问答链路优化.md) · [Outbox 发布优化实测](../docs/design/evidence/loadtest/Outbox发布优化.md) · [修复前的混合负载与参数对照](../docs/design/evidence/loadtest/单机混合验收.md) · [历史 26 档容量数据](../docs/design/evidence/loadtest/capacity-2026-12-24.md)
+
+最新基线复验 `c21da29e335db599` 在 573.618 秒内完成预热至审计。含预热 349 次问答、120 个标题全部成功。单机建议沿用默认验收配置，`--tuned` 作为对照。命令含建环境和清理共 679.513 秒。
 
 ## 首次运行
 
@@ -38,12 +40,59 @@ chmod 600 .env.admin
 ./cli --dev ../../project2/backend/.env.dev run --suite verify --users 2 --apis 2 --workers 2
 ```
 
+## 单机验收
+
+完成预检和构建后运行。两条命令各自新建并清理一套隔离环境。对照时串行执行，保留每轮退出码。
+
+```sh
+./cli run --suite acceptance
+./cli run --suite acceptance --tuned
+```
+
+驱动、两个 API、两个 Worker、一个 Scheduler 与本地中间件共用一台机器。HTTP 直连回环地址，模型按原速离线回放。账号准备使用同一来源 IP，隔离进程的入口与登录 IP 限额各设为 500。先串行完成 500 个学生的登录与课程定位，任何一个失败均停止验收。登录不在吞吐统计内。只改压测子进程参数，不写部署配置。
+
+| 单实例配置 | 基线 | 调优对照 |
+|---|---:|---:|
+| API / Worker / Scheduler 数据库池上限 | 16 / 22 / 8 | 20 / 18 / 8 |
+| 每 Worker 编排、超时、查询向量、重排和完成回执各队列并发 / 预取 | 1 / 1 | 2 / 1 |
+| 每 Worker 规划与正文队列 `model.generate` 并发 / 预取 | 2 / 1 | 2 / 1 |
+| 每 Worker 标题队列 `qa.title` 并发 / 预取 | 1 / 1 | 1 / 1 |
+| 每个 API 的 SSE 并发读取上限 | 2 | 4 |
+
+[开发样例](../backend/.env.dev.example)和[生产样例](../backend/.env.prod.example)采用基线列配置，每路 Outbox 批量均为 40。两份样例保留各自的登录限额，模型最多尝试 2 次。
+
+两组应用数据库池上限合计均为 84。API、Worker、Scheduler 的堆上限分别为 1024、1792、768 MiB，ActiveProcessorCount 分别为 4、5、2。单问答分片，模型每分钟 60 次请求、500 万 Token，最多 4 个在途调用。两组均固定模型最大尝试次数为 1、输出上限为 131,072 Token。标题与正文共享同一模型额度，同一组最多一个在途标题。当两边都有可执行的请求时，每 3 次规划或正文轮到 1 次标题。原基线每 Worker 仅有一个生成消费者，旧结果按其当时参数保留。验收套件固定负载和阈值，拒绝覆盖时长、用户数、回放倍率、故障注入及门槛等参数。
+
+| 阶段 | 场景 | 普通用户 | 问答用户 | 发压秒数 | 用途 |
+|---|---|---:|---:|---:|---|
+| P-00 | 预热 | 50 | 10 | 20 | 单独统计 |
+| P-01 | 普通 | 300 | 0 | 60 | 必测达标 |
+| P-02 | 核心混合 | 100 | 20 | 120 | 必测达标 |
+| P-03 | 进阶混合 | 200 | 40 | 90 | 进阶目标 |
+| P-04 | 集中问答 | 0 | 30 | 60 | 必测达标 |
+| P-05 | 混合探索 | 250 | 50 | 45 | 视预算与负载执行 |
+| P-06 | 混合探索 | 420 | 80 | 45 | 视预算与负载执行 |
+| P-07 | 降压恢复 | 100 | 20 | 40 | 按 P-02 判定 |
+
+各阶段复用账号和已累积数据，限流窗口可能跨阶段。每人固定一类操作，闭环连续发压，问答与普通用户均分布在两个 API 上。每 100 名普通用户中，搜索 20 人，阅读 25 人，历史、通知、统计、推荐各 10 人，课程网络、章节网络、节点检索各 5 人。问答每连接最多 8 轮，各阶段结束等待在途操作完成并释放会话。
+
+完整发压窗口共 480 秒。预算从预热起算，含阶段切换、排空、停服和审计，超过 600 秒失败。初始化、发布、登录和资源清理另计。驱动最多用 565 秒，探索档开始前为收尾和恢复预留 100 秒。P-03 或 P-05 总失败率高于 10% 或出现严重错误时停止继续升档。跳过档位不计为通过。
+
+逐档门槛见[质量要求 §6.4](../docs/requirements/06-质量要求.md#64-系统总体性能)。`report.json` 的 `plan` 列出计划，`phases` 给出实际执行或跳过原因。按 `window_successes` 计算发压窗口内完成的成功吞吐，排空阶段的完成量仅计入总成功数、成功率和分位数。首段正文与完整问答时延只记录。即使探索档出现 HTTP 5xx 或一致性错误，整轮也会失败。
+
+先查看 `acceptance.json` 的 `failed_checks`（驱动、采样、排空、额度审计、问答核验、计时），再核对 `run.json` 的参数、`budget.json` 的验收耗时、`drain.json` 的排空状态、`audit.json` 的额度审计和 `status.json` 的整轮及清理结果。每约 5 秒在 `outbox.jsonl` 记录当前恢复代各路由的待发、到期、最老到期等待时长、确认和重试。总待发包含未来定时任务。`qa_stages` 记录阶段、阶段任务状态、模型任务状态和最老在途年龄，`qa_titles` 记录未完成标题数及最老等待时间。验收两组均固定每路由每批 40 条。
+
+`qa-diagnostics.json` 记录阶段结果、阶段创建至首次发送和最后一次回执的耗时、首轮成功回答的标题状态及写回耗时。`qa-audit.json` 汇总两个 Worker 的准入统计，核对每个成功首轮恰有一次标题发送、可对应的成功回执和正确的会话写回。缺报告、少写、重发、未完成均失败。`waited` 按等待过的调用计数，同一调用可经历多种 `wait.*` 原因，不能直接相加。`wait_ms` 是各调用等待时间之和。控制器还核对逐次费用和账号的五小时、七日窗口。
+
+[回执核对规则](../docs/design/detailed-design/key-designs/接口与异步链路压测.md#单机混合验收)按启动前保存的调用 ID 区分教学种子历史索引，其他成功调用须有回放回执。排空导出失败直接计入验收失败。只分享脱敏统计。
+
 ## 场景与判定
 
 每轮创建独立资源并执行 seed，启动指定数量的 API、worker 和一个 scheduler，检查各进程的 `/readyz`。默认最多各等 240 秒完成启动和发布。发布就绪要求主课程发布、至少 43 门已发布课程、9 份可用资料、52 次核验且索引零失败。教学 seed 在写入事务内核对 43 门待发布课程的节正文及索引任务，Worker 负责后续建图。就绪时要求同一活动投影的网络修订追上语料修订，记录 `ejml-f32-v1` 和三族 K，至少覆盖 43 门有向量的当前课程，且含有效节向量。隔离环境将向量、网络、个人和语料任务的静默窗口缩至 1 秒，后台调度耗时仅适用于本套件。课程数量由 DemoSeed 和 LoadSeed 共享。压测前串行登录和定位课程，准备耗时不计入压测分位数。账号按顺序分配到不同 API，同一学生保持在同一 API。
 
 | 套件 | 负载和断言 |
 | --- | --- |
+| `acceptance` | 固定单机分档，见上表。 |
 | `smoke` | 每人一次 QA，再执行课程搜索、阅读、历史、通知、学习统计。阅读校验课程详情、目录和小节的一致性。最后逐项检查推荐、课程网络、章节网络和节点搜索。 |
 | `steady` | 闭环并发，默认循环搜索、阅读、历史、通知、学习统计。可用 `--operation` 选择单项。 |
 | `mixed` | 按序号在 QA 和五种普通操作之间交替。各类操作耗时不同，实际完成比例见报告。 |
@@ -57,7 +106,7 @@ chmod 600 .env.admin
 ```sh
 ./cli run --suite steady --operation browse --users 8 --warmup-secs 5 --duration-secs 30
 ./cli run --suite capacity --operation search --users 12 --target-rps 8 --duration-secs 30 --ordinary-p95-ms 500
-./cli run --suite mixed --users 10 --duration-secs 30 --workers 2 --qa-first-content-p95-ms 5000
+./cli run --suite mixed --users 10 --duration-secs 30 --workers 2
 ./cli run --suite race --users 4
 ./cli run --suite sse --users 20 --duration-secs 35 --sse-min-heartbeats 2
 ./cli run --suite materials --workers 2
@@ -95,7 +144,7 @@ chmod 600 .env.admin
 
 需要在后台索引期间开始压测时，可对不依赖已发布课程的场景使用 `--overlap`，例如 `--suite steady --operation qa --overlap`。
 
-以上阈值仅为命令示例。默认要求无失败、无丢弃且至少一个成功场景。`--max-error-rate` 使用 0 到 1 的比例，分子为失败与丢弃之和。`--min-samples` 和 `--min-samples-per-operation` 分别控制总数和每项成功数。普通操作 P95 逐项判断，QA 首内容延迟从提交计至第一段正文，不以思考事件代替正文。分位数只统计成功样本。预热与测量分开记录。闭环指定 `--iterations` 时按每人次数结束，固定速率的单位是每秒场景启动数，一个场景可能包含多次 HTTP 请求。
+以下通用阈值适用于单机验收以外的套件。默认要求无失败、无丢弃且至少一个成功场景。`--max-error-rate` 使用 0 到 1 的比例，分子为失败与丢弃之和。`--min-samples` 和 `--min-samples-per-operation` 分别控制总数和每项成功数。普通操作 P95 逐项判断，QA 首内容延迟从提交计至第一段正文，不以思考事件代替正文。分位数只统计成功样本。预热与测量分开记录。闭环指定 `--iterations` 时按每人次数结束，固定速率的单位是每秒场景启动数，一个场景可能包含多次 HTTP 请求。
 
 `verify` 用于连通性和断言检查，不能用于推断容量上限。持续压测仍会触发真实的登录限流和模型额度约束。出现丢弃时先检查发压机调度和用户池。两次对比应保持拓扑、回放文件、时间倍率、数据和负载一致。
 
@@ -110,6 +159,17 @@ chmod 600 .env.admin
 ```sh
 ./cli run --suite resilience --users 2 --workers 2 --fault mid-stream --expected-qa-failure-code GENERATION_IDLE_TIMEOUT
 ./cli run --suite resilience --users 2 --workers 2 --fault generation-timeout --expected-qa-failure-code GENERATION_FIRST_RESPONSE_TIMEOUT
+```
+
+### 供应商限流与恢复
+
+[故障测试明细](../docs/design/evidence/loadtest/问答链路优化.md#供应商-429-故障注入)记录 429、流中断和首包超时的实测结果。
+
+以下两组只向离线回放注入 429。第一组把最大尝试次数固定为 1，要求 SSE 和历史都保留明确错误。第二组在单 Worker 上每两次正文调用触发一次，允许同一个回答在没有可见输出时重试一次，预期两个回答最终成功。两组都核对发送记录、无用量时的预留释放、五小时与七天窗口。恢复组还核对 `retry_of_call_id` 指向同一个账号、同一个回答的原调用，以及标题写回。部署样例采用两次总尝试，已有环境若省略该项仍只尝试一次。单机验收固定一次尝试，禁止启用重试开关。
+
+```sh
+./cli run --suite resilience --users 6 --workers 2 --fault rate-limit --expected-qa-failure-code GENERATION_RATE_LIMITED
+./cli run --suite resilience --users 2 --workers 1 --fault rate-limit --fault-every 2 --retry-rate-limit
 ```
 
 ### 复现旧后端问题与验证修复

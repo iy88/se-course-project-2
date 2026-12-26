@@ -566,6 +566,7 @@ class GenerationWorkerChainIT {
                         new OutboxRoute("project2.task", "model.query-embedding.0"),
                         new OutboxRoute("project2.task", "model.rerank.0"),
                         new OutboxRoute("project2.task", "model.generate.0"),
+                        new OutboxRoute("project2.task", "qa.title.0"),
                         new OutboxRoute("project2.task", "model.completed.qa.0"));
         scheduler.publisher().start();
         await("scheduler role ready", scheduler.publisher()::ready, TIMEOUT);
