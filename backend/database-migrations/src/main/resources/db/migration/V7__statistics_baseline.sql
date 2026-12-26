@@ -11,6 +11,7 @@ CREATE TABLE public.learning_visit (
     actor_role varchar(16) NOT NULL CHECK (actor_role IN ('STUDENT', 'TEACHER', 'ADMIN')),
     counts_as_student boolean NOT NULL,
     occurred_at timestamptz NOT NULL,
+    CONSTRAINT learning_visit_practice_not_read CHECK (practice_title IS NULL OR NOT counts_as_student),
     CONSTRAINT learning_visit_account_visit_key UNIQUE (account_id, visit_id)
 );
 

@@ -73,6 +73,10 @@ CREATE TABLE public.qa_answer_version (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     ended_at timestamptz,
     deleted_at timestamptz,
+    -- Null until the first sources batch freezes the course excerpts used for this answer.
+    course_evidence jsonb,
+    CONSTRAINT qa_answer_course_evidence_array
+        CHECK (course_evidence IS NULL OR jsonb_typeof(course_evidence) = 'array'),
     CONSTRAINT qa_answer_session_id_key UNIQUE (session_id, id),
     CONSTRAINT qa_answer_question_scope_key UNIQUE (session_id, question_version_id, id),
     CONSTRAINT qa_answer_question_version_key UNIQUE (question_version_id, version_no),
