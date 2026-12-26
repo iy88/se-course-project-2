@@ -24041,7 +24041,8 @@
           "sectionId",
           "sectionTitle",
           "contentId",
-          "versionId"
+          "versionId",
+          "contentRevision"
         ],
         "properties": {
           "courseId": {
@@ -24075,6 +24076,12 @@
           "contentId": {
             "type": "string",
             "format": "uuid"
+          },
+          "contentRevision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "课程内容修订号，用于区分同一位置的历次练习。"
           },
           "versionId": {
             "type": "string",

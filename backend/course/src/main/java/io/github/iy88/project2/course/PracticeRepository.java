@@ -73,7 +73,7 @@ class PracticeRepository {
         String fields = favorites ? "f.savedAt, f.id" : "a.submittedAt, a.id, a.correctCount";
         String order = favorites ? "f.savedAt DESC, f.id DESC" : "a.submittedAt DESC, a.id DESC";
         String filter = courseId == null ? "" : " AND c.courseId = :course";
-        var query = em.createQuery("SELECT c.courseId, c.name, s.sectionId, s.title, c.id, p, "
+        var query = em.createQuery("SELECT c.courseId, c.name, s.sectionId, s.title, c.id, c.revision, p, "
                 + fields + " " + source + filter + " ORDER BY " + order, Object[].class)
                 .setParameter("owner", owner);
         var count = em.createQuery("SELECT count(*) " + source + filter, Long.class).setParameter("owner", owner);
@@ -87,11 +87,11 @@ class PracticeRepository {
     }
 
     private static Summary summary(Object[] row, boolean favorite) {
-        var version = (PracticeEntity) row[5];
+        var version = (PracticeEntity) row[6];
         var target = new Target((UUID) row[0], (String) row[1], (UUID) row[2], (String) row[3],
-                (UUID) row[4], version.id);
-        return new Summary(target, favorite ? null : (UUID) row[7], (Instant) row[6],
-                favorite ? null : (Integer) row[8], PracticeRules.items(version).size());
+                (UUID) row[4], version.id, (long) row[5]);
+        return new Summary(target, favorite ? null : (UUID) row[8], (Instant) row[7],
+                favorite ? null : (Integer) row[9], PracticeRules.items(version).size());
     }
 
     PracticeViews.SavedPage courses(UUID owner, int page, int size) {

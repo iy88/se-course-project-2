@@ -288,10 +288,15 @@ class LearningRepository {
         if (courseIds.isEmpty()) {
             return List.of();
         }
-        return em.createQuery("SELECT v.courseId, v.sectionId, MAX(v.occurredAt) FROM LearningVisitEntity v"
-                + " WHERE v.accountId = :accountId AND v.courseId IN :courseIds"
-                + " AND v.occurredAt >= :from AND v.occurredAt < :to AND v.occurredAt <= :asOf"
-                + " GROUP BY v.courseId, v.sectionId", Object[].class)
+        // Attempts affect course recency but cannot mark a section as read or move its resume time.
+        return em.createQuery("""
+                SELECT v.courseId, CASE WHEN v.practiceTitle IS NULL THEN v.sectionId ELSE NULL END,
+                       MAX(v.occurredAt)
+                FROM LearningVisitEntity v
+                WHERE v.accountId = :accountId AND v.courseId IN :courseIds
+                  AND v.occurredAt >= :from AND v.occurredAt < :to AND v.occurredAt <= :asOf
+                GROUP BY v.courseId, CASE WHEN v.practiceTitle IS NULL THEN v.sectionId ELSE NULL END
+                """, Object[].class)
                 .setParameter("accountId", accountId).setParameter("courseIds", courseIds)
                 .setParameter("from", from).setParameter("to", to).setParameter("asOf", asOf)
                 .getResultList();

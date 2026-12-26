@@ -172,7 +172,7 @@ public class PracticeService extends CourseSupport implements PracticeSource {
 
     private Target target(CourseContentEntity content, PracticeEntity paper) {
         return new Target(content.courseId, content.name, paper.sectionId, sectionTitle(content.id, paper.sectionId),
-                content.id, paper.id);
+                content.id, paper.id, content.revision);
     }
 
     private String sectionTitle(UUID contentId, UUID sectionId) {

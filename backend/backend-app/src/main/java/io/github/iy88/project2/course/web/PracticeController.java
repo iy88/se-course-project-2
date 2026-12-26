@@ -57,7 +57,7 @@ public class PracticeController {
         var target = result.summary().target();
         visits.recordPractice(identity.accountId(), identity.accessLevel(), new LearningViews.VisitRequest(
                 result.summary().attemptId(), courseId, target.contentId(), target.sectionId()),
-                target.sectionId() == null ? "课程作业" : target.sectionTitle(), result.summary().recordedAt());
+                target.sectionId() == null ? "课程练习" : target.sectionTitle(), result.summary().recordedAt());
         return result;
     }
 

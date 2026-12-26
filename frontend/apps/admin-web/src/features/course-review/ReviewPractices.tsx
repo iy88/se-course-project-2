@@ -9,8 +9,8 @@ type Item = components["schemas"]["PracticeItem"];
 type Paper = components["schemas"]["PracticeDraft"];
 
 function heading(content: SnapshotContent, paper: Paper) {
-  if (!paper.sectionId) return "课程作业";
-  return content.sections.find((s) => s.sectionId === paper.sectionId)?.title ?? "小节作业";
+  if (!paper.sectionId) return "课程练习";
+  return content.sections.find((s) => s.sectionId === paper.sectionId)?.title ?? "小节练习";
 }
 
 function Question({ item, title }: { item: Item; title: string }) {

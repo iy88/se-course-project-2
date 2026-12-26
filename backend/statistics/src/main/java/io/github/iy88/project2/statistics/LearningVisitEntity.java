@@ -68,6 +68,10 @@ public class LearningVisitEntity {
         practiceTitle = java.util.Objects.requireNonNull(title);
     }
 
+    boolean isReading() {
+        return practiceTitle == null;
+    }
+
     public UUID eventId() {
         return eventId;
     }
@@ -106,7 +110,7 @@ public class LearningVisitEntity {
 
     /** Replays are accepted only when the stored payload matches the confirmed visit exactly. */
     public boolean matches(UUID requestedCourseId, UUID requestedContentId, UUID requestedSectionId) {
-        return courseId.equals(requestedCourseId) && contentId.equals(requestedContentId)
+        return isReading() && courseId.equals(requestedCourseId) && contentId.equals(requestedContentId)
                 && java.util.Objects.equals(sectionId, requestedSectionId);
     }
 

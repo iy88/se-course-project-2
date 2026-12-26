@@ -24,7 +24,7 @@ public final class PracticeViews {
     public record Favorite(UUID sectionId, Boolean saved) { }
 
     public record Target(UUID courseId, String courseName, UUID sectionId, String sectionTitle,
-            UUID contentId, UUID versionId) { }
+            UUID contentId, UUID versionId, long contentRevision) { }
 
     public record Paper(Target target, List<Question> questions, boolean favorite) { }
 

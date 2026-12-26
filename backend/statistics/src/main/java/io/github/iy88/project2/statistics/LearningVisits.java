@@ -55,8 +55,7 @@ public class LearningVisits {
     public void recordPractice(UUID accountId, AccessLevel accessLevel, LearningViews.VisitRequest request,
             String title, Instant submittedAt) {
         var visit = new LearningVisitEntity(UUID.randomUUID(), accountId, request.courseId(), request.contentId(),
-                request.sectionId(), request.visitId(), roleOf(accessLevel), accessLevel == AccessLevel.STUDENT,
-                submittedAt);
+                request.sectionId(), request.visitId(), roleOf(accessLevel), false, submittedAt);
         visit.markPractice(title);
         store.insert(visit);
     }

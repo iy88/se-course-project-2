@@ -131,7 +131,7 @@ export function SavedCourses(props: LibraryProps) {
   );
 }
 function paperName(target: Target) {
-  return target.sectionTitle ? `小节作业 · ${target.sectionTitle}` : "课程作业";
+  return target.sectionTitle ? `小节练习 · ${target.sectionTitle}` : "课程练习";
 }
 function CourseGroup({ target, children }: { target: Target; children: ReactNode }) {
   return (
@@ -229,12 +229,17 @@ export function MistakeList(props: LibraryProps) {
     >
       {groups(list.items, (item) => item.target.courseId).map(([courseId, records]) => (
         <CourseGroup key={courseId} target={records[0].target}>
-          {groups(records, (item) => item.target.sectionId ?? "course").map(([id, items]) => (
+          {groups(records, (item) => item.target.versionId).map(([id, items]) => (
             <section className="shelf-mistakes" key={id}>
-              <h4>{paperName(items[0].target)}</h4>
-              {items.map((item) => (
-                <SavedMistake key={item.mistakeId} item={item} {...props} />
-              ))}
+              <h4>
+                {paperName(items[0].target)}
+                <span className="shelf-revision">版本 {items[0].target.contentRevision}</span>
+              </h4>
+              {[...items]
+                .sort((left, right) => left.questionIndex - right.questionIndex)
+                .map((item) => (
+                  <SavedMistake key={item.mistakeId} item={item} {...props} />
+                ))}
             </section>
           ))}
         </CourseGroup>

@@ -5460,6 +5460,11 @@ export interface components {
             sectionTitle: string | null;
             /** Format: uuid */
             contentId: string;
+            /**
+             * Format: int64
+             * @description 课程内容修订号，用于区分同一位置的历次练习。
+             */
+            contentRevision: number;
             /** Format: uuid */
             versionId: string;
         };

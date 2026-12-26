@@ -6,7 +6,7 @@ import { practiceHref } from "./navigation";
 import { type Target, useFavorite, practiceError, useNotebookChange } from "./api";
 
 export function PracticeLink({ courseId, sectionId }: { courseId: string; sectionId?: string }) {
-  const label = sectionId ? "小节作业" : "课程作业";
+  const label = sectionId ? "小节练习" : "课程练习";
   return (
     <a className="reading-action" href={practiceHref(courseId, sectionId)} aria-label={label}>
       <svg viewBox="0 0 24 24" aria-hidden="true">

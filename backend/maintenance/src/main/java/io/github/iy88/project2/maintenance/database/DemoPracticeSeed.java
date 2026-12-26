@@ -1,6 +1,5 @@
 package io.github.iy88.project2.maintenance.database;
 
-import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.course.PracticeViews.Item;
 import java.util.ArrayList;
 import java.util.List;
@@ -9,17 +8,15 @@ import java.util.UUID;
 /** Fixture attempts refer to the actual frozen papers queued for publication, never to editable drafts. */
 final class DemoPracticeSeed {
     private final DemoContext ctx;
-    private final SemanticEventOutbox events;
     private final UUID student;
 
-    private DemoPracticeSeed(DemoContext ctx, SemanticEventOutbox events) {
+    private DemoPracticeSeed(DemoContext ctx) {
         this.ctx = ctx;
-        this.events = events;
         student = ctx.account("student").id();
     }
 
-    static void seed(DemoContext ctx, SemanticEventOutbox events) {
-        var demo = new DemoPracticeSeed(ctx, events);
+    static void seed(DemoContext ctx) {
+        var demo = new DemoPracticeSeed(ctx);
         for (String key : List.of("probability", "vision", "software")) {
             demo.favorite(ctx.courses.get(key).courseId(), key);
             demo.practice(key, true);
@@ -66,12 +63,9 @@ final class DemoPracticeSeed {
         ctx.insert("""
                 INSERT INTO public.learning_visit (event_id, account_id, course_id, content_id, section_id,
                     visit_id, actor_role, counts_as_student, occurred_at, practice_title)
-                VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', true, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, 'STUDENT', false, ?, ?)
                 """, event, student, ref.courseId(), content, sectionId, attempt, DemoContext.ts(submitted),
-                courseLevel ? "课程作业" : source.title());
-        if (sectionId != null) {
-            events.learningConfirmed(student, event.toString(), submitted);
-        }
+                courseLevel ? "课程练习" : source.title());
         ctx.insert("""
                 INSERT INTO public.practice_mistake (id, account_id, version_id, attempt_id, question_index,
                     snapshot, selection, added_at)

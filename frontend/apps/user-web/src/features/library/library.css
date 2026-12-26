@@ -206,6 +206,18 @@
 .shelf-page .shelf > section > h2 {
   font-size: 1.2rem;
 }
+.shelf-revision {
+  display: inline-block;
+  margin-inline-start: 0.55rem;
+  padding: 0.14rem 0.44rem;
+  color: var(--muted);
+  background: #f1f5f9;
+  border-radius: 0.4rem;
+  font-size: 0.76rem;
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: middle;
+}
 .shelf-page .shelf-mistakes h4 {
   font-size: 1rem;
 }

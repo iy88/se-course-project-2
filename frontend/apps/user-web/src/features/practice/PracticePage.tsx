@@ -43,7 +43,7 @@ function SheetHeading({ identity, target, favorite, latest, result, available }:
         )}
       </nav>
       <div>
-        <h1>{sectionId ? "小节作业" : "课程作业"}</h1>
+        <h1>{sectionId ? "小节练习" : "课程练习"}</h1>
         {latest && favorite !== undefined && (
           <FavoriteButton identity={identity} courseId={courseId} paper={{ sectionId, favorite }} />
         )}

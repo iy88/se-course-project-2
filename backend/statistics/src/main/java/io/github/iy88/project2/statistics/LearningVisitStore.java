@@ -38,7 +38,7 @@ public class LearningVisitStore {
     @Transactional
     public void insert(LearningVisitEntity visit) {
         repository.insertVisit(visit);
-        if (visit.sectionId() != null && semanticEvents != null) {
+        if (visit.isReading() && visit.sectionId() != null && semanticEvents != null) {
             semanticEvents.learningConfirmed(visit.accountId(), visit.eventId().toString(), visit.occurredAt());
         }
     }

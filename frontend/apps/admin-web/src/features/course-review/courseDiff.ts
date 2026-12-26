@@ -468,8 +468,8 @@ function comparePractices(before: SnapshotContent | null, after: SnapshotContent
     if (JSON.stringify(prior) === JSON.stringify(next)) continue;
     const name = id
       ? ((next ? after : before)?.sections.find((section) => section.sectionId === id)?.title ??
-        "小节作业")
-      : "课程作业";
+        "小节练习")
+      : "课程练习";
     changes.push(
       summary(
         !next ? "REMOVED" : prior ? "MODIFIED" : "ADDED",

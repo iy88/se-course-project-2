@@ -73,7 +73,7 @@ public class MistakeNotebook {
         var count = em.createQuery("SELECT count(*) FROM MistakeEntity m" + filter, Long.class)
                 .setParameter("owner", owner);
         var query = em.createQuery("""
-                SELECT m, c.courseId, c.name, s.sectionId, s.title, c.id
+                SELECT m, c.courseId, c.name, s.sectionId, s.title, c.id, c.revision
                 FROM MistakeEntity m JOIN PracticeEntity p ON p.id = m.versionId
                 JOIN CourseContentEntity c ON c.id = p.contentId
                 LEFT JOIN CourseSectionEntity s ON s.contentId = c.id AND s.sectionId = p.sectionId
@@ -86,7 +86,7 @@ public class MistakeNotebook {
                 .setMaxResults(size).getResultList().stream().map(fields -> {
                     var row = (MistakeEntity) fields[0];
                     return entry(row, new Target((UUID) fields[1], (String) fields[2], (UUID) fields[3],
-                            (String) fields[4], (UUID) fields[5], row.versionId));
+                            (String) fields[4], (UUID) fields[5], row.versionId, (long) fields[6]));
                 }).toList();
         return new Page(items, page, size, count.getSingleResult());
     }

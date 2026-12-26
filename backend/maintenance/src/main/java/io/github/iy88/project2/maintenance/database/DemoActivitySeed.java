@@ -97,7 +97,7 @@ final class DemoActivitySeed {
         readSections(ctx, semanticEvents, "field7", "learning", 3);
         readSections(ctx, semanticEvents, "field7", "vision", 2);
 
-        DemoPracticeSeed.seed(ctx, semanticEvents);
+        DemoPracticeSeed.seed(ctx);
         seedFeedback(ctx, main, mainContent, mainChapter1, mainSection0, vision, visionContent, visionSection0);
     }
 

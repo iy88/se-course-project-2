@@ -296,7 +296,7 @@ export function PracticeEditor(props: Props) {
           disabled={busy}
           onChange={(e) => (local ? setPending(e.target.value) : choose(e.target.value))}
         >
-          <option value="">课程作业 · {draft.name}</option>
+          <option value="">课程练习 · {draft.name}</option>
           {draft.chapters.map((chapter) => (
             <optgroup key={chapter.chapterId} label={chapter.title}>
               {chapter.sections.map((s) => (
@@ -326,7 +326,7 @@ export function PracticeEditor(props: Props) {
         {!items.length && (
           <div className="paper-empty">
             {local
-              ? "保存并通过审核后，此处的作业入口将隐藏。"
+              ? "保存并通过审核后，此处的练习入口将隐藏。"
               : "还没有题目。选择题型，开始编写练习。"}
           </div>
         )}
