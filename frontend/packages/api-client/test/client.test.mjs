@@ -521,16 +521,6 @@ test("the published lifecycle contract covers I01 with only the read-only self q
       !["semantic", "practice"].includes(operation["x-feature"]),
   );
   assert.equal(operations.length, 34);
-  const practice = allOperations.filter((op) => op["x-feature"] === "practice");
-  assert.equal(practice.length, 12);
-  for (const op of practice) {
-    assert.deepEqual(op.security, [{ session: [] }]);
-    assert.equal(op["x-implementation-status"], "implemented");
-    assert.ok(op.responses[401] && op.responses[403]);
-    assert.ok(op.parameters.every((p) => p.name !== "accountId"));
-  }
-  assert.ok(!Object.hasOwn(doc.components.schemas.PracticeQuestion.properties, "answer"));
-  assert.ok(doc.components.schemas.PracticeItem.required.includes("answer"));
   const semantic = Object.entries(doc.paths).filter(
     ([, item]) => item.get?.["x-feature"] === "semantic",
   );

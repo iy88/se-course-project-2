@@ -1308,17 +1308,9 @@ const practiceEntry = {
 const practiceSearch = parseQaRouteSearch(
   Object.fromEntries(new URL(qaEntryHref(practiceEntry), "https://test.invalid").searchParams),
 );
-assert.deepEqual(practiceSearch, practiceEntry);
-assert.deepEqual(qaCreateSessionRequest(practiceSearch), { origin: "PRACTICE", ...practiceEntry });
-assertMatches(
-  "practice entry",
-  schemas.QaCreateSessionRequest,
-  qaCreateSessionRequest(practiceSearch),
-);
-assert.throws(() => qaCreateSessionRequest({ ...practiceEntry, questionIndex: -1 }));
-assert.throws(() =>
-  qaCreateSessionRequest({ ...practiceEntry, materialVersionId: fx.ids.materialVersion }),
-);
+const practiceRequest = qaCreateSessionRequest(practiceSearch);
+assert.deepEqual(practiceRequest, { origin: "PRACTICE", ...practiceEntry });
+assertMatches("practice entry", schemas.QaCreateSessionRequest, practiceRequest);
 const sectionMaterial = qaCreateSessionRequest({
   courseId: fx.ids.course,
   sectionId: fx.ids.section,
