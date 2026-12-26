@@ -1,3 +1,4 @@
+import type { QaConversationState } from "./stream";
 import type { QaSessionSnapshot } from "./types";
 
 export function previousAnswer(snapshot: QaSessionSnapshot | null) {
@@ -76,4 +77,24 @@ export function retainHistory(current: QaSessionSnapshot, incoming: QaSessionSna
   return sameRevision || appended || completed
     ? prepend(current, boundary + 1, incoming)
     : incoming;
+}
+
+// Retry only the requested page when a usage update overtook its read. A busy or
+// stale server cannot trigger an unbounded loop. Ordinary token deltas never retry.
+export async function readHistoryPage(
+  read: () => Promise<QaSessionSnapshot>,
+  current: () => QaConversationState | null,
+  update: (state: QaConversationState) => void,
+) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const page = await read();
+    const live = current();
+    if (!live) return;
+    if (BigInt(page.throughSeq) < BigInt(live.historyFloor)) continue;
+    const snapshot = prependHistory(live.snapshot, page);
+    if (!snapshot) break;
+    update({ ...live, snapshot });
+    return;
+  }
+  throw new Error("Stale history page");
 }

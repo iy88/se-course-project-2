@@ -118,6 +118,16 @@ function needsPage(current: QaConversationState, event: StreamEvent) {
   );
 }
 
+// Only a contiguous path notification proves that no usage event was skipped.
+// Checkpoints carry historyRevision and may span arbitrary events during a disconnect.
+function isSinglePathChange(current: QaConversationState, event: StreamEvent, throughSeq: string) {
+  return (
+    event.id === throughSeq &&
+    BigInt(throughSeq) === BigInt(current.watermark) + 1n &&
+    (event.data as { historyRevision?: string } | null)?.historyRevision === undefined
+  );
+}
+
 function syncFailure(callbacks: StreamCallbacks, error: unknown) {
   if (!(error instanceof ApiError)) throw error;
   if (error.status === 401) callbacks.onUnauthorized();
@@ -145,7 +155,7 @@ export function streamEventHandler(
         const latest = conversationRef.current;
         if (stale() || !latest) return "continue" as const;
         const decision = dispatchStreamEvent(callbacks, latest, {
-          event: "snapshot",
+          event: isSinglePathChange(latest, event, page.throughSeq) ? "path_changed" : "snapshot",
           id: page.throughSeq,
           data: page,
         });

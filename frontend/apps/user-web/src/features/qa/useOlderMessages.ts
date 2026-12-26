@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../../api";
-import { prependHistory, previousAnswer } from "#qa-message-pages";
+import { previousAnswer, readHistoryPage } from "#qa-message-pages";
 import type { QaConversationState } from "./stream";
 import type { QaSessionSnapshot } from "./types";
 
@@ -35,18 +35,21 @@ export function useOlderMessages(
     setLoading(true);
     setFailed(false);
     try {
-      const page = await api.qa.getSession(sessionId, cursor, controller.signal);
-      const live = current.current;
-      if (
-        stale() ||
-        !live ||
-        live.snapshot.historyRevision !== revision ||
-        previousAnswer(live.snapshot) !== cursor
-      )
-        return;
-      const merged = prependHistory(live.snapshot, page);
-      if (merged) update({ ...live, snapshot: merged });
-      else setFailed(true);
+      await readHistoryPage(
+        () => api.qa.getSession(sessionId, cursor, controller.signal),
+        () => {
+          const live = current.current;
+          if (
+            stale() ||
+            !live ||
+            live.snapshot.historyRevision !== revision ||
+            previousAnswer(live.snapshot) !== cursor
+          )
+            return null;
+          return live;
+        },
+        update,
+      );
     } catch {
       if (!stale()) setFailed(true);
     } finally {

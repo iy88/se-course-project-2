@@ -1,4 +1,7 @@
-import { prependHistory } from "../../../apps/user-web/src/features/qa/message-pages.ts";
+import {
+  prependHistory,
+  readHistoryPage,
+} from "../../../apps/user-web/src/features/qa/message-pages.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -295,4 +298,90 @@ test("older pages add citations and navigation without overwriting a concurrent 
     messages: [latest.snapshot.messages[0], { ...latest.snapshot.messages[1], messageId: "other" }],
   }).state;
   assert.equal(switched.snapshot.messages.length, 2);
+});
+
+function pagedConversation() {
+  const live = streamingConversation();
+  live.snapshot.messages[0].parentMessageId = "previous";
+  const page = (throughSeq, tokens) =>
+    completedSnapshot({
+      sessionId: live.snapshot.sessionId,
+      historyRevision: live.snapshot.historyRevision,
+      throughSeq,
+      tailAnswerVersionId: "previous",
+      messages: [
+        { role: "USER", messageId: "older", parentMessageId: null },
+        {
+          role: "ASSISTANT",
+          messageId: "previous",
+          parentMessageId: "older",
+          queryTokenUsage: knownUsage(tokens, 1, 0),
+        },
+      ],
+    });
+  return { live, page };
+}
+
+test("an unloaded usage update overtaking HTTP retries just that page, not later text deltas", async () => {
+  const { live, page } = pagedConversation();
+  let state = live;
+  let reads = 0;
+  await readHistoryPage(
+    async () => {
+      reads++;
+      if (reads === 1) {
+        state = applyStreamEvent(state, {
+          event: "query_usage_updated",
+          id: "11",
+          data: { answerVersionId: "previous", queryTokenUsage: knownUsage(42, 1, 0) },
+        }).state;
+        return page("10", 1);
+      }
+      state = applyStreamEvent(state, { event: "delta", id: "12", data: delta }).state;
+      return page("11", 42);
+    },
+    () => state,
+    (next) => {
+      state = next;
+    },
+  );
+  assert.equal(reads, 2);
+  assert.equal(state.snapshot.messages[1].queryTokenUsage.inputTokens, 42);
+  assert.equal(state.watermark, "12");
+  assert.equal(state.snapshot.throughSeq, "12");
+  assert.equal(state.snapshot.messages.at(-1).content, "低通");
+});
+
+test("a reconnect gap evicts cached usage and rejects a pre-gap page without moving the watermark", async () => {
+  const { live, page } = pagedConversation();
+  const cached = { ...live, snapshot: prependHistory(live.snapshot, page("10", 1)) };
+  const tail = { ...live.snapshot, throughSeq: "11" };
+  let state = applyStreamEvent(cached, { event: "snapshot", id: "11", data: tail }).state;
+  assert.deepEqual(state.snapshot.messages, tail.messages);
+  assert.equal(state.historyFloor, "11");
+  const read = (fetch) =>
+    readHistoryPage(
+      fetch,
+      () => state,
+      (next) => {
+        state = next;
+      },
+    );
+  let reads = 0;
+  await assert.rejects(
+    read(async () => {
+      reads++;
+      return page("10", 1);
+    }),
+    /Stale history page/,
+  );
+  assert.equal(reads, 2);
+  assert.equal(state.snapshot.messages.length, 2);
+  await read(async () => page("11", 63));
+  assert.equal(state.snapshot.messages[1].queryTokenUsage.inputTokens, 63);
+  const update = { event: "delta", id: "12", data: delta };
+  state = applyStreamEvent(state, update).state;
+  state = applyStreamEvent(state, update).state;
+  assert.equal(state.snapshot.messages.at(-1).content, "低通");
+  assert.equal(state.lastEventId, "12");
 });

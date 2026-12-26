@@ -87,6 +87,8 @@ export type QaStreamDecision = "continue" | "reconnect" | "stop";
 export type QaConversationState = {
   snapshot: QaSessionSnapshot;
   watermark: string;
+  // Older pages read before a missed event or unloaded usage update are unsafe to prepend.
+  historyFloor: string;
   lastEventId: string | null;
   answerNotices: Record<string, { message?: string; retryable?: boolean }>;
 };
@@ -124,6 +126,7 @@ export function initialConversation(snapshot: QaSessionSnapshot): QaConversation
   return {
     snapshot: normalized,
     watermark: normalized.throughSeq,
+    historyFloor: normalized.throughSeq,
     lastEventId: normalized.throughSeq === "0" ? null : normalized.throughSeq,
     answerNotices: {},
   };
@@ -148,7 +151,12 @@ export function applyHttpSnapshot(
   const normalizedIncoming = initialConversation(incoming);
   const next: QaConversationState = {
     ...current,
-    snapshot: retainHistory(current.snapshot, normalizedIncoming.snapshot),
+    // A jump can hide usage changes anywhere in the prefix. Refetch it lazily on scroll.
+    snapshot:
+      incomingSeq > currentSeq
+        ? normalizedIncoming.snapshot
+        : retainHistory(current.snapshot, normalizedIncoming.snapshot),
+    historyFloor: incomingSeq > currentSeq ? normalizedIncoming.watermark : current.historyFloor,
     watermark: normalizedIncoming.watermark,
     lastEventId:
       normalizedIncoming.watermark !== "0" ? normalizedIncoming.watermark : current.lastEventId,
@@ -215,13 +223,11 @@ function reconnectFrom(current: QaConversationState): Applied {
 
 function applySnapshotEvent(current: QaConversationState, event: QaStreamEvent): Applied {
   if (!isSnapshot(event.data)) return reconnectFrom(current);
+  if (seq(event.id) > seq(event.data.throughSeq)) return reconnectFrom(current);
   const applied = applyHttpSnapshot(current, event.data);
   if (!applied.applied) return continueEffect(current);
-  const eventSeq = event.id === null ? seq(event.data.throughSeq) : seq(event.id);
-  const currentSeq = seq(applied.state.watermark);
-  const watermark = eventSeq > currentSeq ? eventSeq.toString() : applied.state.watermark;
   const notices = filterNotices(applied.state.answerNotices, applied.state.snapshot.messages);
-  return advance(current, { ...applied.state.snapshot, throughSeq: watermark }, watermark, notices);
+  return advance(applied.state, applied.state.snapshot, applied.state.watermark, notices);
 }
 
 function filterNotices(
@@ -244,7 +250,11 @@ function pathChanged(
   return {
     state: {
       ...current,
-      snapshot: retainHistory(current.snapshot, normalized.snapshot),
+      snapshot:
+        finalWatermark === watermark
+          ? retainHistory(current.snapshot, normalized.snapshot)
+          : normalized.snapshot,
+      historyFloor: finalWatermark,
       watermark: finalWatermark,
       lastEventId: finalWatermark,
       answerNotices: filterNotices(current.answerNotices, normalized.snapshot.messages),
@@ -340,8 +350,8 @@ function usage(current: QaConversationState, event: QaStreamEvent, watermark: st
     ...message,
     queryTokenUsage: data.queryTokenUsage,
   }));
-  // Usage for an unloaded answer will be read with its page.
-  if (messages === null) return advance(current, current.snapshot, watermark);
+  if (messages === null)
+    return advance({ ...current, historyFloor: watermark }, current.snapshot, watermark);
   return advance(current, { ...current.snapshot, messages }, watermark);
 }
 
