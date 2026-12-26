@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -21,20 +22,53 @@ public class CourseReadService extends CourseSupport {
 
     @Transactional(readOnly = true)
     public CourseViews.CourseDetail getCourse(UUID courseId, int page, int size) {
+        return getCourse(courseId, page, size, null, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public CourseViews.CourseDetail getCourse(UUID courseId, int page, int size, CourseViews.MaterialScope scope,
+            String mediaType, UUID materialVersionId) {
         CourseEntity course = requireCourse(courseId);
         CourseContentEntity content = published(course);
-        List<CourseViews.CourseMaterial> materials = new ArrayList<>();
-        Map<UUID, String> names = materialNames(repo.bindings(content.id).stream()
-                .map(value -> value.materialId).distinct().toList());
-        for (CourseBindingEntity binding : repo.bindings(content.id)) {
-            materials.add(new CourseViews.CourseMaterial(binding.materialId,
-                    names.getOrDefault(binding.materialId, binding.materialId.toString()),
-                    binding.targetType, binding.targetId));
+        var bindings = repo.bindings(content.id).stream()
+                .filter(binding -> scope != CourseViews.MaterialScope.PUBLIC || "COURSE".equals(binding.targetType)).toList();
+        var ids = bindings.stream().map(binding -> binding.materialId).distinct().toList();
+        Map<UUID, MaterialPorts.ActiveMaterial> active = activeMaterials(ids);
+        List<CourseViews.CourseMaterial> items = new ArrayList<>();
+        var seen = new HashSet<UUID>();
+        for (CourseBindingEntity binding : bindings) {
+            var material = active.get(binding.materialId);
+            if (scope != null && (material == null || !seen.add(binding.materialId))) {
+                continue;
+            }
+            if (materialVersionId != null
+                    && (material == null || !materialVersionId.equals(material.materialVersionId()))) {
+                continue;
+            }
+            if (mediaType == null || material != null && mediaType.equals(material.mediaType())) {
+                items.add(new CourseViews.CourseMaterial(binding.materialId,
+                        material == null ? binding.materialId.toString() : material.name(),
+                        binding.targetType, binding.targetId,
+                        material == null ? null : material.materialVersionId(),
+                        material == null ? null : material.mediaType()));
+            }
         }
-        int from = Math.toIntExact(Math.min(pageOffset(page, size), materials.size()));
-        int to = Math.min(from + size, materials.size());
+        int from = Math.toIntExact(Math.min(pageOffset(page, size), items.size()));
+        int to = Math.min(from + size, items.size());
+        var types = active.values().stream().map(MaterialPorts.ActiveMaterial::mediaType)
+                .filter(Objects::nonNull).distinct().sorted().toList();
         return new CourseViews.CourseDetail(course.id, content.id, content.name, content.intro,
-                chapterViews(content.id), List.copyOf(materials.subList(from, to)), null);
+                chapterViews(content.id), List.copyOf(items.subList(from, to)), null, items.size(), types);
+    }
+
+    private Map<UUID, MaterialPorts.ActiveMaterial> activeMaterials(List<UUID> ids) {
+        Map<UUID, MaterialPorts.ActiveMaterial> result = new HashMap<>();
+        if (!ids.isEmpty()) {
+            for (var material : materials.activeProjection(ids)) {
+                result.put(material.materialId(), material);
+            }
+        }
+        return result;
     }
 
     @Transactional(readOnly = true)
@@ -73,12 +107,7 @@ public class CourseReadService extends CourseSupport {
         List<CourseSectionReferenceEntity> referenceRows = repo.references(content.id, sectionId);
         List<UUID> materialIds = referenceRows.stream().map(value -> value.materialId)
                 .filter(Objects::nonNull).distinct().toList();
-        Map<UUID, MaterialPorts.ActiveMaterial> activeMaterials = new HashMap<>();
-        if (!materialIds.isEmpty()) {
-            for (MaterialPorts.ActiveMaterial material : materials.activeProjection(materialIds)) {
-                activeMaterials.put(material.materialId(), material);
-            }
-        }
+        var activeMaterials = activeMaterials(materialIds);
         List<CourseViews.SectionReferenceView> references = referenceRows.stream()
                 .map(value -> {
                     MaterialPorts.ActiveMaterial material = activeMaterials.get(value.materialId);

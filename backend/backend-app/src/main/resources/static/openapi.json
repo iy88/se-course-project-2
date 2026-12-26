@@ -7789,6 +7789,35 @@
           },
           {
             "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "name": "materialScope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PUBLIC",
+                "ALL"
+              ]
+            },
+            "description": "PUBLIC 为课程直接绑定的可用资料，ALL 合并所有小节绑定。两者均先按资料去重再分页，省略时沿用原绑定列表。"
+          },
+          {
+            "name": "mediaType",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按资料 MIME 类型筛选后分页。"
+          },
+          {
+            "name": "materialVersionId",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "按当前资料标识定位来源，筛选先于分页。"
           }
         ],
         "responses": {
@@ -18371,6 +18400,13 @@
                 "targetId": {
                   "type": "string",
                   "format": "uuid"
+                },
+                "materialVersionId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "mediaType": {
+                  "type": "string"
                 }
               },
               "additionalProperties": false
@@ -18388,6 +18424,16 @@
               }
             },
             "additionalProperties": false
+          },
+          "materialTotal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "materialTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false
@@ -20613,7 +20659,8 @@
             "type": "object",
             "required": [
               "origin",
-              "materialVersionId"
+              "materialVersionId",
+              "courseId"
             ],
             "properties": {
               "origin": {
@@ -20626,7 +20673,13 @@
               },
               "courseId": {
                 "type": "string",
-                "format": "uuid"
+                "format": "uuid",
+                "description": "资料问答须有已开放的来源课程。无来源节时检索该课程全部内容。"
+              },
+              "sectionId": {
+                "type": "string",
+                "format": "uuid",
+                "description": "可选的来源小节。须绑定所选资料，检索该资料和本小节正文。"
               }
             },
             "additionalProperties": false

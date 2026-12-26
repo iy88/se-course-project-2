@@ -21,8 +21,12 @@ public interface CoursePorts {
 
     record DirectoryEntry(UUID id, String name) { }
 
-    record ActiveProjection(List<ActiveCourse> courses, List<Binding> sectionBindings,
-            List<DirectoryEntry> categories, List<DirectoryEntry> tags) { }
+    record ActiveProjection(List<ActiveCourse> courses, List<Binding> bindings,
+            List<DirectoryEntry> categories, List<DirectoryEntry> tags) {
+        public List<Binding> sectionBindings() {
+            return bindings.stream().filter(binding -> binding.section().sectionId() != null).toList();
+        }
+    }
 
     record BrowseFilter(UUID categoryId, List<UUID> tagIds, String cursor, int limit) { }
 
@@ -52,7 +56,7 @@ public interface CoursePorts {
         if (materialIds.isEmpty()) {
             return Set.of();
         }
-        return activeProjection(List.of(), List.copyOf(materialIds)).sectionBindings().stream()
+        return activeProjection(List.of(), List.copyOf(materialIds)).bindings().stream()
                 .map(Binding::materialId).filter(materialIds::contains).collect(Collectors.toUnmodifiableSet());
     }
 

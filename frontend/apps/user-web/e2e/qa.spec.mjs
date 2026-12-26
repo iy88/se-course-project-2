@@ -143,7 +143,9 @@ test("渲染会话、引用面板、上下文圆环、编辑分支和重新生�
   await input.fill("解释低通滤波（修改版）");
   await page.getByRole("button", { name: "预览" }).click();
   await expect(page.locator(".qa-composer-preview")).toContainText("解释低通滤波（修改版）");
-  await expect(page.locator(".qa-retrieval-scope")).toHaveText("本会话检索范围：仅本课程资料");
+  await expect(page.locator(".qa-retrieval-scope")).toHaveText(
+    "本会话检索范围：本课程全部资料与章节正文",
+  );
   await page.getByRole("button", { name: "返回编辑" }).click();
   await page.getByRole("button", { name: "发送修改" }).click();
   await expect(page.getByText("修改后的回答：低通滤波用于保留低频信号。")).toBeVisible();
@@ -969,7 +971,7 @@ test("课程和小节问答在首条消息前显示来源，刷新保留来源�
   await page.goto(`/qa?courseId=${course}`);
   await expect(welcome).toContainText("课程问答");
   const scope = page.locator(".qa-retrieval-scope");
-  await expect(scope).toHaveText("本会话检索范围：仅本课程资料");
+  await expect(scope).toHaveText("本会话检索范围：本课程全部资料与章节正文");
   await expect(welcome.getByRole("heading")).toHaveText("数据结构示例课");
   await expect(page.locator(".qa-topbar-left > :first-child")).toHaveAccessibleName("返回课程");
   await expect(page.getByRole("link", { name: "返回课程" })).toHaveAttribute(
@@ -978,7 +980,7 @@ test("课程和小节问答在首条消息前显示来源，刷新保留来源�
   );
   await page.goto(`/qa?courseId=${course}&sectionId=${section}`);
   await expect(welcome).toContainText("小节问答");
-  await expect(scope).toHaveText("本会话检索范围：仅本小节资料");
+  await expect(scope).toHaveText("本会话检索范围：本小节正文与资料");
   await expect(welcome.getByRole("heading")).toHaveText("1.2 第一个概念");
   await page.reload();
   await expect(welcome).toContainText("数据结构示例课");
@@ -994,7 +996,7 @@ test("课程和小节问答在首条消息前显示来源，刷新保留来源�
   expect(reading.visitCalls).toHaveLength(0);
 });
 
-test("资料问答校验所在小节和版本，首问只发送资料来源，后续采用会话标题", async ({ page }) => {
+test("小节内资料问答首问传入来源节与资料标识，后续采用会话标题", async ({ page }) => {
   const { qa } = await setup(page);
   const reading = createReadingDouble();
   await reading.attach(page);
@@ -1006,7 +1008,7 @@ test("资料问答校验所在小节和版本，首问只发送资料来源，�
   const welcome = page.locator(".qa-welcome");
   await expect(welcome).toContainText("暂时无法显示来源名称");
   const scope = page.locator(".qa-retrieval-scope");
-  await expect(scope).toHaveText("本会话检索范围：仅当前资料");
+  await expect(scope).toHaveText("本会话检索范围：当前资料与来源小节正文");
   await expect(page.getByRole("link", { name: "返回小节" })).toHaveCount(0);
   await page.setViewportSize({ width: 375, height: 740 });
   await page.goto(entry + materialVersionId);
@@ -1026,7 +1028,7 @@ test("资料问答校验所在小节和版本，首问只发送资料来源，�
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.locator(".qa-topbar h1")).toHaveText("请解释图中的标记");
   await expect(page.locator(".qa-origin-line")).toContainText("示例资料");
-  await expect(scope).toHaveText("本会话检索范围：仅当前资料");
+  await expect(scope).toHaveText("本会话检索范围：当前资料与来源小节正文");
   await expect(page.getByRole("link", { name: "返回小节" })).toHaveAttribute(
     "href",
     `/courses/${courseId}/sections/${sectionId}`,
@@ -1035,7 +1037,7 @@ test("资料问答校验所在小节和版本，首问只发送资料来源，�
     qa.state.requests.find(
       (item) => item.method === "POST" && item.pathname === "/api/v1/qa/sessions",
     ).body,
-  ).toEqual({ origin: "MATERIAL", courseId, materialVersionId });
+  ).toEqual({ origin: "MATERIAL", courseId, sectionId, materialVersionId });
 });
 
 test("历史问答等会话入口返回再显示检索范围，追问沿用原范围", async ({ page }) => {
@@ -1047,11 +1049,36 @@ test("历史问答等会话入口返回再显示检索范围，追问沿用原�
   await expect(input).toBeDisabled();
   await expect(scope).toHaveCount(0);
   release();
-  await expect(input).toHaveAccessibleDescription("本会话检索范围：仅本课程资料");
+  await expect(input).toHaveAccessibleDescription("本会话检索范围：本课程全部资料与章节正文");
   await expect(scope).toHaveAttribute("title", /跨课程检索，请新建问答/);
   await input.fill("能举个例子吗？");
   await page.getByRole("button", { name: "发送", exact: true }).click();
   await expect(page.getByText("能举个例子吗？").first()).toBeVisible();
-  await expect(scope).toHaveText("本会话检索范围：仅本课程资料");
+  await expect(scope).toHaveText("本会话检索范围：本课程全部资料与章节正文");
   await expect(scope).toBeInViewport({ ratio: 1 });
+});
+
+test("资料问答必须带课程，无来源节时使用课程范围", async ({ page }) => {
+  const { qa } = await setup(page);
+  await createReadingDouble().attach(page);
+  const materialVersionId = READING_IDS.materialVersions.image;
+  await page.goto(`/qa?materialVersionId=${materialVersionId}`);
+  await expect(page.getByRole("heading", { name: "会话不存在" })).toBeVisible();
+  await expect(page.locator(".qa-composer")).toHaveCount(0);
+  const courseId = READING_IDS.courseId;
+  await page.goto(`/qa?courseId=${courseId}&materialVersionId=${materialVersionId}`);
+  await expect(page.locator(".qa-retrieval-scope")).toHaveText(
+    "本会话检索范围：本课程全部资料与章节正文",
+  );
+  await page.getByRole("textbox", { name: "输入问题" }).fill("总结这门课");
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.locator(".qa-origin-line")).toContainText("示例资料");
+  await expect(page.locator(".qa-retrieval-scope")).toHaveText(
+    "本会话检索范围：本课程全部资料与章节正文",
+  );
+  expect(
+    qa.state.requests.find(
+      (item) => item.method === "POST" && item.pathname === "/api/v1/qa/sessions",
+    ).body,
+  ).toEqual({ origin: "MATERIAL", courseId, materialVersionId });
 });

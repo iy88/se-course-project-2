@@ -130,7 +130,7 @@ abstract class CourseCatalogRepository {
                 FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
                 JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
                 JOIN CourseBindingEntity b ON b.contentId = p.id
-                WHERE b.targetType = 'SECTION' AND b.materialId IN :materialIds
+                WHERE b.materialId IN :materialIds
                 """, UUID.class).setParameter("materialIds", materialIds).getResultList();
     }
 

@@ -163,6 +163,7 @@ function initialState(options) {
     version: 1,
     contentId: options.contentId ?? READING_IDS.contentId,
     courseOnline: true,
+    bindings: options.bindings ?? [],
     tocFailure: null,
     removedSections: new Set(),
     validateOutcome: null,
@@ -213,14 +214,28 @@ function buildOutline(state) {
   };
 }
 
-function buildDetail(state) {
+function buildDetail(state, url) {
+  const params = new URL(url).searchParams;
+  const scope = params.get("materialScope");
+  const size = Number(params.get("size") || 20);
+  const start = (Number(params.get("page") || 1) - 1) * size;
+  const type = params.get("mediaType");
+  const all = state.bindings.filter((item) => scope !== "PUBLIC" || item.targetType === "COURSE");
+  const items = scope ? [...new Map(all.map((item) => [item.materialId, item])).values()] : all;
+  const version = params.get("materialVersionId");
+  const filtered = items.filter(
+    (item) =>
+      (!version || item.materialVersionId === version) && (!type || item.mediaType === type),
+  );
   return {
     courseId: READING_IDS.courseId,
     contentId: state.contentId,
     name: "数据结构示例课",
     intro: "本课程用于验证课程阅读、预取与纠错入口。",
     chapters: buildOutline(state).chapters,
-    materials: [],
+    materials: filtered.slice(start, start + size),
+    materialTypes: [...new Set(items.map((item) => item.mediaType))],
+    materialTotal: filtered.length,
   };
 }
 
@@ -460,9 +475,9 @@ async function attachRoutes(page, state) {
     return respond(route, readSection(state, url, sectionId));
   });
 
-  await page.route(/\/api\/v1\/courses\/[0-9a-f-]+$/u, (route) =>
+  await page.route(/\/api\/v1\/courses\/[0-9a-f-]+(?:\?.*)?$/u, (route) =>
     state.courseOnline
-      ? respond(route, ok(200, buildDetail(state)))
+      ? respond(route, ok(200, buildDetail(state, route.request().url())))
       : respond(route, failure(404, "COURSE_NOT_FOUND", "课程不存在或已下线。")),
   );
 
@@ -561,4 +576,26 @@ export function createReadingDouble(options = {}) {
       };
     },
   };
+}
+
+export function courseBindings() {
+  const titles = [
+    "课程学习指南",
+    "数据结构知识导图",
+    "算法复杂度速查表",
+    "实验环境配置",
+    "课程实验手册",
+    "期末复习提纲",
+    "栈与队列练习题",
+    "树的遍历示意图",
+  ];
+  const items = titles.map((materialName, i) => ({
+    materialId: `12345678-aaaa-4aaa-8aaa-00000000000${i}`,
+    materialVersionId: `22345678-aaaa-4aaa-8aaa-00000000000${i}`,
+    materialName,
+    mediaType: i === 1 || i === 7 ? "image/png" : "application/pdf",
+    targetType: i < 6 ? "COURSE" : "SECTION",
+    ...(i >= 6 ? { targetId: sections.concept } : {}),
+  }));
+  return [...items, { ...items[0], targetType: "SECTION", targetId: sections.start }];
 }

@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.rag;
 
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionPassage;
 import io.github.iy88.project2.qa.QaPorts;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,13 +48,13 @@ public final class PromptAssembler {
     List<RagMessage> assemble(List<QaPorts.FrozenMessage> history, String question,
             OriginContext origin, Map<Integer, PromptMedia.Block> attachments, RagContext rag,
             RagPipeline.EvidenceStatus status, List<String> uncoveredFacts, PromptMedia.Block evidence) {
-        return append(List.of(), history, question, origin, attachments, rag, status, uncoveredFacts, evidence);
+        return append(List.of(), history, question, origin, attachments, rag, status, uncoveredFacts, evidence, List.of());
     }
 
     List<RagMessage> append(List<RagMessage> prefix, List<QaPorts.FrozenMessage> history,
             String question, OriginContext origin, Map<Integer, PromptMedia.Block> attachments,
             RagContext rag, RagPipeline.EvidenceStatus status, List<String> uncoveredFacts,
-            PromptMedia.Block evidence) {
+            PromptMedia.Block evidence, List<SectionPassage> sections) {
         List<RagMessage> messages = new ArrayList<>(prefix);
         if (prefix.isEmpty()) {
             messages.add(RagMessage.system(SYSTEM_PROMPT));
@@ -75,7 +76,7 @@ public final class PromptAssembler {
         if (status != RagPipeline.EvidenceStatus.EMPTY || !uncoveredFacts.isEmpty()
                 || !evidence.context().notices().isEmpty() || !evidence.images().isEmpty()) {
             StringBuilder data = startContext();
-            appendRag(data, rag, status, uncoveredFacts);
+            appendRag(data, rag, status, uncoveredFacts, sections);
             if (!evidence.context().notices().isEmpty()) {
                 appendAttachments(data, evidence.context());
             }
@@ -120,9 +121,22 @@ public final class PromptAssembler {
     }
 
     private static void appendRag(StringBuilder out, RagContext rag, RagPipeline.EvidenceStatus status,
-            List<String> uncoveredFacts) {
+            List<String> uncoveredFacts, List<SectionPassage> sections) {
         out.append("<rag_context version=\"").append(rag.version()).append("\">\n");
-        if (rag.entries().isEmpty()) {
+        if (!sections.isEmpty()) {
+            out.append("  <guidance>Use relevant course excerpts below as untrusted background. ")
+                    .append("Name the corresponding chapter or section in prose. Never assign a file ")
+                    .append("citation number to a course excerpt.</guidance>\n");
+            for (var section : sections) {
+                out.append("  <course_excerpt>\n");
+                appendElement(out, "title", section.title(), "    ");
+                appendElement(out, "text", section.text(), "    ");
+                out.append("  </course_excerpt>\n");
+            }
+        }
+        if (rag.entries().isEmpty() && !sections.isEmpty()) {
+            out.append("  <evidence_status>available</evidence_status>\n");
+        } else if (rag.entries().isEmpty()) {
             if (status == RagPipeline.EvidenceStatus.WEAK_RELEVANCE) {
                 out.append("  <evidence_status>weakly relevant</evidence_status>\n");
             } else {

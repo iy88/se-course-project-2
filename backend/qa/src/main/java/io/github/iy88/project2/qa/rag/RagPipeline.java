@@ -2,6 +2,9 @@ package io.github.iy88.project2.qa.rag;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Passage;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionPassage;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaViews;
 import java.time.Clock;
@@ -167,8 +170,13 @@ public final class RagPipeline {
     }
 
     public record RetrievalCandidates(List<EvidenceSearchPort.Evidence> candidates,
-            Map<String, List<EvidenceSource>> sources) {
+            Map<String, List<EvidenceSource>> sources, List<SectionPassage> sections) {
+        public RetrievalCandidates(List<EvidenceSearchPort.Evidence> candidates, Map<String, List<EvidenceSource>> sources) {
+            this(candidates, sources, List.of());
+        }
+
         public RetrievalCandidates {
+            sections = List.copyOf(sections);
             candidates = candidates == null ? List.of() : List.copyOf(candidates);
             sources = sources == null ? Map.of() : Map.copyOf(sources);
         }
@@ -177,8 +185,9 @@ public final class RagPipeline {
     public record Outcome(List<RagMessage> messages, List<RagEvidence> evidence,
             List<QaMediaPort.InlineMedia> images, List<QaMediaPort.MissingMedia> missingMedia,
             QaViews.ContextUsage contextUsage, boolean generalKnowledgeOnly,
-            EvidenceStatus evidenceStatus, List<String> uncoveredFacts) {
+            EvidenceStatus evidenceStatus, List<String> uncoveredFacts, List<SectionRef> sections) {
         public Outcome {
+            sections = List.copyOf(sections);
             messages = List.copyOf(messages);
             evidence = List.copyOf(evidence);
             images = List.copyOf(images);
@@ -197,15 +206,14 @@ public final class RagPipeline {
                 QaViews.ContextUsage contextUsage, boolean generalKnowledgeOnly,
                 EvidenceStatus evidenceStatus) {
             this(messages, evidence, images, missingMedia, contextUsage, generalKnowledgeOnly,
-                    evidenceStatus, List.of());
+                    evidenceStatus, List.of(), List.of());
         }
 
         public Outcome(List<RagMessage> messages, List<RagEvidence> evidence,
                 List<QaMediaPort.InlineMedia> images, List<QaMediaPort.MissingMedia> missingMedia,
                 QaViews.ContextUsage contextUsage, boolean generalKnowledgeOnly) {
             this(messages, evidence, images, missingMedia, contextUsage, generalKnowledgeOnly,
-                    evidence == null || evidence.isEmpty() ? EvidenceStatus.EMPTY : EvidenceStatus.STRONG,
-                    List.of());
+                    evidence == null || evidence.isEmpty() ? EvidenceStatus.EMPTY : EvidenceStatus.STRONG);
         }
     }
 
@@ -233,9 +241,8 @@ public final class RagPipeline {
         HybridRetrieval.Retrieved retrieved = HybridRetrieval.retrieve(evidenceSearch, path, question,
                 scope, request, lookup, context);
         String rerankQuestion = rerankQuestion(question, request, context);
-        Ranked ranked = retrieved.candidates().isEmpty() ? Ranked.EMPTY
-                : rerank(rerankQuestion, retrieved.candidates(), reranker, scope, rerankGate,
-                        context.options());
+        Ranked ranked = rerank(rerankQuestion, retrieved.candidates(), retrieved.sections(),
+                reranker, scope, rerankGate, context.options());
         return complete(path, request, split, question, ranked, context.plan(), retrieved.sources());
     }
 
@@ -259,6 +266,13 @@ public final class RagPipeline {
             List<EvidenceSearchPort.Evidence> candidates, Reranker reranker,
             EvidenceGate rerankGate, RetrievalContext context,
             Map<String, List<EvidenceSource>> sources) {
+        return prepareFromCandidates(path, request, candidates, reranker, rerankGate, context, sources, List.of());
+    }
+
+    public Outcome prepareFromCandidates(QaPorts.FrozenPath path, Request request,
+            List<EvidenceSearchPort.Evidence> candidates, Reranker reranker,
+            EvidenceGate rerankGate, RetrievalContext context, Map<String, List<EvidenceSource>> sources,
+            List<SectionPassage> sections) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(candidates, "candidates");
         Objects.requireNonNull(reranker, "reranker");
@@ -269,8 +283,7 @@ public final class RagPipeline {
         String question = split.current().text() == null ? "" : split.current().text();
         List<EvidenceSearchPort.Evidence> restored = List.copyOf(candidates);
         String rerankQuestion = rerankQuestion(question, request, context);
-        Ranked ranked = restored.isEmpty() ? Ranked.EMPTY
-                : rerank(rerankQuestion, restored, reranker, scope, rerankGate, context.options());
+        Ranked ranked = rerank(rerankQuestion, restored, sections, reranker, scope, rerankGate, context.options());
         return complete(path, request, split, question, ranked, context.plan(),
                 sources == null ? Map.of() : sources);
     }
@@ -300,7 +313,22 @@ public final class RagPipeline {
         };
         HybridRetrieval.Retrieved retrieved = HybridRetrieval.retrieve(evidenceSearch, path, question,
                 scope, request, lookup, context);
-        return new RetrievalCandidates(retrieved.candidates(), retrieved.sources());
+        return new RetrievalCandidates(retrieved.candidates(), retrieved.sources(), retrieved.sections());
+    }
+
+    public List<SectionPassage> restoreSections(QaPorts.FrozenPath path, List<SectionRef> refs) {
+        if (refs.isEmpty()) {
+            return List.of();
+        }
+        try {
+            var restored = evidenceSearch.restoreSections(scopeFor(path.origin()), refs);
+            if (!restored.stream().map(SectionPassage::ref).toList().equals(refs)) {
+                throw new RagException(RagException.SEARCH_UNAVAILABLE, "Course passage identity changed");
+            }
+            return restored;
+        } catch (RuntimeException failure) {
+            throw new RagException(RagException.SEARCH_UNAVAILABLE, "Course passage restore failed", failure);
+        }
     }
 
     /** Restores the exact persisted rerank candidate batch from its identity references. */
@@ -330,8 +358,11 @@ public final class RagPipeline {
     private Outcome complete(QaPorts.FrozenPath path, Request request, SplitPath split,
             String question, Ranked ranked, RetrievalPlan plan,
             Map<String, List<EvidenceSource>> sources) {
-        List<RagEvidence> selected = selectEvidence(ranked.evidence(), sources, plan,
-                request.budget(), question);
+        var passages = EvidenceSelector.select(ranked.evidence(), sources, prioritize(plan, question),
+                request.budget(), tokenCounter);
+        var sections = passages.stream().filter(SectionPassage.class::isInstance)
+                .map(SectionPassage.class::cast).toList();
+        List<RagEvidence> selected = selectEvidence(passages, sources);
         var prefix = prompts == null ? new PromptHistory.Prefix(List.of(), List.of(), split.history())
                 : prompts.restore(path.ownerId(), request.sessionId(), split.history(), request.budget(), clock.instant());
         var suffix = new SplitPath(split.current(), prefix.suffix());
@@ -348,17 +379,18 @@ public final class RagPipeline {
         OriginContext origin = contextBuilder.origin(path.origin());
         RagContext rag = contextBuilder.rag(sentEvidence, RagMediaBinding.evidenceImageNumbers(
                 sentEvidence, promptMedia.images(), prefix.images().size()));
-        EvidenceStatus status = sentEvidence.isEmpty()
+        boolean empty = sentEvidence.isEmpty() && sections.isEmpty();
+        EvidenceStatus status = empty
                 ? (ranked.weakExcluded() > 0 ? EvidenceStatus.WEAK_RELEVANCE : EvidenceStatus.EMPTY)
                 : EvidenceStatus.STRONG;
-        List<String> uncoveredFacts = EvidenceSelector.missingFacts(sentEvidence, plan);
+        List<String> uncoveredFacts = EvidenceSelector.missingFacts(sentEvidence, plan, sections);
         List<RagMessage> messages = promptAssembler.append(prefix.messages(), prefix.suffix(),
                 question, origin,
                 promptMedia.attachments(contextBuilder, attachments.filenames(), prefix.images().size()), rag, status,
-                uncoveredFacts, promptMedia.evidence(contextBuilder));
+                uncoveredFacts, promptMedia.evidence(contextBuilder), sections);
         QaViews.ContextUsage usage = meter.enforce(messages, request.limits());
         return new Outcome(List.copyOf(messages), sentEvidence, images, List.copyOf(missing),
-                usage, sentEvidence.isEmpty(), status, uncoveredFacts);
+                usage, empty, status, uncoveredFacts, sections.stream().map(SectionPassage::ref).toList());
     }
 
     /** Builds the exact evidence revalidation request for the model generation request. */
@@ -412,7 +444,7 @@ public final class RagPipeline {
         return "";
     }
 
-    private record Ranked(List<EvidenceSearchPort.Evidence> evidence, int weakExcluded) {
+    private record Ranked(List<Passage> evidence, int weakExcluded) {
         private static final Ranked EMPTY = new Ranked(List.of(), 0);
 
         private Ranked {
@@ -421,10 +453,13 @@ public final class RagPipeline {
     }
 
     private static Ranked rerank(String question,
-            List<EvidenceSearchPort.Evidence> candidates, Reranker reranker,
+            List<EvidenceSearchPort.Evidence> candidates, List<SectionPassage> sections, Reranker reranker,
             EvidenceSearchPort.Scope scope, EvidenceGate gate, RetrievalOptions options) {
-        List<RerankCandidate> request = candidatesForRerank(candidates);
-        gate.beforeRerank(revalidationForRerank(scope, candidates));
+        if (candidates.isEmpty() && sections.isEmpty()) {
+            return Ranked.EMPTY;
+        }
+        List<RerankCandidate> request = candidatesForRerank(candidates, sections);
+        gate.beforeRerank(revalidationForRerank(scope, candidates, sections));
         List<RerankScore> scores;
         try {
             scores = reranker.rerank(question, request);
@@ -435,7 +470,8 @@ public final class RagPipeline {
             throw new RagException(RagException.RERANK_INVALID,
                     "Reranker returned no scores; recall order is not a rerank result");
         }
-        Map<String, EvidenceSearchPort.Evidence> byId = new LinkedHashMap<>();
+        Map<String, Passage> byId = new LinkedHashMap<>();
+        sections.forEach(item -> byId.put(item.evidenceId(), item));
         for (EvidenceSearchPort.Evidence evidence : candidates) {
             byId.put(evidence.evidenceId(), evidence);
         }
@@ -454,7 +490,7 @@ public final class RagPipeline {
         List<Map.Entry<String, Double>> ordered = new ArrayList<>(valid.entrySet());
         ordered.sort(Comparator.comparingDouble((Map.Entry<String, Double> entry) ->
                 entry.getValue()).reversed().thenComparing(Map.Entry::getKey));
-        List<EvidenceSearchPort.Evidence> kept = new ArrayList<>();
+        List<Passage> kept = new ArrayList<>();
         int weakExcluded = 0;
         for (Map.Entry<String, Double> entry : ordered) {
             if (options.rerankMinScore() != null && entry.getValue() < options.rerankMinScore()) {
@@ -472,7 +508,12 @@ public final class RagPipeline {
     }
 
     public static List<RerankCandidate> candidatesForRerank(List<EvidenceSearchPort.Evidence> candidates) {
-        return candidates.stream()
+        return candidatesForRerank(candidates, List.of());
+    }
+
+    public static List<RerankCandidate> candidatesForRerank(List<EvidenceSearchPort.Evidence> candidates,
+            List<SectionPassage> sections) {
+        return java.util.stream.Stream.<Passage>concat(candidates.stream(), sections.stream())
                 .map(evidence -> new RerankCandidate(evidence.evidenceId(), evidence.title(),
                         evidence.text()))
                 .toList();
@@ -485,17 +526,22 @@ public final class RagPipeline {
         List<String> queries = question.isBlank() ? List.of() : List.of(question);
         HybridRetrieval.Retrieved found = HybridRetrieval.retrieveExplicit(search, question, scope,
                 request, queries, ignored -> vector, RetrievalContext.defaults());
-        return revalidationForRerank(scope, found.candidates());
+        return revalidationForRerank(scope, found.candidates(), found.sections());
     }
 
     /** Builds the rerank-stage evidence revalidation from already retrieved candidates. */
     public static EvidenceSearchPort.Revalidation rerankRevalidation(QaPorts.FrozenPath path,
             List<EvidenceSearchPort.Evidence> candidates) {
-        return revalidationForRerank(scopeFor(path.origin()), candidates);
+        return rerankRevalidation(path, candidates, List.of());
+    }
+
+    public static EvidenceSearchPort.Revalidation rerankRevalidation(QaPorts.FrozenPath path,
+            List<EvidenceSearchPort.Evidence> candidates, List<SectionPassage> sections) {
+        return revalidationForRerank(scopeFor(path.origin()), candidates, sections);
     }
 
     private static EvidenceSearchPort.Revalidation revalidationForRerank(
-            EvidenceSearchPort.Scope scope, List<EvidenceSearchPort.Evidence> candidates) {
+            EvidenceSearchPort.Scope scope, List<EvidenceSearchPort.Evidence> candidates, List<SectionPassage> sections) {
         List<EvidenceSearchPort.Evidence> sent = new ArrayList<>(candidates.size());
         for (EvidenceSearchPort.Evidence evidence : candidates) {
             sent.add(new EvidenceSearchPort.Evidence(evidence.evidenceId(), evidence.materialId(),
@@ -504,7 +550,7 @@ public final class RagPipeline {
                     evidence.sourceRevision(), evidence.locator(), evidence.text(), List.of(),
                     evidence.rank(), evidence.title()));
         }
-        return new EvidenceSearchPort.Revalidation(scope, sent);
+        return new EvidenceSearchPort.Revalidation(scope, sent, sections.stream().map(SectionPassage::ref).toList());
     }
 
     private static EvidenceSearchPort.Evidence toRevalidationEvidence(RagEvidence evidence) {
@@ -517,12 +563,9 @@ public final class RagPipeline {
                 evidence.rank(), evidence.title());
     }
 
-    private List<RagEvidence> selectEvidence(List<EvidenceSearchPort.Evidence> ranked,
-            Map<String, List<EvidenceSource>> sources, RetrievalPlan plan, Budget budget,
-            String question) {
-        List<EvidenceSearchPort.Evidence> selected =
-                EvidenceSelector.select(ranked, sources, prioritize(plan, question),
-                        budget, tokenCounter);
+    private List<RagEvidence> selectEvidence(List<Passage> passages, Map<String, List<EvidenceSource>> sources) {
+        var selected = passages.stream().filter(EvidenceSearchPort.Evidence.class::isInstance)
+                .map(EvidenceSearchPort.Evidence.class::cast).toList();
         List<RagEvidence> result = new ArrayList<>(selected.size());
         for (int index = 0; index < selected.size(); index++) {
             EvidenceSearchPort.Evidence evidence = selected.get(index);
@@ -783,6 +826,9 @@ public final class RagPipeline {
                 if (origin.materialVersionId() == null) {
                     throw new RagException(RagException.INVALID_PATH,
                             "A material origin requires its material version ID");
+                }
+                if (origin.courseId() != null && origin.sectionId() == null) {
+                    yield new EvidenceSearchPort.Scope(origin.courseId(), null, null);
                 }
                 yield new EvidenceSearchPort.Scope(origin.courseId(), origin.sectionId(),
                         origin.materialVersionId());

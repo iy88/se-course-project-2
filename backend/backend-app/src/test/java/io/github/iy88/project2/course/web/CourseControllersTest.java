@@ -182,8 +182,8 @@ class CourseControllersTest {
     @Test
     void readControllerHandlesNormalAndValidateOnlyResponses() {
         var controller = new CourseReadController(reads, limits);
-        when(reads.getCourse(eq(courseId), eq(1), eq(20))).thenReturn(null);
-        assertThat(controller.getCourse(courseId, null, null)).isNull();
+        when(reads.getCourse(eq(courseId), eq(1), eq(20), eq(null), eq(null), eq(null))).thenReturn(null);
+        assertThat(controller.getCourse(courseId, null, null, null, null, null)).isNull();
         when(reads.getToc(courseId)).thenReturn(null);
         assertThat(controller.getToc(courseId)).isNull();
         UUID sectionId = UUID.randomUUID();

@@ -583,7 +583,6 @@ for (const request of [
   { origin: "DIRECT" },
   { origin: "COURSE", courseId: fx.ids.course },
   { origin: "SECTION", courseId: fx.ids.course, sectionId: fx.ids.section },
-  { origin: "MATERIAL", materialVersionId: fx.ids.materialVersion },
   { origin: "MATERIAL", materialVersionId: fx.ids.materialVersion, courseId: fx.ids.course },
 ]) {
   assertMatches("QA-01 request", schemas.QaCreateSessionRequest, request);
@@ -693,6 +692,19 @@ assertRejects("QA-01 COURSE with sectionId", schemas.QaCreateSessionRequest, {
 });
 assertRejects("QA-01 MATERIAL missing version", schemas.QaCreateSessionRequest, {
   origin: "MATERIAL",
+});
+assert.throws(
+  () => qaCreateSessionRequest({ materialVersionId: fx.ids.materialVersion }),
+  TypeError,
+);
+assertRejects("QA-01 material requires course", schemas.QaCreateSessionRequest, {
+  origin: "MATERIAL",
+  materialVersionId: fx.ids.materialVersion,
+});
+assertRejects("QA-01 material section requires course", schemas.QaCreateSessionRequest, {
+  origin: "MATERIAL",
+  sectionId: fx.ids.section,
+  materialVersionId: fx.ids.materialVersion,
 });
 assertRejects("QA-01 invalid origin", schemas.QaCreateSessionRequest, { origin: "WEB" });
 assertRejects("QA-01 invalid UUID", schemas.QaCreateSessionRequest, {
@@ -1287,6 +1299,18 @@ assert.deepEqual(
   }),
   { courseId: fx.ids.course, materialVersionId: fx.ids.materialVersion },
 );
+const sectionMaterial = qaCreateSessionRequest({
+  courseId: fx.ids.course,
+  sectionId: fx.ids.section,
+  materialVersionId: fx.ids.materialVersion,
+});
+assert.deepEqual(sectionMaterial, {
+  origin: "MATERIAL",
+  courseId: fx.ids.course,
+  sectionId: fx.ids.section,
+  materialVersionId: fx.ids.materialVersion,
+});
+assertMatches("route section material", schemas.QaCreateSessionRequest, sectionMaterial);
 assertMatches("route direct request", schemas.QaCreateSessionRequest, qaCreateSessionRequest({}));
 assertMatches(
   "route course request",

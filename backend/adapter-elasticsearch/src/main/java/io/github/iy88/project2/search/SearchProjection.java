@@ -26,7 +26,12 @@ public interface SearchProjection {
     int deleteScope(String index, String scope);
 
     record Query(Set<String> documentKinds, List<String> scopes, String modelGeneration,
-            String text, float[] vector, int limit, int candidates) {
+            String text, float[] vector, int limit, int candidates, String sectionId) {
+        public Query(Set<String> documentKinds, List<String> scopes, String modelGeneration,
+                String text, float[] vector, int limit, int candidates) {
+            this(documentKinds, scopes, modelGeneration, text, vector, limit, candidates, null);
+        }
+
         public Query {
             documentKinds = Set.copyOf(documentKinds);
             scopes = List.copyOf(scopes);

@@ -19,6 +19,55 @@ class CourseReadServiceTest {
             materials);
 
     @Test
+    void publicAndAllMaterialsAreFilteredAndDeduplicatedBeforePagination() {
+        var course = new CourseEntity();
+        course.id = UUID.randomUUID();
+        var content = new CourseContentEntity();
+        content.id = UUID.randomUUID();
+        course.currentPublishedContentId = content.id;
+        when(repo.course(course.id, false)).thenReturn(Optional.of(course));
+        when(repo.content(content.id)).thenReturn(Optional.of(content));
+        var first = binding(UUID.randomUUID(), null);
+        var second = binding(UUID.randomUUID(), null);
+        var section = binding(UUID.randomUUID(), UUID.randomUUID());
+        when(repo.bindings(content.id)).thenReturn(List.of(section, first,
+                binding(first.materialId, UUID.randomUUID()), second));
+        when(materials.activeProjection(List.of(section.materialId, first.materialId, second.materialId)))
+                .thenReturn(List.of(active(first, "image/png"), active(second, "application/pdf"),
+                        active(section, "image/png")));
+        when(materials.activeProjection(List.of(first.materialId, second.materialId)))
+                .thenReturn(List.of(active(first, "image/png"), active(second, "application/pdf")));
+        var common = service.getCourse(course.id, 2, 1, CourseViews.MaterialScope.PUBLIC, null, null);
+        assertThat(common.materialTotal()).isEqualTo(2);
+        assertThat(common.materials()).singleElement().satisfies(row -> {
+            assertThat(row.materialId()).isEqualTo(second.materialId);
+            assertThat(row.materialVersionId()).isNotNull();
+        });
+        var all = service.getCourse(course.id, 2, 2, CourseViews.MaterialScope.ALL, null, null);
+        assertThat(all.materialTotal()).isEqualTo(3);
+        assertThat(all.materials()).singleElement().extracting(CourseViews.CourseMaterial::materialId)
+                .isEqualTo(second.materialId);
+        var images = service.getCourse(course.id, 2, 1, CourseViews.MaterialScope.ALL, "image/png", null);
+        var requested = all.materials().getFirst().materialVersionId();
+        var result = service.getCourse(course.id, 1, 1, CourseViews.MaterialScope.ALL, null, requested);
+        assertThat(result.materials()).containsExactlyElementsOf(all.materials());
+        assertThat(images.materialTotal()).isEqualTo(2);
+        assertThat(images.materials().getFirst().materialId()).isEqualTo(first.materialId);
+    }
+
+    private static CourseBindingEntity binding(UUID id, UUID section) {
+        var row = new CourseBindingEntity();
+        row.targetType = section == null ? "COURSE" : "SECTION";
+        row.materialId = id;
+        row.targetId = section;
+        return row;
+    }
+
+    private static MaterialPorts.ActiveMaterial active(CourseBindingEntity row, String type) {
+        return new MaterialPorts.ActiveMaterial(row.materialId, UUID.randomUUID(), 1, 1, "fp", "示例", type);
+    }
+
+    @Test
     void sectionReadHonoursPrefetchBudgetAndValidateOnly() {
         UUID courseId = UUID.randomUUID();
         UUID contentId = UUID.randomUUID();

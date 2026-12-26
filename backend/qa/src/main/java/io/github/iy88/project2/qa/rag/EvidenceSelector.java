@@ -1,6 +1,6 @@
 package io.github.iy88.project2.qa.rag;
 
-import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Evidence;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Passage;
 import io.github.iy88.project2.qa.QaPorts;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -15,7 +15,7 @@ final class EvidenceSelector {
     private EvidenceSelector() {
     }
 
-    static List<Evidence> select(List<Evidence> ranked, Map<String, List<EvidenceSource>> sources,
+    static List<Passage> select(List<Passage> ranked, Map<String, List<EvidenceSource>> sources,
             RetrievalPlan plan, RagPipeline.Budget budget, TokenCounter tokenCounter) {
         Selection selection = new Selection(ranked, sources, budget, tokenCounter);
         if (plan != null) {
@@ -26,6 +26,11 @@ final class EvidenceSelector {
     }
 
     static List<String> missingFacts(List<RagEvidence> sent, RetrievalPlan plan) {
+        return missingFacts(sent, plan, List.of());
+    }
+
+    static List<String> missingFacts(List<RagEvidence> sent, RetrievalPlan plan,
+            List<? extends Passage> sections) {
         if (plan == null || plan.queries().isEmpty()) {
             return List.of();
         }
@@ -33,7 +38,7 @@ final class EvidenceSelector {
         Set<String> missing = new LinkedHashSet<>();
         for (RetrievalPlan.QueryPlan query : plan.queries()) {
             for (String fact : query.facts()) {
-                boolean covered = false;
+                boolean covered = sections.stream().anyMatch(item -> coversFact(item, fact));
                 for (RagEvidence item : evidence) {
                     if (item != null && containsFact(item.title(), item.text(), fact)) {
                         covered = true;
@@ -48,7 +53,7 @@ final class EvidenceSelector {
         return List.copyOf(missing);
     }
 
-    static boolean coversFact(Evidence evidence, String fact) {
+    static boolean coversFact(Passage evidence, String fact) {
         if (evidence == null) {
             return false;
         }
@@ -111,15 +116,15 @@ final class EvidenceSelector {
     }
 
     private static final class Selection {
-        private final List<Evidence> ranked;
+        private final List<Passage> ranked;
         private final Map<String, List<EvidenceSource>> sources;
         private final RagPipeline.Budget budget;
         private final TokenCounter tokenCounter;
-        private final List<Evidence> selected = new ArrayList<>();
+        private final List<Passage> selected = new ArrayList<>();
         private final Set<String> selectedIds = new HashSet<>();
         private long usedTokens;
 
-        private Selection(List<Evidence> ranked, Map<String, List<EvidenceSource>> sources,
+        private Selection(List<Passage> ranked, Map<String, List<EvidenceSource>> sources,
                 RagPipeline.Budget budget, TokenCounter tokenCounter) {
             this.ranked = ranked == null ? List.of() : ranked;
             this.sources = sources == null ? Map.of() : sources;
@@ -138,7 +143,7 @@ final class EvidenceSelector {
                 if (alreadyCovered(requirements, requirement)) {
                     continue;
                 }
-                Evidence best = bestCandidate(requirements, requirement);
+                Passage best = bestCandidate(requirements, requirement);
                 if (best != null) {
                     tryAdd(best);
                 }
@@ -146,7 +151,7 @@ final class EvidenceSelector {
         }
 
         private boolean alreadyCovered(List<Requirement> requirements, Requirement target) {
-            for (Evidence item : selected) {
+            for (Passage item : selected) {
                 if (matches(item, target)) {
                     return true;
                 }
@@ -154,11 +159,11 @@ final class EvidenceSelector {
             return false;
         }
 
-        private Evidence bestCandidate(List<Requirement> requirements, Requirement target) {
-            Evidence best = null;
+        private Passage bestCandidate(List<Requirement> requirements, Requirement target) {
+            Passage best = null;
             int bestScore = -1;
             long remaining = budget.maxEvidenceTextTokens() - usedTokens;
-            for (Evidence evidence : ranked) {
+            for (Passage evidence : ranked) {
                 if (evidence == null || selectedIds.contains(evidence.evidenceId())
                         || !matches(evidence, target)) {
                     continue;
@@ -181,7 +186,7 @@ final class EvidenceSelector {
             return best;
         }
 
-        private boolean matches(Evidence evidence, Requirement requirement) {
+        private boolean matches(Passage evidence, Requirement requirement) {
             if (requirement.isFact()) {
                 return coversFact(evidence, requirement.fact());
             }
@@ -195,7 +200,7 @@ final class EvidenceSelector {
         }
 
         private void fillRemaining() {
-            for (Evidence evidence : ranked) {
+            for (Passage evidence : ranked) {
                 if (selected.size() >= budget.maxEvidence()) {
                     return;
                 }
@@ -206,7 +211,7 @@ final class EvidenceSelector {
             }
         }
 
-        private AddResult tryAdd(Evidence evidence) {
+        private AddResult tryAdd(Passage evidence) {
             if (selected.size() >= budget.maxEvidence()) {
                 return AddResult.FULL;
             }
@@ -223,7 +228,7 @@ final class EvidenceSelector {
             return AddResult.ADDED;
         }
 
-        private List<Evidence> result() {
+        private List<Passage> result() {
             return List.copyOf(selected);
         }
     }

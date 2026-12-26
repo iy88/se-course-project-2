@@ -65,10 +65,53 @@ public interface EvidenceSearchPort {
         }
     }
 
+    sealed interface Passage permits Evidence, SectionPassage {
+        String evidenceId();
+        String title();
+        String text();
+        String scopeKey();
+        String chunkKey();
+    }
+
+    record SectionRef(UUID courseId, UUID contentId, UUID sectionId, String kind, long publicationEpoch,
+            String modelGeneration, String scopeKey, String chunkKey) {
+        public SectionRef {
+            Objects.requireNonNull(courseId);
+            Objects.requireNonNull(contentId);
+            if (!"COURSE_METADATA".equals(kind)) {
+                Objects.requireNonNull(sectionId);
+            }
+            Objects.requireNonNull(kind);
+            Objects.requireNonNull(modelGeneration);
+            Objects.requireNonNull(scopeKey);
+            Objects.requireNonNull(chunkKey);
+        }
+    }
+
+    record SectionPassage(SectionRef ref, String title, String text) implements Passage {
+        public SectionPassage {
+            Objects.requireNonNull(ref);
+            Objects.requireNonNull(title);
+            Objects.requireNonNull(text);
+        }
+
+        public String evidenceId() {
+            return "section:" + scopeKey() + ":" + chunkKey();
+        }
+
+        public String scopeKey() {
+            return ref.scopeKey();
+        }
+
+        public String chunkKey() {
+            return ref.chunkKey();
+        }
+    }
+
     record Evidence(String evidenceId, UUID materialId, UUID materialVersionId, UUID materialFileId,
             String chunkKey, String scopeKey, String modelGeneration, long publicationEpoch,
             long sourceRevision, Locator locator, String text, List<MediaRef> mediaRefs, int rank,
-            String title) {
+            String title) implements Passage {
         public Evidence {
             requireText(evidenceId, "An evidence ID is required");
             if (materialId == null || materialVersionId == null) {
@@ -157,8 +200,19 @@ public interface EvidenceSearchPort {
         }
     }
 
-    record ChannelResults(List<RankedChannel> channels) {
+    record SectionChannel(Channel channel, List<SectionPassage> hits) {
+        public SectionChannel {
+            hits = List.copyOf(hits);
+        }
+    }
+
+    record ChannelResults(List<RankedChannel> channels, List<SectionChannel> sections) {
+        public ChannelResults(List<RankedChannel> channels) {
+            this(channels, List.of());
+        }
+
         public ChannelResults {
+            sections = List.copyOf(sections);
             channels = channels == null ? List.of() : List.copyOf(channels);
         }
     }
@@ -178,6 +232,13 @@ public interface EvidenceSearchPort {
      * returning an empty result.
      */
     ChannelResults searchByChannel(Query query);
+
+    default List<SectionPassage> restoreSections(Scope scope, List<SectionRef> refs) {
+        if (!refs.isEmpty()) {
+            throw new Unavailable("EVIDENCE_RESTORE_UNAVAILABLE", "Section retrieval unavailable");
+        }
+        return List.of();
+    }
 
     /** Returns the current active index embedding binding, or null when the port cannot expose it. */
     default EmbeddingTarget activeEmbeddingTarget() {
@@ -223,8 +284,13 @@ public interface EvidenceSearchPort {
     }
 
     /** Evidence that is about to be sent to a model and its originating retrieval scope. */
-    record Revalidation(Scope scope, List<Evidence> evidence) {
+    record Revalidation(Scope scope, List<Evidence> evidence, List<SectionRef> sections) {
+        public Revalidation(Scope scope, List<Evidence> evidence) {
+            this(scope, evidence, List.of());
+        }
+
         public Revalidation {
+            sections = List.copyOf(sections);
             if (scope == null) {
                 throw new IllegalArgumentException("Evidence revalidation requires its scope");
             }

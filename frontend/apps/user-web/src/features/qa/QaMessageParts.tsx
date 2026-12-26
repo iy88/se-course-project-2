@@ -245,12 +245,12 @@ export function QaAnswerBody({ message }: { message: QaAssistantMessage }) {
       {change ? <BasisChangeNotice change={change} /> : null}
       {hasBody && scope === "general" ? (
         <p className="qa-scope-notice is-general" data-scope="general" role="note">
-          通用知识补充，无课程资料支持
+          未标注资料引用，回答可能包含通用知识补充。
         </p>
       ) : null}
       {hasBody && scope === "mixed" ? (
         <p className="qa-scope-notice is-mixed" data-scope="mixed" role="note">
-          混合回答：标注引用处由课程资料支持，其余内容为通用知识补充。
+          标注引用处可查阅资料原文，其余内容可能来自课程正文或通用知识。
         </p>
       ) : null}
       {message.content !== "" ? (

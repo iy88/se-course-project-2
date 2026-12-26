@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import io.github.iy88.project2.qa.rag.EvidenceSource;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import io.github.iy88.project2.qa.rag.RetrievalPlan;
@@ -48,8 +49,16 @@ public final class GenerationStageResultCodec {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Rerank(String fingerprint, String embeddingFingerprint,
             List<CandidateRef> candidates, List<Score> scores, Map<String, List<EvidenceSource>> sources,
-            String planFingerprint, boolean contextualQuery) {
+            String planFingerprint, boolean contextualQuery, List<SectionRef> sections) {
+        public Rerank(String fingerprint, String embeddingFingerprint, List<CandidateRef> candidates,
+                List<Score> scores, Map<String, List<EvidenceSource>> sources,
+                String planFingerprint, boolean contextualQuery) {
+            this(fingerprint, embeddingFingerprint, candidates, scores, sources, planFingerprint,
+                    contextualQuery, List.of());
+        }
+
         public Rerank {
+            sections = sections == null ? List.of() : List.copyOf(sections);
             Objects.requireNonNull(fingerprint, "fingerprint");
             Objects.requireNonNull(embeddingFingerprint, "embeddingFingerprint");
             if (candidates == null || scores == null || sources == null) {

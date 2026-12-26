@@ -94,7 +94,7 @@ final class QaStageGuard {
     private void lockAndValidateInTx(QaStageClaim claim, QaPorts.DependencySet dependencySet,
             QaPorts.ProbeStamp stamp, EvidenceSearchPort.Revalidation evidence) {
         lockSources(dependencySet);
-        boolean hasEvidence = evidence != null && !evidence.evidence().isEmpty();
+        boolean hasEvidence = evidence != null && (!evidence.evidence().isEmpty() || !evidence.sections().isEmpty());
         if (hasEvidence) {
             checkEvidence(lockEvidence(evidence));
         }

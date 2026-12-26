@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { NetworkBoundary } from "../features/semantic/NetworkBoundary";
 import { useCoursePosition } from "../hooks/use-recent-learning";
 import { FeedbackForm } from "../components/reading/FeedbackForm";
+import { CourseMaterials } from "../components/reading/CourseMaterials";
 import { TocColumn } from "../components/reading/CourseToc";
 import { ReadingFeedbackButton, ReadingHeader } from "../components/reading/ReadingHeader";
 import { ReadingLink } from "../components/reading/ReadingLink";
@@ -63,6 +64,7 @@ export function CoursePage({ courseId }: { courseId: string }) {
   const outline = useCourseOutline(courseId, valid);
   const detail = useCourseDetail(courseId, valid);
   const visit = useLearningVisit();
+  const [materialsOpen, setMaterialsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const contentId = outline.data?.contentId;
   const position = useCoursePosition(courseId, outline.data, visit.state);
@@ -80,7 +82,7 @@ export function CoursePage({ courseId }: { courseId: string }) {
         courseId={courseId}
         position={resume?.title}
         title={detail.data?.name ?? "课程学习"}
-        lead={detail.data?.intro}
+        lead={materialsOpen ? undefined : detail.data?.intro}
         actions={
           outline.data ? (
             <>
@@ -106,7 +108,7 @@ export function CoursePage({ courseId }: { courseId: string }) {
         onRetry={() => void outline.refetch()}
       />
       <div className="reading-main">
-        {detail.isError ? <p className="muted">课程简介暂不可用。</p> : null}
+        {detail.isError ? <p className="muted">课程简介和资料暂不可用。</p> : null}
         {outline.isError ? (
           <RetryPanel
             title="无法加载课程目录"
@@ -134,9 +136,62 @@ export function CoursePage({ courseId }: { courseId: string }) {
           }}
         />
         {contentId ? (
-          <NetworkBoundary key={contentId} label="章节网络" className="reading-network-error">
-            <CourseNetwork courseId={courseId} entrySectionId={entry?.sectionId} />
-          </NetworkBoundary>
+          <>
+            <div role="tablist" className="course-view-tabs" aria-label="课程视图">
+              {(["课程主页", "课程资料"] as const).map((label, index) => {
+                const active = materialsOpen === (index === 1);
+                return (
+                  <button
+                    key={label}
+                    id={`course-tab-${index}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    tabIndex={active ? 0 : -1}
+                    aria-controls={`course-panel-${index}`}
+                    onClick={() => setMaterialsOpen(index === 1)}
+                    onKeyDown={(event) => {
+                      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                      event.preventDefault();
+                      const next = event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index;
+                      setMaterialsOpen(next === 1);
+                      document.getElementById(`course-tab-${next}`)?.focus();
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <div
+              id="course-panel-0"
+              role="tabpanel"
+              aria-labelledby="course-tab-0"
+              hidden={materialsOpen}
+            >
+              {!materialsOpen && outline.data?.chapters.length ? (
+                <NetworkBoundary key={contentId} label="章节网络" className="reading-network-error">
+                  <CourseNetwork courseId={courseId} entrySectionId={entry?.sectionId} />
+                </NetworkBoundary>
+              ) : null}
+            </div>
+            <div
+              id="course-panel-1"
+              role="tabpanel"
+              aria-labelledby="course-tab-1"
+              hidden={!materialsOpen}
+            >
+              {detail.data?.contentId === contentId ? (
+                <CourseMaterials key={contentId} first={detail.data} />
+              ) : detail.isPending ? (
+                <p role="status">正在读取资料…</p>
+              ) : (
+                <button type="button" className="link-button" onClick={() => void detail.refetch()}>
+                  重新加载课程资料
+                </button>
+              )}
+            </div>
+          </>
         ) : null}
       </div>
     </div>

@@ -242,7 +242,7 @@ test("production stream keeps raw dual channels, sparse citations, basis changes
   await expect(page.getByText("[cite:9]", { exact: true })).toBeVisible();
   await expect(page.locator(".qa-basis-change")).toContainText("新增依据");
   await expect(page.locator(".qa-basis-change")).toContainText("信号与系统");
-  await expect(page.locator(".qa-scope-notice")).toContainText("混合回答");
+  await expect(page.locator(".qa-scope-notice")).toContainText("标注引用处可查阅资料原文");
 
   await expect(page.getByRole("button", { name: "展开模型思考" })).toBeVisible();
   await expect(page.getByText(/原始思考/)).toHaveCount(0);
@@ -294,12 +294,12 @@ test("general and mixed answers show scope notices and thinking null stays hidde
   const { qa } = await setupProductionQa(page, general);
   qa.seedSession(mixed, { title: "混合回答" });
   await page.goto(`/qa/${QA_IDS.yesterdaySession}`);
-  await expect(page.getByText("通用知识补充，无课程资料支持")).toBeVisible();
+  await expect(page.getByText("未标注资料引用，回答可能包含通用知识补充。")).toBeVisible();
   await expect(page.getByRole("button", { name: /模型思考/ })).toHaveCount(0);
 
   await page.goto(`/qa/${QA_IDS.earlierSession}`);
   await expect(page.locator(".qa-scope-notice")).toContainText(
-    "混合回答：标注引用处由课程资料支持，其余内容为通用知识补充。",
+    "标注引用处可查阅资料原文，其余内容可能来自课程正文或通用知识。",
   );
   await expect(page.getByRole("button", { name: "查看引用 1" })).toBeVisible();
 });

@@ -33,8 +33,20 @@ function sectionPath(courseId: string, sectionId: string): string {
   return `${coursePath(courseId)}/sections/${resourceId(sectionId)}`;
 }
 
-export function loadCourseDetail(courseId: string, signal?: AbortSignal) {
-  return api.request<CourseDetail>(coursePath(courseId), { signal });
+export const coursePageSize = 5;
+
+export function loadCourseDetail(
+  courseId: string,
+  signal?: AbortSignal,
+  filter?: {
+    materialScope: "PUBLIC" | "ALL";
+    page?: number;
+    mediaType?: string;
+    materialVersionId?: string;
+  },
+) {
+  const query = filter ? { page: 1, size: coursePageSize, ...filter } : undefined;
+  return api.request<CourseDetail>(coursePath(courseId), { signal, query });
 }
 
 export function loadCourseOutline(courseId: string, signal?: AbortSignal) {

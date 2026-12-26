@@ -116,9 +116,14 @@ public final class ElasticsearchProjection implements SearchProjection, AutoClos
     }
 
     private static List<Map<String, ?>> filters(Query query) {
-        return List.of(Map.of("terms", Map.of("document_kind", query.documentKinds().stream().sorted().toList())),
-                Map.of("terms", Map.of("scope_key", query.scopes())),
-                Map.of("term", Map.of("model_generation", query.modelGeneration())));
+        List<Map<String, ?>> result = new ArrayList<>();
+        result.add(Map.of("terms", Map.of("document_kind", query.documentKinds().stream().sorted().toList())));
+        result.add(Map.of("terms", Map.of("scope_key", query.scopes())));
+        result.add(Map.of("term", Map.of("model_generation", query.modelGeneration())));
+        if (query.sectionId() != null) {
+            result.add(Map.of("term", Map.of("section_id", query.sectionId())));
+        }
+        return result;
     }
 
     private List<Hit> search(String index, Query query, Map<String, ?> body) {

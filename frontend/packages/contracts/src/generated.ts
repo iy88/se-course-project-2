@@ -4189,10 +4189,15 @@ export interface components {
                 targetType: "COURSE" | "SECTION";
                 /** Format: uuid */
                 targetId?: string;
+                /** Format: uuid */
+                materialVersionId?: string;
+                mediaType?: string;
             }[];
             accessSummary?: {
                 studentCount: number;
             };
+            materialTotal?: number;
+            materialTypes?: string[];
         };
         CourseDraftSectionBody: {
             draftRevision: number;
@@ -4663,8 +4668,16 @@ export interface components {
             origin: "MATERIAL";
             /** Format: uuid */
             materialVersionId: string;
-            /** Format: uuid */
-            courseId?: string;
+            /**
+             * Format: uuid
+             * @description 资料问答须有已开放的来源课程。无来源节时检索该课程全部内容。
+             */
+            courseId: string;
+            /**
+             * Format: uuid
+             * @description 可选的来源小节。须绑定所选资料，检索该资料和本小节正文。
+             */
+            sectionId?: string;
         };
         QaAskBase: {
             tailAnswerVersionId: string | null;
@@ -9129,6 +9142,12 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
+                /** @description PUBLIC 为课程直接绑定的可用资料，ALL 合并所有小节绑定。两者均先按资料去重再分页，省略时沿用原绑定列表。 */
+                materialScope?: "PUBLIC" | "ALL";
+                /** @description 按资料 MIME 类型筛选后分页。 */
+                mediaType?: string;
+                /** @description 按当前资料标识定位来源，筛选先于分页。 */
+                materialVersionId?: string;
             };
             header?: never;
             path: {

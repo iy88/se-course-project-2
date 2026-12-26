@@ -75,8 +75,11 @@ class QaGuardsIT {
                 new CreateSessionCommand("SECTION", COURSE, SECTION, null));
         assertThat(section.origin().sectionId()).isEqualTo(SECTION);
         UUID materialVersion = UUID.randomUUID();
+        assertThatThrownBy(() -> service.createSession(OWNER,
+                new CreateSessionCommand("MATERIAL", null, null, materialVersion))).isInstanceOf(QaFailure.class);
         QaViews.SessionSnapshot material = service.createSession(OWNER,
-                new CreateSessionCommand("MATERIAL", null, null, materialVersion));
+                new CreateSessionCommand("MATERIAL", COURSE, SECTION, materialVersion));
+        assertThat(material.origin().sectionId()).isEqualTo(SECTION);
         assertThat(material.origin().type()).isEqualTo("MATERIAL");
         assertThat(material.origin().materialVersionId()).isEqualTo(materialVersion);
         fixture.sourceAccess.unavailable = true;

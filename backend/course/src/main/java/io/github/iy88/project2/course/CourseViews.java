@@ -139,12 +139,16 @@ public final class CourseViews {
 
     public record CourseSectionRef(UUID sectionId, String title, int seq) { }
 
-    public record CourseMaterial(UUID materialId, String materialName, String targetType, UUID targetId) { }
+    public enum MaterialScope { PUBLIC, ALL }
+
+    public record CourseMaterial(UUID materialId, String materialName, String targetType, UUID targetId,
+            UUID materialVersionId, String mediaType) { }
 
     public record AccessSummary(long studentCount) { }
 
     public record CourseDetail(UUID courseId, UUID contentId, String name, String intro, List<CourseChapter> chapters,
-            List<CourseMaterial> materials, AccessSummary accessSummary) { }
+            List<CourseMaterial> materials, AccessSummary accessSummary, int materialTotal,
+            List<String> materialTypes) { }
 
     public record CourseOutline(UUID courseId, UUID contentId, List<CourseChapter> chapters) { }
 

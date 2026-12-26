@@ -56,21 +56,17 @@ export function parseQaRouteSearch(search: Record<string, unknown>): QaRouteSear
   return result;
 }
 
-/**
- * Builds the shared QA-01 request from route search parameters. Material entry keeps its optional
- * course context; section entry requires both course and section ids.
- */
+/** A material question must preserve its course and optional source section. */
 export function qaCreateSessionRequest(search: QaRouteSearch): QaCreateSessionRequest {
   const courseId = search.courseId === undefined ? undefined : resourceId(search.courseId);
   const sectionId = search.sectionId === undefined ? undefined : resourceId(search.sectionId);
   const materialVersionId =
     search.materialVersionId === undefined ? undefined : resourceId(search.materialVersionId);
   if (materialVersionId !== undefined) {
-    return {
-      origin: "MATERIAL",
-      materialVersionId,
-      ...(courseId === undefined ? {} : { courseId }),
-    };
+    if (!courseId) throw new TypeError("A material question requires a source course.");
+    return sectionId
+      ? { origin: "MATERIAL", materialVersionId, courseId, sectionId }
+      : { origin: "MATERIAL", materialVersionId, courseId };
   }
   if (courseId !== undefined && sectionId !== undefined) {
     return { origin: "SECTION", courseId, sectionId };

@@ -13,6 +13,24 @@ class JdbcEvidenceSnapshotStoreTest {
     private static final UUID IMAGE = UUID.fromString("10000000-0000-4000-8000-000000000004");
 
     @Test
+    void courseSnapshotMustMatchItsSectionAndContent() {
+        UUID course = UUID.randomUUID();
+        UUID content = UUID.randomUUID();
+        UUID section = UUID.randomUUID();
+        var ref = new io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef(
+                course, content, section, "SECTION_BODY", 1, "gen", "key", "body");
+        var document = new io.github.iy88.project2.search.index.IndexDocument("body", "SECTION_BODY",
+                course, content, section, null, null, null, "树", "正文", "基础", "SECTION",
+                "section:" + section, "正文", java.util.Map.of());
+        String json = tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(document);
+        var result = JdbcEvidenceSnapshotStore.sectionPassage(ref, json, "正文");
+        assertThat(result.title()).isEqualTo("基础 · 树");
+        assertThatThrownBy(() -> JdbcEvidenceSnapshotStore.sectionPassage(ref,
+                json.replace(content.toString(), UUID.randomUUID().toString()), "正文"))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void parsesSnapshotTextLocatorAndMediaRelationsWithActiveIdentity() {
         String locator = "{\"source\":\"MATERIAL\",\"materialId\":\"" + MATERIAL
                 + "\",\"materialVersionId\":\"" + VERSION + "\",\"fileId\":\"" + FILE

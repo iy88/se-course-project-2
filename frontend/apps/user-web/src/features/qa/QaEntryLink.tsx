@@ -30,7 +30,7 @@ export function QaEntryButton({
   materialVersionId,
 }: {
   courseId: string;
-  sectionId: string;
+  sectionId?: string;
   materialVersionId: string;
 }) {
   return (

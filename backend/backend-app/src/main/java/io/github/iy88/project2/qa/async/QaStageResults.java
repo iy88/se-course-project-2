@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.async;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.CandidateRef;
+import io.github.iy88.project2.contracts.course.EvidenceSearchPort.SectionRef;
 import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import io.github.iy88.project2.qa.generation.GenerationStageResultCodec;
@@ -57,7 +58,7 @@ final class QaStageResults {
         }
         return new PersistedRerank(decoded.fingerprint(), decoded.embeddingFingerprint(),
                 decoded.candidates(), decoded.scores(), decoded.sources(), decoded.planFingerprint(),
-                decoded.contextualQuery());
+                decoded.contextualQuery(), decoded.sections());
     }
 
     Optional<PersistedPlan> findSucceededPlan(QaStageClaim claim, String expectedFingerprint) {
@@ -104,7 +105,7 @@ final class QaStageResults {
     record PersistedRerank(String fingerprint, String embeddingFingerprint,
             List<CandidateRef> candidates, List<GenerationStageResultCodec.Score> scores,
             java.util.Map<String, List<io.github.iy88.project2.qa.rag.EvidenceSource>> sources,
-            String planFingerprint, boolean contextualQuery) {
+            String planFingerprint, boolean contextualQuery, List<SectionRef> sections) {
     }
 
     record PersistedPlan(String fingerprint, RetrievalPlan plan) { }

@@ -75,7 +75,8 @@ public class QaSessionService implements ApplicationEventPublisherAware {
         QaPorts.OriginSnapshot origin = resolveOrigin(actorId, type, command);
         Instant now = Instant.now();
         QaSessionEntity session = QaSessionEntity.create(UUID.randomUUID(), actorId, type.name(),
-                QaOriginCodec.encode(origin), origin.courseId(), origin.sectionId(),
+                QaOriginCodec.encode(origin), origin.courseId(),
+                type == QaPorts.OriginType.SECTION ? origin.sectionId() : null,
                 origin.materialVersionId(), now);
         repo.addSession(session);
         return snapshots.snapshot(session, null, actorId);
@@ -109,7 +110,7 @@ public class QaSessionService implements ApplicationEventPublisherAware {
             case DIRECT -> courseId == null && sectionId == null && materialVersionId == null;
             case COURSE -> courseId != null && sectionId == null && materialVersionId == null;
             case SECTION -> courseId != null && sectionId != null && materialVersionId == null;
-            case MATERIAL -> materialVersionId != null && sectionId == null;
+            case MATERIAL -> courseId != null && materialVersionId != null;
         };
         if (!shaped) {
             throw QaFailure.unavailable();
@@ -119,7 +120,7 @@ public class QaSessionService implements ApplicationEventPublisherAware {
     private static void requireRequestedOrigin(CreateSessionCommand command,
             QaPorts.OriginSnapshot verified) {
         if (command.courseId() != null && !command.courseId().equals(verified.courseId())
-                || command.sectionId() != null && !command.sectionId().equals(verified.sectionId())
+                || !Objects.equals(command.sectionId(), verified.sectionId())
                 || command.materialVersionId() != null
                         && !command.materialVersionId().equals(verified.materialVersionId())) {
             throw QaFailure.unavailable();
@@ -411,7 +412,7 @@ public class QaSessionService implements ApplicationEventPublisherAware {
             case DIRECT -> courseId == null && sectionId == null && materialVersionId == null;
             case COURSE -> courseId != null && sectionId == null && materialVersionId == null;
             case SECTION -> courseId != null && sectionId != null && materialVersionId == null;
-            case MATERIAL -> materialVersionId != null && sectionId == null;
+            case MATERIAL -> courseId != null && materialVersionId != null;
         };
         if (!valid) {
             throw QaFailure.input("origin");

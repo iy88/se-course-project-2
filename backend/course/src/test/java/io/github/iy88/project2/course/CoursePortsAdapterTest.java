@@ -336,6 +336,10 @@ class CoursePortsAdapterTest {
         assertThat(projection.courses()).hasSize(2);
         assertThat(projection.courses().getFirst()).isEqualTo(new CoursePorts.ActiveCourse(courseOne, contentOne,
                 2L, NOW, id(60), List.of(tagOne, tagTwo)));
+        assertThat(projection.bindings()).hasSize(3).anySatisfy(binding -> {
+            assertThat(binding.materialId()).isEqualTo(id(32));
+            assertThat(binding.section()).isEqualTo(new SectionContext(courseOne, contentOne, null));
+        });
         assertThat(projection.sectionBindings()).hasSize(2);
         assertThat(projection.sectionBindings().getFirst()).isEqualTo(new CoursePorts.Binding(sectionBinding.id,
                 new SectionContext(courseOne, contentOne, section), material));
