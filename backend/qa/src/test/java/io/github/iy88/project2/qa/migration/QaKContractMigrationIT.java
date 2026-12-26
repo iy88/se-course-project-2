@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Timestamp;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.postgresql.ds.PGSimpleDataSource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
@@ -77,6 +79,30 @@ class QaKContractMigrationIT {
     void tearDown() {
         if (adminJdbc != null && database != null) {
             adminJdbc.execute("DROP DATABASE IF EXISTS " + database + " WITH (FORCE)");
+        }
+    }
+
+    @Test
+    void packagedDiagnosticsRunAgainstMigratedPostgresInAReadOnlyTransaction() throws Exception {
+        migrate();
+        try (var connection = source.getConnection(); var statement = connection.createStatement()) {
+            connection.setReadOnly(true);
+            connection.setAutoCommit(false);
+            for (String name : List.of("qa_integrity_inventory.sql", "qa_read_only_consistency.sql")) {
+                String sql = new ClassPathResource("db/diagnostics/" + name).getContentAsString(StandardCharsets.UTF_8);
+                assertThat(statement.execute(sql)).as(name).isTrue();
+                try (var checks = statement.getResultSet()) {
+                    assertThat(checks.next()).as(name).isTrue();
+                    do {
+                        assertThat(checks.getLong("violations")).as(checks.getString("check_name")).isZero();
+                    } while (checks.next());
+                }
+                while (statement.getMoreResults()) {
+                    statement.getResultSet().close();
+                }
+                assertThat(statement.getUpdateCount()).as(name).isEqualTo(-1);
+            }
+            connection.rollback();
         }
     }
 
