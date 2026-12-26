@@ -1,7 +1,9 @@
 import type { NetworkNode } from "./use-category-colors";
-import type { Core, ElementDefinition, Position } from "cytoscape";
+import type { Core, ElementDefinition, NodeSingular, Position } from "cytoscape";
 import type { SemanticEdge } from "./api";
 import { edgeKey } from "./model";
+import { routeEdges } from "./routing";
+import { arrange } from "./arrangement";
 
 const EDGE_CLASS: Record<SemanticEdge["edgeType"], string> = {
   COURSE_SIMILARITY: "similar",
@@ -78,11 +80,13 @@ function components(graph: Core) {
         if (next?.has(other) && unseen.delete(other)) group.push(other);
       }
     }
-    // Place connected neighbors consecutively, including those reached in two hops.
-    const pending = group.splice(1);
+    // Start at a leaf of each topic chain. A course membership link is not a topic link.
+    const topicDegree = (id: string) =>
+      degree(id) - Number(adjacency.get(id)?.has(root)) || keys.length;
+    const pending = group.splice(1).sort((a, b) => topicDegree(a) - topicDegree(b));
     while (pending.length) {
       const last = adjacency.get(group[group.length - 1]);
-      const index = pending.findIndex((key) => last?.has(key));
+      const index = group.length === 1 ? 0 : pending.findIndex((key) => last?.has(key));
       group.push(...pending.splice(Math.max(0, index), 1));
     }
     groups.push(group);
@@ -100,8 +104,8 @@ function orbit(index: number, total: number): Position {
   const angle =
     ((index - start) * 2 * Math.PI) / count + (count === 4 ? Math.PI / 4 : -Math.PI / 2);
   return {
-    x: Math.cos(angle) * ring * (total < 7 ? 284 : 308),
-    y: Math.sin(angle) * ring * 134,
+    x: Math.cos(angle) * ring * (total < 7 ? 290 : 336),
+    y: Math.sin(angle) * ring * 158,
   };
 }
 
@@ -118,9 +122,14 @@ function compactPosition(index: number, total: number): Position {
   };
 }
 
-function groupLayout(keys: string[], compact: boolean) {
+function groupLayout(graph: Core, keys: string[], compact: boolean) {
   const position = compact && keys.length >= 2 && keys.length <= 10 ? compactPosition : orbit;
-  const points = keys.map((_, i) => position(i, keys.length));
+  const points = arrange(
+    graph,
+    keys,
+    compact,
+    keys.map((_, i) => position(i, keys.length)),
+  );
   const xs = points.map((p) => p.x),
     ys = points.map((p) => p.y);
   const left = Math.min(...xs),
@@ -137,7 +146,7 @@ function groupLayout(keys: string[], compact: boolean) {
 }
 
 export function layoutGraph(graph: Core) {
-  const groups = components(graph).map((keys) => groupLayout(keys, graph.width() < 560));
+  const groups = components(graph).map((keys) => groupLayout(graph, keys, graph.width() < 560));
   const ratio = graph.width() / Math.max(1, graph.height());
   const area = groups.reduce((sum, g) => sum + g.width * g.height, 0);
   const rowWidth = Math.max(...groups.map((g) => g.width), Math.sqrt(area * ratio) * 1.12);
@@ -163,6 +172,7 @@ export function layoutGraph(graph: Core) {
       y += height;
     }
   });
+  routeEdges(graph);
   fitGraph(graph);
 }
 
@@ -172,6 +182,20 @@ export function fitGraph(graph: Core) {
   const limit = graph.nodes().length <= 5 ? 1.13 : 1.28;
   if (graph.zoom() > limit) graph.zoom(limit);
   graph.center();
+}
+
+function occupiedBy(positions: Position[], point: Position) {
+  return positions.some((p) => Math.abs(p.x - point.x) < 210 && Math.abs(p.y - point.y) < 92);
+}
+
+export function settleNode(graph: Core, node: NodeSingular, previous: Position) {
+  const occupied = graph
+    .nodes()
+    .map((n) => n)
+    .filter((n) => n.id() !== node.id())
+    .map((n) => n.position());
+  if (occupiedBy(occupied, node.position())) node.position(previous);
+  routeEdges(graph);
 }
 
 // Add newly expanded nodes without disturbing dragged nodes or the expansion anchor.
@@ -188,7 +212,7 @@ function placeNew(graph: Core, added: string[], anchor: string | null) {
     do {
       const offset = orbit(++slot, Infinity);
       point = { x: origin.x + offset.x, y: origin.y + offset.y };
-    } while (occupied.some((p) => Math.abs(p.x - point.x) < 210 && Math.abs(p.y - point.y) < 92));
+    } while (occupiedBy(occupied, point));
     occupied.push(point);
     graph.getElementById(id).position(point);
   }
@@ -202,6 +226,7 @@ export function syncElements(
 ) {
   const definitions = elementsFor(nodes, edges);
   const added: string[] = [];
+  const changed = graph.elements().length !== definitions.size;
   const removed = graph.elements().filter((element) => !definitions.has(element.id()));
   graph.batch(() => {
     removed.remove();
@@ -217,10 +242,11 @@ export function syncElements(
   });
   if (added.length === nodes.length || (!anchor && (added.length || removed.nodes().length)))
     layoutGraph(graph);
-  else if (added.length) {
-    placeNew(graph, added.sort(), anchor);
-    fitGraph(graph);
-  } else if (removed.nodes().length) fitGraph(graph);
+  else if (changed || removed.length) {
+    if (added.length) placeNew(graph, added.sort(), anchor);
+    routeEdges(graph);
+    if (added.length || removed.nodes().length) fitGraph(graph);
+  }
 }
 
 export function markSelection(graph: Core, selection: string | null, hovered?: string) {

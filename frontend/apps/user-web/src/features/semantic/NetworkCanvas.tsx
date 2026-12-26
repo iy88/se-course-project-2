@@ -3,7 +3,7 @@ import cytoscape, { type Core, type EventObject } from "cytoscape";
 import { useEffect, useRef, type RefObject } from "react";
 import type { SemanticEdge } from "./api";
 import { graphStyle } from "./canvas-style";
-import { fitGraph, layoutGraph, markSelection, syncElements } from "./layout";
+import { fitGraph, layoutGraph, markSelection, settleNode, syncElements } from "./layout";
 
 type Props = {
   nodes: NetworkNode[];
@@ -49,6 +49,11 @@ export default function NetworkCanvas({
     const open = ({ target }: EventObject) => listeners.current.onOpen(target.id());
     // Wait for single tap confirmation before the drawer resizes a double-tap target.
     core.on("onetap", selectable, select);
+    let previous = { x: 0, y: 0 };
+    core.on("grab", selectable, ({ target }) => {
+      previous = { ...target.position() };
+    });
+    core.on("dragfree", selectable, ({ target }) => settleNode(core, target, previous));
     core.on("dbltap", selectable, open);
     core.on("tap", (event) => {
       if (event.target === core) listeners.current.onDismiss();

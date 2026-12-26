@@ -1,4 +1,5 @@
 import type { StylesheetStyle } from "cytoscape";
+import { CARD, SECTION } from "./routing";
 
 export const graphStyle: StylesheetStyle[] = [
   {
@@ -6,8 +7,7 @@ export const graphStyle: StylesheetStyle[] = [
     style: {
       label: "data(label)",
       shape: "round-rectangle",
-      width: 192,
-      height: 68,
+      ...CARD,
       "background-color": "data(fill)",
       "border-color": "data(stroke)",
       "border-width": 1.8,
@@ -29,18 +29,32 @@ export const graphStyle: StylesheetStyle[] = [
   {
     selector: "node.section",
     style: {
-      width: 182,
-      height: 62,
+      ...SECTION,
       "font-weight": 500,
     },
   },
   {
     selector: "edge",
     style: {
-      width: "mapData(strength, 0.6, 1, 2.4, 4.5)",
+      width: "mapData(strength, 0.6, 1, 1.9, 3.7)",
+      opacity: 0.8,
       "line-color": "#508ac1",
-      "curve-style": "bezier",
+      "curve-style": "straight",
     },
+  },
+  {
+    selector: "edge.routed",
+    style: {
+      "curve-style": "round-segments",
+      "edge-distances": "node-position",
+      "segment-weights": "data(weights)",
+      "segment-distances": "data(distances)",
+      "segment-radii": [14],
+    },
+  },
+  {
+    selector: "edge.similar, edge.local, edge.cross",
+    style: { "underlay-color": "#f5f9fd", "underlay-opacity": 1, "underlay-padding": 3.8 },
   },
   { selector: "edge.local", style: { "line-color": "#338f88" } },
   { selector: "edge.cross", style: { "line-color": "#557ba2", "line-style": "dashed" } },
@@ -61,8 +75,18 @@ export const graphStyle: StylesheetStyle[] = [
   },
   { selector: ".faded", style: { opacity: 0.35 } },
   {
+    selector: "edge.faded",
+    style: { opacity: 0.21, "underlay-opacity": 0 },
+  },
+  {
     selector: "edge.emphasis",
-    style: { "line-color": "#2467aa", "target-arrow-color": "#2467aa", width: 3.6 },
+    style: {
+      "z-index": 1,
+      opacity: 1,
+      "line-color": "#2467aa",
+      "target-arrow-color": "#2467aa",
+      width: 3.6,
+    },
   },
   {
     selector: "node.chosen",
