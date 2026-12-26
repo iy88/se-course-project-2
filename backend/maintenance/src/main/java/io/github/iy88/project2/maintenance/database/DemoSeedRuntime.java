@@ -3,6 +3,7 @@ package io.github.iy88.project2.maintenance.database;
 import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.course.CourseIndexOutbox;
 import io.github.iy88.project2.course.CourseReviewService;
+import io.github.iy88.project2.course.PracticeService;
 import io.github.iy88.project2.material.access.MaterialPortsImpl;
 import io.github.iy88.project2.material.extraction.DefaultMaterialImageExtractor;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockImageRepository;
@@ -47,7 +48,7 @@ final class DemoSeedRuntime implements AutoCloseable {
                 "spring.jpa.properties.hibernate.boot.allow_jdbc_metadata_access", "false")));
         context.registerBean(DemoContext.class, () -> demo);
         context.registerBean(PGSimpleDataSource.class, () -> demo.dataSource);
-        context.register(DemoSeedConfiguration.class, CourseReviewService.class, CourseIndexOutbox.class,
+        context.register(DemoSeedConfiguration.class, CourseReviewService.class, CourseIndexOutbox.class, PracticeService.class,
                 MaterialTasks.class, MaterialExtractions.class, MaterialJointReviews.class,
                 MaterialPortsImpl.class, MaterialRepository.class, MaterialVersionRepository.class,
                 MaterialFileRepository.class, MaterialReviewRepository.class, MaterialExtractionRepository.class,
@@ -68,8 +69,17 @@ final class DemoSeedRuntime implements AutoCloseable {
         return context.getBean(PlatformTransactionManager.class);
     }
 
+    void refreshDraft() {
+        // Bulk revision increments bypass the JPA persistence context inside this single seed transaction.
+        context.getBean(jakarta.persistence.EntityManager.class).clear();
+    }
+
     CourseReviewService reviews() {
         return context.getBean(CourseReviewService.class);
+    }
+
+    PracticeService practices() {
+        return context.getBean(PracticeService.class);
     }
 
     SemanticEventOutbox semanticEvents() {

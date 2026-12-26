@@ -11,52 +11,48 @@ import java.util.Objects;
 import java.util.UUID;
 
 final class DemoActivitySeed {
-    private static final String[] MAIN_MATERIAL_FILES = {
-            "guide.pdf", "sites.jpg", "field.docx", "observations.xlsx", "curve.png", "seminar.pptx"
-    };
     private static final String NO_MAINTAINER = "NO_ELIGIBLE_MAINTAINER";
 
     private DemoActivitySeed() { }
 
     static void seed(DemoContext ctx, SemanticEventOutbox semanticEvents) {
-        DemoContext.CourseRef main = ctx.courses.get("course0");
-        DemoContext.CourseRef map = ctx.courses.get("course6");
-        DemoContext.CourseRef wind = ctx.courses.get("course2");
+        DemoContext.CourseRef main = ctx.courses.get("probability");
+        DemoContext.CourseRef software = ctx.courses.get("software");
+        DemoContext.CourseRef vision = ctx.courses.get("vision");
         UUID mainContent = main.contentIds().get("c0");
-        UUID mapContent = map.contentIds().get("c2");
-        UUID windContent = wind.contentIds().get("c3");
-        List<UUID> mainSections = new ArrayList<>();
-        for (DemoContext.ChapterRef chapter : main.chapters()) {
-            mainSections.addAll(chapter.sectionIds());
-        }
-        UUID mainChapter1 = main.chapters().get(1).chapterId();
-        UUID mainSection0 = main.chapters().get(1).sectionIds().getFirst();
-        UUID mapChapter0 = map.chapters().get(0).chapterId();
-        UUID mapSection0 = map.chapters().get(0).sectionIds().getFirst();
-        UUID windSection0 = wind.chapters().get(0).sectionIds().getFirst();
+        UUID softwareContent = software.contentIds().get("c0");
+        UUID visionContent = vision.contentIds().get("c0");
+        List<UUID> mainSections = List.of(main.chapters().getFirst().sectionIds().getFirst(),
+                main.chapters().getFirst().sectionIds().get(1), main.chapters().get(3).sectionIds().getFirst(),
+                main.chapters().get(4).sectionIds().get(2));
+        UUID mainChapter1 = main.chapters().get(3).chapterId();
+        UUID mainSection0 = main.chapters().get(3).sectionIds().getFirst();
+        UUID softwareChapter0 = software.chapters().get(0).chapterId();
+        UUID softwareSection0 = software.chapters().get(0).sectionIds().getFirst();
+        UUID visionSection0 = vision.chapters().get(0).sectionIds().getFirst();
 
-        insertVisit(ctx, semanticEvents, "field5", map.courseId(), mapContent, null);
-        insertVisit(ctx, semanticEvents, "field5", map.courseId(), mapContent, mapSection0);
+        insertVisit(ctx, semanticEvents, "field5", software.courseId(), softwareContent, null);
+        insertVisit(ctx, semanticEvents, "field5", software.courseId(), softwareContent, softwareSection0);
 
-        new FeedbackBuilder(ctx, "feedback:map-course-field5", "field5", "COURSE", map.courseId(),
-                map.courseId(), mapContent, "地图上的十五分钟", null, "course_metadata",
-                "课程简介里提到路口等候时间。往返经过同一路口时，需要算两次吗？", List.of(), List.of())
+        new FeedbackBuilder(ctx, "feedback:software-course-field5", "field5", "COURSE", software.courseId(),
+                software.courseId(), softwareContent, "软件工程", null, "course_metadata",
+                "预约过程中取消和逾期归还都是异常流程吗？能用同一个验收条件吗？", List.of(), List.of())
                 .submit("field0", ctx.next())
                 .requestTransfer("field0", "请由负责本节数据复核的老师补充说明。", ctx.next())
                 .reassign("dean", "field1", "由复核人统一核对记录与题意。", ctx.next())
                 .accept("field1", ctx.next())
-                .conclude("field1", "每次过街分别计算。",
-                        "45 秒是单次过街的平均等待时间，往返共计 90 秒。", false, ctx.next())
+                .conclude("field1", "取消和逾期归还需要分别验收。",
+                        "前者要求尚未领取并释放时段，后者要记录实还时间并结清逾期状态。", false, ctx.next())
                 .insert();
-        new FeedbackBuilder(ctx, "feedback:map-chapter-field6", "field6", "CHAPTER", mapChapter0,
-                map.courseId(), mapContent, "估计步行距离", null, "chapter_metadata",
-                "章节标题只有步行距离，建议加上时间预算，方便检索第二版的变化。", List.of(), List.of())
+        new FeedbackBuilder(ctx, "feedback:software-chapter-field6", "field6", "CHAPTER", softwareChapter0,
+                software.courseId(), softwareContent, "软件过程与配置管理", null, "chapter_metadata",
+                "能否在第一章的导读中标出每种过程模型的交付边界？", List.of(), List.of())
                 .submit("field0", ctx.next())
                 .requestTransfer("field0", "请由负责本节数据复核的老师补充说明。", ctx.next())
                 .insert();
-        new FeedbackBuilder(ctx, "feedback:map-section-field7", "field7", "SECTION", mapSection0,
-                map.courseId(), mapContent, "被围墙截断的近路", null, "section_content",
-                "遇到施工封路时，地图上的直线半径要不要跟着缩小？", List.of(), List.of())
+        new FeedbackBuilder(ctx, "feedback:software-section-field7", "field7", "SECTION", softwareSection0,
+                software.courseId(), softwareContent, "瀑布、增量与演化模型", null, "section_content",
+                "如果先做出一套不能上线的交互原型，它算第一个交付增量吗？", List.of(), List.of())
                 .submit("field0", ctx.next())
                 .requestTransfer("field0", "请由负责本节数据复核的老师补充说明。", ctx.next())
                 .takeOver("dean", "由复核人统一核对记录与题意。", ctx.next())
@@ -77,7 +73,7 @@ final class DemoActivitySeed {
                                     + reference.referenceId()), ctx.id("visit:open:" + student + ":"
                                     + reference.referenceId()), ctx.account(student).id(),
                             ctx.account(student).roleUpper(),
-                            ctx.materials.get(MAIN_MATERIAL_FILES[reference.materialIndex()]), feedSeq,
+                            ctx.materials.get(reference.materialKey()), feedSeq,
                             ctx.next());
                 }
             }
@@ -93,15 +89,16 @@ final class DemoActivitySeed {
                            ELSE true END
                 """, Long.toString(feedSeq), DemoContext.ts(ctx.next()), (long) feedSeq);
 
-        readSections(ctx, semanticEvents, "student", "http-cache", 2);
-        readSections(ctx, semanticEvents, "student", "db-seats", 3);
-        readSections(ctx, semanticEvents, "student", "db-retry", 2);
-        readSections(ctx, semanticEvents, "field6", "db-index", 3);
-        readSections(ctx, semanticEvents, "field6", "db-seats", 2);
-        readSections(ctx, semanticEvents, "field7", "net-dns", 3);
-        readSections(ctx, semanticEvents, "field7", "net-tcp", 2);
+        readSections(ctx, semanticEvents, "student", "j2ee", 2);
+        readSections(ctx, semanticEvents, "student", "software", 3);
+        readSections(ctx, semanticEvents, "student", "automata", 2);
+        readSections(ctx, semanticEvents, "field6", "cpp", 3);
+        readSections(ctx, semanticEvents, "field6", "software", 2);
+        readSections(ctx, semanticEvents, "field7", "learning", 3);
+        readSections(ctx, semanticEvents, "field7", "vision", 2);
 
-        seedFeedback(ctx, main, mainContent, mainChapter1, mainSection0, wind, windContent, windSection0);
+        DemoPracticeSeed.seed(ctx, semanticEvents);
+        seedFeedback(ctx, main, mainContent, mainChapter1, mainSection0, vision, visionContent, visionSection0);
     }
 
     private static void readSections(DemoContext ctx, SemanticEventOutbox semanticEvents, String student,
@@ -115,7 +112,7 @@ final class DemoActivitySeed {
     }
 
     private static void seedFeedback(DemoContext ctx, DemoContext.CourseRef main, UUID mainContent,
-            UUID mainChapter1, UUID mainSection0, DemoContext.CourseRef wind, UUID windContent, UUID windSection0) {
+            UUID mainChapter1, UUID mainSection0, DemoContext.CourseRef vision, UUID visionContent, UUID visionSection0) {
         DemoContext.MaterialRef fieldV1 = ctx.materials.get("field.docx");
         DemoContext.MaterialRef fieldV2 = ctx.materials.get("corrected.docx");
         DemoContext.MaterialRef observations = ctx.materials.get("observations.xlsx");
@@ -123,8 +120,8 @@ final class DemoActivitySeed {
         DemoContext.MaterialRef guide = ctx.materials.get("guide.pdf");
 
         new FeedbackBuilder(ctx, "feedback:main-course-student", "student", "COURSE", main.courseId(),
-                main.courseId(), mainContent, "城市热岛调查：从校园出发", null, "course_metadata",
-                "课程简介里的 4.8 ℃ 是地面温度还是空气温度？可以标明观测高度吗？", List.of(), List.of())
+                main.courseId(), mainContent, "概率论基础", null, "course_metadata",
+                "配对案例里的 4.8 ℃ 是地面温度还是空气温度？可以标明观测高度吗？", List.of(), List.of())
                 .submit("field0", ctx.next())
                 .accept("field0", ctx.next())
                 .conclude("field0", "这里指距地面 1.5 米处的空气温度。",
@@ -132,21 +129,21 @@ final class DemoActivitySeed {
                         false, ctx.next())
                 .insert();
         new FeedbackBuilder(ctx, "feedback:main-chapter-field6", "field6", "CHAPTER", mainChapter1,
-                main.courseId(), mainContent, "读数、解释与表达", null, "chapter_metadata",
-                "第二章标题能否明确包含配对观测，便于按实验方法查找？", List.of(), List.of())
+                main.courseId(), mainContent, "均值、方差与多维特征", null, "chapter_metadata",
+                "第四章的导读能否注明配对差的方差与协方差的关系？", List.of(), List.of())
                 .submit("field0", ctx.next())
                 .accept("field0", ctx.next())
                 .insert();
         new FeedbackBuilder(ctx, "feedback:main-chapter-field7", "field7", "CHAPTER", mainChapter1,
-                main.courseId(), mainContent, "读数、解释与表达", null, "chapter_metadata",
-                "希望章节标题能突出最后的三分钟汇报，方便提前准备。", List.of(), List.of())
+                main.courseId(), mainContent, "均值、方差与多维特征", null, "chapter_metadata",
+                "条件方差和回归树的关系是否也能画成一张分组示意图？", List.of(), List.of())
                 .submit("field0", ctx.next())
                 .insert();
         List<RelatedSpec> mainSectionRelated = List.of(
                 new RelatedSpec(observations.materialId(), observations.versionId()),
                 new RelatedSpec(curve.materialId(), curve.versionId()));
         new FeedbackBuilder(ctx, "feedback:main-section-field6", "field6", "SECTION", mainSection0,
-                main.courseId(), mainContent, "从六次配对读数画出温差曲线", null, "section_content",
+                main.courseId(), mainContent, "数学期望与平方损失", null, "section_content",
                 "如果有一次洒水车经过，计算温差时要不要去掉这次观测？", mainSectionRelated,
                 mainSectionRelated)
                 .submit("field0", ctx.next())
@@ -157,7 +154,7 @@ final class DemoActivitySeed {
                         ctx.next())
                 .insert();
         new FeedbackBuilder(ctx, "feedback:main-section-field5", "field5", "SECTION", mainSection0,
-                main.courseId(), mainContent, "从六次配对读数画出温差曲线", null, "section_content",
+                main.courseId(), mainContent, "数学期望与平方损失", null, "section_content",
                 "换用水岸作参照时，为什么 14 时差值只有 3.3 ℃？", mainSectionRelated, mainSectionRelated)
                 .submit("field0", ctx.next())
                 .accept("field0", ctx.next())
@@ -195,10 +192,10 @@ final class DemoActivitySeed {
                 ) VALUES (?, ?, ?, 1)
                 ON CONFLICT DO NOTHING
                 """, fieldV2.versionId(), fieldRevision.id(), fieldV1.materialId());
-        FeedbackBuilder fallbackFeedback = new FeedbackBuilder(ctx, "feedback:wind-section-field8", "field8",
-                "SECTION", windSection0,
-                wind.courseId(), windContent, "迎风面与背风面", null, "section_content",
-                "图书馆东南角有两处台阶，复测时应站在台阶上还是下方？", List.of(), List.of());
+        FeedbackBuilder fallbackFeedback = new FeedbackBuilder(ctx, "feedback:vision-section-field8", "field8",
+                "SECTION", visionSection0,
+                vision.courseId(), visionContent, "采样、量化与灰度刻度", null, "section_content",
+                "灰度级从 256 降为 16 之后，量化误差始终小于半个量化间隔吗？", List.of(), List.of());
         Instant submittedAt = ctx.next();
         Instant removedAt = ctx.next();
         fallbackFeedback.submit("field0", submittedAt);
@@ -207,9 +204,11 @@ final class DemoActivitySeed {
                     id, course_id, account_id, change_type, actor_id, actor_role, occurred_at
                 ) VALUES (?, ?, ?, 'ADMIN_REVOKED', ?, 'ADMIN', ?)
                 ON CONFLICT DO NOTHING
-                """, ctx.id("maintainer-event:" + wind.courseId() + ":" + ctx.account("field0").id()
-                        + ":ADMIN_REVOKED"), wind.courseId(), ctx.account("field0").id(),
+                """, ctx.id("maintainer-event:" + vision.courseId() + ":" + ctx.account("field0").id()
+                        + ":ADMIN_REVOKED"), vision.courseId(), ctx.account("field0").id(),
                 ctx.account("dean").id(), DemoContext.ts(removedAt));
+        ctx.jdbc.update("DELETE FROM public.course_maintainer WHERE course_id = ? AND account_id = ?",
+                vision.courseId(), ctx.account("field0").id());
         fallbackFeedback.fallbackIneligible("field0", removedAt).insert();
     }
 

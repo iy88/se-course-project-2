@@ -1,24 +1,14 @@
 package io.github.iy88.project2.maintenance.database;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 final class DemoCourseRows {
     private DemoCourseRows() { }
 
-    private static final String[] MAIN_MATERIAL_FILES = {
-            "guide.pdf", "sites.jpg", "field.docx", "observations.xlsx", "curve.png", "seminar.pptx"
-    };
     static void insertProgramMaintainers(DemoContext ctx, String key, UUID courseId, Instant created,
             Instant collaborate, boolean keepCreator) {
         insertMaintainerEvent(ctx, courseId, "field0", "ADDED", "field0", "TEACHER", created);
@@ -104,25 +94,13 @@ final class DemoCourseRows {
                 DemoContext.ts(updatedAt), courseId);
     }
 
-    static List<UUID> insertDirectories(DemoContext ctx, String courseKey, UUID courseId,
-            String category, String[] tags, boolean active, Instant time) {
-        insertCategory(ctx, courseKey, category, time);
-        List<UUID> tagIds = new ArrayList<>();
-        for (String tag : tags) {
-            UUID tagId = ctx.id("tag:" + courseKey + ":" + tag);
-            insertDirectoryRow(ctx, "course_tag", tagId, tag, courseId, active, time);
-            tagIds.add(tagId);
-        }
-        return List.copyOf(tagIds);
-    }
-
     static UUID insertCategory(DemoContext ctx, String key, String name, Instant time) {
         UUID id = ctx.id("category:" + key);
         insertDirectoryRow(ctx, "course_category", id, name, null, true, time);
         return id;
     }
 
-    private static void insertDirectoryRow(DemoContext ctx, String table, UUID id, String name, UUID courseId,
+    static void insertDirectoryRow(DemoContext ctx, String table, UUID id, String name, UUID courseId,
             boolean active, Instant time) {
         String sql = "INSERT INTO public." + table + " ("
                 + "id, name, normalized_name, status, directory_revision, proposed_for_course_id,"
@@ -134,21 +112,6 @@ final class DemoCourseRows {
 
     static String normalize(String value) {
         return value == null ? "" : value.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
-    }
-
-    static List<BindingSpec> mainBindings(DemoContext ctx, MainContent main, String key) {
-        List<BindingSpec> bindings = new ArrayList<>();
-        bindings.add(new BindingSpec("COURSE", null, "safety.pdf"));
-        for (int chapterIndex = 0; chapterIndex < 2; chapterIndex++) {
-            for (int sectionIndex = 0; sectionIndex < 2; sectionIndex++) {
-                UUID sectionId = ctx.id(key + ":section:" + chapterIndex + ":" + sectionIndex);
-                for (ReferenceSpec reference : main.refsBySection().get(chapterIndex + ":" + sectionIndex)) {
-                    bindings.add(new BindingSpec("SECTION", sectionId,
-                            MAIN_MATERIAL_FILES[reference.materialIndex()]));
-                }
-            }
-        }
-        return List.copyOf(bindings);
     }
 
     static void insertContent(DemoContext ctx, String courseKey, String copyKey, UUID contentId,
@@ -222,7 +185,7 @@ final class DemoCourseRows {
                 UUID sectionId = ctx.id(courseKey + ":section:" + chapterIndex + ":" + sectionIndex);
                 for (int ordinal = 0; ordinal < references.size(); ordinal++) {
                     ReferenceSpec reference = references.get(ordinal);
-                    var material = ctx.materials.get(MAIN_MATERIAL_FILES[reference.materialIndex()]);
+                    var material = ctx.materials.get(reference.materialKey());
                     ctx.insert("""
                             INSERT INTO public.course_section_reference (
                                 id, content_id, section_id, reference_id, logical_file_id,
@@ -268,57 +231,6 @@ final class DemoCourseRows {
                 ON CONFLICT DO NOTHING
                 """, snapshotId, courseId, event, contentId, published, requestId,
                 DemoContext.ts(takenAt), ctx.account("dean").id());
-    }
-
-    static void insertPublication(DemoContext ctx, UUID contentId, UUID courseId,
-            UUID expectedPublishedContentId, long publicationEpoch, String inputDigest, Instant time) {
-        ctx.insert("""
-                INSERT INTO public.course_publication (
-                    content_id, course_id, expected_published_content_id, publication_epoch, status,
-                    attempt, failure_code, input_digest, index_scope, receipt_checked_at,
-                    created_at, updated_at
-                ) VALUES (?, ?, ?, ?, 'PENDING', 1, NULL, ?, NULL, NULL, ?, ?)
-                ON CONFLICT DO NOTHING
-                """, contentId, courseId, expectedPublishedContentId, publicationEpoch, inputDigest,
-                DemoContext.ts(time), DemoContext.ts(time));
-    }
-
-    static void insertCourseSearchOutbox(DemoContext ctx, UUID courseId, UUID contentId,
-            long publicationEpoch, String inputDigest, UUID expectedPublishedContentId, Instant time) {
-        StringBuilder payload = new StringBuilder();
-        payload.append("{\"kind\":\"COURSE\",\"subjectId\":\"").append(courseId)
-                .append("\",\"candidateId\":\"").append(contentId)
-                .append("\",\"publicationEpoch\":").append(publicationEpoch)
-                .append(",\"inputDigest\":\"").append(inputDigest).append("\"");
-        if (expectedPublishedContentId != null) {
-            payload.append(",\"expectedPublishedContentId\":\"").append(expectedPublishedContentId)
-                    .append("\"");
-        }
-        payload.append('}');
-        String payloadRef = payload.toString();
-        String dedupe = DemoContext.digestParts(List.of("course.search", payloadRef));
-        Instant due = ctx.now.minusSeconds(1);
-        ctx.insert("""
-                INSERT INTO public.async_outbox (
-                    message_id, recovery_epoch, kind, schema_version, producer, source_type, source_id,
-                    source_version, event_or_task_id, destination, routing_key, dispatch_no, payload_ref,
-                    dedupe_digest, correlation_id, causation_id, created_at, available_at, publish_state,
-                    publish_attempts, next_publish_at
-                ) VALUES (?, ?, 'TASK', '1', 'course', 'course.publication', ?, ?, ?, 'project2.task',
-                    'course.search', 1, ?, ?, NULL, NULL, ?, ?, 'PENDING', 0, ?)
-                ON CONFLICT DO NOTHING
-                """, ctx.id("outbox:course-index:" + contentId), ctx.recoveryEpoch, courseId, publicationEpoch,
-                contentId, payloadRef, dedupe, DemoContext.ts(due), DemoContext.ts(due),
-                DemoContext.ts(due));
-        Instant attemptDue = ctx.now.minusSeconds(5);
-        ctx.insert("""
-                INSERT INTO public.search_index_attempt (
-                    kind, subject_id, candidate_id, publication_epoch, attempt, input_digest,
-                    expected_published_content_id, status, next_attempt_at, created_at, updated_at
-                ) VALUES ('COURSE', ?, ?, ?, 1, ?, ?, 'PENDING', ?, ?, ?)
-                ON CONFLICT DO NOTHING
-                """, courseId, contentId, publicationEpoch, inputDigest, expectedPublishedContentId,
-                DemoContext.ts(attemptDue), DemoContext.ts(attemptDue), DemoContext.ts(attemptDue));
     }
 
     static void insertMaintenanceItem(DemoContext ctx, UUID itemId, UUID courseId, UUID requestId,
@@ -384,72 +296,11 @@ final class DemoCourseRows {
         return value == null ? "-" : "=" + value.length() + ":" + value;
     }
 
-    static String freezeDigest(org.springframework.jdbc.core.JdbcTemplate jdbc, UUID contentId) {
-        Map<String, Object> content = jdbc.queryForMap("""
-                SELECT course_id, name, intro, cover_object_key, cover_media_type, category_id
-                FROM public.course_content WHERE id = ?
-                """, contentId);
-        List<String> parts = new ArrayList<>();
-        parts.add(content.get("course_id").toString());
-        parts.add((String) content.get("name"));
-        parts.add(content.get("intro") == null ? "" : content.get("intro").toString());
-        parts.add(content.get("cover_object_key") == null ? "" : content.get("cover_object_key").toString());
-        parts.add(content.get("cover_media_type") == null ? "" : content.get("cover_media_type").toString());
-        parts.add(content.get("category_id") == null ? "" : content.get("category_id").toString());
-        jdbc.query("""
-                SELECT chapter_id, seq, title FROM public.course_chapter
-                WHERE content_id = ? ORDER BY seq, chapter_id
-                """, new Object[] {contentId}, row -> {
-                    parts.add("c:" + row.getObject("chapter_id") + ":" + row.getInt("seq") + ":"
-                            + row.getString("title"));
-                });
-        jdbc.query("""
-                SELECT section_id, chapter_id, seq, title, body_markdown FROM public.course_section
-                WHERE content_id = ? ORDER BY seq, section_id
-                """, new Object[] {contentId}, row -> {
-                    parts.add("s:" + row.getObject("section_id") + ":" + row.getObject("chapter_id") + ":"
-                            + row.getInt("seq") + ":" + row.getString("title") + ":"
-                            + row.getString("body_markdown"));
-                });
-        jdbc.query("""
-                SELECT target_type, target_id, material_id FROM public.course_binding
-                WHERE content_id = ? ORDER BY created_at, id
-                """, new Object[] {contentId}, row -> {
-                    parts.add("b:" + row.getString("target_type") + ":" + row.getObject("target_id") + ":"
-                            + row.getObject("material_id"));
-                });
-        jdbc.query("SELECT tag_id FROM public.course_content_tag WHERE content_id = ? ORDER BY tag_id",
-                new Object[] {contentId}, row -> {
-                    parts.add("t:" + row.getObject("tag_id"));
-                });
-        return DemoContext.digestParts(parts);
-    }
-
-    static String readMarkdown(String resource) throws IOException {
-        try (InputStream stream = DemoCourseSeed.class.getResourceAsStream("/demo/markdown/" + resource)) {
-            if (stream == null) {
-                throw new IOException("Missing packaged demo markdown: " + resource);
-            }
-            return new String(stream.readAllBytes(), StandardCharsets.UTF_8).stripTrailing();
-        }
-    }
-
-    static String readMarkdownUnchecked(String resource) {
-        try {
-            return readMarkdown(resource);
-        } catch (IOException failure) {
-            throw new IllegalStateException(failure);
-        }
-    }
-
-    record MainContent(List<ChapterData> chapters,
-            Map<String, List<ReferenceSpec>> refsBySection) { }
-
     record ChapterData(String title, List<SectionData> sections) { }
 
     record SectionData(String title, String markdown) { }
 
-    record ReferenceSpec(UUID referenceId, int materialIndex, String displayMode) { }
+    record ReferenceSpec(UUID referenceId, String materialKey, String displayMode) { }
 
     record BindingSpec(String targetType, UUID targetId, String materialKey) { }
 }

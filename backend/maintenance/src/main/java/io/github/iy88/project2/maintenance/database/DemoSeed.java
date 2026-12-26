@@ -4,7 +4,6 @@ import io.github.iy88.project2.maintenance.config.DatabaseSettings;
 import io.github.iy88.project2.maintenance.config.ExternalSettings;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
@@ -13,7 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 public final class DemoSeed {
     // The seed queues publications. Only the worker creates the corresponding network.
-    static final int NETWORK_COURSES = 43;
+    static final int NETWORK_COURSES = DemoCourseCatalog.KEYS.size();
 
     private DemoSeed() { }
 
@@ -62,11 +61,7 @@ public final class DemoSeed {
         requireEmptyTeachingCatalog(ctx);
         int count = DemoAccounts.seed(ctx, manifest);
         DemoMaterialSeed.insert(ctx, prepared);
-        try {
-            DemoCourseSeed.seed(ctx, runtime.reviews());
-        } catch (IOException failure) {
-            throw new UncheckedIOException(failure);
-        }
+        DemoCourseSeed.seed(ctx, runtime);
         verifyNetworkInputs(ctx.jdbc);
         DemoActivitySeed.seed(ctx, runtime.semanticEvents());
         DemoQaSeed.insert(ctx, qa);
@@ -91,7 +86,7 @@ public final class DemoSeed {
 
     private static boolean seeded(DemoContext ctx) {
         return Boolean.TRUE.equals(ctx.jdbc.queryForObject(
-                "SELECT EXISTS (SELECT FROM public.course WHERE id = ?)", Boolean.class, ctx.id("course:course0")));
+                "SELECT EXISTS (SELECT FROM public.course WHERE id = ?)", Boolean.class, ctx.id("course:probability")));
     }
 
     private static void requireEmptyTeachingCatalog(DemoContext ctx) {

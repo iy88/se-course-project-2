@@ -140,7 +140,7 @@ test("captures personal learning records on desktop and mobile", async ({ page }
   await learning.attach(page);
   await reading.attach(page);
   const coverImage = readFileSync(
-    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-1.jpg"),
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/vision.jpg"),
   );
   await page.route("**/api/v1/public/course-covers/**", (route) =>
     route.fulfill({ status: 200, contentType: "image/jpeg", body: coverImage }),
@@ -303,7 +303,7 @@ test("captures teacher course cover editing", async ({ page }) => {
   await page.goto(`/teacher/courses/${courses.courseIds.draft}`);
   await expect(page.getByText("尚未设置课程封面")).toBeVisible();
   const cover = readFileSync(
-    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-0.jpg"),
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/probability.jpg"),
   );
   await page.getByLabel("课程封面文件").setInputFiles({
     name: "course-cover-0.jpg",
@@ -411,7 +411,7 @@ test("captures public course cards with image covers", async ({ page }) => {
   const account = createAccountDouble();
   await account.attach(page);
   const cover = readFileSync(
-    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-1.jpg"),
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/vision.jpg"),
   );
   const discovery = createDiscoveryDouble({
     catalogue: [

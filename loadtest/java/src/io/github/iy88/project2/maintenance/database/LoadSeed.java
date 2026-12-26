@@ -74,12 +74,15 @@ public final class LoadSeed {
         var path = Files.createFile(directory.resolve("accounts.json"),
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
         Files.writeString(path, JSON.writeValueAsString(Map.of("version", 1, "accounts", students,
-                "search_terms", List.of("城市热岛", "日照与阴影", "气压", "地表", "水量"))));
+                "search_terms", List.of("概率论基础", "计算机视觉", "软件工程", "随机过程", "机器学习"))));
     }
 
     private void observe(boolean drain, int seconds) throws Exception {
         long start = System.nanoTime();
         var samples = new ArrayList<Map<String, Object>>();
+        int materials = jdbc.queryForObject("""
+                SELECT count(DISTINCT subject_id) FROM public.search_vector_snapshot WHERE kind = 'MATERIAL'
+                """, Integer.class);
         var target = directory.resolve(drain ? "drain.json" : "publication.json");
         try (var connection = database.dataSource().getConnection(); var statement = connection.createStatement()) {
             statement.setQueryTimeout(5);
@@ -92,7 +95,7 @@ public final class LoadSeed {
                           (SELECT count(*) FROM public.search_index_attempt WHERE status='FAILED'),
                           (SELECT count(*) FROM public.async_outbox WHERE publish_state='PENDING'),
                           (SELECT count(*) FROM public.qa_generation WHERE state IN ('QUEUED','RUNNING')),
-                          (SELECT count(*) FROM public.course WHERE name LIKE '城市热岛%' AND publication_status='PUBLISHED'),
+                          (SELECT count(*) FROM public.course WHERE name = '概率论基础' AND publication_status='PUBLISHED'),
                           (SELECT coalesce(sum(actual_document_count),0) FROM public.search_index_attempt WHERE status='VERIFIED'),
                           (SELECT count(*) FROM public.async_outbox o JOIN public.qa_generation g ON g.id=o.source_id
                            WHERE o.publish_state='PENDING' AND o.source_type='qa_deadline'
@@ -101,7 +104,9 @@ public final class LoadSeed {
                           (SELECT count(*) FROM public.model_attempt a JOIN public.account u ON u.id=a.account_id
                            WHERE a.outcome='PREPARED' AND a.ended_at IS NULL AND u.email_normalized LIKE 'load-%@example.test'),
                           network.courses, network.sections, network.network_algorithm, network.edges,
-                          network.course_k, network.local_k, network.cross_k, network.executions
+                          network.course_k, network.local_k, network.cross_k, network.executions,
+                          (SELECT count(*) FROM public.course_section s JOIN public.course c
+                             ON c.current_published_content_id=s.content_id WHERE c.publication_status='PUBLISHED')
                         FROM (VALUES (1)) singleton(id)
                         LEFT JOIN (
                           SELECT c.network_algorithm, c.course_k, c.local_k, c.cross_k,
@@ -141,9 +146,10 @@ public final class LoadSeed {
                     // The scheduled deadline survives completion and is a no-op for terminal answers.
                     if (drain ? rows.getLong(5) == rows.getLong(9) && rows.getLong(6) == 0 && rows.getLong(10) == 0
                                     && (rows.getLong(11) == 0 || elapsed >= 5_000)
-                            : rows.getLong(7) > 0 && rows.getLong(1) >= DemoSeed.NETWORK_COURSES && rows.getLong(2) >= 9
-                                    && rows.getLong(3) >= DemoSeed.NETWORK_COURSES + 9 && rows.getLong(4) == 0
-                                    && rows.getLong(12) >= DemoSeed.NETWORK_COURSES && rows.getLong(13) > 0
+                            : rows.getLong(7) > 0 && rows.getLong(1) >= DemoSeed.NETWORK_COURSES && materials > 0 && rows.getLong(2) >= materials
+                                    && rows.getLong(3) >= DemoSeed.NETWORK_COURSES + materials && rows.getLong(4) == 0
+                                    && rows.getLong(12) >= DemoSeed.NETWORK_COURSES && rows.getLong(20) > 0
+                                    && rows.getLong(13) >= rows.getLong(20)
                                     && "ejml-f32-v1".equals(rows.getString(14)) && rows.getInt(16) > 0
                                     && rows.getInt(17) > 0 && rows.getInt(18) > 0) return;
                 }

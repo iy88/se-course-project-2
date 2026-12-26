@@ -70,7 +70,7 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 @ComponentScan(basePackages = "io.github.iy88.project2.course", useDefaultFilters = false,
         includeFilters = @ComponentScan.Filter(type = FilterType.REGEX,
                 pattern = "io\\.github\\.iy88\\.project2\\.course\\."
-                        + "(CourseRepository|CourseMaintenanceWorkflow)"))
+                        + "(CourseRepository|PracticeRepository|CourseMaintenanceWorkflow)"))
 final class DemoSeedConfiguration {
     @Bean
     JdbcTemplate jdbcTemplate(DataSource dataSource) {

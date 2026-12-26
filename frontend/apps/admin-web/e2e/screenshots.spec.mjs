@@ -437,10 +437,10 @@ test("管理端找回密码与邀请取消（桌面）", async ({ page }) => {
 
 test("管理端课程审核封面差异", async ({ page }) => {
   const previousCover = readFileSync(
-    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-0.jpg"),
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/probability.jpg"),
   );
   const candidateCover = readFileSync(
-    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-1.jpg"),
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/vision.jpg"),
   );
   const reviews = createCourseReviewDouble({
     coverImages: { previous: previousCover, update: candidateCover },
@@ -466,7 +466,7 @@ test("管理端课程审核封面差异", async ({ page }) => {
 
 test("管理端课程审核封面移除", async ({ page }) => {
   const previousCover = readFileSync(
-    resolve("../../../backend/maintenance/src/main/resources/demo/covers/course-cover-0.jpg"),
+    resolve("../../../backend/maintenance/src/main/resources/demo/covers/probability.jpg"),
   );
   const reviews = createCourseReviewDouble({
     coverBytes: previousCover,
