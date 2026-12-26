@@ -119,6 +119,7 @@ class QaKContractMigrationIT {
                 Integer.class)).isEqualTo(13);
         assertThat(jdbc.queryForObject("""
                 SELECT to_regclass('public.async_outbox_route_due') IS NOT NULL
+                    AND to_regclass('public.async_outbox_due') IS NULL
                     AND to_regclass('public.semantic_corpus') IS NOT NULL
                     AND to_regclass('public.qa_recovery_tombstone') IS NOT NULL
                     AND to_regclass('public.qa_recovery_checkpoint') IS NOT NULL

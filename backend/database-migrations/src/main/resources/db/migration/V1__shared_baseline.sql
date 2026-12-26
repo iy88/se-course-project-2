@@ -35,11 +35,8 @@ CREATE TABLE public.async_outbox (
     CONSTRAINT async_outbox_next_after_available CHECK (next_publish_at >= available_at)
 );
 
-CREATE INDEX async_outbox_due
-    ON public.async_outbox (recovery_epoch, next_publish_at, message_id)
-    WHERE publish_state = 'PENDING';
-
--- Per-route polling must not scan another route's pending backlog.
+-- The scheduler polls registered routes. A second index ordered only by due time can
+-- cause a cold route to scan every hot-route entry when pending-row statistics lag.
 CREATE INDEX async_outbox_route_due
     ON public.async_outbox (recovery_epoch, destination, routing_key, next_publish_at, message_id)
     WHERE publish_state = 'PENDING';

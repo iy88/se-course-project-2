@@ -67,7 +67,8 @@ class QaKContractMigrationTest {
     void pendingRouteIndexBelongsToSharedBaseline() throws IOException {
         assertThat(stripComments(sql("db/migration/V1__shared_baseline.sql")))
                 .contains("CREATE INDEX async_outbox_route_due",
-                        "(recovery_epoch, destination, routing_key, next_publish_at, message_id)");
+                        "(recovery_epoch, destination, routing_key, next_publish_at, message_id)")
+                .doesNotContain("CREATE INDEX async_outbox_due");
     }
 
     @Test
