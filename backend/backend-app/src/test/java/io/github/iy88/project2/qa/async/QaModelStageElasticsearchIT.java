@@ -64,7 +64,8 @@ public class QaModelStageElasticsearchIT {
             QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
 
     @Test
-    void realPostgresAndElasticsearchDistinguishQaOriginsAndSharedBindings() throws IOException {
+    void realPostgresAndElasticsearchDistinguishQaOriginsAndSharedBindings()
+            throws IOException, ClassNotFoundException {
         String url = System.getenv("SK07_ES_TEST_URL");
         assumeTrue(url != null, "Requires the isolated Elasticsearch shard");
         URI origin = URI.create(url);

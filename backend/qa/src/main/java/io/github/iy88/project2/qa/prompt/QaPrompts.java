@@ -40,7 +40,7 @@ public final class QaPrompts {
     }
 
     public static String practiceQuery(String question, String topic) {
-        return PromptTemplate.PRACTICE_QUERY.render(Map.of("question", question, "topic", topic));
+        return PromptTemplate.PRACTICE_QUERY.render(Map.of("question", question, "topic", topic.stripTrailing()));
     }
 
     public static String practice(List<PracticeSource.Question> questions) {
