@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.12
-Version-Datetime: 2026-12-24T23:34:22+08:00
+Version: 0.1.14
+Version-Datetime: 2026-12-27T16:30:07+08:00
 -->
 
 # 账户后台与 LLM 额度管理
@@ -54,7 +54,7 @@ D0 设计，关联 Issue #32 及 TASK-002 的账户启停功能。本文增加�
 
 ## 生产配置初始化与在线策略
 
-生产 `.env` 包含：
+生产应用使用以下额度和计价版本配置。
 
 ```text
 APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT=150
@@ -62,16 +62,16 @@ APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT=30
 APP_LLM_QUOTA_PRICING_VERSION=<version>
 ```
 
-首次初始化必须提供计价版本。额度键省略时，应用默认 7 日 150 credits、5 小时 30 credits。开发样例显式配置 7 日 6,250 credits 和 5 小时 1,250 credits。
+启动时必须提供两个额度、计价版本、模型标识和五项费率。生产样例的 7 日和 5 小时初始额度分别为 150 和 30 credits。开发样例显式配置 7 日 6,250 credits 和 5 小时 1,250 credits。
 
 启动时由 `account` 模块在单个事务中执行数据库策略初始化：
 
-1. 进程设置了至少一个策略初始化配置项时校验配置。策略表为空时，使用事务 advisory lock 与单例约束串行化多进程初始化，插入 `revision=1`、`globalResetEpoch=1` 的初始策略，并写入 `BOOTSTRAP_ENV` 变更记录。额度为正有限 credit（最多 6 位小数），单位固定为 `CREDIT`，计价版本必填。
+1. 启动前校验全部策略配置。策略表为空时，使用事务 advisory lock 与单例约束串行化多进程初始化，插入 `revision=1`、`globalResetEpoch=1` 的初始策略，并写入 `BOOTSTRAP_ENV` 变更记录。额度为正有限 credit（最多 6 位小数），单位固定为 `CREDIT`，计价版本必填。
 2. 策略表已有记录时，以数据库为事实源，不使用 `.env` 覆盖管理员在线调整；若 `.env` 与数据库不同只输出脱敏配置差异，不写额度、不 reset。
 3. 对现有额度阈值的修改走管理员 A-31。部署费率及计价版本由后端配置生效，已授权尝试沿用原费率快照。
 4. 测试／CI 没有有效模型凭据时仍可用替身验证策略读取，但不得使用真实供应商。流水线配置校验发现真实模型 Key 或真实模型端点时失败。
 
-`APP_LLM_QUOTA_PRICING_VERSION` 与各模型费率由后端统一配置。策略查询、新调用授权及管理操作审计均使用生效的版本。数据库策略行保留初始化版本，仅在未配置版本时回退使用。调整费率时各实例须同步更新版本，已有预留按原快照结算。
+`APP_LLM_QUOTA_PRICING_VERSION` 与各模型费率由后端统一配置。策略查询、新调用授权及管理操作审计均使用生效的版本。数据库策略行保留初始化时的版本。供应商、模型标识和操作类型须匹配配置的费率，否则拒绝出站。调整费率时各实例须同步更新版本，已有预留按原快照结算。
 
 模型费率按各 `DASHSCOPE_*_MODEL` 对应的 `APP_LLM_QUOTA_*_CREDITS_PER_MILLION_TOKENS` 配置，支持六位小数，实际消耗精确到十二位小数。Embedding 与 Reranker 按供应商计费总 Token 使用输入费率。生成调用将缓存命中 Token 从输入总量扣除，再分别应用普通输入、输出、缓存命中费率。已有额度窗口与预留在重启时保留，旧预留按授权快照结算。
 
@@ -211,3 +211,7 @@ Reset 保留历史调用、用量和账号启停。供应商出站的分界是 P
 ## 验证
 
 账户列表与批量操作、策略初始化、在线调整、D7 部分选择的并发及幂等（TC-QM-23）、授权竞争与跨窗结算列入[LLM 额度管理验收](../../test-cases/LLM额度管理.md)。`AccountQuotaServiceIT`、`QuotaAdministrationIT`、`OwnAccountQuotaIT` 核对 PostgreSQL 账目、无状态读投影和重置代次，`ModelAttemptPersistenceIT` 核对出站后取消、故障恢复及重复结算，`account-quota.spec.mjs` 和 `quota-management.spec.mjs` 核对两个 SPA 的窗口状态和管理交互。实测记录见[阶段准入与验收安排](../../implementation-plan/03-阶段准入与验收安排.md)。
+
+## 额度数值呈现
+
+两个前端使用共享格式化函数，所有 credits 金额均按千分位显示并保留两位小数，包括已用、预留、剩余、上限、管理员个人用量和策略确认值。未取得用量时沿用不可用提示。百分比独立计算。格式化仅作用于展示，策略输入、提交以及服务端计量结算保留原精度。

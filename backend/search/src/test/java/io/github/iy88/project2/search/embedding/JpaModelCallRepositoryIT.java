@@ -57,9 +57,9 @@ class JpaModelCallRepositoryIT {
             var first = call(time);
             var second = call(time);
             repository.prepare(first);
-            repository.prepare(second);
+            authorize(repository, second);
             repository.notSent(first.callId(), 2L, "EXPIRED");
-            repository.confirmSent(second.callId(), time);
+            repository.confirmSent(second.callId(), java.time.Clock.fixed(time, java.time.ZoneOffset.UTC));
             repository.finish(second.callId(), Outcome.FAILED, time, 9L, 3, 7L, null, 7L, "request", "DIMENSION");
             repository.notSent(first.callId(), 2L, "EXPIRED");
             repository.finish(second.callId(), Outcome.FAILED, time, 9L, 3, 7L, null, 7L, "request", "DIMENSION");
@@ -106,9 +106,9 @@ class JpaModelCallRepositoryIT {
             var unsent = call(time.plusSeconds(1), requestKey);
             var sent = call(time.plusSeconds(2), requestKey);
             repository.prepare(unsent);
-            repository.prepare(sent);
+            authorize(repository, sent);
             repository.notSent(unsent.callId(), 1L, "EXPIRED");
-            repository.confirmSent(sent.callId(), sent.startedAt());
+            repository.confirmSent(sent.callId(), java.time.Clock.fixed(sent.startedAt(), java.time.ZoneOffset.UTC));
             repository.finish(sent.callId(), Outcome.FAILED, time, 9L, 3, 7L, null, 7L, "request", "FAILED");
             session.clear();
             assertThat(repository.lastSentCall(requestKey)).get().extracting(ModelCall::callId)
@@ -291,8 +291,8 @@ class JpaModelCallRepositoryIT {
             var zero = new ModelCall(UUID.randomUUID(), "vendor", "gen", ModelUsagePort.Operation.GENERATION,
                     Purpose.SEARCH_QUERY, at, Outcome.PREPARED, null, 1, null, null, null, null, null,
                     null, null, null, null, null, null, null);
-            repository.prepare(zero);
-            repository.confirmSent(zero.callId(), at);
+            authorize(repository, zero);
+            repository.confirmSent(zero.callId(), java.time.Clock.fixed(at, java.time.ZoneOffset.UTC));
             repository.finish(zero.callId(), Outcome.SUCCEEDED, at, 1L, null,
                     3L, 0L, 3L, 0L, "reported", null, BigDecimal.ZERO);
             var known = usage.summarizeWithDaily(filter);
@@ -320,8 +320,8 @@ class JpaModelCallRepositoryIT {
             var inflight = new ModelCall(UUID.randomUUID(), "vendor", "gen", ModelUsagePort.Operation.GENERATION,
                     Purpose.SEARCH_QUERY, at, Outcome.PREPARED, null, 1, null, null, null, null, null,
                     null, null, null, null, null, null, null);
-            repository.prepare(inflight);
-            repository.confirmSent(inflight.callId(), at);
+            authorize(repository, inflight);
+            repository.confirmSent(inflight.callId(), java.time.Clock.fixed(at, java.time.ZoneOffset.UTC));
             var pending = usage.summarizeWithDaily(filter);
             assertThat(pending.summary().totals())
                     .isEqualTo(new ModelUsagePort.UsageTotals(1, 2, 1, 0, 0, 0, 4L, null, 4L, 0, null, 0));
@@ -347,7 +347,7 @@ class JpaModelCallRepositoryIT {
             var sentCall = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.GENERATION, Purpose.QA_GENERATION, time, Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null, null, null, null);
             repository.prepareAuthorized(sentCall, authorizationRequest(sentCall.callId(), Purpose.QA_GENERATION,
                     time), budget);
-            repository.confirmSent(sentCall.callId(), time.plusMillis(5));
+            repository.confirmSent(sentCall.callId(), java.time.Clock.fixed(time.plusMillis(5), java.time.ZoneOffset.UTC));
             repository.finish(sentCall.callId(), Outcome.SUCCEEDED, time.plusMillis(10), 10L, null,
                     100L, 20L, 120L, 40L, "provider-request", null, new BigDecimal("0.000120"));
 
@@ -390,8 +390,8 @@ class JpaModelCallRepositoryIT {
             session.clear();
 
             var sentUnknown = new ModelCall(UUID.randomUUID(), "provider", "model", ModelUsagePort.Operation.GENERATION, Purpose.QA_GENERATION, time.plusSeconds(1), Outcome.PREPARED, null, 1, null, null, null, null, null, null, null, null, null, null, null, null);
-            repository.prepare(sentUnknown);
-            repository.confirmSent(sentUnknown.callId(), time.plusSeconds(2));
+            authorize(repository, sentUnknown);
+            repository.confirmSent(sentUnknown.callId(), java.time.Clock.fixed(time.plusMillis(1500), java.time.ZoneOffset.UTC));
             repository.finish(sentUnknown.callId(), Outcome.UNKNOWN, time.plusSeconds(3), 5L, null,
                     null, null, null, "provider-request", "PROVIDER_TIMEOUT");
             session.clear();
@@ -457,12 +457,17 @@ class JpaModelCallRepositoryIT {
         });
     }
 
+    private static void authorize(JpaModelCallRepository repository, ModelCall call) {
+        repository.prepareAuthorized(call, authorizationRequest(call.callId(), call.purpose(), call.startedAt()),
+                new NoOpBudget());
+    }
+
     private static ModelCall sent(JpaModelCallRepository repository, String provider, String model,
             ModelUsagePort.Operation operation, Purpose purpose, String startedAt, Outcome outcome, Long tokensIn,
             Long tokensOut, Long totalTokens, UUID retryOf) {
         var call = new ModelCall(UUID.randomUUID(), provider, model, operation, purpose, Instant.parse(startedAt), Outcome.PREPARED, null, null, null, null, null, null, null, null, retryOf, null, null, null, null, null);
-        repository.prepare(call);
-        repository.confirmSent(call.callId(), call.startedAt());
+        authorize(repository, call);
+        repository.confirmSent(call.callId(), java.time.Clock.fixed(call.startedAt(), java.time.ZoneOffset.UTC));
         repository.finish(call.callId(), outcome, call.startedAt(), 1L, null, tokensIn, tokensOut, totalTokens,
                 "request", null);
         return call;
@@ -523,7 +528,7 @@ class JpaModelCallRepositoryIT {
         public Decision authorize(AuthorizationRequest request) {
             return new Authorized(new Authorization(request.attemptId(), BudgetMode.STUDENT_OR_TEACHER,
                     false, request.actor().accountId(), "price-v1", UUID.randomUUID(), 1, 1, 1, null, null,
-                    BigDecimal.ZERO, request.sendBefore(), request.sendBefore()));
+                    BigDecimal.ZERO, request.sendBefore().minusSeconds(1), request.sendBefore()));
         }
 
         @Override

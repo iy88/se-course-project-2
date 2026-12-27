@@ -1,4 +1,4 @@
-use crate::Options;
+use crate::{APIS, NETWORK_MEMORY_MB, Options, READY_SECS, WORKERS};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::{
@@ -42,34 +42,52 @@ pub fn java(class: &str) -> Command {
   jvm(class, None)
 }
 
-pub fn profile(opts: &Options) -> Option<std::collections::BTreeMap<&'static str, u32>> {
-  if opts.suite != "acceptance" {
-    return None;
-  }
-  let (api, worker, consumers, reads) = if opts.tuned {
-    (20, 18, 2, 4)
-  } else {
-    (16, 22, 1, 2)
-  };
-  Some(std::collections::BTreeMap::from([
+type Limits = std::collections::BTreeMap<&'static str, u64>;
+
+pub fn profile() -> Limits {
+  Limits::from([
     // A single loopback client prepares all accounts before measurement.
     ("ACCOUNT_ENTRY_IP_LIMIT", 500),
     ("ACCOUNT_LOGIN_IP_LIMIT", 500),
-    ("API_DATABASE_POOL_MAX_SIZE", api),
-    ("WORKER_DATABASE_POOL_MAX_SIZE", worker),
+    ("API_DATABASE_POOL_MAX_SIZE", 16),
+    ("WORKER_DATABASE_POOL_MAX_SIZE", 22),
     ("SCHEDULER_DATABASE_POOL_MAX_SIZE", 8),
-    ("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", consumers),
-    ("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", 2),
+    ("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", 2),
+    ("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", 8),
     ("QA_GENERATION_MQ_CONSUMER_PREFETCH", 1),
     ("QA_MQ_SHARD_COUNT", 1),
     ("OUTBOX_PUBLISH_BATCH_SIZE", 40),
-    ("QA_SSE_MAX_CONCURRENT_READS", reads),
+    ("QA_SSE_MAX_CONCURRENT_READS", 2),
     ("LLM_MAX_OUTPUT_TOKENS", 131072),
     ("MODEL_MAX_ATTEMPTS", 1),
-    ("MODEL_REQUESTS_PER_MINUTE", 60),
-    ("MODEL_TOKENS_PER_MINUTE", 5000000),
-    ("MODEL_MAX_INFLIGHT", 4),
-  ]))
+    ("MODEL_CONNECT_TIMEOUT_MS", 15_000),
+    ("MODEL_FIRST_RESPONSE_TIMEOUT_MS", 120_000),
+    ("MODEL_STREAM_IDLE_TIMEOUT_MS", 90_000),
+    ("MODEL_EXECUTION_LEASE_MS", 60_000),
+    ("MODEL_SEND_WINDOW_MS", 5_000),
+    ("RERANK_SEND_WINDOW_MS", 5_000),
+    ("EMBEDDING_SEND_WINDOW_MS", 5_000),
+    ("MODEL_TOKENS_PER_MINUTE", 5_000_000),
+    ("MODEL_MAX_INFLIGHT", 16),
+    ("RERANK_REQUESTS_PER_MINUTE", 2_400),
+    ("RERANK_TOKENS_PER_MINUTE", 7_200_000),
+    ("RERANK_MAX_INFLIGHT", 8),
+    ("EMBEDDING_REQUESTS_PER_MINUTE", 6_000),
+    ("EMBEDDING_INPUT_UNITS_PER_MINUTE", 5_000_000),
+    ("EMBEDDING_MAX_IN_FLIGHT", 16),
+    ("EMBEDDING_CALL_TIMEOUT_MS", 10_000),
+  ])
+}
+
+pub fn replay_application(opts: &Options, role: &str) -> Command {
+  let mut cmd = jvm("io.github.iy88.project2.LoadTestApplication", Some(role));
+  if opts.model_study.is_some() {
+    cmd.env("LOADTEST_STUDY_METRICS", "true");
+  }
+  for (key, value) in profile() {
+    cmd.env(key, value.to_string());
+  }
+  cmd
 }
 
 fn jvm(class: &str, role: Option<&str>) -> Command {
@@ -138,40 +156,21 @@ impl Cluster {
       start: Instant::now(),
       last: None,
     };
-    let ports = (0..u32::from(opts.apis) + u32::from(opts.workers) + 1)
+    let ports = (0..u32::from(APIS) + u32::from(WORKERS) + 1)
       .map(|_| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
       .collect::<std::io::Result<Vec<_>>>()?;
     let mut ports = ports.into_iter();
-    for (role, count) in [
-      ("api", opts.apis),
-      ("worker", opts.workers),
-      ("scheduler", 1),
-    ] {
+    for (role, count) in [("api", APIS), ("worker", WORKERS), ("scheduler", 1)] {
       for index in 1..=count {
         interrupt_point()?;
         let socket = ports.next().unwrap();
         let port = socket.local_addr()?.port();
         let name = format!("{role}-{index}");
-        let limits = profile(opts);
-        let mut cmd = jvm(
-          "io.github.iy88.project2.LoadTestApplication",
-          limits.as_ref().map(|_| role),
-        );
-        if let Some(attempts) = opts.rate_limit_attempts()? {
-          cmd.env("MODEL_MAX_ATTEMPTS", attempts.to_string());
-        }
-        if let Some(limits) = limits {
-          for (key, value) in limits {
-            cmd.env(key, value.to_string());
-          }
-        }
+        let mut cmd = replay_application(opts, role);
         cmd
           .env("APP_BACKEND_PORT", port.to_string())
           .env("APP_ROLE", role)
-          .env(
-            "SEMANTIC_NETWORK_MEMORY_MB",
-            opts.network_memory_mb.to_string(),
-          )
+          .env("SEMANTIC_NETWORK_MEMORY_MB", NETWORK_MEMORY_MB.to_string())
           .arg(format!(
             "--env-file={}",
             dir.join(".env.loadtest").display()
@@ -182,12 +181,6 @@ impl Cluster {
           .arg("--loadtest.watch-stdin=true")
           .arg("--spring.main.banner-mode=off")
           .arg("--logging.level.root=OFF")
-          .arg(format!("--loadtest.replay-speed={}", opts.replay_speed))
-          .arg(format!("--loadtest.replay-fault={}", opts.fault.label()))
-          .arg(format!(
-            "--loadtest.replay-fault-every={}",
-            opts.fault_every
-          ))
           .stdin(Stdio::piped())
           .stdout(Stdio::null());
         drop(socket);
@@ -200,7 +193,7 @@ impl Cluster {
     }
     println!(
       "[readiness] {} APIs, {} workers, 1 scheduler",
-      opts.apis, opts.workers
+      APIS, WORKERS
     );
     loop {
       interrupt_point()?;
@@ -209,7 +202,7 @@ impl Cluster {
         break;
       }
       ensure!(
-        cluster.start.elapsed().as_secs() < u64::from(opts.ready_secs),
+        cluster.start.elapsed().as_secs() < u64::from(READY_SECS),
         "roles did not become ready"
       );
       thread::sleep(Duration::from_millis(300));
@@ -328,66 +321,8 @@ fn ready(port: u16) -> bool {
     && response.starts_with("HTTP/1.1 200 ")
     && response.contains("\"UP\"")
 }
-const VERIFY_STAGES: [&str; 6] = ["smoke", "race", "resilience", "mixed", "capacity", "sse"];
-
-// Isolate user history and usage between verification stages.
-pub fn account_count(opts: &Options) -> Result<u32> {
-  let total = if opts.suite == "verify" {
-    opts.users * VERIFY_STAGES.len() as u32
-  } else {
-    opts.users
-  };
-  ensure!(
-    total <= 10000,
-    "more than 10000 fixture accounts across all stages"
-  );
-  Ok(total)
-}
-
 pub fn launch_driver(opts: &Options, dir: &Path, cluster: &mut Cluster) -> Result<()> {
-  if opts.suite != "verify" {
-    return run_stage(opts, dir, cluster, 0, "report.json");
-  }
-  let mut failures = Vec::new();
-  for (index, suite) in VERIFY_STAGES.into_iter().enumerate() {
-    interrupt_point()?;
-    let mut stage = opts.clone();
-    stage.suite = suite.into();
-    stage.iterations = if suite == "capacity" { None } else { Some(1) };
-    stage.duration_secs = Some(if suite == "sse" { 20 } else { 2 });
-    stage.target_rps = Some(2.);
-    stage.operation = Some("ordinary".to_string());
-    if !matches!(suite, "smoke" | "mixed" | "capacity") {
-      stage.ordinary_p95_ms = None;
-    }
-    if !matches!(suite, "smoke" | "mixed" | "race") {
-      stage.qa_first_content_p95_ms = None;
-    }
-    if let Err(e) = run_stage(
-      &stage,
-      dir,
-      cluster,
-      index as u32 * opts.users,
-      &format!("report-{suite}.json"),
-    ) {
-      eprintln!("{suite}: {e:#}");
-      failures.push(suite);
-    }
-  }
-  ensure!(
-    failures.is_empty(),
-    "failed suites: {}",
-    failures.join(", ")
-  );
-  Ok(())
-}
-fn run_stage(
-  opts: &Options,
-  dir: &Path,
-  cluster: &mut Cluster,
-  offset: u32,
-  output: &str,
-) -> Result<()> {
+  let output = "report.json";
   interrupt_point()?;
   cluster.healthy()?;
   let urls = cluster
@@ -399,55 +334,13 @@ fn run_stage(
     .join(",");
   let mut cmd = isolated("driver/target/release/p2-driver");
   cmd
-    .args([
-      "--base-url",
-      &urls,
-      "--suite",
-      &opts.suite,
-      "--account-offset",
-      &offset.to_string(),
-      "--users",
-      &opts.users.to_string(),
-    ])
+    .args(["--base-url", &urls])
     .arg("--manifest")
     .arg(dir.join("accounts.json"))
     .arg("--output")
     .arg(dir.join(output));
-  for (key, value) in [
-    ("--qa-turns", opts.qa_turns),
-    ("--qa-timeout-secs", opts.qa_timeout_secs),
-    (
-      "--min-samples-per-operation",
-      opts.min_samples_per_operation,
-    ),
-    ("--sse-min-heartbeats", opts.sse_min_heartbeats),
-    ("--warmup-secs", opts.warmup_secs),
-    ("--duration-secs", opts.duration_secs),
-    ("--min-samples", opts.min_samples),
-    ("--iterations", opts.iterations),
-    ("--timeout-secs", opts.timeout_secs),
-  ] {
-    if let Some(v) = value {
-      cmd.arg(key).arg(v.to_string());
-    }
-  }
-  for (key, value) in [
-    ("--ordinary-p95-ms", opts.ordinary_p95_ms),
-    ("--qa-first-content-p95-ms", opts.qa_first_content_p95_ms),
-    ("--max-error-rate", opts.max_error_rate),
-  ] {
-    if let Some(v) = value {
-      cmd.arg(key).arg(v.to_string());
-    }
-  }
-  if let Some(code) = &opts.expected_qa_failure_code {
-    cmd.arg("--expected-qa-failure-code").arg(code);
-  }
-  if let Some(op) = &opts.operation {
-    cmd.arg("--operation").arg(op);
-  }
-  if let Some(rps) = opts.target_rps {
-    cmd.arg("--target-rps").arg(rps.to_string());
+  if opts.model_study.is_some() {
+    cmd.arg("--capture-delivery");
   }
   println!("[driver] {}", opts.suite);
   let mut child = cmd.spawn()?;
@@ -457,9 +350,7 @@ fn run_stage(
       return Ok(());
     }
     let health = interrupt_point().and_then(|_| {
-      if opts.suite == "acceptance" {
-        cluster.track_budget(dir)?;
-      }
+      cluster.track_budget(dir)?;
       cluster.healthy()
     });
     if let Err(e) = health {

@@ -31,6 +31,7 @@ import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import io.github.iy88.project2.search.embedding.EmbeddingUnavailable;
 import io.github.iy88.project2.search.embedding.ModelCallRepository;
+import io.github.iy88.project2.search.embedding.StubEmbeddingBudget;
 import io.github.iy88.project2.search.query.CourseSearchService;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
 import java.time.Clock;
@@ -330,8 +331,12 @@ final class GenerationScenario {
 
     private EmbeddingService embedding(EmbeddingSettings config) {
         var admission = mock(EmbeddingAdmissionPort.class);
-        when(admission.acquire(any(), anyLong())).thenReturn(new EmbeddingAdmissionPort.Allocated(
-                UUID.randomUUID(), Instant.now(), Instant.MAX, Instant.MAX));
+        when(admission.verify(any())).thenReturn(true);
+        when(admission.acquire(any(), anyLong())).thenAnswer(invocation -> {
+            Instant now = Instant.now();
+            return new EmbeddingAdmissionPort.Allocated(invocation.getArgument(0), now,
+                    now.plusSeconds(5), now.plusSeconds(15));
+        });
         var calls = mock(ModelCallRepository.class);
         doCallRealMethod().when(calls).prepareAuthorized(any(), any(), any());
         return new EmbeddingService(request -> {
@@ -351,7 +356,7 @@ final class GenerationScenario {
             return new TextEmbeddingModel.Result("req", 1L, 1L, java.util.stream.IntStream
                     .range(0, request.texts().size()).mapToObj(index -> new TextEmbeddingModel.Item(index, vector))
                     .toList());
-        }, admission, calls, config, Clock.systemUTC());
+        }, admission, calls, config, Clock.systemUTC(), StubEmbeddingBudget.INSTANCE);
     }
 
     private void configureProjection() {

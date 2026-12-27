@@ -82,23 +82,23 @@ test("shows independent rolling windows, exhausted state, Shanghai reset time, a
   const sevenDay = windowCard(page, "7 天滚动额度");
   const fiveHour = windowCard(page, "5 小时滚动额度");
   await expect(sevenDay.getByText("已用完", { exact: true })).toBeVisible();
-  await expect(sevenDay.locator(".quota-available strong")).toHaveText("0 credits");
+  await expect(sevenDay.locator(".quota-available strong")).toHaveText("0.00 credits");
   await expect(sevenDay.getByRole("progressbar")).toHaveAttribute("value", "1");
-  await expect(sevenDay.locator(".quota-used")).toHaveText("已用 10 credits（100%）");
+  await expect(sevenDay.locator(".quota-used")).toHaveText("已用 10.00 credits（100%）");
   await expect(sevenDay).not.toContainText("在途占用");
   await expect(sevenDay).toContainText("额度上限");
-  await expect(sevenDay).toContainText("10 credits");
+  await expect(sevenDay).toContainText("10.00 credits");
   await expect(sevenDay.locator("time")).toHaveAttribute("datetime", "2026-12-17T01:00:00.000Z");
   await expect(sevenDay.locator("time")).toHaveText("2026年12月17日 09:00");
   await expect(sevenDay).toContainText("北京时间");
 
   await expect(fiveHour.getByText("暂被占用", { exact: true })).toBeVisible();
-  await expect(fiveHour.locator(".quota-available strong")).toHaveText("0 credits");
-  await expect(fiveHour).toContainText("5 credits");
+  await expect(fiveHour.locator(".quota-available strong")).toHaveText("0.00 credits");
+  await expect(fiveHour).toContainText("5.00 credits");
   await expect(
     fiveHour.getByRole("progressbar", { name: "5 小时滚动额度已用比例" }),
   ).toHaveAttribute("value", "0.8");
-  await expect(fiveHour.locator(".quota-used")).toHaveText("已用 4 credits（80%）");
+  await expect(fiveHour.locator(".quota-used")).toHaveText("已用 4.00 credits（80%）");
   await expect(fiveHour).toContainText("额度暂被占用，稍后重试。");
   await expect(fiveHour.locator("time")).toHaveCount(0);
   expect(requests).toHaveLength(1);
@@ -106,9 +106,9 @@ test("shows independent rolling windows, exhausted state, Shanghai reset time, a
   version = 2;
   await page.getByRole("button", { name: "刷新", exact: true }).click();
   await expect(sevenDay.getByText("使用中", { exact: true })).toBeVisible();
-  await expect(sevenDay.locator(".quota-available strong")).toHaveText("5 credits");
+  await expect(sevenDay.locator(".quota-available strong")).toHaveText("5.00 credits");
   await expect(sevenDay.getByRole("progressbar")).toHaveAttribute("value", "0.4");
-  await expect(sevenDay.locator(".quota-used")).toHaveText("已用 4 credits（40%）");
+  await expect(sevenDay.locator(".quota-used")).toHaveText("已用 4.00 credits（40%）");
   await expect(sevenDay.locator("time")).toHaveText("2026年12月24日 09:00");
   expect(requests).toHaveLength(2);
 });
@@ -131,8 +131,8 @@ test("shows precise usage at the right of each meter without overflowing on mobi
         windowView({
           ...active,
           limit: 20000,
-          settledCost: 18455.08,
-          remainingCost: 1544.92,
+          settledCost: 18455.079015625,
+          remainingCost: 1544.920984375,
           windowEndsAt: "2026-12-18T01:00:00Z",
         }),
         windowView({ ...active, limit: 1250, settledCost: 62.5, remainingCost: 1187.5 }),
@@ -190,14 +190,14 @@ test("shows loading, unstarted windows without reset timestamps, and unknown ins
   await expect(sevenDay.locator(".quota-used")).toHaveText("已用 未知");
   await expect(sevenDay.getByRole("progressbar")).toHaveCount(0);
   await expect(fiveHour.getByRole("progressbar")).toHaveAttribute("value", "0");
-  await expect(sevenDay.locator(".quota-available")).not.toContainText("0 credits");
-  await expect(sevenDay).toContainText("10 credits");
+  await expect(sevenDay.locator(".quota-available")).not.toContainText("0.00 credits");
+  await expect(sevenDay).toContainText("10.00 credits");
   await expect(fiveHour.getByText("尚未开始", { exact: true })).toBeVisible();
   for (const card of [fiveHour, sevenDay]) {
     await expect(card).toContainText("首次获得模型调用授权时开始计时");
     await expect(card).toContainText("下次获得授权时重新计时");
   }
-  await expect(fiveHour.locator(".quota-available strong")).toHaveText("5 credits");
+  await expect(fiveHour.locator(".quota-available strong")).toHaveText("5.00 credits");
   await expect(sevenDay.locator("time")).toHaveCount(0);
   await expect(fiveHour.locator("time")).toHaveCount(0);
   await expect(page.getByText("重置时间")).toHaveCount(0);
@@ -249,10 +249,10 @@ test("shows a retryable error instead of zero when quota loading fails", async (
   await expect(page.locator(".quota-available")).toHaveCount(0);
   await page.getByRole("button", { name: "重试" }).click();
   await expect(windowCard(page, "7 天滚动额度").locator(".quota-available strong")).toHaveText(
-    "8 credits",
+    "8.00 credits",
   );
   await expect(windowCard(page, "5 小时滚动额度").locator(".quota-available strong")).toHaveText(
-    "1 credits",
+    "1.00 credits",
   );
   expect(attempts).toBe(2);
 });
@@ -275,10 +275,10 @@ test("shows the quota panel for pending teachers", async ({ page }) => {
   await page.goto("/account");
   await expect(page.getByRole("heading", { name: "模型调用额度" })).toBeVisible();
   await expect(windowCard(page, "7 天滚动额度").locator(".quota-available strong")).toHaveText(
-    "6,250 credits",
+    "6,250.00 credits",
   );
   await expect(windowCard(page, "5 小时滚动额度").locator(".quota-available strong")).toHaveText(
-    "1,250 credits",
+    "1,250.00 credits",
   );
   expect(requests).toHaveLength(1);
 });
@@ -308,14 +308,14 @@ test("refetches quota when the window regains focus", async ({ page }) => {
   });
   await page.goto("/account");
   await expect(windowCard(page, "7 天滚动额度").locator(".quota-available strong")).toHaveText(
-    "8 credits",
+    "8.00 credits",
   );
   await page.evaluate(() => {
     window.dispatchEvent(new Event("visibilitychange"));
   });
   await expect.poll(() => reads).toBe(2);
   await expect(windowCard(page, "7 天滚动额度").locator(".quota-available strong")).toHaveText(
-    "7 credits",
+    "7.00 credits",
   );
 });
 
@@ -326,7 +326,7 @@ test("管理员个人额度区分零用量、部分缺失和全部未知，拒�
   await page.goto("/account");
   const panel = page.locator("#model-quota");
   await expect(panel.getByRole("img", { name: "不限额" })).toHaveCount(1);
-  await expect(panel.getByRole("article", { name: "近 5 小时" })).toContainText("0 credits");
+  await expect(panel.getByRole("article", { name: "近 5 小时" })).toContainText("0.00 credits");
   await expect(panel.getByRole("article", { name: "近 7 天" })).toContainText("7.25 credits");
   await expect(panel).toContainText("1 次调用缺少成本");
   await expect(panel).not.toContainText(/剩余|重置|%/);
@@ -335,7 +335,7 @@ test("管理员个人额度区分零用量、部分缺失和全部未知，拒�
   await page.route("**/api/v1/account/llm-quota", (route) => route.fulfill({ json: response }));
   await panel.getByRole("button", { name: "刷新" }).click();
   await expect(panel).toContainText("用量未知");
-  await expect(panel).not.toContainText("0 credits");
+  await expect(panel).not.toContainText("0.00 credits");
   response.accountId = studentId;
   await panel.getByRole("button", { name: "刷新" }).click();
   await expect(panel.getByRole("alert")).toBeVisible();
@@ -399,7 +399,7 @@ test("refetches quota for another signed-in account without showing the previous
 
   await page.goto("/account");
   await expect(windowCard(page, "7 天滚动额度").locator(".quota-available strong")).toHaveText(
-    "8 credits",
+    "8.00 credits",
   );
   await signOut(page, "示例学生");
   await page.goto("/login");
@@ -409,9 +409,9 @@ test("refetches quota for another signed-in account without showing the previous
   await expect(page.getByRole("heading", { name: "学习空间", level: 1 })).toBeVisible();
   await page.goto("/account");
   await expect(windowCard(page, "7 天滚动额度").locator(".quota-available strong")).toHaveText(
-    "3 credits",
+    "3.00 credits",
   );
-  await expect(page.getByText("8 credits")).toHaveCount(0);
+  await expect(page.getByText("8.00 credits")).toHaveCount(0);
   expect(requestedAccounts).toEqual(["student@example.test", "teacher@example.test"]);
 });
 
@@ -441,6 +441,6 @@ test("links expired search quota errors to the current account quota panel", asy
   await expect(page.getByRole("heading", { name: "模型调用额度" })).toBeVisible();
   const weekly = page.getByRole("article", { name: "7 天滚动额度" });
   const short = page.getByRole("article", { name: "5 小时滚动额度" });
-  await expect(weekly.locator(".quota-available strong")).toHaveText("6,250 credits");
-  await expect(short.locator(".quota-available strong")).toHaveText("1,250 credits");
+  await expect(weekly.locator(".quota-available strong")).toHaveText("6,250.00 credits");
+  await expect(short.locator(".quota-available strong")).toHaveText("1,250.00 credits");
 });

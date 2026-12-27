@@ -1,3 +1,4 @@
+import { ReviewPractices } from "./ReviewPractices";
 import { NavigationIcon } from "@project2/ui/shell";
 import { CourseMarkdown } from "@project2/ui/course-markdown";
 import type { CourseReviewRequestView, FrozenCourseReviewDetails } from "./api";
@@ -222,6 +223,7 @@ export function PreviousSnapshotSection({
           <strong>{previous.content.name}</strong>
         </p>
         <p className="muted">{previous.content.intro}</p>
+        <ReviewPractices content={previous.content} />
         {previous.content.sections.map((section) => (
           <article key={section.sectionId} className="review-section-card">
             <h5>{section.title}</h5>

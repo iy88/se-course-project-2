@@ -213,6 +213,12 @@ async function attachAccountRoutes(page, state, withSession) {
       json: { asOf: new Date().toISOString(), items: [], nextCursor: null },
     }),
   );
+  await page.route(/\/api\/v1\/me\/(?:mistakes|favorite-courses|practices)(?:\?.*)?$/u, (route) =>
+    route.fulfill({ json: { items: [], page: 1, size: 3, total: 0 } }),
+  );
+  await page.route(/\/api\/v1\/courses\/[0-9a-f-]+\/favorite$/u, (route) =>
+    route.fulfill({ json: { saved: false } }),
+  );
   await page.route("**/api/v1/notifications/unread-count", (route) => {
     if (!state.signedInEmail) {
       return fail(route, { status: 401, code: "AUTHENTICATION_REQUIRED", message: "需要登录。" });

@@ -13,6 +13,7 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Channel;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelHit;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelResults;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.RankedChannel;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
@@ -20,6 +21,7 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.QaModelCalls;
 import io.github.iy88.project2.qa.QaGenerationOptions;
+import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.GenerationStage;
@@ -63,8 +65,31 @@ final class GenerationWorkerChainFixture {
     private static final String SUFFIX_START = "The next paragraph starts here.";
     private static final String SUFFIX_END = "This line is generated after reconnect.";
     static final String SUFFIX = SUFFIX_START + "\n" + SUFFIX_END;
-    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
+    static final Map<String, String> MODEL_SETTINGS = Map.ofEntries(
+            Map.entry("DASHSCOPE_GENERAL_MODEL", "general-model"),
+            Map.entry("DASHSCOPE_RERANKER_MODEL", "rerank-model"),
+            Map.entry("LLM_CONTEXT_LIMIT_TOKENS", "10000"),
+            Map.entry("LLM_INPUT_LIMIT_TOKENS", "8000"),
+            Map.entry("LLM_MAX_OUTPUT_TOKENS", "200"),
+            Map.entry("LLM_THINKING_INPUT_LIMIT_TOKENS", "8000"),
+            Map.entry("QA_PLAN_MAX_SUBQUERIES", "4"),
+            Map.entry("QA_PLAN_MAX_INPUT_TOKENS", "2048"),
+            Map.entry("QA_PLAN_MAX_OUTPUT_TOKENS", "200"),
+            Map.entry("QA_PLAN_TIMEOUT_MS", "15000"),
+            Map.entry("QA_RERANK_MIN_SCORE", "0.60"),
+            Map.entry("QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED", "false"),
+            Map.entry("QA_HISTORY_VECTOR_WEIGHT", "0.0"),
+            Map.entry("APP_LLM_QUOTA_PRICING_VERSION", "price-test"));
+    static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = configuredOptions();
+
+    private static QaGenerationOptions.Resolved configuredOptions() {
+        var environment = new org.springframework.mock.env.MockEnvironment();
+        MODEL_SETTINGS.forEach(environment::setProperty);
+        var settings = QaGenerationBridgeSettings.fromEnvironment(environment);
+        var options = new QaGenerationOptions.Policy(settings.optionsVersion(), true,
+                QaGenerationOptions.Policy.dashScopeVerified().supportedThinkingLevels());
+        return QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(), options);
+    }
 
     private final Instant now = Instant.now();
     private final QaGenerationRepository generations = mock(QaGenerationRepository.class);
@@ -378,9 +403,11 @@ final class GenerationWorkerChainFixture {
             callCount.incrementAndGet();
             ProviderReply reply;
             try {
+                Instant sentAt = Instant.now();
                 ProviderInvocation invocation = new ProviderInvocation(call.callId(), call.taskId(),
                         call.itemId(), call.answerVersionId(), call.provider(), call.model(),
-                        call.operation(), call.purpose(), Instant.now(), call.deadline(), () -> { });
+                        call.operation(), call.purpose(), sentAt, call.deadline(), () -> { }, () -> { },
+                        new ModelDispatchTiming(call.purpose(), sentAt, sentAt));
                 reply = callback.invoke(invocation);
             } catch (Exception failure) {
                 reply = ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN");

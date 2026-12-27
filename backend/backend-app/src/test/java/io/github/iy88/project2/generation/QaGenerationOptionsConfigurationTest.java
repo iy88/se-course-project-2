@@ -14,12 +14,30 @@ class QaGenerationOptionsConfigurationTest {
     private final QaGenerationOptionsConfiguration configuration =
             new QaGenerationOptionsConfiguration();
 
+    private MockEnvironment configured() {
+        return new MockEnvironment()
+                .withProperty("DASHSCOPE_GENERAL_MODEL", "qwen3.8-flash")
+                .withProperty("DASHSCOPE_RERANKER_MODEL", "rerank-test")
+                .withProperty("LLM_CONTEXT_LIMIT_TOKENS", "32000")
+                .withProperty("LLM_INPUT_LIMIT_TOKENS", "24000")
+                .withProperty("LLM_MAX_OUTPUT_TOKENS", "4000")
+                .withProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "2562")
+                .withProperty("APP_LLM_QUOTA_PRICING_VERSION", "price-test")
+                .withProperty("LLM_THINKING_INPUT_LIMIT_TOKENS", "24000")
+                .withProperty("QA_PLAN_MAX_SUBQUERIES", "4")
+                .withProperty("QA_PLAN_MAX_INPUT_TOKENS", "2048")
+                .withProperty("QA_PLAN_MAX_OUTPUT_TOKENS", "256")
+                .withProperty("QA_PLAN_TIMEOUT_MS", "15000")
+                .withProperty("QA_RERANK_MIN_SCORE", "0.60")
+                .withProperty("QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED", "false")
+                .withProperty("QA_HISTORY_VECTOR_WEIGHT", "0.0");
+    }
+
     @Test
     void verifiedDashScopeModelExposesThinkingLevelsAndAllowsRewrite() {
-        QaGenerationOptions.Policy policy = configuration.qaGenerationOptionsPolicy(
-                new MockEnvironment().withProperty("DASHSCOPE_GENERAL_MODEL", "qwen3.8-flash"));
+        var policy = configuration.qaGenerationOptionsPolicy(configured());
 
-        assertThat(policy.version()).isEqualTo("qa-generation-options-v2");
+        assertThat(policy.version()).startsWith("qa-generation-options-v2:qwen3.8-flash:");
         assertThat(policy.queryRewriteSupported()).isTrue();
         assertThat(policy.supportedThinkingLevels())
                 .containsExactlyInAnyOrder(QaGenerationOptions.ThinkingLevel.values());
@@ -27,19 +45,12 @@ class QaGenerationOptionsConfigurationTest {
     }
 
     @Test
-    void unverifiedModelConfigurationDoesNotClaimExplicitThinkingLevels() {
-        QaGenerationOptions.Policy missing = configuration.qaGenerationOptionsPolicy(new MockEnvironment());
-        QaGenerationOptions.Policy other = configuration.qaGenerationOptionsPolicy(
-                new MockEnvironment().withProperty("DASHSCOPE_GENERAL_MODEL", "other-model"));
-
-        for (QaGenerationOptions.Policy policy : new QaGenerationOptions.Policy[] {missing, other}) {
-            assertThat(policy.queryRewriteSupported()).isTrue();
-            assertThat(policy.supportedThinkingLevels()).isEmpty();
-            assertThat(policy.supportedThinkingLevelNames()).isEmpty();
-            assertThatThrownBy(() -> QaGenerationOptions.resolve(null, policy))
-                    .isInstanceOf(QaGenerationOptions.UnsupportedOptionException.class)
-                    .hasMessageContaining("MEDIUM");
-        }
+    void requiresModelSettingsBeforeIssuingAVersionedPolicy() {
+        assertThatThrownBy(() -> configuration.qaGenerationOptionsPolicy(new MockEnvironment()))
+                .hasMessageContaining("DASHSCOPE_GENERAL_MODEL");
+        assertThatThrownBy(() -> configuration.qaGenerationOptionsPolicy(configured()
+                .withProperty("LLM_THINKING_INPUT_LIMIT_TOKENS", "")))
+                .hasMessageContaining("LLM_THINKING_INPUT_LIMIT_TOKENS");
     }
 
     @Test

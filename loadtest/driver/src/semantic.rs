@@ -64,13 +64,13 @@ pub fn graph(body: &Value, course: Option<&str>) -> Outcome<()> {
   Ok(())
 }
 
-pub fn search(items: &[Value]) -> Outcome<()> {
+pub fn search(items: &[Value], keyword: &str) -> Outcome<()> {
   if items.is_empty() {
     return Err("NO_SEMANTIC_RESULT".into());
   }
   for node in items {
     id_field(node, "courseId")?;
-    if !field(node, "title")?.contains("选课") {
+    if !field(node, "title")?.contains(keyword) {
       return Err("UNEXPECTED_NODE_TITLE".into());
     }
   }
@@ -134,9 +134,13 @@ mod tests {
   }
 
   #[test]
-  fn node_search_requires_seed_title_hits() {
-    search(&[json!({"courseId":A,"title":"校园选课"})]).unwrap();
-    assert!(search(&[]).is_err());
-    assert!(search(&[json!({"courseId":A,"title":"城市热岛"})]).is_err());
+  fn node_search_requires_every_title_to_match_the_requested_term() {
+    let nodes = [
+      json!({"courseId":A,"title":"分布函数"}),
+      json!({"courseId":B,"title":"特征函数"}),
+    ];
+    search(&nodes, "函数").unwrap();
+    assert!(search(&[], "函数").is_err());
+    assert!(search(&nodes, "分布").is_err());
   }
 }

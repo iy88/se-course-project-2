@@ -35,18 +35,12 @@ public final class Recorder {
             "(?i)[a-z][a-z0-9+.-]*://|www\\.|[\\w.+-]+@[\\w.-]+|\\[cite:|<[^>]*>|"
             + "(?:api[-_ ]?key|access[-_ ]?token|authorization|bearer|password|secret|密码|密钥|令牌)|"
             + "[a-z0-9_+/=-]{24,}");
-    static final String QUESTION = "如何测量校园不同地面的温度差？";
-    static final String PRIMARY_DOCUMENT = "校园微气候调查：比较草地、沥青和混凝土的表面温度。";
-    static final String CONTROL_DOCUMENT = "对照测量时保持仪器高度、时段、光照条件和测点数量一致。";
-    static final String ANSWER = """
-            选择校园里的草地、沥青路面和混凝土广场作为测区。每种地面选三个测点，记录地面材质、是否有遮阴以及周围植被情况。
-
-            使用同一支红外测温仪，在相近的时段采集数据。保持测量距离和角度一致，每个测点重复测量三次，记录读数和测量时间。晴天与阴天的数据分开整理。
-
-            先计算每类地面的平均表面温度，再比较同一时段的温差。绘制温度随时间变化的折线图，并在结论中说明天气、遮阴和测量误差可能带来的影响。""";
-    static final String PLAN = """
-            {"subqueries":[{"query":"校园微气候 地面温度测量","facts":["不同地面温度的对照测量方法"]}]}""";
-    static final String TITLE = "校园地面温差调查";
+    static final String QUESTION = ReplayPrompts.read("question.txt");
+    static final String PRIMARY_DOCUMENT = ReplayPrompts.read("primary-document.txt");
+    static final String CONTROL_DOCUMENT = ReplayPrompts.read("control-document.txt");
+    static final String ANSWER = ReplayPrompts.read("answer.txt");
+    static final String PLAN = ReplayPrompts.read("plan.txt");
+    static final String TITLE = ReplayPrompts.read("title.txt");
 
     private Recorder() {
     }
@@ -127,9 +121,8 @@ public final class Recorder {
             String model, String rerankModel, String embeddingModel, int dimensions, Consumer<String> report) {
         report.accept("answer");
         ReplayProfile.Stream answer = stream(capture, model, List.of(
-                Message.system("你是学习辅导老师。使用所给公开材料回答问题，写三段简短的中文说明。"
-                        + "直接输出纯文本回答，不要链接、引用标记、标题或代码块。"),
-                Message.user("公开材料：\n" + PRIMARY_DOCUMENT + "\n" + CONTROL_DOCUMENT + "\n\n问题：" + QUESTION)),
+                Message.system(ReplayPrompts.read("record-system.txt")),
+                Message.user(ReplayPrompts.question(PRIMARY_DOCUMENT, CONTROL_DOCUMENT, QUESTION))),
                 384, Recorder::safeAnswer);
         report.accept("plan");
         ReplayProfile.Stream plan = stream(capture, model, copyMessages(PLAN), 128,
@@ -149,7 +142,7 @@ public final class Recorder {
     }
 
     private static List<Message> copyMessages(String expected) {
-        return List.of(Message.system("Copy the user's public example verbatim. Output the example only, with no preface or code fence."),
+        return List.of(Message.system(ReplayPrompts.read("copy-system.txt")),
                 Message.user(expected));
     }
 
@@ -183,7 +176,7 @@ public final class Recorder {
     private static ReplayProfile.Ranking rank(GenerationProvider provider, String model) {
         long start = System.nanoTime();
         var result = provider.rerank(new RerankRequest(model, QUESTION, List.of(
-                PRIMARY_DOCUMENT, CONTROL_DOCUMENT, "图书馆借阅通知"), 3));
+                PRIMARY_DOCUMENT, CONTROL_DOCUMENT, ReplayPrompts.read("decoy.txt")), 3));
         int delay = elapsed(start, System.nanoTime());
         var indices = new HashSet<Integer>();
         if (!validId(result.providerRequestId()) || result.items().size() != 3

@@ -28,7 +28,7 @@ export default defineConfig({
     env: {
       PROJECT2_DEV_HOST: "127.0.0.1",
       PROJECT2_DEV_PORT: String(port),
-      APP_BACKEND_PORT: process.env.PLAYWRIGHT_BACKEND_PORT ?? "18080",
+      APP_BACKEND_PORTS: process.env.PLAYWRIGHT_BACKEND_PORT ?? "18080",
     },
     reuseExistingServer: false,
   },

@@ -16,15 +16,14 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  controlPort,
   host,
   logFile,
   readSupervisorSettings,
   root,
-  spaPorts,
   stateDirectory,
   tokenFile,
 } from "./config.mjs";
+import { controlPort, spaPorts } from "./ports.mjs";
 
 const STOPPED = 3;
 const startupTimeout = 60_000;
@@ -74,7 +73,7 @@ function createServices(settings, envFile) {
   }));
   const spaEnvironment = { ...process.env };
   delete spaEnvironment.APP_ROLE;
-  delete spaEnvironment.APP_BACKEND_PORTS;
+  delete spaEnvironment.APP_BACKEND_PORT;
   const spaServices = Object.entries(spaPorts).map(([name, port]) => ({
     name,
     cwd: resolve(root, "frontend/apps", name),
@@ -86,7 +85,6 @@ function createServices(settings, envFile) {
       ...spaEnvironment,
       PROJECT2_DEV_HOST: host,
       PROJECT2_DEV_PORT: String(port),
-      APP_BACKEND_PORT: String(apiPorts[0]),
       APP_BACKEND_PORTS: apiPorts.join(","),
     },
   }));

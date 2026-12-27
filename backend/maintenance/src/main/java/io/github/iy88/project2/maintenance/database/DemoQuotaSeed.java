@@ -3,6 +3,7 @@ package io.github.iy88.project2.maintenance.database;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
+import java.util.Properties;
 
 /** Sets up the demo quota policy within the seed transaction. */
 final class DemoQuotaSeed {
@@ -10,25 +11,14 @@ final class DemoQuotaSeed {
 
     static void ensureQuotaPolicy(DemoContext ctx) {
         var values = ctx.external.values();
-        List<String> keys = List.of("APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT",
-                "APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT", "APP_LLM_QUOTA_PRICING_VERSION");
-        if (keys.stream().noneMatch(key -> values.getProperty(key) != null)) {
-            return;
-        }
+        String pricingVersion = required(values, "APP_LLM_QUOTA_PRICING_VERSION");
+        BigDecimal sevenDay = quotaLimit(values, "APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT");
+        BigDecimal fiveHour = quotaLimit(values, "APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT");
         Integer existing = ctx.jdbc.queryForObject("SELECT count(*) FROM public.llm_quota_policy",
                 Integer.class);
         if (existing != null && existing > 0) {
             return;
         }
-        String pricingVersion = values.getProperty("APP_LLM_QUOTA_PRICING_VERSION");
-        if (pricingVersion == null || pricingVersion.isBlank()) {
-            throw new IllegalArgumentException("APP_LLM_QUOTA_PRICING_VERSION must be configured");
-        }
-        pricingVersion = pricingVersion.trim();
-        BigDecimal sevenDay = quotaLimit(values.getProperty("APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT"),
-                "APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT", "150");
-        BigDecimal fiveHour = quotaLimit(values.getProperty("APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT"),
-                "APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT", "30");
         int inserted = ctx.insert("""
                 INSERT INTO public.llm_quota_policy (
                     singleton, seven_day_cost_limit, five_hour_cost_limit, cost_unit, pricing_version,
@@ -74,8 +64,16 @@ final class DemoQuotaSeed {
         }
     }
 
-    private static BigDecimal quotaLimit(String raw, String key, String fallback) {
-        String value = raw == null || raw.isBlank() ? fallback : raw.trim();
+    private static String required(Properties values, String key) {
+        String raw = values.getProperty(key);
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException(key + " must be configured");
+        }
+        return raw.trim();
+    }
+
+    private static BigDecimal quotaLimit(Properties values, String key) {
+        String value = required(values, key);
         BigDecimal parsed;
         try {
             parsed = new BigDecimal(value).setScale(6, RoundingMode.UNNECESSARY);

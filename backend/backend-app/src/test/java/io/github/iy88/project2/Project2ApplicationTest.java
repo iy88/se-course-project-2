@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Answers;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
@@ -48,8 +49,30 @@ import tools.jackson.databind.json.JsonMapper;
         "DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/api/v1",
         "DASHSCOPE_API_KEY=synthetic",
         "DASHSCOPE_EMBEDDING_MODEL=synthetic",
+        "DASHSCOPE_GENERAL_MODEL=qwen3.8-flash",
+        "DASHSCOPE_RERANKER_MODEL=rerank-test",
+        "LLM_CONTEXT_LIMIT_TOKENS=32000",
+        "LLM_INPUT_LIMIT_TOKENS=24000",
+        "LLM_MAX_OUTPUT_TOKENS=4000",
+        "LLM_VERIFIED_IMAGE_TOKEN_BOUND=2562",
+        "APP_LLM_QUOTA_PRICING_VERSION=price-test",
+        "APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT=150",
+        "APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT=30",
+        "APP_LLM_QUOTA_EMBEDDING_INPUT_CREDITS_PER_MILLION_TOKENS=15.625",
+        "APP_LLM_QUOTA_RERANKER_INPUT_CREDITS_PER_MILLION_TOKENS=62.5",
+        "APP_LLM_QUOTA_GENERAL_INPUT_CREDITS_PER_MILLION_TOKENS=100",
+        "APP_LLM_QUOTA_GENERAL_OUTPUT_CREDITS_PER_MILLION_TOKENS=337.5",
+        "APP_LLM_QUOTA_GENERAL_CACHE_HIT_CREDITS_PER_MILLION_TOKENS=12.5",
+        "LLM_THINKING_INPUT_LIMIT_TOKENS=24000",
+        "QA_PLAN_MAX_SUBQUERIES=4",
+        "QA_PLAN_MAX_INPUT_TOKENS=2048",
+        "QA_PLAN_MAX_OUTPUT_TOKENS=256",
+        "QA_PLAN_TIMEOUT_MS=15000",
+        "QA_RERANK_MIN_SCORE=0.60",
+        "QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED=false",
+        "QA_HISTORY_VECTOR_WEIGHT=0.0",
         "EMBEDDING_DIMENSIONS=3",
-        "EMBEDDING_CALL_TIMEOUT_MS=500",
+        "EMBEDDING_CALL_TIMEOUT_MS=500", "EMBEDDING_SEND_WINDOW_MS=5000",
         "EMBEDDING_QUOTA_GROUP=test",
         "EMBEDDING_REQUESTS_PER_MINUTE=10",
         "EMBEDDING_INPUT_UNITS_PER_MINUTE=1000",
@@ -58,6 +81,19 @@ import tools.jackson.databind.json.JsonMapper;
         "DATABASE_USERNAME=unused",
         "DATABASE_PASSWORD=placeholder",
         "REDIS_URL=redis://example.invalid:6379",
+        "QA_MQ_SHARD_COUNT=1",
+        "API_DATABASE_POOL_MAX_SIZE=16",
+        "DATABASE_POOL_MIN_IDLE=2",
+        "DATABASE_POOL_CONNECTION_TIMEOUT_MS=10000",
+        "DATABASE_POOL_MAX_LIFETIME_MS=1800000",
+        "DATABASE_POOL_LEAK_DETECTION_THRESHOLD_MS=0",
+        "QA_SSE_MAX_CONCURRENT_READS=2",
+        "QA_STREAM_BATCH_MAX_MS=100",
+        "QA_STREAM_BATCH_MAX_BYTES=8192",
+        "QA_STREAM_BATCH_MAX_ITEMS=32",
+        "QA_SSE_HEARTBEAT_SECONDS=15",
+        "QA_SSE_MAX_PENDING_BYTES=524288",
+        "QA_SSE_CATCHUP_LIMIT=100",
         "REDIS_NAMESPACE=project2:test"
 })
 @ActiveProfiles({"prod", "sk05-gateway-test"})
@@ -72,6 +108,9 @@ class Project2ApplicationTest {
 
     @MockitoBean
     HikariDataSource dataSource;
+
+    @MockitoBean(name = "llmQuotaPolicyBootstrap")
+    ApplicationRunner quotaBootstrap;
 
     @MockitoBean(answers = Answers.RETURNS_DEEP_STUBS)
     StatefulRedisConnection<String, String> redisConnection;

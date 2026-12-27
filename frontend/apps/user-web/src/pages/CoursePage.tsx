@@ -8,6 +8,7 @@ import { CourseMaterials } from "../components/reading/CourseMaterials";
 import { TocColumn } from "../components/reading/CourseToc";
 import { ReadingFeedbackButton, ReadingHeader } from "../components/reading/ReadingHeader";
 import { ReadingLink } from "../components/reading/ReadingLink";
+import { CourseFavorite, PracticeLink } from "../features/practice/PracticeActions";
 import { QaEntryLink } from "../features/qa/QaEntryLink";
 import { VisitNotice } from "../components/reading/VisitNotice";
 import { RetryPanel } from "../components/StatusPanel";
@@ -87,6 +88,8 @@ export function CoursePage({ courseId }: { courseId: string }) {
           outline.data ? (
             <>
               <LearningEntry courseId={courseId} position={position} />
+              {detail.data?.hasPractice && <PracticeLink courseId={courseId} />}
+              <CourseFavorite courseId={courseId} />
               <QaEntryLink courseId={courseId} />
               {contentId ? (
                 <ReadingFeedbackButton

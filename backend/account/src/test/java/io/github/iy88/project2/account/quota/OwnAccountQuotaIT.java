@@ -10,6 +10,7 @@ import io.github.iy88.project2.account.quota.AccountQuotaViews.QuotaWindowState;
 import io.github.iy88.project2.account.quota.AccountQuotaViews.SelfView;
 import io.github.iy88.project2.account.quota.AccountQuotaViews.Window;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 
 import java.io.IOException;
@@ -62,7 +63,8 @@ class OwnAccountQuotaIT {
     @BeforeEach
     void setUp() {
         truncateQuota();
-        service = new AccountQuotaService(jdbc, new DataSourceTransactionManager(source), clock);
+        service = new AccountQuotaService(jdbc, new DataSourceTransactionManager(source),
+                request -> ModelCosting.INPUT_ONLY, "price-v1", clock);
         service.bootstrapPolicy(new QuotaPolicySettings(new BigDecimal("10"), new BigDecimal("5"), "price-v1"));
         quota = new OwnAccountQuota(jdbc);
     }

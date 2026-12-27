@@ -3,7 +3,6 @@ package io.github.iy88.project2.account.quota;
 import io.github.iy88.project2.account.kernel.AccountLifecycleFailure;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
-import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -42,23 +41,15 @@ public class AccountQuotaService implements ModelBudgetPort {
     private final Function<AuthorizationRequest, ModelCosting.Rates> tokenRates;
     private final RowMapper<QuotaPolicy> policyMapper;
 
-    public AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions) {
-        this(jdbc, transactions, AccountQuotaService::defaultTokenRates);
-    }
-
-    public AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions,
-            Function<AuthorizationRequest, ModelCosting.Rates> tokenRates) {
-        this(jdbc, transactions, tokenRates, null);
-    }
-
     public AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions,
             Function<AuthorizationRequest, ModelCosting.Rates> tokenRates, String pricingVersion) {
         this(jdbc, transactions, tokenRates, pricingVersion, () -> required(jdbc.queryForObject(
                 "SELECT clock_timestamp()", (row, index) -> row.getTimestamp(1).toInstant())));
     }
 
-    public AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions, Clock clock) {
-        this(jdbc, transactions, AccountQuotaService::defaultTokenRates, null, Objects.requireNonNull(clock)::instant);
+    public AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions,
+            Function<AuthorizationRequest, ModelCosting.Rates> tokenRates, String pricingVersion, Clock clock) {
+        this(jdbc, transactions, tokenRates, pricingVersion, Objects.requireNonNull(clock)::instant);
     }
 
     private AccountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions,
@@ -67,8 +58,11 @@ public class AccountQuotaService implements ModelBudgetPort {
         this.transactions = new TransactionTemplate(Objects.requireNonNull(transactions));
         this.time = time;
         this.tokenRates = Objects.requireNonNull(tokenRates);
-        // Rates and version belong to the same deployment. The stored version is the bootstrap fallback.
-        this.policyMapper = (row, index) -> AccountQuotaRows.mapPolicy(row, pricingVersion);
+        if (pricingVersion == null || pricingVersion.isBlank()) {
+            throw new IllegalArgumentException("pricingVersion must be configured");
+        }
+        String version = pricingVersion.trim();
+        this.policyMapper = (row, index) -> AccountQuotaRows.mapPolicy(row, version);
     }
 
     // ---- policy lifecycle and reset ---------------------------------------------------------
@@ -276,10 +270,11 @@ public class AccountQuotaService implements ModelBudgetPort {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Budget authorization requires a transaction");
         }
-        Optional<QuotaPolicy> policyRow = lockPolicy("SHARE");
+        QuotaPolicy policy = lockPolicy("SHARE")
+                .orElseThrow(() -> new IllegalStateException("LLM quota policy is not initialized"));
         Actor actor = request.actor();
         if (actor.type() == ActorType.SYSTEM || actor.type() == ActorType.ANONYMOUS) {
-            return new Authorized(exemptAuthorization(request, BudgetMode.SYSTEM_EXEMPT, null, policyRow));
+            return new Authorized(exemptAuthorization(request, BudgetMode.SYSTEM_EXEMPT, null, policy));
         }
         AccountRole role = accountRole(actor.accountId());
         if (role == null || !"ENABLED".equals(role.accountStatus())) {
@@ -287,13 +282,11 @@ public class AccountQuotaService implements ModelBudgetPort {
         }
         if ("ADMIN".equals(role.role())) {
             return new Authorized(exemptAuthorization(request, BudgetMode.ADMIN_EXEMPT, actor.accountId(),
-                    policyRow));
+                    policy));
         }
         if (!"STUDENT".equals(role.role()) && !"TEACHER".equals(role.role())) {
             throw new IllegalStateException("Budget account role is invalid");
         }
-        QuotaPolicy policy = policyRow.orElseThrow(
-                () -> new IllegalStateException("LLM quota policy is not initialized"));
         StateRow state = currentAuthorizationState(actor.accountId(), policy);
         Instant now = time.get();
         Instant sendBefore = effectiveSendBefore(request);
@@ -746,11 +739,6 @@ public class AccountQuotaService implements ModelBudgetPort {
         return Math.max(1L, (millis + 999L) / 1000L);
     }
 
-    private static ModelCosting.Rates defaultTokenRates(AuthorizationRequest request) {
-        return request.operation() == ModelUsagePort.Operation.GENERATION
-                ? ModelCosting.GENERATION : ModelCosting.INPUT_ONLY;
-    }
-
     private static BigDecimal estimateCost(AuthorizationRequest request, ModelCosting.Rates rates) {
         if (request.estimatedTokens() > 0) {
             return rates.estimate(request.estimatedTokens());
@@ -760,15 +748,10 @@ public class AccountQuotaService implements ModelBudgetPort {
     }
 
     private Authorization exemptAuthorization(AuthorizationRequest request, BudgetMode mode, UUID accountId,
-            Optional<QuotaPolicy> policy) {
-        String pricingVersion = policy.map(QuotaPolicy::pricingVersion)
-                .orElseGet(() -> request.pricingVersion() == null || request.pricingVersion().isBlank()
-                        ? "unpriced" : request.pricingVersion());
+            QuotaPolicy policy) {
         ModelCosting.Rates rates = tokenRates.apply(request);
-        BigDecimal estimatedCost = policy.isPresent() ? estimateCost(request, rates) : null;
-        return new Authorization(request.attemptId(), mode, true, accountId, pricingVersion, null,
-                policy.map(QuotaPolicy::configRevision).orElse(0L),
-                policy.map(QuotaPolicy::globalResetEpoch).orElse(0L), 0L, null, null, estimatedCost,
+        return new Authorization(request.attemptId(), mode, true, accountId, policy.pricingVersion(), null,
+                policy.configRevision(), policy.globalResetEpoch(), 0L, null, null, estimateCost(request, rates),
                 time.get(), effectiveSendBefore(request), rates);
     }
 

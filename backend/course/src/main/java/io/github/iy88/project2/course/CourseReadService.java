@@ -58,7 +58,8 @@ public class CourseReadService extends CourseSupport {
         var types = active.values().stream().map(MaterialPorts.ActiveMaterial::mediaType)
                 .filter(Objects::nonNull).distinct().sorted().toList();
         return new CourseViews.CourseDetail(course.id, content.id, content.name, content.intro,
-                chapterViews(content.id), List.copyOf(items.subList(from, to)), null, items.size(), types);
+                chapterViews(content.id), List.copyOf(items.subList(from, to)), null, items.size(), types,
+                repo.hasPractice(content.id, null));
     }
 
     private Map<UUID, MaterialPorts.ActiveMaterial> activeMaterials(List<UUID> ids) {
@@ -125,7 +126,8 @@ public class CourseReadService extends CourseSupport {
         CourseViews.Neighbor next = target.next == null ? null
                 : new CourseViews.Neighbor(target.next.section.sectionId, target.next.section.title);
         return new CourseViews.SectionBody(course.id, content.id, sectionId, target.section.title,
-                target.chapter.title, target.section.bodyMarkdown, references, required, prev, next);
+                target.chapter.title, target.section.bodyMarkdown, references, required, prev, next,
+                repo.hasPractice(content.id, sectionId));
     }
 
     static long prefetchBytes(String body, List<CourseViews.SectionReferenceView> references) {

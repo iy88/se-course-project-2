@@ -306,6 +306,13 @@ class StreamPersistenceIT {
         }
     }
 
+    @Test
+    void changingOnlyThePracticeKeyArchivesAnUnansweredSessionBeforeAdmission() throws Exception {
+        try (var probe = new QaPublicationProbe(source)) {
+            probe.checkPracticeReplacement();
+        }
+    }
+
     static void seedCompleted(UUID session, UUID answer, UUID actor, UUID course, UUID material, SectionRef ref) {
         transactions.executeWithoutResult(status -> {
             fixtureSession(session, UUID.randomUUID(), answer);

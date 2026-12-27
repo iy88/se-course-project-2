@@ -37,6 +37,8 @@ const allowedTokenTypes = new Set([
   "code",
   "escape",
   "material",
+  "inlineFormula",
+  "blockFormula",
 ]);
 
 const unsupportedLabels: Record<string, string> = {

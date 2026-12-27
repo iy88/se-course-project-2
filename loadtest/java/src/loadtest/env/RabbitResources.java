@@ -39,7 +39,7 @@ final class RabbitResources {
                 RunConfiguration.required(runtime, "RABBITMQ_PUBLISHER_PASSWORD"),
                 RunConfiguration.required(runtime, "RABBITMQ_CONSUMER_USERNAME"),
                 RunConfiguration.required(runtime, "RABBITMQ_CONSUMER_PASSWORD"),
-                Integer.parseInt(runtime.getProperty("QA_MQ_SHARD_COUNT", "1"))));
+                Integer.parseInt(RunConfiguration.required(runtime, "QA_MQ_SHARD_COUNT"))));
     }
 
     private RabbitResources(MessagingSettings settings) {

@@ -6,6 +6,7 @@ import type { CourseDraftView } from "./api";
 import { BindingsPanel } from "./BindingsPanel";
 import { courseErrorMessage } from "./messages";
 import { MetadataEditor } from "./MetadataEditor";
+import { PracticeEditor } from "./PracticeEditor";
 import { ReviewPanel } from "./ReviewPanel";
 import { UnsavedChangesDialog, useUnsavedSectionGuard } from "./sectionNavigationGuard";
 import { StructureEditor } from "./StructureEditor";
@@ -18,6 +19,7 @@ const tabs: { id: DraftTab; label: string }[] = [
   { id: "structure", label: "目录结构" },
   { id: "taxonomy", label: "分类与标签" },
   { id: "bindings", label: "资料绑定" },
+  { id: "practice", label: "课程与小节练习" },
   { id: "review", label: "审核与发布" },
 ];
 
@@ -91,6 +93,7 @@ function DraftPanels({
   onMetadataDirtyChange,
   onStructureDirtyChange,
   onTaxonomyDirtyChange,
+  onPracticeDirtyChange,
 }: {
   courseId: string;
   draft: CourseDraftView;
@@ -102,6 +105,7 @@ function DraftPanels({
   onRefresh: () => Promise<unknown>;
   onMetadataDirtyChange: (dirty: boolean) => void;
   onStructureDirtyChange: (dirty: boolean) => void;
+  onPracticeDirtyChange: (dirty: boolean) => void;
   onTaxonomyDirtyChange: (dirty: boolean) => void;
 }) {
   return (
@@ -150,6 +154,18 @@ function DraftPanels({
           onRefresh={onRefresh}
         />
       </div>
+      {tab === "practice" && (
+        <div role="tabpanel">
+          <PracticeEditor
+            key={resetToken}
+            draft={draft}
+            revision={currentRevision}
+            onSaved={onSaved}
+            onRefresh={onRefresh}
+            onDirtyChange={onPracticeDirtyChange}
+          />
+        </div>
+      )}
       <div role="tabpanel" hidden={tab !== "review"}>
         <ReviewPanel
           courseId={courseId}
@@ -178,6 +194,7 @@ export function CourseDraftEditor({
     metadata: false,
     structure: false,
     taxonomy: false,
+    practice: false,
   });
   const [resetToken, setResetToken] = useState(0);
   const reportDirty = useCallback((tab: keyof typeof dirtyTabs, dirty: boolean) => {
@@ -195,7 +212,12 @@ export function CourseDraftEditor({
     (dirty: boolean) => reportDirty("taxonomy", dirty),
     [reportDirty],
   );
-  const anyDirty = dirtyTabs.metadata || dirtyTabs.structure || dirtyTabs.taxonomy;
+  const onPracticeDirtyChange = useCallback(
+    (dirty: boolean) => reportDirty("practice", dirty),
+    [reportDirty],
+  );
+  const anyDirty =
+    dirtyTabs.practice || dirtyTabs.metadata || dirtyTabs.structure || dirtyTabs.taxonomy;
   const blocker = useUnsavedSectionGuard(anyDirty);
   if (draftQuery.isPending) {
     return <LoadingScreen label="正在加载课程草稿…" />;
@@ -227,15 +249,17 @@ export function CourseDraftEditor({
         resetToken={resetToken}
         onSaved={saved}
         onRefresh={refreshDraft}
+        onPracticeDirtyChange={onPracticeDirtyChange}
         onMetadataDirtyChange={onMetadataDirtyChange}
         onStructureDirtyChange={onStructureDirtyChange}
         onTaxonomyDirtyChange={onTaxonomyDirtyChange}
       />
       {blocker.status === "blocked" ? (
         <UnsavedChangesDialog
-          description="离开页面后，未保存的课程信息、目录结构或分类标签将丢失。"
+          description="离开页面后，未保存的课程信息、目录结构、练习或分类标签将丢失。"
           onCancel={blocker.reset}
           onConfirm={() => {
+            setDirtyTabs({ metadata: false, structure: false, taxonomy: false, practice: false });
             setResetToken((current) => current + 1);
             blocker.proceed();
           }}

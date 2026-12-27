@@ -18,7 +18,11 @@ import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaPorts.OriginType;
 import io.github.iy88.project2.qa.access.QaSourceAccess;
+import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity.TaskState;
+import io.github.iy88.project2.qa.rag.RagPipeline;
+import io.github.iy88.project2.qa.stream.QaPublicationProbe;
+import io.github.iy88.project2.qa.stream.QaPublicationProbe.PracticeCourse;
 import io.github.iy88.project2.qa.stream.StreamEvents;
 import io.github.iy88.project2.search.SearchIndex;
 import io.github.iy88.project2.search.SearchProjection;
@@ -51,12 +55,16 @@ final class QaScopeMatrix {
     private static final String FIRST = "FirstBodyOnly";
     private static final String SECOND = "SecondBodyOnly";
     private static final String PUBLIC = "PublicFileOnly";
+    private static final String SIBLING_FILE = "SiblingFileOnly";
+    private static final String OTHER_FILE = "OtherFileOnly";
+    private static final String OTHER_BODY = "OtherBodyOnly";
+    private static final List<String> MARKERS = List.of(FILE, PUBLIC, FIRST, SECOND, SIBLING_FILE, OTHER_FILE, OTHER_BODY);
     private final UUID actor = UUID.randomUUID();
-    private final UUID course = UUID.randomUUID();
-    private final UUID content = UUID.randomUUID();
+    private final UUID course;
+    private final UUID content;
     private final UUID other = UUID.randomUUID();
     private final UUID otherContent = UUID.randomUUID();
-    private final UUID section = UUID.randomUUID();
+    private final UUID section;
     private final UUID sibling = UUID.randomUUID();
     private final UUID material = UUID.randomUUID();
     private final UUID version = UUID.randomUUID();
@@ -64,6 +72,8 @@ final class QaScopeMatrix {
     private final UUID common = UUID.randomUUID();
     private final UUID commonVersion = UUID.randomUUID();
     private final UUID commonFile = UUID.randomUUID();
+    private final FileRef siblingFile = new FileRef();
+    private final FileRef otherFile = new FileRef();
     private final CoursePorts courses = mock(CoursePorts.class);
     private final MaterialPorts materials = mock(MaterialPorts.class,
             withSettings().extraInterfaces(MaterialPorts.CourseActivation.class));
@@ -75,7 +85,13 @@ final class QaScopeMatrix {
     private final List<SearchIndex.Document> documents = new ArrayList<>();
     private final List<CoursePorts.Binding> bindings = new ArrayList<>();
 
-    static void run(String index, SearchProjection projection) {
+    private record FileRef(UUID material, UUID version, UUID file) {
+        FileRef() {
+            this(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        }
+    }
+
+    static void run(String index, SearchProjection projection) throws ClassNotFoundException {
         String url = System.getenv("I02_PG_TEST_URL");
         assumeTrue(url != null && url.matches("jdbc:postgresql://127[.]0[.]0[.]1:[0-9]+/issue81_scope_it"));
         var source = new PGSimpleDataSource();
@@ -83,15 +99,19 @@ final class QaScopeMatrix {
         source.setUser(System.getenv("I02_PG_TEST_USERNAME"));
         source.setPassword(System.getenv("I02_PG_TEST_PASSWORD"));
         Flyway.configure().dataSource(source).load().migrate();
+        var practices = QaPublicationProbe.practiceCourse(source);
         new TransactionTemplate(new DataSourceTransactionManager(source)).executeWithoutResult(tx -> {
             tx.setRollbackOnly();
-            var matrix = new QaScopeMatrix(new JdbcTemplate(source), index, projection);
+            var matrix = new QaScopeMatrix(new JdbcTemplate(source), index, projection, practices);
             matrix.seed();
-            matrix.compare();
+            matrix.compare(practices);
         });
     }
 
-    private QaScopeMatrix(JdbcTemplate jdbc, String index, SearchProjection projection) {
+    private QaScopeMatrix(JdbcTemplate jdbc, String index, SearchProjection projection, PracticeCourse practices) {
+        course = practices.course();
+        content = practices.content();
+        section = practices.section();
         this.jdbc = jdbc;
         this.index = index;
         this.projection = projection;
@@ -124,7 +144,11 @@ final class QaScopeMatrix {
             return new CoursePorts.ActiveProjection(List.of(a, b).stream().filter(c -> ids.contains(c.courseId())).toList(),
                     bindings.stream().filter(item -> ids.contains(item.section().courseId())).toList(), List.of(), List.of());
         });
-        var active = Map.of(material, active(material, version), common, active(common, commonVersion));
+        var active = Map.of(material, active(material, version), common, active(common, commonVersion),
+                siblingFile.material(), active(siblingFile.material(), siblingFile.version()),
+                otherFile.material(), active(otherFile.material(), otherFile.version()));
+        var fileIds = Map.of(material, file, common, commonFile,
+                siblingFile.material(), siblingFile.file(), otherFile.material(), otherFile.file());
         when(materials.activeProjection(any())).thenAnswer(call -> {
             List<UUID> ids = call.getArgument(0);
             return ids.stream().map(active::get).toList();
@@ -132,13 +156,15 @@ final class QaScopeMatrix {
         when(((MaterialPorts.CourseActivation) materials).lockAndValidate(any())).thenAnswer(call -> {
             java.util.Collection<MaterialPorts.ActivationTarget> targets = call.getArgument(0);
             return Optional.of(targets.stream().map(target -> new MaterialPorts.ActivationEvidence(target,
-                    active.get(target.materialId()), material.equals(target.materialId()) ? file : commonFile)).toList());
+                    active.get(target.materialId()), fileIds.get(target.materialId()))).toList());
         });
         add(fileChunk(material, version, file, FILE));
         add(fileChunk(common, commonVersion, commonFile, PUBLIC));
+        add(fileChunk(siblingFile.material(), siblingFile.version(), siblingFile.file(), SIBLING_FILE));
+        add(fileChunk(otherFile.material(), otherFile.version(), otherFile.file(), OTHER_FILE));
         add(body(course, content, section, FIRST));
         add(body(course, content, sibling, SECOND));
-        add(body(other, otherContent, UUID.randomUUID(), "OtherBodyOnly"));
+        add(body(other, otherContent, UUID.randomUUID(), OTHER_BODY));
         projection.write(index, documents);
         projection.refresh(index);
     }
@@ -186,15 +212,16 @@ final class QaScopeMatrix {
                 doc.fields(attempt, GEN, scope, new float[] {0.5f, 0.25f})));
     }
 
-    private void compare() {
+    private void compare(PracticeCourse practices) {
         check(OriginType.DIRECT, null, null, null, FILE, PUBLIC);
         var refs = check(OriginType.COURSE, course, null, null, FILE, PUBLIC, FIRST, SECOND);
         check(OriginType.SECTION, course, section, null, FILE, FIRST);
         check(OriginType.MATERIAL, course, section, version, FILE, FIRST);
         check(OriginType.MATERIAL, course, null, version, FILE, PUBLIC, FIRST, SECOND);
+        checkPractices(practices);
         continueAfterUnbinding();
         check(OriginType.COURSE, course, null, null, PUBLIC, FIRST, SECOND);
-        check(OriginType.COURSE, other, null, null, FILE, "OtherBodyOnly");
+        check(OriginType.COURSE, other, null, null, FILE, OTHER_BODY);
         check(OriginType.DIRECT, null, null, null, FILE, PUBLIC);
         bindings.removeLast();
         check(OriginType.DIRECT, null, null, null, PUBLIC);
@@ -202,6 +229,62 @@ final class QaScopeMatrix {
         var scope = new EvidenceSearchPort.Scope(course, null, null);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> search.restoreSections(scope, refs))
                 .isInstanceOf(EvidenceSearchPort.Unavailable.class);
+    }
+
+    private void checkPractices(PracticeCourse practices) {
+        var exclusive = List.of(
+                new CoursePorts.Binding(UUID.randomUUID(),
+                        new CoursePorts.SectionContext(course, content, sibling), siblingFile.material()),
+                new CoursePorts.Binding(UUID.randomUUID(),
+                        new CoursePorts.SectionContext(other, otherContent, null), otherFile.material()));
+        bindings.addAll(exclusive);
+        check(OriginType.COURSE, other, null, null, FILE, OTHER_BODY, OTHER_FILE);
+        checkPractice(practices.coursePaper(), "Course", false, FILE, PUBLIC, SIBLING_FILE, FIRST, SECOND);
+        checkPractice(practices.courseItem(), "Course", true, FILE, PUBLIC, SIBLING_FILE, FIRST, SECOND);
+        checkPractice(practices.sectionPaper(), "Section", false, FILE, FIRST);
+        checkPractice(practices.sectionItem(), "Section", true, FILE, FIRST);
+        bindings.removeAll(exclusive);
+    }
+
+    private void checkPractice(QaPorts.OriginSnapshot origin, String target, boolean single, String... expected) {
+        // All candidates fit. Ineligible passages must be excluded before ranking, not by the final cutoff.
+        var budget = new RagPipeline.Budget(MARKERS.size(), 4000, 0, 0, 0);
+        var first = new QaModelStageWorkerTest();
+        first.setUp(budget);
+        first.useOrigin(origin);
+        generate(first);
+        checkEvidence(first, target, expected);
+        checkPaper(first.outboundText(), target, single);
+        checkPaper(first.embeddedQueries().getFirst(), target, single);
+        assertThat(first.outboundText()).contains("ScopeMetadata").containsOnlyOnce(target + "SecondStem")
+                .endsWith("Explain X");
+        assertThat(first.outboundText().contains("PracticeSection")).isEqualTo("Section".equals(target));
+
+        String rewrite = String.join(" ", PUBLIC, SIBLING_FILE, SECOND, OTHER_FILE, OTHER_BODY);
+        String plan = JsonMapper.builder().build().writeValueAsString(
+                Map.of("subqueries", List.of(Map.of("query", rewrite))));
+        var next = new QaModelStageWorkerTest();
+        next.continueFrom(origin, first, budget, plan);
+        generate(next);
+        checkEvidence(next, target + " follow-up", expected);
+        checkPaper(next.planningQuestion(), target, single);
+        assertThat(next.embeddedQueries()).contains(rewrite);
+        checkPaper(next.outboundText(), target, single);
+        assertThat(next.outboundText()).startsWith(first.outboundText()).containsOnlyOnce(target + "SecondStem")
+                .endsWith("Explain X again");
+    }
+
+    private static void checkPaper(String text, String target, boolean single) {
+        String otherPaper = "Section".equals(target) ? "Course" : "Section";
+        assertThat(text).contains(target + "SecondStem", target + "SecondA", target + "SecondB")
+                .doesNotContain(otherPaper + "FirstStem", otherPaper + "FirstA", otherPaper + "FirstB",
+                        otherPaper + "SecondStem", otherPaper + "SecondA", otherPaper + "SecondB",
+                        "答案", "answerKey", "answer:", "<answer>", "answer&quot;", "\"answer\"");
+        if (single) {
+            assertThat(text).doesNotContain(target + "FirstStem", target + "FirstA", target + "FirstB");
+        } else {
+            assertThat(text).contains(target + "FirstStem", target + "FirstA", target + "FirstB");
+        }
     }
 
     private void continueAfterUnbinding() {
@@ -215,8 +298,7 @@ final class QaScopeMatrix {
 
         bindings.removeFirst();
         var next = new QaModelStageWorkerTest();
-        next.setUp();
-        next.continueFrom(origin, first);
+        next.continueFrom(origin, first, RagPipeline.Budget.defaults(), null);
         generate(next);
         assertThat(next.rankedTexts()).containsExactlyInAnyOrder(PUBLIC, FIRST, SECOND);
         assertThat(next.outboundText()).startsWith(first.outboundText())
@@ -233,8 +315,13 @@ final class QaScopeMatrix {
         fixture.setUp();
         fixture.useOrigin(origins.verifyOrigin(actor, type, id, from, selected));
         generate(fixture);
+        return checkEvidence(fixture, type.name(), expected);
+    }
+
+    private List<EvidenceSearchPort.SectionRef> checkEvidence(QaModelStageWorkerTest fixture, String type,
+            String... expected) {
         assertThat(fixture.rankedTexts()).as("%s ranking", type).containsExactlyInAnyOrder(expected);
-        for (String marker : List.of(FILE, PUBLIC, FIRST, SECOND, "OtherBodyOnly")) {
+        for (String marker : MARKERS) {
             assertThat(fixture.outboundText().contains(marker)).as("%s outbound %s", type, marker)
                     .isEqualTo(List.of(expected).contains(marker));
         }
@@ -248,9 +335,10 @@ final class QaScopeMatrix {
 
     private void generate(QaModelStageWorkerTest fixture) {
         var worker = fixture.workerWithSearch(search);
-        for (int i = 0; i < 3; i++) {
+        int stages = fixture.initialStage().stage() == GenerationStage.PLAN ? 4 : 3;
+        for (int i = 0; i < stages; i++) {
             var stage = QaModelStageElasticsearchIT.activeStage(fixture);
-            worker.processModel(stage.route(), QaModelStageElasticsearchIT.modelTask(stage));
+            worker.processModel(stage.route(), fixture.modelTask(stage));
             assertThat(stage.taskState()).as("%s", stage.stage()).isEqualTo(TaskState.SUCCEEDED);
             worker.processCompleted(QaModelStageElasticsearchIT.completedReceipt(fixture.generation(), stage));
         }

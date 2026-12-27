@@ -17,7 +17,10 @@ export const shanghaiTime = new Intl.DateTimeFormat("zh-CN", {
   minute: "2-digit",
   hour12: false,
 });
-const credits = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 12 });
+const credits = new Intl.NumberFormat("zh-CN", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 const usagePercent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
 export const stateLabels: Record<string, string> = {
   UNSTARTED: "尚未开始",
@@ -25,9 +28,14 @@ export const stateLabels: Record<string, string> = {
   EXHAUSTED: "已用完",
 };
 
-export function creditText(value: unknown): string {
+export function creditAmount(value: unknown): string {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return "未知";
-  return `${credits.format(value)} credits`;
+  return credits.format(value);
+}
+
+export function creditText(value: unknown): string {
+  const amount = creditAmount(value);
+  return amount === "未知" ? amount : `${amount} credits`;
 }
 
 export function quotaFraction(

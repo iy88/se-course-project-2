@@ -1,22 +1,24 @@
 package io.github.iy88.project2.qa.execution;
 
 import io.github.iy88.project2.redis.RedisAdmissionContinuity;
+import io.github.iy88.project2.redis.RedisAdmissionContinuity.Kind;
 
 /** Atomic operations on a single provider/model hash slot. Server TIME owns all admission windows. */
 final class RedisModelPermitScripts {
     private RedisModelPermitScripts() { }
 
-    static final String ACQUIRE = """
+    // ARGV[3] is the queued purpose. Only reranking passes a request budget in ARGV[9].
+    private static final String INPUT = """
             local budget = KEYS[1]
             local inflight = KEYS[2]
             local continuity = KEYS[3]
             local permit = ARGV[1]
             local tokensArg = ARGV[2]
-            local maxRequests = tonumber(ARGV[3])
             local maxTokens = tonumber(ARGV[4])
             local maxInflight = tonumber(ARGV[5])
-            local amountField = 'tokens'
-            """ + RedisAdmissionContinuity.CHECK + """
+            """;
+
+    private static final String WINDOW = """
             if inflightType == 'zset' then
               redis.call('ZREMRANGEBYSCORE', inflight, '-inf', now)
               local prunedCard = redis.call('ZCARD', inflight)
@@ -42,26 +44,25 @@ final class RedisModelPermitScripts {
             local minute = math.floor(now / windowMs)
             local windowEnd = (minute + 1) * windowMs
             local budgetExpireAt = windowEnd + windowMs
-            local requests = 0
             local used = 0
             local currentMinute = false
             if budgetType == 'hash' then
               currentMinute = redis.call('HGET', budget, 'minute')
             end
             if currentMinute == tostring(minute) then
-              requests = tonumber(redis.call('HGET', budget, 'requests'))
               used = tonumber(redis.call('HGET', budget, 'tokens'))
             else
-              redis.call('HSET', budget, 'minute', tostring(minute), 'requests', '0', 'tokens', '0')
+              redis.call('HSET', budget, 'minute', tostring(minute), 'tokens', '0')
               redis.call('PEXPIREAT', budget, asInt(budgetExpireAt))
               redis.call('HSET', continuity, 'budgetUntil', asInt(budgetExpireAt))
             end
 
+            """;
+
+    private static final String QUEUE = """
             local blocked = tonumber(redis.call('HGET', budget, 'blockedUntil')) or 0
-            local queued = ARGV[8] ~= nil
-            local title = ARGV[8] == 'QA_TITLE'
-            local interval = windowMs / maxRequests
-            local nextAt = tonumber(redis.call('HGET', budget, 'nextAt')) or now
+            local queued = ARGV[3] ~= ''
+            local title = ARGV[3] == 'QA_TITLE'
             local foreground = tonumber(redis.call('HGET', budget, 'foreground')) or 0
             local primary, titles, leases = KEYS[4], KEYS[5], KEYS[6]
             if queued then
@@ -99,17 +100,13 @@ final class RedisModelPermitScripts {
               -- Weighted FIFO, work-conserving when either lane is empty.
               local takeTitle = background and (not front or foreground >= 3)
               local head = takeTitle and background or front
-              local due = nextAt - (math.min(maxInflight, 4) - 1) * interval
               if head ~= permit then
                 return {7, now + 80, 0, 0}
               end
-              if due > now then
-                return {8, math.ceil(due), 0, 0}
-              end
             end
-            if requests + 1 > maxRequests then
-              return {2, windowEnd, 0, 0}
-            end
+            """;
+
+    private static final String CHECK_CAPACITY = """
             if used + tonumber(tokensArg) > maxTokens then
               return {4, windowEnd, 0, 0}
             end
@@ -123,19 +120,20 @@ final class RedisModelPermitScripts {
               return {3, retryAt, 0, 0}
             end
 
+            """;
+
+    private static final String GRANT = """
             if queued then
               redis.call('ZREM', title and KEYS[5] or KEYS[4], permit)
               redis.call('ZREM', KEYS[6], permit)
               -- The estimated amount is bound to this call and expires at the original window boundary.
               redis.call('HSET', KEYS[7], permit, tokensArg)
               redis.call('PEXPIREAT', KEYS[7], asInt(windowEnd))
-              redis.call('HSET', budget, 'nextAt', math.max(now, nextAt) + interval,
-                  'foreground', title and 0 or math.min(3, foreground + 1))
+              redis.call('HSET', budget, 'foreground', title and 0 or math.min(3, foreground + 1))
               if title then
                 redis.call('HSET', budget, 'titlePermit', permit)
               end
             end
-            redis.call('HINCRBY', budget, 'requests', 1)
             redis.call('HINCRBY', budget, 'tokens', tokensArg)
             redis.call('PEXPIREAT', budget, asInt(budgetExpireAt))
             redis.call('HSET', continuity, 'budgetUntil', asInt(budgetExpireAt))
@@ -167,6 +165,33 @@ final class RedisModelPermitScripts {
                 'activeUntil', asInt(maxExpiry))
             return {1, now, sendBefore, expires}
             """;
+
+    static final String ACQUIRE_GENERATION = INPUT + RedisAdmissionContinuity.check(Kind.GENERATION)
+            + WINDOW + QUEUE + CHECK_CAPACITY + GRANT;
+
+    static final String ACQUIRE_RERANK = INPUT + RedisAdmissionContinuity.check(Kind.RERANK) + WINDOW + """
+            if currentMinute ~= tostring(minute) then
+              redis.call('HSET', budget, 'requests', '0')
+            end
+            """ + QUEUE + """
+            local maxRequests = tonumber(ARGV[9])
+            local interval = windowMs / maxRequests
+            local nextAt = tonumber(redis.call('HGET', budget, 'nextAt')) or now
+            if queued then
+              local due = nextAt - (math.min(maxInflight, 4) - 1) * interval
+              if due > now then
+                return {8, math.ceil(due), 0, 0}
+              end
+            end
+            if tonumber(redis.call('HGET', budget, 'requests')) + 1 > maxRequests then
+              return {2, windowEnd, 0, 0}
+            end
+            """ + CHECK_CAPACITY + """
+            if queued then
+              redis.call('HSET', budget, 'nextAt', math.max(now, nextAt) + interval)
+            end
+            redis.call('HINCRBY', budget, 'requests', 1)
+            """ + GRANT;
 
     static final String VERIFY = """
             local inflight = KEYS[1]
@@ -229,7 +254,7 @@ final class RedisModelPermitScripts {
             if not renewing then
               -- A different worker can observe a throttle after this grant but before dispatch.
               local blocked = tonumber(redis.call('HGET', KEYS[3], 'blockedUntil')) or 0
-              if expires - timeoutMs <= now or blocked > now then
+              if expires - timeoutMs <= now or tonumber(ARGV[4]) <= now or blocked > now then
                 return 0
               end
             end
@@ -259,7 +284,7 @@ final class RedisModelPermitScripts {
             return 1
             """;
 
-    static final String RELEASE = """
+    private static final String RELEASE = """
             local inflight = KEYS[1]
             local continuity = KEYS[2]
             local permit = ARGV[1]
@@ -329,8 +354,15 @@ final class RedisModelPermitScripts {
               delay = now - last < 60000 and math.min(15000, 2 * delay) or 1000
               local untilTime = now + delay
               redis.call('HSET', budget, 'lastThrottle', now, 'throttleMs', delay, 'blockedUntil', untilTime)
+            end
+            """;
+
+    static final String RELEASE_GENERATION = RELEASE + "return difference";
+
+    static final String RELEASE_RERANK = RELEASE + """
+            if ARGV[3] == 'throttled' then
               -- Do not accumulate burst credit during a provider cooldown.
-              local resume = untilTime + tonumber(ARGV[4])
+              local resume = tonumber(redis.call('HGET', budget, 'blockedUntil')) + tonumber(ARGV[4])
               if resume > (tonumber(redis.call('HGET', budget, 'nextAt')) or 0) then
                 redis.call('HSET', budget, 'nextAt', resume)
               end

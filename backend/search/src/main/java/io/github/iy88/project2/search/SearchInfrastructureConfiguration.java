@@ -142,7 +142,7 @@ public class SearchInfrastructureConfiguration {
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     EmbeddingReservationRecovery embeddingReservationRecovery(ModelCallRepository repository,
-            ObjectProvider<ModelBudgetPort> budget) {
+            ModelBudgetPort budget) {
         return new EmbeddingReservationRecovery(repository, budget);
     }
 
@@ -195,7 +195,8 @@ public class SearchInfrastructureConfiguration {
         var admission = new EmbeddingAdmissionSettings(required(environment, "EMBEDDING_QUOTA_GROUP"),
                 integer(environment, "EMBEDDING_REQUESTS_PER_MINUTE"),
                 longInteger(environment, "EMBEDDING_INPUT_UNITS_PER_MINUTE"),
-                integer(environment, "EMBEDDING_MAX_IN_FLIGHT"), settings.callTimeoutMillis());
+                integer(environment, "EMBEDDING_MAX_IN_FLIGHT"), settings.callTimeoutMillis(),
+                integer(environment, "EMBEDDING_SEND_WINDOW_MS"));
         var limiter = new RedisEmbeddingAdmission(connection.sync(), namespace, admission);
         limiter.initialize(bootstrap);
         return limiter;
@@ -204,10 +205,8 @@ public class SearchInfrastructureConfiguration {
     @Bean
     EmbeddingService embeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
             ModelCallRepository calls, EmbeddingSettings settings, Clock clock,
-            ObjectProvider<ModelBudgetPort> budget) {
-        ModelBudgetPort configured = budget.getIfAvailable();
-        return configured == null ? new EmbeddingService(model, admission, calls, settings, clock)
-                : new EmbeddingService(model, admission, calls, settings, clock, configured);
+            ModelBudgetPort budget) {
+        return new EmbeddingService(model, admission, calls, settings, clock, budget);
     }
 
     private static String required(Environment environment, String key) {

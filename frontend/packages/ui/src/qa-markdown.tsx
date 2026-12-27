@@ -21,7 +21,7 @@ import type { QaMarkdownCitation, QaMarkdownProps } from "./qa-markdown-types";
 
 export type { QaMarkdownCitation, QaMarkdownProps } from "./qa-markdown-types";
 
-function KatexMath({ expression, display }: { expression: string; display: boolean }) {
+export function KatexMath({ expression, display }: { expression: string; display: boolean }) {
   const [loaded, setLoaded] = useState<{
     expression: string;
     display: boolean;

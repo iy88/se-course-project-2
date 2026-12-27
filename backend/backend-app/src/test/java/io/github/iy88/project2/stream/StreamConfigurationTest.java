@@ -30,7 +30,7 @@ class StreamConfigurationTest {
     void apiOwnsWakeSubscriptionAndBothRolesPublishWakeAfterCommit() {
         var runner = context();
 
-        runner.withPropertyValues("APP_ROLE=api").run(context -> {
+        runner.withPropertyValues("APP_ROLE=api", "QA_SSE_MAX_CONCURRENT_READS=2").run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(RedisStreamWakeSubscriber.class);
             assertThat(context).hasSingleBean(SseSubscriptionService.class);
@@ -67,6 +67,19 @@ class StreamConfigurationTest {
         });
     }
 
+    @Test
+    void rejectsBlankStreamSettings() {
+        for (String key : java.util.List.of("QA_SSE_HEARTBEAT_SECONDS", "QA_STREAM_BATCH_MAX_BYTES",
+                "QA_SSE_CATCHUP_LIMIT", "QA_SSE_MAX_PENDING_BYTES", "QA_STREAM_BATCH_MAX_MS",
+                "QA_STREAM_BATCH_MAX_ITEMS")) {
+            context().withPropertyValues("APP_ROLE=api", "QA_SSE_MAX_CONCURRENT_READS=2", key + "=")
+                    .run(app -> {
+                        assertThat(app).hasFailed();
+                        assertThat(app.getStartupFailure()).hasStackTraceContaining(key);
+                    });
+        }
+    }
+
     private static ApplicationContextRunner context() {
         return new ApplicationContextRunner()
                 .withUserConfiguration(StreamConfiguration.class, QaStreamRetentionScheduler.class)
@@ -81,6 +94,13 @@ class StreamConfigurationTest {
                 .withBean(GenerationCompletionReceipt.Reader.class,
                         () -> mock(GenerationCompletionReceipt.Reader.class))
                 .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))
-                .withPropertyValues("REDIS_NAMESPACE=project2:test");
+                .withPropertyValues("REDIS_NAMESPACE=project2:test",
+                        "QA_STREAM_BATCH_MAX_MS=100",
+                        "QA_STREAM_BATCH_MAX_BYTES=8192",
+                        "QA_STREAM_BATCH_MAX_ITEMS=32",
+                        "QA_SSE_HEARTBEAT_SECONDS=15",
+                        "QA_SSE_MAX_PENDING_BYTES=524288",
+                        "QA_SSE_CATCHUP_LIMIT=100",
+                        "QA_STREAM_EVENT_RETENTION_SECONDS=86400");
     }
 }

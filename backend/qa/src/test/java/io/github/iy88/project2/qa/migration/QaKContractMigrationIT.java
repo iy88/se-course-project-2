@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Timestamp;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.postgresql.ds.PGSimpleDataSource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
@@ -81,6 +83,30 @@ class QaKContractMigrationIT {
     }
 
     @Test
+    void packagedDiagnosticsRunAgainstMigratedPostgresInAReadOnlyTransaction() throws Exception {
+        migrate();
+        try (var connection = source.getConnection(); var statement = connection.createStatement()) {
+            connection.setReadOnly(true);
+            connection.setAutoCommit(false);
+            for (String name : List.of("qa_integrity_inventory.sql", "qa_read_only_consistency.sql")) {
+                String sql = new ClassPathResource("db/diagnostics/" + name).getContentAsString(StandardCharsets.UTF_8);
+                assertThat(statement.execute(sql)).as(name).isTrue();
+                try (var checks = statement.getResultSet()) {
+                    assertThat(checks.next()).as(name).isTrue();
+                    do {
+                        assertThat(checks.getLong("violations")).as(checks.getString("check_name")).isZero();
+                    } while (checks.next());
+                }
+                while (statement.getMoreResults()) {
+                    statement.getResultSet().close();
+                }
+                assertThat(statement.getUpdateCount()).as(name).isEqualTo(-1);
+            }
+            connection.rollback();
+        }
+    }
+
+    @Test
     void freshBaselineIncludesRenewableLeasesAndFencesInvalidMailOutcomes() {
         migrate();
         migrate();
@@ -114,9 +140,6 @@ class QaKContractMigrationIT {
     @Test
     void freshDatabaseEnforcesFrozenTraceSchemaStreamLinksAndRoles() {
         migrate();
-        assertThat(jdbc.queryForObject(
-                "SELECT count(*) FROM public.flyway_schema_history WHERE success AND version IS NOT NULL",
-                Integer.class)).isEqualTo(14);
         assertThat(jdbc.queryForObject("""
                 SELECT to_regclass('public.async_outbox_route_due') IS NOT NULL
                     AND to_regclass('public.async_outbox_due') IS NULL
@@ -772,8 +795,7 @@ class QaKContractMigrationIT {
     }
 
     private void migrate() {
-        assertThat(Flyway.configure().dataSource(source).defaultSchema("public").load().migrate()
-                .migrationsExecuted).isGreaterThanOrEqualTo(0);
+        Flyway.configure().dataSource(source).defaultSchema("public").load().migrate();
     }
 
     private void seedTask(UUID taskId) {

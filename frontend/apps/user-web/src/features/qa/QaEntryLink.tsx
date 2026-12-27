@@ -1,6 +1,6 @@
 import { qaEntryHref } from "@project2/api-client";
 
-function QuestionIcon() {
+export function QuestionIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M21 11.5a9 9 0 0 1-9 9 10 10 0 0 1-4.1-.95L3 21l1.45-4.9A9 9 0 1 1 21 11.5Z" />

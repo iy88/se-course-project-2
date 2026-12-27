@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { CourseSectionBody, SectionMaterialReference } from "../../reading/api";
 import type { MarkdownRenderer } from "../../reading/types";
 import { NetworkLink } from "../../features/semantic/NetworkLink";
+import { PracticeLink } from "../../features/practice/PracticeActions";
 import { QaEntryLink } from "../../features/qa/QaEntryLink";
 import { ReadingFeedbackButton, ReadingHeader } from "./ReadingHeader";
 import { ReadingLink } from "./ReadingLink";
@@ -37,6 +38,7 @@ export function SectionHeading({
       actions={
         mode !== "optimistic" ? (
           <>
+            {body.hasPractice && <PracticeLink courseId={courseId} sectionId={body.sectionId} />}
             <QaEntryLink courseId={courseId} sectionId={body.sectionId} />
             <NetworkLink courseId={courseId} sectionId={body.sectionId} />
             {onFeedbackSection ? (

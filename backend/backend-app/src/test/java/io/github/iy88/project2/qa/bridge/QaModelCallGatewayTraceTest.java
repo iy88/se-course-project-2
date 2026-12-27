@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
-import io.github.iy88.project2.contracts.course.ModelCosting;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.core.security.access.AccessLevel;
@@ -32,10 +32,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
@@ -50,7 +48,7 @@ class QaModelCallGatewayTraceTest {
     void titleUsesItsOwnBudgetedCallAndDoesNotBindToTheAnswerOutput() {
         var trace = new FakeTrace();
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.generationReply = new GenerationProvider.GenerationResult("title-req", "stop",
                 GenerationProvider.Usage.EMPTY, "低通滤波原理");
         var gateway = new QaModelCallGateway(provider, calls, settings(), trace,
@@ -75,7 +73,7 @@ class QaModelCallGatewayTraceTest {
     @Test
     void aNewPreSendTitleClaimGetsANewTaskKeyWhileADuplicateClaimKeepsItsKey() {
         var calls = new FakeCalls();
-        var provider = new FakeProvider(new ArrayList<>());
+        var provider = new TraceGenerationProvider(new ArrayList<>());
         provider.generationReply = new GenerationProvider.GenerationResult("title", "stop",
                 GenerationProvider.Usage.EMPTY, "Title");
         var gateway = new QaModelCallGateway(provider, calls, settings(), null, null, CLOCK);
@@ -98,7 +96,7 @@ class QaModelCallGatewayTraceTest {
         var events = trace.events;
         var calls = new FakeCalls();
         calls.invocationCallId = UUID.randomUUID();
-        var provider = new FakeProvider(events);
+        var provider = new TraceGenerationProvider(events);
         provider.deltas = List.of(
                 GenerationProvider.GenerationDelta.thinking("思考\r\n"),
                 GenerationProvider.GenerationDelta.content("{\"subqueries\":"),
@@ -191,7 +189,7 @@ class QaModelCallGatewayTraceTest {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.deltas = List.of(GenerationProvider.GenerationDelta.content("not-json {"));
         provider.generationReply = new GenerationProvider.GenerationResult("plan-req", "stop",
                 GenerationProvider.Usage.EMPTY, "not-json {");
@@ -213,7 +211,7 @@ class QaModelCallGatewayTraceTest {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.deltas = List.of(GenerationProvider.GenerationDelta.thinking("思考"),
                 GenerationProvider.GenerationDelta.content("{\"sub"));
         provider.streamFailure = new GenerationProvider.CallFailure(true, false, true,
@@ -242,7 +240,7 @@ class QaModelCallGatewayTraceTest {
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
         calls.invocationCallId = UUID.randomUUID();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.deltas = List.of(GenerationProvider.GenerationDelta.thinking("思"),
                 GenerationProvider.GenerationDelta.content("Hello "),
                 GenerationProvider.GenerationDelta.content("world"));
@@ -333,7 +331,7 @@ class QaModelCallGatewayTraceTest {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.generationReply = new GenerationProvider.GenerationResult("gen", "stop",
                 GenerationProvider.Usage.EMPTY, "ok", "");
         var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
@@ -355,7 +353,7 @@ class QaModelCallGatewayTraceTest {
     void tracesRepeatedAttachmentBlocksAndPlaceholderWithoutStealingQuestionVersions() {
         var trace = new FakeTrace();
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.generationReply = new GenerationProvider.GenerationResult("gen-1", "stop",
                 GenerationProvider.Usage.EMPTY, "answer", "");
         var gateway = new QaModelCallGateway(provider, calls, settings(), trace,
@@ -399,7 +397,7 @@ class QaModelCallGatewayTraceTest {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.generationReply = new GenerationProvider.GenerationResult("gen-1", "stop",
                 GenerationProvider.Usage.EMPTY, "first answer", "");
         var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
@@ -452,7 +450,7 @@ class QaModelCallGatewayTraceTest {
         trace.retryByStage.put("RERANK", previousRerank);
         trace.retryByStage.put("GENERATE", previousGenerate);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.rerankReply = new GenerationProvider.RerankResult("rr",
                 List.of(new GenerationProvider.RerankItem(0, 0.5)),
                 GenerationProvider.Usage.EMPTY);
@@ -488,7 +486,7 @@ class QaModelCallGatewayTraceTest {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.generationReply = new GenerationProvider.GenerationResult("gen", "stop",
                 GenerationProvider.Usage.EMPTY, "ok", "");
         var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
@@ -510,7 +508,7 @@ class QaModelCallGatewayTraceTest {
         assertThat(provider.streamCalls).isZero();
         assertThat(trace.events).doesNotContain("trace.sent");
 
-        calls.sendGuardFailure = new IllegalStateException("MODEL_SEND_WINDOW_EXPIRED");
+        calls.sendGuardFailure = new QaModelCalls.DispatchGuardException("MODEL_SEND_WINDOW_EXPIRED");
         calls.invocationCallId = UUID.randomUUID();
         assertThatThrownBy(() -> gateway.generate(context,
                 List.of(RagMessage.user("q", List.of())), 10L, DEADLINE, () -> { },
@@ -526,11 +524,45 @@ class QaModelCallGatewayTraceTest {
     }
 
     @Test
+    void preservesSendWindowFailuresAcrossAllModelStagesBeforeDispatch() {
+        var trace = new FakeTrace();
+        var calls = new FakeCalls();
+        var provider = new TraceGenerationProvider(trace.events);
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace,
+                new RecordingTransactions(trace), CLOCK);
+        var ctx = context("expired");
+        var request = new io.github.iy88.project2.qa.QaSessionTitles.Request(
+                ctx.sessionId(), ctx.generationId(), ctx.answerVersionId());
+        var title = new io.github.iy88.project2.qa.QaSessionTitles.Input(
+                request, ctx.actorId(), ctx.questionVersionId(), "问题", "回答");
+        var messages = List.of(RagMessage.system("sys"), RagMessage.user("q", List.of()));
+        for (Runnable invoke : List.<Runnable>of(
+                () -> gateway.rerank(ctx, "q", List.of(new RagPipeline.RerankCandidate("e1", "Title", "Text")),
+                        DEADLINE, () -> { }),
+                () -> gateway.plan(ctx, messages, 20L, 20, DEADLINE, () -> { }),
+                () -> gateway.title(title, () -> { }),
+                () -> gateway.generate(ctx, messages, 20L, DEADLINE, () -> { },
+                        ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId))) {
+            calls.sendGuardFailure = new QaModelCalls.DispatchGuardException("MODEL_SEND_WINDOW_EXPIRED");
+            calls.invocationCallId = UUID.randomUUID();
+            assertThatThrownBy(invoke::run).isInstanceOfSatisfying(GenerationWorkFailure.class, failure -> {
+                assertThat(failure.failureCode()).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");
+                assertThat(failure.retryable()).isFalse();
+            });
+            var recorded = trace.readCall(calls.invocationCallId).orElseThrow();
+            assertThat(recorded.failureCode()).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");
+            assertThat(recorded.sentAt()).isNull();
+        }
+        assertThat(provider.streamCalls).isZero();
+        assertThat(trace.events).doesNotContain("trace.sent", "provider.rerank");
+    }
+
+    @Test
     void deniedBudgetAndValidationFailureCreateNoTraceRecord() {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         calls.forced = new QaModelCalls.CallResult(UUID.randomUUID(), QaModelCalls.CallState.BUDGET_DENIED,
                 ModelUsagePort.Outcome.PREPARED, false, false, null, ModelBudgetPort.Usage.EMPTY,
                 null, "MODEL_BUDGET_BUDGET_EXCEEDED", false, null,
@@ -564,7 +596,7 @@ class QaModelCallGatewayTraceTest {
         var transactions = new RecordingTransactions(trace);
         transactions.rollbackWritesOnFailure = true;
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.generationReply = new GenerationProvider.GenerationResult("gen", "stop",
                 GenerationProvider.Usage.EMPTY, "ok", "");
         var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
@@ -602,7 +634,7 @@ class QaModelCallGatewayTraceTest {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.deltas = List.of(GenerationProvider.GenerationDelta.thinking("思"),
                 GenerationProvider.GenerationDelta.content("部分"));
         provider.streamFailure = new GenerationProvider.CallFailure(true, true, false,
@@ -631,7 +663,7 @@ class QaModelCallGatewayTraceTest {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.deltas = List.of(GenerationProvider.GenerationDelta.content("one"),
                 GenerationProvider.GenerationDelta.content("two"));
         provider.generationReply = new GenerationProvider.GenerationResult("gen", "stop",
@@ -666,7 +698,7 @@ class QaModelCallGatewayTraceTest {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.generationReply = new GenerationProvider.GenerationResult("gen", "stop",
                 GenerationProvider.Usage.EMPTY, "", "");
         var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
@@ -688,7 +720,7 @@ class QaModelCallGatewayTraceTest {
         var trace = new FakeTrace();
         var transactions = new RecordingTransactions(trace);
         var calls = new FakeCalls();
-        var provider = new FakeProvider(trace.events);
+        var provider = new TraceGenerationProvider(trace.events);
         provider.generationReply = new GenerationProvider.GenerationResult("gen", "stop",
                 GenerationProvider.Usage.EMPTY, "ok", "");
         var gateway = new QaModelCallGateway(provider, calls, settings(), trace, transactions, CLOCK);
@@ -718,7 +750,7 @@ class QaModelCallGatewayTraceTest {
         RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(32000, 24000, 200);
         return new QaGenerationBridgeSettings("general-model", "rerank-model",
                 limits, RagPipeline.Budget.defaults(), "price-v1", 100L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
     }
 
     private record GenerationImages(RagMessage.ImagePart attachment, RagMessage.ImagePart material,
@@ -988,7 +1020,8 @@ class QaModelCallGatewayTraceTest {
                             if (sendGuardFailure != null) {
                                 throw sendGuardFailure;
                             }
-                        });
+                        }, () -> { },
+                        new ModelDispatchTiming(call.purpose(), NOW, NOW));
                 invocations.add(invocation);
                 reply = callback.invoke(invocation);
             } catch (Exception failure) {
@@ -1016,54 +1049,6 @@ class QaModelCallGatewayTraceTest {
         @Override
         public int recoverExpired() {
             return 0;
-        }
-    }
-
-    private static final class FakeProvider implements GenerationProvider {
-        private final List<String> events;
-        RerankRequest rerankRequest;
-        RerankResult rerankReply;
-        GenerationRequest generationRequest;
-        GenerationResult generationReply;
-        List<GenerationDelta> deltas = List.of();
-        CallFailure streamFailure;
-        Runnable onStream = () -> { };
-        int streamCalls;
-
-        FakeProvider(List<String> events) {
-            this.events = events;
-        }
-
-        @Override
-        public String provider() {
-            return "dashscope";
-        }
-
-        @Override
-        public ProviderCapabilities capabilities() {
-            return new ProviderCapabilities(Set.of("general-model"), Set.of("general-model"));
-        }
-
-        @Override
-        public GenerationResult stream(GenerationRequest request, Consumer<GenerationDelta> onDelta) {
-            streamCalls++;
-            events.add("provider.stream");
-            generationRequest = request;
-            onStream.run();
-            for (GenerationDelta delta : deltas) {
-                onDelta.accept(delta);
-            }
-            if (streamFailure != null) {
-                throw streamFailure;
-            }
-            return generationReply;
-        }
-
-        @Override
-        public RerankResult rerank(RerankRequest request) {
-            events.add("provider.rerank");
-            rerankRequest = request;
-            return rerankReply;
         }
     }
 }

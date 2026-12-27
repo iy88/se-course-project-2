@@ -4,6 +4,7 @@ import { useEditorState } from "@tiptap/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { normalizeAllowedLinkTarget } from "./linkTarget";
 
+import { FormulaInput } from "./FormulaInput";
 type ToolbarState = {
   paragraph: boolean;
   heading1: boolean;
@@ -358,6 +359,21 @@ export function WysiwygToolbar({ editor, disabled }: { editor: Editor | null; di
           state={state}
           linkFormOpen={linkFormOpen}
           onOpenLinkForm={openLinkForm}
+        />
+        <FormulaInput
+          disabled={unavailable}
+          onInsert={(expression, display) =>
+            run((current) =>
+              current
+                .chain()
+                .focus()
+                .insertContent({
+                  type: display ? "blockFormula" : "inlineFormula",
+                  attrs: { expression },
+                })
+                .run(),
+            )
+          }
         />
         <ListAndBlockGroup run={run} disabled={unavailable} state={state} />
       </div>

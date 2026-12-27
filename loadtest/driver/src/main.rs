@@ -1,4 +1,5 @@
 mod acceptance;
+mod delivery;
 mod http;
 mod metrics;
 mod scenarios;
@@ -15,28 +16,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use clap::{Parser, ValueEnum};
+use clap::Parser;
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::http::{Account, Http, code, request_id};
+use crate::http::{Account, Http, request_id};
 use crate::metrics::{Metrics, Summary};
 use crate::scenarios::{ORDINARY, Operation, SEMANTIC, User, Workload};
-
-#[derive(Debug, Clone, Copy, Serialize, ValueEnum)]
-#[serde(rename_all = "kebab-case")]
-enum Suite {
-  Acceptance,
-  Smoke,
-  Steady,
-  Capacity,
-  Mixed,
-  Race,
-  Resilience,
-  Sse,
-}
 
 #[derive(Parser)]
 #[command(version, about = "Project2 authenticated HTTP and QA SSE load driver")]
@@ -44,69 +32,19 @@ struct Args {
   /// Explicit server URLs, separated by commas for round-robin account routing.
   #[arg(long, value_delimiter = ',', required = true)]
   base_url: Vec<Url>,
-  /// Override the Origin header for a single server behind a trusted proxy.
-  #[arg(long)]
-  origin: Option<String>,
   #[arg(long)]
   manifest: PathBuf,
   #[arg(long)]
   output: PathBuf,
+  /// Temporary same-host SSE receipt timestamps for the isolated model study.
   #[arg(long)]
-  suite: Suite,
-  #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
-  users: u32,
-  /// First account in this stage, zero-based.
-  #[arg(long, default_value_t = 0)]
-  account_offset: usize,
-  /// Select the operation for steady and fixed-arrival capacity.
-  #[arg(long, value_enum, default_value = "ordinary")]
-  operation: Operation,
-  /// Admission window, or idle hold per connection for SSE. Defaults to 10s or 20s for SSE.
-  #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
-  duration_secs: Option<u64>,
-  #[arg(long, default_value_t = 8, value_parser=clap::value_parser!(u32).range(1..=100))]
-  qa_turns: u32,
-  /// Limit iterations per user in closed-loop runs.
-  #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
-  iterations: Option<u32>,
-  #[arg(long, default_value_t = 0)]
-  warmup_secs: u64,
-  /// Fixed arrivals per second for capacity runs.
-  #[arg(long, default_value_t = 10.0)]
-  target_rps: f64,
-  /// Maximum HTTP request or SSE handshake time in seconds.
-  #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(u64).range(1..))]
-  timeout_secs: u64,
-  /// Maximum time from submission to terminal SSE output.
-  #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..))]
-  qa_timeout_secs: u64,
-  #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..))]
-  min_samples: u64,
-  /// Require this many successful samples for every operation in the selected workload.
-  #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
-  min_samples_per_operation: Option<u64>,
-  /// Optional p95 gate applied separately to each ordinary operation in the workload.
-  #[arg(long)]
-  ordinary_p95_ms: Option<f64>,
-  /// Minimum heartbeat comments per idle SSE connection.
-  #[arg(long, default_value_t = 1)]
-  sse_min_heartbeats: u64,
-  /// Maximum failed or dropped fraction in the measured stage.
-  #[arg(long, default_value_t = 0.0)]
-  max_error_rate: f64,
-  /// Optional p95 gate on visible QA content deltas in the measured stage.
-  #[arg(long)]
-  qa_first_content_p95_ms: Option<f64>,
-  /// If set, resilience expects this terminal code from the configured test provider.
-  #[arg(long)]
-  expected_qa_failure_code: Option<String>,
+  capture_delivery: bool,
 }
 
 #[derive(Deserialize)]
 struct Manifest {
   version: u64,
   accounts: Vec<Account>,
-  #[serde(default)]
   search_terms: Vec<String>,
 }
 
@@ -115,7 +53,6 @@ struct Stage {
   elapsed_secs: f64,
   admission_window_secs: f64,
   drain_secs: f64,
-  offered_rps: f64,
   admitted: u64,
   dropped: u64,
   completed: u64,
@@ -128,107 +65,6 @@ struct Stage {
   metrics: BTreeMap<&'static str, Summary>,
 }
 
-#[derive(Serialize)]
-struct Report {
-  version: u64,
-  suite: Suite,
-  operation: Operation,
-  operations: Vec<Operation>,
-  api_nodes: usize,
-  qa_turns: u32,
-  requested_users: u32,
-  ready_users: u64,
-  target_rps: Option<f64>,
-  min_samples: u64,
-  min_samples_per_operation: Option<u64>,
-  ordinary_p95_ms: Option<f64>,
-  sse_min_heartbeats: Option<u64>,
-  max_error_rate: f64,
-  qa_first_content_p95_ms: Option<f64>,
-  error_rate: f64,
-  passed: bool,
-  failures: Vec<String>,
-  preparation: BTreeMap<&'static str, Summary>,
-  warmup: Option<Stage>,
-  measured: Stage,
-}
-
-#[derive(Clone, Copy)]
-struct Plan {
-  suite: Suite,
-  operation: Operation,
-  expected_failure: bool,
-}
-
-impl Plan {
-  fn needs_course(self) -> bool {
-    match self.suite {
-      Suite::Acceptance | Suite::Smoke | Suite::Mixed => true,
-      Suite::Steady | Suite::Capacity => self.operation.needs_course(),
-      _ => false,
-    }
-  }
-
-  fn operation(self, sequence: u64) -> Operation {
-    match self.suite {
-      Suite::Acceptance => self.operation,
-      Suite::Smoke => Operation::Qa,
-      Suite::Sse => Operation::SseIdle,
-      Suite::Steady | Suite::Capacity => self.operation,
-      Suite::Mixed if sequence.is_multiple_of(2) => Operation::Qa,
-      Suite::Mixed => ORDINARY[((sequence / 2) % ORDINARY.len() as u64) as usize],
-      Suite::Race => Operation::QaRace,
-      Suite::Resilience if self.expected_failure => Operation::QaFailure,
-      Suite::Resilience => Operation::QaReconnect,
-    }
-  }
-
-  fn measured_operations(self) -> Vec<Operation> {
-    if matches!(self.suite, Suite::Smoke | Suite::Mixed) {
-      let mut ops: Vec<_> = std::iter::once(Operation::Qa).chain(ORDINARY).collect();
-      if matches!(self.suite, Suite::Smoke) {
-        ops.extend(SEMANTIC);
-      }
-      return ops;
-    }
-    match self.operation(0) {
-      Operation::Ordinary => ORDINARY.to_vec(),
-      operation => vec![operation],
-    }
-  }
-
-  async fn run(
-    self,
-    user: &User,
-    sequence: u64,
-    config: &Workload,
-    metrics: &Metrics,
-  ) -> metrics::Outcome<()> {
-    let operation = self.operation(sequence);
-    user.run(operation, sequence, config, metrics).await?;
-    if matches!(self.suite, Suite::Smoke) {
-      let mut result = Ok(());
-      for operation in ORDINARY.into_iter().chain(SEMANTIC) {
-        result = result.and(user.run(operation, sequence, config, metrics).await);
-      }
-      return result;
-    }
-    Ok(())
-  }
-}
-
-impl Args {
-  fn measured_seconds(&self) -> u64 {
-    self
-      .duration_secs
-      .unwrap_or(if matches!(self.suite, Suite::Sse) {
-        20
-      } else {
-        10
-      })
-  }
-}
-
 fn valid_origin(url: &Url) -> bool {
   matches!(url.scheme(), "http" | "https")
     && url.host_str().is_some()
@@ -239,73 +75,7 @@ fn valid_origin(url: &Url) -> bool {
     && url.fragment().is_none()
 }
 
-fn validate(args: &Args, plan: Plan) -> Result<()> {
-  ensure!(
-    args.base_url.iter().all(valid_origin),
-    "base URLs must be HTTP origins"
-  );
-  if let Some(origin) = &args.origin {
-    ensure!(
-      args.base_url.len() == 1,
-      "specify --origin only with one base URL"
-    );
-    ensure!(
-      Url::parse(origin)
-        .ok()
-        .filter(valid_origin)
-        .is_some_and(|url| url.origin().ascii_serialization() == *origin),
-      "--origin must be in scheme://authority format"
-    );
-  }
-  ensure!(
-    args.measured_seconds() <= 86_400 && args.warmup_secs <= 86_400,
-    "stage duration must be at most 86400 seconds"
-  );
-  ensure!(
-    args.timeout_secs <= 86_400 && args.qa_timeout_secs <= 86_400,
-    "timeouts must be at most 86400 seconds"
-  );
-  ensure!(
-    (0.0..=1.0).contains(&args.max_error_rate),
-    "max error rate must be in [0,1]"
-  );
-  if let Some(p95) = args.qa_first_content_p95_ms {
-    ensure!(
-      p95.is_finite() && p95 > 0.0,
-      "QA p95 must be finite and positive"
-    );
-  }
-  if let Some(p95) = args.ordinary_p95_ms {
-    ensure!(
-      p95.is_finite()
-        && p95 > 0.0
-        && plan
-          .measured_operations()
-          .iter()
-          .any(|operation| operation.is_read_or_browse()),
-      "ordinary p95 requires a positive threshold and an ordinary operation"
-    );
-  }
-  if let Some(expected) = &args.expected_qa_failure_code {
-    ensure!(
-      code(Some(expected)) == expected && matches!(plan.suite, Suite::Resilience),
-      "expected QA failure code applies to resilience and must be an API error code"
-    );
-  }
-  if matches!(plan.suite, Suite::Capacity) {
-    ensure!(
-      args.iterations.is_none(),
-      "iterations apply only to closed-loop suites"
-    );
-    ensure!(
-      (0.001..=100_000.0).contains(&args.target_rps),
-      "target RPS must be in [0.001,100000]"
-    );
-  }
-  Ok(())
-}
-
-fn read_manifest(path: &Path, required: usize, needs_course: bool) -> Result<Manifest> {
+fn read_manifest(path: &Path) -> Result<Manifest> {
   let file = File::open(path).context("open load-test manifest")?;
   let metadata = file.metadata().context("inspect load-test manifest")?;
   ensure!(metadata.is_file(), "manifest must be a regular file");
@@ -318,25 +88,22 @@ fn read_manifest(path: &Path, required: usize, needs_course: bool) -> Result<Man
     .map_err(|_| anyhow::anyhow!("invalid load-test manifest JSON"))?;
   ensure!(manifest.version == 1, "unsupported manifest version");
   ensure!(
-    manifest.accounts.len() >= required,
-    "manifest has fewer accounts than requested users"
+    manifest.accounts.len() == 500,
+    "expected exactly 500 accounts"
   );
-  if needs_course {
-    ensure!(
-      !manifest.search_terms.is_empty()
-        && manifest
-          .search_terms
-          .iter()
-          .all(|term| !term.trim().is_empty()),
-      "manifest requires nonempty search terms"
-    );
-  }
+  ensure!(
+    !manifest.search_terms.is_empty()
+      && manifest
+        .search_terms
+        .iter()
+        .all(|term| !term.trim().is_empty()),
+    "manifest requires nonempty search terms"
+  );
   let mut ids = HashSet::new();
   ensure!(
     manifest
       .accounts
       .iter()
-      .take(required)
       .all(|account| account.is_valid() && ids.insert(account.id().to_ascii_lowercase())),
     "selected manifest accounts require distinct UUIDs and nonempty credentials"
   );
@@ -347,7 +114,6 @@ async fn prepare(
   clients: &[Http],
   accounts: &[Account],
   config: &Workload,
-  needs_course: bool,
   metrics: &Metrics,
 ) -> Vec<Arc<User>> {
   // Keep auth and fixture discovery outside measured duration.
@@ -362,13 +128,11 @@ async fn prepare(
       course: None,
       conversation: Default::default(),
     };
-    if needs_course {
-      let course = user.search(config.keyword(index as u64), metrics).await;
-      let Ok(course) = course else {
-        continue;
-      };
-      user.course = Some(course);
-    }
+    let course = user.search(config.keyword(index as u64), metrics).await;
+    let Ok(course) = course else {
+      continue;
+    };
+    user.course = Some(course);
     users.push(Arc::new(user));
   }
   users
@@ -383,12 +147,33 @@ fn rate_limit_delay(error: Option<&str>, previous: Duration) -> Duration {
   (previous * 2).clamp(Duration::from_secs(minimum), Duration::from_secs(16))
 }
 
+#[derive(Default)]
+struct Successes {
+  total: u64,
+  in_window: BTreeMap<&'static str, u64>,
+}
+
+impl Successes {
+  fn record(&mut self, outcome: Option<(&'static str, Instant)>, deadline: Instant) {
+    if let Some((name, finished)) = outcome {
+      self.total += 1;
+      *self.in_window.entry(name).or_default() += u64::from(finished <= deadline);
+    }
+  }
+
+  fn merge(&mut self, other: Self) {
+    self.total += other.total;
+    for (name, count) in other.in_window {
+      *self.in_window.entry(name).or_default() += count;
+    }
+  }
+}
+
 async fn closed_loop(
-  assignment: impl Fn(usize) -> Plan,
+  assignment: impl Fn(usize) -> Operation,
   config: Arc<Workload>,
   users: &[Arc<User>],
   window: Duration,
-  iterations: Option<u32>,
 ) -> Result<Stage> {
   let metrics = Metrics::default();
   let started = Instant::now();
@@ -396,216 +181,58 @@ async fn closed_loop(
   let mut workers = JoinSet::new();
   let user_count = users.len() as u64;
   for (index, user) in users.iter().cloned().enumerate() {
-    let plan = assignment(index);
+    let operation = assignment(index);
     let config = config.clone();
     let metrics = metrics.clone();
     workers.spawn(async move {
       let mut attempts = 0u64;
       let mut cooldown = Duration::ZERO;
-      let mut succeeded = 0u64;
-      let mut in_window = 0u64;
-      while if let Some(limit) = iterations {
-        attempts < u64::from(limit)
-      } else {
-        Instant::now() < deadline
-      } {
+      let mut successes = Successes::default();
+      while Instant::now() < deadline {
         let sequence = attempts * user_count + index as u64;
-        let result = plan.run(&user, sequence, &config, &metrics).await;
-        succeeded += u64::from(result.is_ok());
-        in_window += u64::from(result.is_ok() && Instant::now() <= deadline);
+        let result = user.run(operation, sequence, &config, &metrics).await;
+        successes.record(
+          result
+            .as_ref()
+            .ok()
+            .map(|_| (operation.name(), Instant::now())),
+          deadline,
+        );
         attempts += 1;
         cooldown = rate_limit_delay(result.err().as_deref(), cooldown);
-        if !cooldown.is_zero() && iterations.is_none_or(|limit| attempts < u64::from(limit)) {
-          let resume = Instant::now() + cooldown;
-          tokio::time::sleep_until(if iterations.is_some() {
-            resume
-          } else {
-            resume.min(deadline)
-          })
-          .await;
+        if !cooldown.is_zero() {
+          tokio::time::sleep_until((Instant::now() + cooldown).min(deadline)).await;
         }
         tokio::task::yield_now().await;
       }
-      (attempts, succeeded, plan.operation, in_window)
+      (attempts, successes)
     });
   }
   let mut admitted = 0;
-  let mut succeeded = 0;
-  let mut window_successes = BTreeMap::new();
+  let mut successes = Successes::default();
   while let Some(result) = workers.join_next().await {
-    let (attempts, successes, op, in_window) = result.context("closed-loop worker failed")?;
-    *window_successes.entry(op.name()).or_default() += in_window;
+    let (attempts, worker) = result.context("closed-loop worker failed")?;
     admitted += attempts;
-    succeeded += successes;
+    successes.merge(worker);
   }
   let elapsed = started.elapsed();
-  let admission = if iterations.is_some() {
-    elapsed
-  } else {
-    window
-  };
-  let mut result = stage(elapsed, admission, admitted, 0, succeeded, &metrics);
-  if matches!(assignment(0).suite, Suite::Acceptance) {
-    result.window_successes = window_successes;
-  }
-  Ok(result)
-}
-
-fn arrival_offset(sequence: u64, rate: f64) -> Duration {
-  Duration::from_secs_f64(sequence as f64 / rate)
-}
-
-async fn fixed_arrival(
-  plan: Plan,
-  config: Arc<Workload>,
-  users: &[Arc<User>],
-  window: Duration,
-  rate: f64,
-) -> Result<Stage> {
-  let metrics = Metrics::default();
-  let mut tasks = JoinSet::new();
-  let mut available = users
-    .iter()
-    .cloned()
-    .collect::<std::collections::VecDeque<_>>();
-  let mut scheduled = 0;
-  let mut dropped = 0;
-  let mut succeeded = 0;
-  let started = Instant::now();
-  let deadline = started + window;
-  let offered = (window.as_secs_f64() * rate).ceil() as u64;
-  while scheduled < offered {
-    let now = Instant::now();
-    if now >= deadline {
-      // Count all remaining arrivals without enqueueing work after the admission deadline.
-      dropped += offered - scheduled;
-      scheduled = offered;
-      break;
-    }
-    let next = started + arrival_offset(scheduled, rate);
-    if !tasks.is_empty() && now < next {
-      tokio::select! {
-          biased;
-          done = tasks.join_next() => {
-              let (user, ok) = done.expect("active worker").context("capacity worker failed")?;
-              succeeded += u64::from(ok);
-              available.push_back(user);
-              continue;
-          }
-          () = tokio::time::sleep_until(next) => {},
-      }
-    } else {
-      tokio::time::sleep_until(next).await;
-    }
-    while let Some(done) = tasks.try_join_next() {
-      let (user, ok) = done.context("capacity worker failed")?;
-      succeeded += u64::from(ok);
-      available.push_back(user);
-    }
-    if Instant::now() >= deadline {
-      continue;
-    }
-    let sequence = scheduled;
-    scheduled += 1;
-    if Instant::now() >= started + arrival_offset(scheduled, rate) {
-      // A scheduler delay must not create a burst of backlogged arrivals.
-      dropped += 1;
-      continue;
-    }
-    let Some(user) = available.pop_front() else {
-      dropped += 1;
-      continue;
-    };
-    let config = config.clone();
-    let metrics = metrics.clone();
-    tasks.spawn(async move {
-      let ok = plan.run(&user, sequence, &config, &metrics).await.is_ok();
-      (user, ok)
-    });
-  }
-  while let Some(done) = tasks.join_next().await {
-    let (_, ok) = done.context("capacity worker failed")?;
-    succeeded += u64::from(ok);
-  }
-  tokio::time::sleep_until(deadline).await;
-  Ok(stage(
-    started.elapsed(),
-    window,
-    scheduled - dropped,
-    dropped,
-    succeeded,
-    &metrics,
-  ))
-}
-
-fn stage(
-  elapsed: Duration,
-  admission: Duration,
-  admitted: u64,
-  dropped: u64,
-  succeeded: u64,
-  metrics: &Metrics,
-) -> Stage {
+  let succeeded = successes.total;
   let elapsed_secs = elapsed.as_secs_f64();
-  let admission_window_secs = admission.as_secs_f64();
-  Stage {
+  let admission_window_secs = window.as_secs_f64();
+  Ok(Stage {
     elapsed_secs,
     admission_window_secs,
-    drain_secs: elapsed.saturating_sub(admission).as_secs_f64(),
-    offered_rps: (admitted + dropped) as f64 / admission_window_secs,
+    drain_secs: elapsed.saturating_sub(window).as_secs_f64(),
     admitted,
-    dropped,
+    dropped: 0,
     completed: admitted,
     succeeded,
     failed: admitted - succeeded,
     achieved_rps: admitted as f64 / admission_window_secs,
     completed_rps: admitted as f64 / elapsed_secs,
-    window_successes: BTreeMap::new(),
+    window_successes: successes.in_window,
     metrics: metrics.summarize(),
-  }
-}
-
-async fn run_stage(
-  plan: Plan,
-  args: &Args,
-  config: Arc<Workload>,
-  users: &[Arc<User>],
-  warmup: bool,
-) -> Result<Stage> {
-  let seconds = if warmup {
-    args.warmup_secs
-  } else {
-    args.measured_seconds()
-  };
-  let window = Duration::from_secs(seconds);
-  if matches!(plan.suite, Suite::Capacity) {
-    return fixed_arrival(plan, config, users, window, args.target_rps).await;
-  }
-  if matches!(plan.suite, Suite::Sse) {
-    let mut config = (*config).clone();
-    config.idle_duration = window;
-    if warmup {
-      config.min_heartbeats = 0;
-    }
-    let iterations = if warmup {
-      1
-    } else {
-      args.iterations.unwrap_or(1)
-    };
-    return closed_loop(|_| plan, Arc::new(config), users, window, Some(iterations)).await;
-  }
-  let iterations = if warmup {
-    None
-  } else {
-    args.iterations.or_else(|| {
-      matches!(
-        plan.suite,
-        Suite::Smoke | Suite::Race | Suite::Resilience | Suite::Sse
-      )
-      .then_some(1)
-    })
-  };
-  closed_loop(|_| plan, config, users, window, iterations).await
+  })
 }
 
 fn write_report(path: &Path, report: &impl Serialize) -> Result<()> {
@@ -635,13 +262,10 @@ fn write_report(path: &Path, report: &impl Serialize) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
   let args = Args::parse();
-  let plan = Plan {
-    suite: args.suite,
-    operation: args.operation,
-    expected_failure: args.expected_qa_failure_code.is_some(),
-  };
-  validate(&args, plan)?;
-  let count = args.users as usize;
+  ensure!(
+    args.base_url.len() == 2 && args.base_url.iter().all(valid_origin),
+    "expected two HTTP origins"
+  );
   let manifest_path = args
     .manifest
     .canonicalize()
@@ -650,119 +274,23 @@ async fn main() -> Result<()> {
     args.output.canonicalize().ok().as_ref() != Some(&manifest_path),
     "the report must not replace the private manifest"
   );
-  let end = args
-    .account_offset
-    .checked_add(count)
-    .context("invalid account range")?;
-  let manifest = read_manifest(&manifest_path, end, plan.needs_course())?;
+  let manifest = read_manifest(&manifest_path)?;
   let config = Arc::new(Workload {
-    qa_turns: if matches!(args.suite, Suite::Mixed | Suite::Steady | Suite::Acceptance) {
-      args.qa_turns
-    } else {
-      1
-    },
+    delivery: args.capture_delivery.then(Default::default),
+    qa_turns: 8,
     keywords: manifest.search_terms,
-    qa_timeout: Duration::from_secs(args.qa_timeout_secs),
-    http_timeout: Duration::from_secs(args.timeout_secs),
-    idle_duration: Duration::from_secs(args.measured_seconds()),
-    min_heartbeats: args.sse_min_heartbeats,
-    expected_qa_failure_code: args.expected_qa_failure_code.clone(),
+    qa_timeout: Duration::from_secs(60),
+    http_timeout: Duration::from_secs(15),
   });
   let clients = args
     .base_url
     .iter()
-    .map(|url| Http::new(url.clone(), args.origin.as_deref(), config.http_timeout))
+    .map(|url| Http::new(url.clone(), config.http_timeout))
     .collect::<Result<Vec<_>>>()?;
   let preparation = Metrics::default();
-  let users = prepare(
-    &clients,
-    &manifest.accounts[args.account_offset..end],
-    &config,
-    plan.needs_course(),
-    &preparation,
-  )
-  .await;
-  if matches!(args.suite, Suite::Acceptance) {
-    return acceptance::run(&args, config, &users, preparation).await;
-  }
-  let mut warmup = None;
-  let mut measured = Stage::default();
-  let mut failures = Vec::new();
-  if users.len() != count {
-    failures.push("PREPARATION_FAILED".into());
-  } else {
-    if args.warmup_secs > 0 {
-      warmup = Some(run_stage(plan, &args, config.clone(), &users, true).await?);
-    }
-    measured = run_stage(plan, &args, config.clone(), &users, false).await?;
-  }
-  let attempts = measured.admitted + measured.dropped;
-  let error_rate = if attempts == 0 {
-    0.0
-  } else {
-    (measured.failed + measured.dropped) as f64 / attempts as f64
-  };
-  if error_rate > args.max_error_rate {
-    failures.push("ERROR_RATE".into());
-  }
-  if measured.succeeded < args.min_samples {
-    failures.push("MIN_SAMPLES".into());
-  }
-  for operation in plan.measured_operations() {
-    let metric = measured.metrics.get(operation.name());
-    if let Some(minimum) = args.min_samples_per_operation
-      && metric.is_none_or(|summary| summary.succeeded < minimum)
-    {
-      failures.push(format!("MIN_SAMPLES:{}", operation.name()));
-    }
-    if let Some(threshold) = args.ordinary_p95_ms
-      && operation.is_read_or_browse()
-      && metric
-        .and_then(|summary| summary.p95_ms)
-        .is_none_or(|p95| p95 > threshold)
-    {
-      failures.push(format!("ORDINARY_P95:{}", operation.name()));
-    }
-  }
-  if let Some(threshold) = args.qa_first_content_p95_ms {
-    let p95 = measured
-      .metrics
-      .get("qa_first_content")
-      .and_then(|summary| summary.p95_ms);
-    if p95.is_none_or(|value| value > threshold) {
-      failures.push("QA_FIRST_CONTENT_P95".into());
-    }
-  }
-  let report = Report {
-    version: 1,
-    suite: args.suite,
-    operation: args.operation,
-    operations: plan.measured_operations(),
-    api_nodes: clients.len(),
-    qa_turns: config.qa_turns,
-    requested_users: args.users,
-    ready_users: users.len() as u64,
-    target_rps: matches!(plan.suite, Suite::Capacity).then_some(args.target_rps),
-    min_samples: args.min_samples,
-    min_samples_per_operation: args.min_samples_per_operation,
-    ordinary_p95_ms: args.ordinary_p95_ms,
-    sse_min_heartbeats: matches!(plan.suite, Suite::Sse).then_some(args.sse_min_heartbeats),
-    max_error_rate: args.max_error_rate,
-    qa_first_content_p95_ms: args.qa_first_content_p95_ms,
-    error_rate,
-    passed: failures.is_empty(),
-    failures,
-    preparation: preparation.summarize(),
-    warmup,
-    measured,
-  };
-  write_report(&args.output, &report)?;
-  if !report.passed {
-    bail!("load-test gates failed: {}", report.failures.join(", "));
-  }
-  Ok(())
+  let users = prepare(&clients, &manifest.accounts, &config, &preparation).await;
+  acceptance::run(&args, config, &users, preparation).await
 }
-
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -794,53 +322,17 @@ mod tests {
   }
 
   #[test]
-  fn fixed_arrivals_follow_offsets_without_interarrival_drift() {
-    assert_eq!(arrival_offset(0, 2.5), Duration::ZERO);
-    assert_eq!(arrival_offset(1, 2.5), Duration::from_millis(400));
-    assert_eq!(arrival_offset(31, 2.5), Duration::from_millis(12400));
-  }
-
-  #[test]
-  fn smoke_measures_each_semantic_read_without_changing_the_mixed_workload() {
-    let plan = Plan {
-      suite: Suite::Smoke,
-      operation: Operation::Ordinary,
-      expected_failure: false,
-    };
-    let mixed = Plan {
-      suite: Suite::Mixed,
-      ..plan
-    };
-    for op in SEMANTIC {
-      assert!(op.is_read_or_browse());
-      assert_eq!(
-        plan
-          .measured_operations()
-          .iter()
-          .filter(|s| s.name() == op.name())
-          .count(),
-        1
-      );
-      assert!(
-        !mixed
-          .measured_operations()
-          .iter()
-          .any(|s| s.name() == op.name())
-      );
-    }
-  }
-
-  #[test]
-  fn mixed_alternates_qa_with_every_ordinary_operation() {
-    let plan = Plan {
-      suite: Suite::Mixed,
-      operation: Operation::Ordinary,
-      expected_failure: false,
-    };
-    for (index, ordinary) in ORDINARY.iter().enumerate() {
-      assert!(matches!(plan.operation(2 * index as u64), Operation::Qa));
-      assert_eq!(plan.operation(2 * index as u64 + 1).name(), ordinary.name());
-    }
+  fn completed_during_drain_is_a_success_but_not_window_throughput() {
+    let end = Instant::now();
+    let mut counts = Successes::default();
+    counts.record(Some(("qa", end)), end);
+    counts.record(None, end);
+    let mut worker = Successes::default();
+    worker.record(Some(("qa", end + Duration::from_nanos(1))), end);
+    worker.record(Some(("search", end)), end);
+    counts.merge(worker);
+    assert_eq!(counts.total, 3);
+    assert_eq!(counts.in_window, BTreeMap::from([("qa", 1), ("search", 1)]));
   }
 
   #[test]

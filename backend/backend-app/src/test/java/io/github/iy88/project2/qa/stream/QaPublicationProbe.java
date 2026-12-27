@@ -17,12 +17,15 @@ import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.CourseAccountNames;
 import io.github.iy88.project2.course.CourseIndexOutbox;
 import io.github.iy88.project2.course.CoursePortsAdapter;
+import io.github.iy88.project2.course.PracticeService;
+import io.github.iy88.project2.course.PracticeViews;
 import io.github.iy88.project2.qa.QaArchivedFailure;
 import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaSessionService;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.access.QaDependencyAccess;
+import io.github.iy88.project2.qa.access.QaSourceAccess;
 import io.github.iy88.project2.qa.attachment.QaAttachmentLifecycle;
 import io.github.iy88.project2.qa.attachment.QaAttachmentObjectRepository;
 import io.github.iy88.project2.qa.attachment.QaAttachmentRepository;
@@ -42,9 +45,10 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Exercises QA admission against live publication rows and the persisted model-input basis. */
-final class QaPublicationProbe implements AutoCloseable {
+public final class QaPublicationProbe implements AutoCloseable {
     @TestConfiguration(proxyBeanMethods = false)
     @EnableAutoConfiguration
     @EntityScan(basePackageClasses = {QaSessionService.class, CoursePortsAdapter.class})
@@ -87,15 +91,20 @@ final class QaPublicationProbe implements AutoCloseable {
         stub(MaterialPorts.class);
         stub(PublicationPort.class);
         context.registerBean(StreamPayloadCodec.class, () -> new StreamPayloadCodec());
-        context.register(Configuration.class, CoursePortsAdapter.class, QaSessionService.class,
+        context.register(Configuration.class, CoursePortsAdapter.class, PracticeService.class,
+                QaSourceAccess.class, QaSessionService.class,
                 JpaContentReader.class, JpaAnswerBasisRepository.class, QaDependencyAccess.class,
                 Class.forName("io.github.iy88.project2.course.CourseRepository"),
+                Class.forName("io.github.iy88.project2.course.PracticeRepository"),
                 Class.forName("io.github.iy88.project2.qa.QaRepository"),
                 Class.forName("io.github.iy88.project2.qa.QaSnapshotAssembler"),
                 Class.forName("io.github.iy88.project2.qa.QaGenerationService"));
         context.refresh();
         tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         access = context.getBean(QaPorts.DependencyAccess.class);
+    }
+
+    private void seed() {
         jdbc.update("INSERT INTO course(id, name, created_by) VALUES (?, 'A', ?)", course, actor);
         publish(content, 1);
     }
@@ -118,6 +127,7 @@ final class QaPublicationProbe implements AutoCloseable {
     }
 
     void checkAdmissionOrder() {
+        seed();
         var current = new QaPorts.DependencySet(actor, UUID.randomUUID(), List.of(), Set.of())
                 .withCurrentSections(List.of(ref()));
         var stamp = access.probe(current);
@@ -155,13 +165,8 @@ final class QaPublicationProbe implements AutoCloseable {
     }
 
     void checkArchives() {
-        var policy = QaGenerationOptions.Policy.dashScopeVerified();
-        var settings = QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(), policy);
-        when(options.capabilities()).thenReturn(QaGenerationOptions.capabilities(policy));
-        when(options.readByAnswers(any())).thenAnswer(call -> {
-            java.util.Collection<UUID> ids = call.getArgument(0);
-            return ids.stream().collect(java.util.stream.Collectors.toMap(id -> id, id -> QaGenerationOptions.view(settings)));
-        });
+        seed();
+        configureOptions();
         var old = recordAnswer(null, ref());
         UUID active = UUID.randomUUID();
         publish(active, 2);
@@ -182,6 +187,98 @@ final class QaPublicationProbe implements AutoCloseable {
         jdbc.update("UPDATE course SET current_published_content_id = NULL WHERE id = ?", course);
         archive(offline, "COURSE_CONTENT_UNAVAILABLE");
         archive(file, "MATERIAL_NOT_PUBLIC");
+        verify(intake, never()).createInTx(any());
+    }
+
+    private void configureOptions() {
+        var policy = QaGenerationOptions.Policy.dashScopeVerified();
+        var settings = QaGenerationOptions.resolve(QaGenerationOptions.Request.defaults(), policy);
+        when(options.capabilities()).thenReturn(QaGenerationOptions.capabilities(policy));
+        when(options.readByAnswers(any())).thenAnswer(call -> {
+            java.util.Collection<UUID> ids = call.getArgument(0);
+            return ids.stream().collect(java.util.stream.Collectors.toMap(id -> id, id -> QaGenerationOptions.view(settings)));
+        });
+    }
+
+    public record PracticeCourse(UUID course, UUID content, UUID section,
+            QaPorts.OriginSnapshot coursePaper, QaPorts.OriginSnapshot courseItem,
+            QaPorts.OriginSnapshot sectionPaper, QaPorts.OriginSnapshot sectionItem) { }
+
+    /** Resolve real publications before the search transaction, rolling back all fixture rows. */
+    public static PracticeCourse practiceCourse(PGSimpleDataSource source) throws ClassNotFoundException {
+        try (var probe = new QaPublicationProbe(source)) {
+            return probe.tx.execute(status -> {
+                status.setRollbackOnly();
+                probe.seed();
+                probe.seedSection(probe.content);
+                UUID coursePaper = probe.paper(probe.content, null, 0);
+                UUID sectionPaper = probe.paper(probe.content, probe.section, 1);
+                var origins = probe.context.getBean(QaPorts.SourceAccess.class);
+                return new PracticeCourse(probe.course, probe.content, probe.section,
+                        origins.verifyPractice(probe.course, null, coursePaper, null),
+                        origins.verifyPractice(probe.course, null, coursePaper, 1),
+                        origins.verifyPractice(probe.course, probe.section, sectionPaper, null),
+                        origins.verifyPractice(probe.course, probe.section, sectionPaper, 1));
+            });
+        }
+    }
+
+    private void seedSection(UUID published) {
+        UUID chapter = UUID.randomUUID();
+        jdbc.update("UPDATE course_content SET intro = 'ScopeMetadata' WHERE id = ?", published);
+        jdbc.update("INSERT INTO course_chapter(id, chapter_id, content_id, seq, title) VALUES (?, ?, ?, 1, 'Chapter')",
+                UUID.randomUUID(), chapter, published);
+        jdbc.update("""
+                INSERT INTO course_section(id, section_id, content_id, chapter_id, seq, title, body_markdown)
+                VALUES (?, ?, ?, ?, 1, 'PracticeSection', 'FirstBodyOnly')
+                """, UUID.randomUUID(), section, published, chapter);
+    }
+
+    private UUID paper(UUID published, UUID target, int answer) {
+        UUID version = UUID.randomUUID();
+        String prefix = target == null ? "Course" : "Section";
+        var items = List.of(new PracticeViews.Item("SINGLE", prefix + "FirstStem",
+                        List.of(prefix + "FirstA", prefix + "FirstB"), 1 - answer),
+                new PracticeViews.Item("SINGLE", prefix + "SecondStem",
+                        List.of(prefix + "SecondA", prefix + "SecondB"), answer));
+        jdbc.update("INSERT INTO course_practice(id, content_id, section_id, questions) VALUES (?, ?, ?, CAST(? AS jsonb))",
+                version, published, target, JsonMapper.builder().build().writeValueAsString(items));
+        return version;
+    }
+
+    void checkPracticeReplacement() {
+        seed();
+        configureOptions();
+        seedSection(content);
+        UUID oldVersion = paper(content, section, 0);
+        var service = context.getBean(QaSessionService.class);
+        var old = service.createSession(actor,
+                new QaSessionService.CreateSessionCommand("PRACTICE", course, section, null, oldVersion, 1));
+        var path = new QaPorts.DependencySet(actor, old.sessionId(), List.of(), Set.of());
+        var stamp = access.probe(path);
+        var before = tx.execute(status -> access.validateLockedDependenciesInTx(path, stamp));
+        assertThat(before.state()).isEqualTo(QaPorts.DependencyState.VALID);
+        var origins = context.getBean(QaPorts.SourceAccess.class);
+        var original = origins.verifyPractice(course, section, oldVersion, null);
+        var selected = origins.verifyPractice(course, section, oldVersion, 1);
+
+        // Change only the answer key. The displayed paper cannot distinguish the two publications.
+        UUID replacement = UUID.randomUUID();
+        publish(replacement, 2);
+        seedSection(replacement);
+        UUID newVersion = paper(replacement, section, 1);
+        var current = origins.verifyPractice(course, section, newVersion, null);
+        assertThat(current.practice().text()).isEqualTo(original.practice().text());
+        assertThat(origins.verifyPractice(course, section, newVersion, 1).practice().text())
+                .isEqualTo(selected.practice().text());
+        var ask = new QaSessionService.GenerationCommand(UUID.randomUUID(), "ASK", "Explain X", null,
+                new QaSessionService.GenerationBase(null, old.historyRevision()), null);
+        assertThatThrownBy(() -> service.acceptGeneration(actor, AccessLevel.STUDENT, old.sessionId(), ask))
+                .isInstanceOf(QaArchivedFailure.class);
+        var archived = service.getSession(actor, old.sessionId(), null);
+        assertThat(archived.archiveReason()).isEqualTo("COURSE_CONTENT_UNAVAILABLE");
+        assertThat(archived.origin().practiceVersionId()).isEqualTo(oldVersion);
+        assertThat(archived.messages()).isEmpty();
         verify(intake, never()).createInTx(any());
     }
 

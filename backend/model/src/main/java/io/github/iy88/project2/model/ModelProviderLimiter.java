@@ -22,8 +22,8 @@ public interface ModelProviderLimiter {
                     || deadline == null) {
                 throw new IllegalArgumentException("Provider permit request is invalid");
             }
-            if (estimatedTokens < -1) {
-                throw new IllegalArgumentException("Estimated provider tokens must not be negative");
+            if (estimatedTokens < 1) {
+                throw new IllegalArgumentException("Estimated provider tokens must be positive");
             }
         }
     }
@@ -57,25 +57,19 @@ public interface ModelProviderLimiter {
     Decision acquire(PermitRequest request);
 
     /** Wait only for local capacity, before creating an attempt or reserving account credit. */
-    default Decision acquireWhenReady(PermitRequest request) {
-        return acquire(request);
-    }
+    Decision acquireWhenReady(PermitRequest request);
 
     /** Revalidates the permit immediately before outbound dispatch. Failures are treated as denial. */
     boolean verify(Permit permit, Instant now);
 
     /** Extends only the in-flight slot. This must not reopen dispatch or consume a new minute budget. */
-    default boolean renew(Permit permit) {
-        return false;
-    }
-
-    void release(String permitRef);
+    boolean renew(Permit permit);
 
     /** Releases a permit using its routed quota group. */
-    void release(Permit permit);
+    default void release(Permit permit) {
+        release(permit, null, false);
+    }
 
     /** A missing receipt keeps the full debit. A confirmed throttle applies to this model group only. */
-    default void release(Permit permit, Long actualTokens, boolean throttled) {
-        release(permit);
-    }
+    void release(Permit permit, Long actualTokens, boolean throttled);
 }

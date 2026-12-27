@@ -149,7 +149,7 @@ class QaPlanStageWorkerTest {
         RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(10_000, 8_000, 200);
         settings = new QaGenerationBridgeSettings("general-model", "rerank-model",
                 limits, RagPipeline.Budget.defaults(), "price", 100L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
         search = new FakeSearch();
         pipeline = new RagPipeline(search, new EmptyMedia(), new Utf8UpperBoundTokenCounter(100L));
         QaQueryEmbedding embedding = new QaQueryEmbedding() {
@@ -429,7 +429,8 @@ class QaPlanStageWorkerTest {
 
     private void usePath(boolean requested, boolean effective, List<QaPorts.FrozenMessage> messages) {
         var options = QaGenerationOptions.resolve(new QaGenerationOptions.Request(requested, null),
-                QaGenerationOptions.Policy.dashScopeVerified());
+                new QaGenerationOptions.Policy(settings.optionsVersion(), true,
+                        QaGenerationOptions.Policy.dashScopeVerified().supportedThinkingLevels()));
         generation = QaGenerationEntity.queued(UUID.randomUUID(), sessionId, questionId, answerId, actorId,
                 AccessLevel.STUDENT, UUID.randomUUID(), "hash", NOW.plusSeconds(120), NOW, options);
         generation.startExecution(0, 1, NOW, NOW.plusSeconds(60));

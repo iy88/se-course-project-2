@@ -3,7 +3,7 @@
 CREATE TABLE public.qa_session (
     id uuid PRIMARY KEY,
     owner_id uuid NOT NULL,
-    origin_type text NOT NULL CHECK (origin_type IN ('DIRECT', 'COURSE', 'SECTION', 'MATERIAL')),
+    origin_type text NOT NULL CHECK (origin_type IN ('DIRECT', 'COURSE', 'SECTION', 'PRACTICE', 'MATERIAL')),
     origin_snapshot jsonb NOT NULL,
     course_id uuid,
     section_id uuid,
@@ -26,6 +26,8 @@ CREATE TABLE public.qa_session (
             AND material_version_id IS NULL)
         OR (origin_type = 'SECTION' AND course_id IS NOT NULL AND section_id IS NOT NULL
             AND material_version_id IS NULL)
+        OR (origin_type = 'PRACTICE' AND course_id IS NOT NULL AND material_version_id IS NULL
+            AND origin_snapshot ? 'practice')
         OR (origin_type = 'MATERIAL' AND material_version_id IS NOT NULL AND section_id IS NULL)
     )
 );
@@ -71,6 +73,10 @@ CREATE TABLE public.qa_answer_version (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     ended_at timestamptz,
     deleted_at timestamptz,
+    -- Null until the first sources batch freezes the course excerpts used for this answer.
+    course_evidence jsonb,
+    CONSTRAINT qa_answer_course_evidence_array
+        CHECK (course_evidence IS NULL OR jsonb_typeof(course_evidence) = 'array'),
     CONSTRAINT qa_answer_session_id_key UNIQUE (session_id, id),
     CONSTRAINT qa_answer_question_scope_key UNIQUE (session_id, question_version_id, id),
     CONSTRAINT qa_answer_question_version_key UNIQUE (question_version_id, version_no),

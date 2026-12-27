@@ -125,8 +125,8 @@ class GenerationWorkerChainIT {
     private static final String SECOND_CONTENT = GenerationWorkerChainFixture.SUFFIX.substring(
             GenerationWorkerChainFixture.SUFFIX.indexOf('\n') + 1) + "\n";
     private static final String FULL_CONTENT = FIRST_CONTENT + SECOND_CONTENT;
-    private static final QaGenerationOptions.Frozen DEFAULT_FROZEN = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified()).frozen();
+    private static final QaGenerationOptions.Frozen DEFAULT_FROZEN =
+            GenerationWorkerChainFixture.DEFAULT_OPTIONS.frozen();
 
     @Test
     void threeStageGenerationFailsOverAcrossApisWhileGeneratingAndDuplicateReceiptsDoNotOutboxAgain()
@@ -567,6 +567,7 @@ class GenerationWorkerChainIT {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
         properties.put("APP_ROLE", "scheduler");
+        properties.put("QA_MQ_SHARD_COUNT", Integer.toString(topology.shardCount()));
         properties.put("RABBITMQ_HOST", rabbit.host());
         properties.put("RABBITMQ_PORT", rabbit.port());
         properties.put("RABBITMQ_VHOST", rabbit.vhost());
@@ -618,22 +619,23 @@ class GenerationWorkerChainIT {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
         properties.put("APP_ROLE", "worker");
+        properties.put("QA_STREAM_BATCH_MAX_MS", "100");
+        properties.put("QA_STREAM_BATCH_MAX_BYTES", "8192");
+        properties.put("QA_GENERATION_DEADLINE_MS", "180000");
+        properties.put("MODEL_MAX_ATTEMPTS", "1");
         properties.put("RABBITMQ_HOST", rabbit.host());
         properties.put("RABBITMQ_PORT", rabbit.port());
         properties.put("RABBITMQ_VHOST", rabbit.vhost());
         properties.put("RABBITMQ_CONSUMER_USERNAME", rabbit.consumerUsername());
         properties.put("RABBITMQ_CONSUMER_PASSWORD", rabbit.consumerPassword());
         properties.put("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", "1");
+        properties.put("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", "2");
+        properties.put("QA_GENERATION_RECOVERY_SCAN_LIMIT", "100");
         properties.put("QA_GENERATION_MQ_CONSUMER_PREFETCH", "1");
         properties.put("QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS", "3000");
         properties.put("QA_MQ_SHARD_COUNT", Integer.toString(topology.shardCount()));
         properties.put("QA_STREAM_BATCH_MAX_ITEMS", "1");
-        properties.put("DASHSCOPE_GENERAL_MODEL", "general-model");
-        properties.put("DASHSCOPE_RERANKER_MODEL", "rerank-model");
-        properties.put("LLM_CONTEXT_LIMIT_TOKENS", "10000");
-        properties.put("LLM_INPUT_LIMIT_TOKENS", "8000");
-        properties.put("LLM_MAX_OUTPUT_TOKENS", "200");
-        properties.put("APP_LLM_QUOTA_PRICING_VERSION", "price-test");
+        properties.putAll(GenerationWorkerChainFixture.MODEL_SETTINGS);
         properties.put("REDIS_NAMESPACE", namespace);
         context.getEnvironment().getPropertySources()
                 .addFirst(new MapPropertySource("qa-worker-chain-worker", properties));
@@ -757,6 +759,10 @@ class GenerationWorkerChainIT {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
         properties.put("APP_ROLE", "api");
+        properties.put("QA_STREAM_BATCH_MAX_MS", "100");
+        properties.put("QA_STREAM_BATCH_MAX_BYTES", "8192");
+        properties.put("QA_STREAM_BATCH_MAX_ITEMS", "32");
+        properties.put("QA_SSE_MAX_CONCURRENT_READS", "2");
         properties.put("REDIS_NAMESPACE", namespace);
         properties.put("QA_SSE_HEARTBEAT_SECONDS", "15");
         properties.put("QA_SSE_MAX_PENDING_BYTES", "524288");

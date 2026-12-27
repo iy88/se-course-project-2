@@ -117,30 +117,6 @@ public class QaStageConfiguration {
         return new QaModelStageWorker(transactions, repository, contextRepository, stages, mutationPort,
                 readPort, dependencyAccess, evidenceSearch, pipeline, queryEmbedding, gateway, streamWriter,
                 batchPolicy, streamPort, outbox, settings, clocks.getIfAvailable(() -> Clock.systemUTC()),
-                positiveInt(environment, "MODEL_MAX_ATTEMPTS", 1), Duration.ofSeconds(1), basisReader, materials);
-    }
-
-    private static int positiveInt(Environment environment, String key, int fallback) {
-        long value = positiveLong(environment, key, fallback);
-        if (value > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException(key + " is too large");
-        }
-        return (int) value;
-    }
-
-    private static long positiveLong(Environment environment, String key, long fallback) {
-        String raw = environment.getProperty(key);
-        long value = fallback;
-        if (raw != null && !raw.isBlank()) {
-            try {
-                value = Long.parseLong(raw.trim());
-            } catch (NumberFormatException failure) {
-                throw new IllegalArgumentException(key + " must be an integer", failure);
-            }
-        }
-        if (value < 1) {
-            throw new IllegalArgumentException(key + " must be positive");
-        }
-        return value;
+                environment.getRequiredProperty("MODEL_MAX_ATTEMPTS", Integer.class), Duration.ofSeconds(1), basisReader, materials);
     }
 }

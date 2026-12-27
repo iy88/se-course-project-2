@@ -7,30 +7,31 @@ import static org.mockito.Mockito.mock;
 import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.LearningPorts;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
+import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.index.GenerationRollover;
 import io.github.iy88.project2.search.index.IndexExecutionStore;
-import io.github.iy88.project2.search.index.IndexWorker;
 import io.github.iy88.project2.search.index.IndexWorkScheduler;
+import io.github.iy88.project2.search.index.IndexWorker;
 import io.github.iy88.project2.search.query.SearchSnapshotStore;
-import io.github.iy88.project2.redis.RedisAdmissionContinuity;
 import io.lettuce.core.api.StatefulRedisConnection;
+import jakarta.persistence.EntityManager;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import jakarta.persistence.EntityManager;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class SearchInfrastructureConfigurationTest {
     private static final String[] SETTINGS = {
         "DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/api/v1", "DASHSCOPE_API_KEY=synthetic",
         "DASHSCOPE_EMBEDDING_MODEL=synthetic", "ELASTICSEARCH_INDEX_PREFIX=rag-chunks-gtest-",
-        "EMBEDDING_DIMENSIONS=3", "EMBEDDING_CALL_TIMEOUT_MS=500", "EMBEDDING_QUOTA_GROUP=test",
+        "EMBEDDING_DIMENSIONS=3", "EMBEDDING_CALL_TIMEOUT_MS=500", "EMBEDDING_SEND_WINDOW_MS=5000", "EMBEDDING_QUOTA_GROUP=test",
         "EMBEDDING_REQUESTS_PER_MINUTE=10", "EMBEDDING_INPUT_UNITS_PER_MINUTE=1000",
         "EMBEDDING_MAX_IN_FLIGHT=1", "REDIS_NAMESPACE=project2:test"
     };
@@ -65,7 +66,7 @@ class SearchInfrastructureConfigurationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"DASHSCOPE_API_KEY", "EMBEDDING_QUOTA_GROUP", "EMBEDDING_REQUESTS_PER_MINUTE",
-        "EMBEDDING_INPUT_UNITS_PER_MINUTE", "EMBEDDING_MAX_IN_FLIGHT", "EMBEDDING_CALL_TIMEOUT_MS"})
+        "EMBEDDING_INPUT_UNITS_PER_MINUTE", "EMBEDDING_MAX_IN_FLIGHT", "EMBEDDING_SEND_WINDOW_MS", "EMBEDDING_CALL_TIMEOUT_MS"})
     void refusesStartupWhenRequiredSettingsAreMissingOrBlank(String key) {
         var remaining = Arrays.stream(SETTINGS).filter(setting -> !setting.startsWith(key + "="))
                 .toArray(String[]::new);
@@ -75,7 +76,20 @@ class SearchInfrastructureConfigurationTest {
                 .getFailure().hasStackTraceContaining(key + " must be configured"));
     }
 
+    @Test
+    void refusesVectorDispatchOrRecoveryWithoutAccountBudget() {
+        for (String role : new String[] {"worker", "api"}) {
+            withoutBudget(SETTINGS).withPropertyValues("APP_ROLE=" + role)
+                    .run(application -> assertThat(application).hasFailed()
+                            .getFailure().hasStackTraceContaining("ModelBudgetPort"));
+        }
+    }
+
     private static ApplicationContextRunner context(String... settings) {
+        return withoutBudget(settings).withBean(ModelBudgetPort.class, () -> mock(ModelBudgetPort.class));
+    }
+
+    private static ApplicationContextRunner withoutBudget(String... settings) {
         return new ApplicationContextRunner()
                 .withUserConfiguration(SearchInfrastructureConfiguration.class)
                 .withBean(JdbcTemplate.class, () -> mock(JdbcTemplate.class))

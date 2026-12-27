@@ -206,13 +206,13 @@ wait_for_http scheduler "http://127.0.0.1:$scheduler_port/actuator/health" "$sch
 echo "Starting user-web and admin-web dev same-origin proxies..."
 (
   cd "$repo_root/frontend/apps/user-web"
-  exec env APP_BACKEND_PORT="$backend_port" PROJECT2_DEV_HOST=127.0.0.1 \
+  exec env APP_BACKEND_PORTS="$backend_port" PROJECT2_DEV_HOST=127.0.0.1 \
     PROJECT2_DEV_PORT="$user_web_port" node ../../dev.mjs
 ) >"$acceptance_dir/logs/user-web.log" 2>&1 &
 user_web_pid=$!
 (
   cd "$repo_root/frontend/apps/admin-web"
-  exec env APP_BACKEND_PORT="$backend_port" PROJECT2_DEV_HOST=127.0.0.1 \
+  exec env APP_BACKEND_PORTS="$backend_port" PROJECT2_DEV_HOST=127.0.0.1 \
     PROJECT2_DEV_PORT="$admin_web_port" node ../../dev.mjs
 ) >"$acceptance_dir/logs/admin-web.log" 2>&1 &
 admin_web_pid=$!

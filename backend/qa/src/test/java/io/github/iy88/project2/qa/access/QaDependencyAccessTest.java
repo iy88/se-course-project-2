@@ -84,12 +84,12 @@ class QaDependencyAccessTest {
 
         var stamp = access.probe(dependencies);
         assertThat(stamp.fingerprint()).isNotBlank();
-        access.lockSourcesInTx(dependencies);
+        access.lockSourcesInTx(dependencies, List.of());
         verify(attachments, never()).lockOwned(any(), anyCollection());
         assertThat(access.validateLockedDependenciesInTx(dependencies, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.VALID);
 
-        verify(materials).lockSources(List.of(VERSION));
+        verify(materials).lockSources(List.of(VERSION), List.of());
         verify(attachments).lockOwned(SESSION, Set.of(ATTACHMENT));
     }
 
@@ -262,13 +262,14 @@ class QaDependencyAccessTest {
 
         var dependencies = dependencies();
         var stamp = access.probe(dependencies);
-        access.lockSourcesInTx(dependencies);
+        var current = List.of(UUID.randomUUID(), MATERIAL);
+        access.lockSourcesInTx(dependencies, current);
         assertThat(access.validateLockedDependenciesInTx(dependencies, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.VALID);
 
         verify(materials, org.mockito.Mockito.atLeastOnce()).isOpenable(VERSION);
         verify(materials, org.mockito.Mockito.atLeastOnce()).isOpenable(uncitedVersion);
-        verify(materials).lockSources(List.of(VERSION, uncitedVersion));
+        verify(materials).lockSources(List.of(VERSION, uncitedVersion), current);
     }
 
     @Test
@@ -287,7 +288,7 @@ class QaDependencyAccessTest {
     void attachmentsWithoutMaterialCachedCopyAreStillLockedAndValidated() {
         var withoutAttachments = new QaPorts.DependencySet(ACTOR, SESSION, List.of(QaPorts.MessageRef.user(UUID.randomUUID())), Set.of());
         var stamp = access.probe(withoutAttachments);
-        access.lockSourcesInTx(withoutAttachments);
+        access.lockSourcesInTx(withoutAttachments, List.of());
         assertThat(access.validateLockedDependenciesInTx(withoutAttachments, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.VALID);
         verify(attachments, never()).findOwned(any(), anyCollection());

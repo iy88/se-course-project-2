@@ -17,6 +17,8 @@ import org.springframework.context.annotation.Configuration;
 
 class SchedulerOutboxConfigurationTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withPropertyValues("OUTBOX_PUBLISH_BATCH_SIZE=40", "OUTBOX_PUBLISH_CONFIRM_TIMEOUT_MS=3000",
+                    "OUTBOX_RECOVERY_INTERVAL_MS=3000")
             .withUserConfiguration(SchedulerOutboxConfiguration.class)
             .withBean(OutboxStore.class, () -> mock(OutboxStore.class))
             .withBean(RuntimeStateStore.class, () -> mock(RuntimeStateStore.class))

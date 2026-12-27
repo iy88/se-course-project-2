@@ -1,6 +1,8 @@
 package loadtest.replay;
 
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
+import io.github.iy88.project2.qa.prompt.QaPrompts;
+import io.github.iy88.project2.qa.rag.PlanSettings;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.llm.TextEmbeddingModel.Item;
 import io.github.iy88.project2.llm.TextEmbeddingModel.Request;
@@ -20,48 +22,24 @@ import java.util.regex.Pattern;
 
 /** Offline responses for the production execution and accounting paths. */
 public final class ReplayProvider implements GenerationProvider {
+    private static final Set<String> PLANS = java.util.stream.IntStream.rangeClosed(1, PlanSettings.MAX_SUBQUERIES_LIMIT)
+            .mapToObj(QaPrompts::plan).collect(java.util.stream.Collectors.toUnmodifiableSet());
+    private static final String TITLE = QaPrompts.titleSystem();
+    private static final String REASONING = ReplayPrompts.read("reasoning.txt");
     private static final String PROVIDER = "dashscope";
     private static final Pattern CITATION = Pattern.compile("<allowed_citation_numbers>([0-9]+)");
-    private static final int MAX_FAULT_WAIT_MS = 120_000;
     private final ReplayProfile fixture;
     private final ProviderCapabilities capabilities;
-    private final double speed;
-    private final Fault fault;
-    private final int every;
-    private final int timeoutMs;
     private final String instance = "replay-" + UUID.randomUUID() + "-";
-    private final AtomicLong injected = new AtomicLong();
     private final AtomicLong requestNumber = new AtomicLong();
-    private final AtomicLong answerNumber = new AtomicLong();
-    private final AtomicLong rerankNumber = new AtomicLong();
-    private final AtomicLong embeddingNumber = new AtomicLong();
 
-    public long injectionCount() {
-        return injected.get();
+    public static ReplayProvider fromClasspath(String model) {
+        return new ReplayProvider(ReplayProfile.load(), model);
     }
 
-    public static ReplayProvider fromClasspath(String model, double speed, String fault,
-            int every, int timeoutMs) {
-        return new ReplayProvider(ReplayProfile.load(), model, speed,
-                Fault.valueOf(fault.toUpperCase(Locale.ROOT).replace('-', '_')), every, timeoutMs);
-    }
-
-    ReplayProvider(ReplayProfile fixture, String model, double speed, Fault fault, int every,
-            int timeoutMs) {
-        if (!Double.isFinite(speed) || speed < 0 || speed > 100 || every < 1
-                || timeoutMs < 1 || timeoutMs > MAX_FAULT_WAIT_MS) {
-            throw new IllegalArgumentException("Invalid replay timing or fault frequency");
-        }
+    private ReplayProvider(ReplayProfile fixture, String model) {
         this.fixture = fixture;
         this.capabilities = new ProviderCapabilities(Set.of(model), Set.of(model));
-        this.speed = speed;
-        this.fault = fault;
-        this.every = every;
-        this.timeoutMs = timeoutMs;
-    }
-
-    enum Fault {
-        NONE, RATE_LIMIT, GENERATION_TIMEOUT, MID_STREAM, EMBEDDING_UNAVAILABLE, RERANK_UNAVAILABLE
     }
 
     @Override
@@ -80,23 +58,10 @@ public final class ReplayProvider implements GenerationProvider {
         String id = requestId();
         String system = request.messages().stream().filter(message -> message.role() == Role.SYSTEM)
                 .findFirst().map(Message::text).orElse("");
-        boolean isPlan = system.startsWith("Identify the independent evidence sub-queries");
-        boolean isTitle = system.startsWith("概括首轮问答的核心话题");
+        boolean isPlan = PLANS.contains(system);
+        boolean isTitle = TITLE.equals(system);
         boolean answer = !isPlan && !isTitle;
         ReplayProfile.Stream trace = isPlan ? fixture.plan() : isTitle ? fixture.title() : fixture.answer();
-
-        boolean inject = answer && answerNumber.incrementAndGet() % every == 0;
-        if (inject && fault == Fault.RATE_LIMIT) {
-            pause(trace.chunks().getFirst().delayMs());
-            injected.incrementAndGet();
-            throw new GenerationProvider.CallFailure(true, false, true, "GENERATION_RATE_LIMITED",
-                    id, 429, Usage.EMPTY, null);
-        }
-        if (inject && fault == Fault.GENERATION_TIMEOUT) {
-            pause(timeoutMs);
-            injected.incrementAndGet();
-            throw unknown("GENERATION_FIRST_RESPONSE_TIMEOUT", null, Usage.EMPTY);
-        }
 
         StringBuilder body = new StringBuilder();
         String reasoning = "";
@@ -104,17 +69,12 @@ public final class ReplayProvider implements GenerationProvider {
             pause(chunk.delayMs());
             if (chunk.text().isEmpty()) continue;
             if (body.isEmpty() && answer && Boolean.TRUE.equals(request.enableThinking())) {
-                reasoning = "先确定可比的测量条件，再汇总不同地面的温度。";
+                reasoning = REASONING;
                 onDelta.accept(GenerationDelta.thinking(reasoning));
                 pause(65);
             }
             onDelta.accept(GenerationDelta.content(chunk.text()));
             body.append(chunk.text());
-            if (inject && fault == Fault.MID_STREAM) {
-                pause(timeoutMs);
-                injected.incrementAndGet();
-                throw unknown("GENERATION_IDLE_TIMEOUT", id, chunk.usage());
-            }
         }
         if (answer) {
             String cite = citation(request.messages());
@@ -134,11 +94,6 @@ public final class ReplayProvider implements GenerationProvider {
         long start = System.nanoTime();
         String id = requestId();
         pause(fixture.ranking().delayMs());
-        if (rerankNumber.incrementAndGet() % every == 0 && fault == Fault.RERANK_UNAVAILABLE) {
-            injected.incrementAndGet();
-            throw new GenerationProvider.CallFailure(true, false, true, "RERANK_UNAVAILABLE",
-                    id, 503, Usage.EMPTY, null);
-        }
         List<Integer> order = new ArrayList<>();
         Set<String> queryTerms = terms(request.query());
         int[] overlaps = new int[request.documents().size()];
@@ -164,10 +119,6 @@ public final class ReplayProvider implements GenerationProvider {
         String id = requestId();
         ReplayProfile.Embedding trace = request.textType() == TextType.QUERY ? fixture.query() : fixture.document();
         pause(trace.delayMs());
-        if (embeddingNumber.incrementAndGet() % every == 0 && fault == Fault.EMBEDDING_UNAVAILABLE) {
-            injected.incrementAndGet();
-            throw new TextEmbeddingModel.CallFailure(true, false, "EMBEDDING_UNAVAILABLE", id, null, null, null);
-        }
         var items = new ArrayList<Item>(request.texts().size());
         long billed = 0;
         for (int index = 0; index < request.texts().size(); index++) {
@@ -236,13 +187,12 @@ public final class ReplayProvider implements GenerationProvider {
         return instance + requestNumber.incrementAndGet();
     }
 
-    private void pause(int millis) {
-        long delay = Math.round(millis * speed);
-        if (delay == 0) {
+    private static void pause(int millis) {
+        if (millis == 0) {
             return;
         }
         try {
-            Thread.sleep(delay);
+            Thread.sleep(millis);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new java.util.concurrent.CancellationException("Replay call interrupted");
@@ -251,9 +201,5 @@ public final class ReplayProvider implements GenerationProvider {
 
     private static long elapsed(long start) {
         return (System.nanoTime() - start) / 1_000_000;
-    }
-
-    private static GenerationProvider.CallFailure unknown(String code, String id, Usage usage) {
-        return new GenerationProvider.CallFailure(true, true, false, code, id, null, usage, null);
     }
 }

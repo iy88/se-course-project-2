@@ -18,17 +18,12 @@ import org.springframework.core.env.Environment;
 public class QaGenerationOptionsConfiguration {
     @Bean
     QaGenerationOptions.Policy qaGenerationOptionsPolicy(Environment environment) {
-        String model = environment.getProperty("DASHSCOPE_GENERAL_MODEL", "").trim();
+        QaGenerationBridgeSettings settings = QaGenerationBridgeSettings.fromEnvironment(environment);
+        String model = settings.generationModel();
         var capabilities = DashScopeGenerationProvider.VERIFIED_VISION_MODEL.equals(model)
                 ? QaGenerationOptions.Policy.dashScopeVerified()
                 : QaGenerationOptions.Policy.unverifiedModel();
-        if (!environment.containsProperty("DASHSCOPE_RERANKER_MODEL")
-                || !environment.containsProperty("LLM_CONTEXT_LIMIT_TOKENS")
-                || !environment.containsProperty("LLM_INPUT_LIMIT_TOKENS")
-                || !environment.containsProperty("LLM_MAX_OUTPUT_TOKENS")) {
-            return capabilities;
-        }
-        String version = QaGenerationBridgeSettings.fromEnvironment(environment).optionsVersion();
+        String version = settings.optionsVersion();
         return new QaGenerationOptions.Policy(version, capabilities.queryRewriteSupported(),
                 capabilities.supportedThinkingLevels());
     }

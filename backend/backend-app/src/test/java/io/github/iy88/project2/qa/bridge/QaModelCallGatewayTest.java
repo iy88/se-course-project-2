@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
@@ -269,7 +270,7 @@ class QaModelCallGatewayTest {
         var limits = new RagPipeline.ModelLimits(32768, 28672, 4096);
         var settings = new QaGenerationBridgeSettings("qwen3.8-flash", "rerank-model",
                 limits, RagPipeline.Budget.defaults(), "price-v1", 2562L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
         var calls = new RecordingCalls();
         var provider = new FakeProvider();
         var gateway = newGateway(provider, calls, settings);
@@ -411,7 +412,7 @@ class QaModelCallGatewayTest {
         var limits = new RagPipeline.ModelLimits(260, 250, 200);
         var settings = new QaGenerationBridgeSettings("general-model", "rerank-model",
                 limits, RagPipeline.Budget.defaults(), "price-v1", 100L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
         var gateway = newGateway(provider, calls, settings);
         // A ten-token provider tolerance would leave no room for any output.
         var messages = List.of(RagMessage.user("x".repeat(230), List.of()));
@@ -433,7 +434,7 @@ class QaModelCallGatewayTest {
         RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(32000, 24000, 200);
         return new QaGenerationBridgeSettings("general-model", "rerank-model",
                 limits, RagPipeline.Budget.defaults(), "price-v1", 100L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
     }
 
     private static GenerationWorkContext context() {
@@ -469,7 +470,8 @@ class QaModelCallGatewayTest {
             try {
                 ProviderInvocation invocation = new ProviderInvocation(call.callId(), call.taskId(),
                         call.itemId(), call.answerVersionId(), call.provider(), call.model(), call.operation(),
-                        call.purpose(), NOW, call.deadline(), () -> { });
+                        call.purpose(), NOW, call.deadline(), () -> { }, () -> { },
+                        new ModelDispatchTiming(call.purpose(), NOW, NOW));
                 invocations.add(invocation);
                 reply = callback.invoke(invocation);
             } catch (Exception failure) {

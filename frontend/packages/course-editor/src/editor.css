@@ -790,3 +790,58 @@
     box-shadow: 0 18px 50px rgba(18, 22, 30, 0.22);
   }
 }
+
+.formula-trigger {
+  font:
+    600 1.1rem Georgia,
+    serif;
+}
+.formula-dialog {
+  width: min(32rem, 94vw);
+  margin: auto;
+  padding: 1.3rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 15px 68px #14294e29;
+}
+.formula-dialog[open] {
+  display: grid;
+  gap: 1rem;
+}
+.formula-dialog::backdrop {
+  background: #0d1e3866;
+}
+.formula-dialog textarea {
+  font: 1rem/1.55 monospace;
+}
+.formula-dialog .actions:last-child {
+  justify-content: flex-end;
+}
+.formula-preview {
+  min-height: 4.5rem;
+  display: grid;
+  align-items: center;
+  overflow: auto;
+  text-align: center;
+  padding: 1rem;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--ink-soft);
+}
+.formula-edit {
+  border: 0;
+  background: none;
+  max-width: 100%;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.formula-edit:hover {
+  background: var(--brand-50);
+}
+div.formula-node > .formula-edit {
+  width: 100%;
+}

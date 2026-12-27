@@ -390,6 +390,11 @@ final class SearchTestDoubles {
         }
 
         @Override
+        public boolean verify(Allocated permit) {
+            return true;
+        }
+
+        @Override
         public void release(UUID permitId) {
         }
     }
@@ -413,6 +418,11 @@ final class SearchTestDoubles {
 
         FakeRepository(Instant now) {
             this.now = now;
+        }
+
+        @Override
+        public void confirmSent(java.util.UUID callId, java.time.Clock clock) {
+            java.util.Objects.requireNonNull(callId);
         }
 
         @Override

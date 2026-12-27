@@ -178,7 +178,7 @@ class GenerationMessagingTest {
         String route = QaGenerationTopology.QA_TITLE;
         var message = received(titleEnvelope(route, taskId, 2, taskId.toString()));
         var messaging = new GenerationMessaging(runtime, topology, mock(CachingConnectionFactory.class),
-                new GenerationMessaging.Limits(2, 1), worker, modelHandler, titleWorker);
+                new GenerationMessaging.Limits(2, 1, 2), worker, modelHandler, titleWorker);
         assertThat(messaging.processModel(QaGenerationTopology.MODEL_GENERATE, message))
                 .isEqualTo(DeliveryDisposition.STALE);
         assertThat(messaging.processTitle(received(titleEnvelope(taskId, 2, taskId.toString()))))
@@ -203,7 +203,7 @@ class GenerationMessagingTest {
         String route = QaGenerationTopology.MODEL_GENERATE;
         var message = received(titleEnvelope(taskId, 2, taskId.toString()));
         var messaging = new GenerationMessaging(runtime, topology, mock(CachingConnectionFactory.class),
-                new GenerationMessaging.Limits(1, 1), worker, modelHandler, titleWorker);
+                new GenerationMessaging.Limits(1, 1, 1), worker, modelHandler, titleWorker);
         when(titleWorker.process(taskId, 2, EPOCH)).thenReturn(DeliveryDisposition.PROCESSED,
                 DeliveryDisposition.DUPLICATE, DeliveryDisposition.DEFERRED, DeliveryDisposition.STALE);
 
@@ -222,7 +222,7 @@ class GenerationMessagingTest {
         String route = QaGenerationTopology.MODEL_GENERATE;
         var valid = received(titleEnvelope(taskId, 2, taskId.toString()));
         var messaging = new GenerationMessaging(runtime, topology, mock(CachingConnectionFactory.class),
-                new GenerationMessaging.Limits(1, 1), worker, modelHandler, titleWorker);
+                new GenerationMessaging.Limits(1, 1, 1), worker, modelHandler, titleWorker);
 
         assertThat(messaging.processModel(QaGenerationTopology.MODEL_RERANK, valid))
                 .isEqualTo(DeliveryDisposition.STALE);
@@ -355,7 +355,7 @@ class GenerationMessagingTest {
     void configurationRequiresRabbitBrokerConfiguration() {
         var configuration = new GenerationMessagingConfiguration();
         assertThatThrownBy(() -> configuration.generationMessaging(runtime, topology,
-                new MockEnvironment(), provider(worker), provider(null), provider(titleWorker)))
+                consumerEnvironment(), provider(worker), provider(modelHandler), provider(titleWorker)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("RABBITMQ_HOST");
     }
@@ -406,6 +406,9 @@ class GenerationMessagingTest {
                 .withBean(QaTitleWorker.class, () -> titleWorker)
                 .withBean(GenerationTimeoutScanner.class, () -> mock(GenerationTimeoutScanner.class))
                 .withPropertyValues("APP_ROLE=worker",
+                        "QA_GENERATION_MQ_CONSUMER_CONCURRENCY=2", "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY=8",
+                        "QA_GENERATION_MQ_CONSUMER_PREFETCH=1", "QA_GENERATION_RECOVERY_SCAN_LIMIT=100",
+                        "QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS=3000",
                         "RABBITMQ_HOST=127.0.0.1", "RABBITMQ_PORT=5672",
                         "RABBITMQ_VHOST=/synthetic", "RABBITMQ_CONSUMER_USERNAME=synthetic-consumer",
                         "RABBITMQ_CONSUMER_PASSWORD=synthetic-password");
@@ -422,6 +425,9 @@ class GenerationMessagingTest {
                 .withBean(RuntimeStateStore.class, () -> runtime)
                 .withBean(QaGenerationTopology.class, () -> topology)
                 .withPropertyValues("APP_ROLE=worker",
+                        "QA_GENERATION_MQ_CONSUMER_CONCURRENCY=2", "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY=8",
+                        "QA_GENERATION_MQ_CONSUMER_PREFETCH=1", "QA_GENERATION_RECOVERY_SCAN_LIMIT=100",
+                        "QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS=3000",
                         "RABBITMQ_HOST=127.0.0.1", "RABBITMQ_PORT=5672",
                         "RABBITMQ_VHOST=/synthetic", "RABBITMQ_CONSUMER_USERNAME=synthetic-consumer",
                         "RABBITMQ_CONSUMER_PASSWORD=synthetic-password")
@@ -434,7 +440,7 @@ class GenerationMessagingTest {
 
     private GenerationMessaging messaging(GenerationWorker generationWorker, ModelStageHandler handler) {
         return new GenerationMessaging(runtime, topology, mock(CachingConnectionFactory.class),
-                new GenerationMessaging.Limits(1, 1), generationWorker, handler, null);
+                new GenerationMessaging.Limits(1, 1, 1), generationWorker, handler, null);
     }
 
     @SuppressWarnings("unchecked")
@@ -501,8 +507,38 @@ class GenerationMessagingTest {
         return new ReceivedMessage(envelope.messageId(), false, codec.encode(envelope));
     }
 
-    private static MockEnvironment rabbitEnvironment() {
+    @Test
+    void consumerCountsAndPrefetchAreIndependentAndRequired() {
+        var limits = GenerationMessagingConfiguration.limits(consumerEnvironment());
+        assertThat(limits).isEqualTo(new GenerationMessaging.Limits(2, 1, 8));
+        for (var key : java.util.List.of("QA_GENERATION_MQ_CONSUMER_CONCURRENCY",
+                "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", "QA_GENERATION_MQ_CONSUMER_PREFETCH")) {
+            var env = consumerEnvironment();
+            env.setProperty(key, "");
+            assertThatThrownBy(() -> GenerationMessagingConfiguration.limits(env))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining(key);
+            env.setProperty(key, "0");
+            assertThatThrownBy(() -> GenerationMessagingConfiguration.limits(env))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(key);
+        }
+        var missing = new MockEnvironment()
+                .withProperty("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", "2")
+                .withProperty("QA_GENERATION_MQ_CONSUMER_PREFETCH", "1");
+        assertThatThrownBy(() -> GenerationMessagingConfiguration.limits(missing))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY");
+    }
+
+    private static MockEnvironment consumerEnvironment() {
         return new MockEnvironment()
+                .withProperty("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", "2")
+                .withProperty("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", "8")
+                .withProperty("QA_GENERATION_MQ_CONSUMER_PREFETCH", "1")
+                .withProperty("QA_GENERATION_RECOVERY_SCAN_LIMIT", "100")
+                .withProperty("QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS", "3000");
+    }
+
+    private static MockEnvironment rabbitEnvironment() {
+        return consumerEnvironment()
                 .withProperty("RABBITMQ_HOST", "127.0.0.1")
                 .withProperty("RABBITMQ_PORT", "5672")
                 .withProperty("RABBITMQ_VHOST", "/synthetic")

@@ -2,6 +2,7 @@ package io.github.iy88.project2.model;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -36,8 +37,8 @@ public interface QaModelCalls {
                     || operation == null || purpose == null || actor == null || rates == null || deadline == null) {
                 throw new IllegalArgumentException("QA model call fields are invalid");
             }
-            if (estimatedTokens < -1) {
-                throw new IllegalArgumentException("Estimated tokens must not be negative");
+            if (estimatedTokens < 1) {
+                throw new IllegalArgumentException("Estimated tokens must be positive");
             }
             if (taskId != null && executionEpoch < 0) {
                 throw new IllegalArgumentException("Execution epoch must not be negative");
@@ -46,14 +47,29 @@ public interface QaModelCalls {
 
     }
 
+    /** A rejected dispatch is a typed pre-send result, including when raised in a provider callback. */
+    final class DispatchGuardException extends RuntimeException {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+        private final String code;
+
+        public DispatchGuardException(String code) {
+            super(code);
+            this.code = code;
+        }
+
+        public String code() {
+            return code;
+        }
+    }
+
     record ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
             String model, ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, Instant sentAt,
-            Instant sendBefore, Runnable sendGuard, Runnable progressGuard) {
-        public ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
-                String model, ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, Instant sentAt,
-                Instant sendBefore, Runnable sendGuard) {
-            this(callId, taskId, itemId, answerVersionId, provider, model, operation, purpose, sentAt, sendBefore,
-                    sendGuard, () -> { });
+            Instant sendBefore, Runnable sendGuard, Runnable progressGuard, ModelDispatchTiming timing) {
+        public ProviderInvocation {
+            java.util.Objects.requireNonNull(sendGuard);
+            java.util.Objects.requireNonNull(progressGuard);
+            java.util.Objects.requireNonNull(timing);
         }
 
         public void progress() {

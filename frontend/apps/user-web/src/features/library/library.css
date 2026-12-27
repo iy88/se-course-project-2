@@ -1,0 +1,238 @@
+.shelf-preview {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.shelf-preview .shelf {
+  padding: 1.18rem;
+}
+.shelf > header,
+.shelf-courses header,
+.shelf-record,
+.shelf-page h1,
+.shelf h2,
+.shelf-back,
+.shelf > header a {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.shelf > header,
+.shelf-courses header {
+  justify-content: space-between;
+}
+.shelf :is(h2, h3, h4) {
+  margin: 0;
+  font-weight: 600;
+}
+.shelf h2 {
+  font-size: 1.16rem;
+}
+.shelf h3 {
+  font-size: 1rem;
+}
+.shelf h4 {
+  color: var(--ink-soft);
+  font-size: 0.93rem;
+}
+.shelf-icon {
+  box-sizing: content-box;
+  padding: 0.39rem;
+  border-radius: 0.68rem;
+  width: 1.16rem;
+  height: 1.16rem;
+}
+.shelf-icon-star {
+  background: #fff5de;
+  color: #995608;
+}
+.shelf-icon-check {
+  background: var(--brand-50);
+  color: var(--brand);
+}
+.shelf-icon-book {
+  background: #edf9f5;
+  color: #067455;
+}
+.shelf a:not(.work-action),
+.shelf-back {
+  color: inherit;
+  text-decoration: none;
+}
+.shelf > header a,
+.shelf-back {
+  gap: 0.16rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  width: max-content;
+}
+.shelf :is(header, a) svg:not(.shelf-icon),
+.shelf-back svg {
+  width: 1.04rem;
+  height: 1.04rem;
+}
+.shelf a:not(.work-action):hover,
+.shelf-back:hover {
+  color: var(--brand);
+}
+.shelf-record > a {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.9rem;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.93rem;
+  padding: 0.76rem 0;
+}
+.shelf-record > a > span:first-child {
+  flex: 1 1 10rem;
+}
+.shelf-record + .shelf-record {
+  border-top: 1px solid var(--line);
+}
+.shelf time,
+.shelf-tally,
+.shelf-empty,
+.shelf-courses p {
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.6;
+  margin: 0;
+}
+.shelf-tally {
+  white-space: nowrap;
+}
+.shelf-tally b {
+  font-weight: 500;
+  color: #067455;
+}
+.shelf-saved,
+.shelf-group,
+.shelf-mistakes {
+  display: grid;
+  gap: 0.82rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.shelf-group {
+  gap: 0.42rem;
+}
+.shelf-mistakes {
+  padding-top: 0.6rem;
+}
+.shelf-group + .shelf-group,
+.shelf-saved + .shelf-saved {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
+.shelf-courses {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+  gap: 0.85rem;
+}
+.shelf-courses article {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+  border: 1px solid var(--line);
+  padding: 1rem;
+  border-radius: var(--radius);
+}
+.shelf-courses p {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.shelf-courses header a {
+  font-weight: 600;
+}
+.shelf-preview .shelf-courses {
+  grid-template-columns: 1fr;
+  gap: 0.56rem;
+}
+.shelf-preview .shelf-courses article {
+  border: 0;
+  padding: 0;
+}
+.shelf-preview .shelf-saved > h2,
+.shelf-preview .shelf-mistakes h4 {
+  font-size: 0.84rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+.shelf-preview .shelf h3,
+.shelf-preview .shelf-courses a {
+  font-size: 0.93rem;
+}
+.shelf-preview .shelf-record a,
+.shelf-preview .shelf-snippet {
+  font-size: 0.88rem;
+  padding: 0.24rem 0;
+}
+.shelf-preview .shelf-tally {
+  font-size: 0.79rem;
+}
+.shelf-snippet {
+  display: flex;
+  gap: 0.55rem;
+}
+.shelf-snippet > span {
+  flex: none;
+  color: var(--muted);
+}
+.shelf-snippet .markdown-preview {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.shelf-snippet p {
+  margin: 0;
+}
+.shelf-page {
+  max-width: 960px;
+  margin-inline: auto;
+  width: 100%;
+}
+.shelf-page .shelf > .shelf-group > h3,
+.shelf-page .shelf > section > h2 {
+  font-size: 1.2rem;
+}
+.shelf-revision {
+  display: inline-block;
+  margin-inline-start: 0.55rem;
+  padding: 0.14rem 0.44rem;
+  color: var(--muted);
+  background: #f1f5f9;
+  border-radius: 0.4rem;
+  font-size: 0.76rem;
+  font-weight: 500;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.shelf-page .shelf-mistakes h4 {
+  font-size: 1rem;
+}
+.shelf-page .shelf-group + .shelf-group {
+  padding-top: 1.4rem;
+}
+.shelf-page .shelf,
+.shelf-page .shelf-group {
+  gap: 1rem;
+}
+.shelf-page .shelf-group:has(.shelf-record) {
+  gap: 0.4rem;
+}
+@media (max-width: 920px) {
+  .shelf-preview {
+    grid-template-columns: 1fr;
+  }
+}

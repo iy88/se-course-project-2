@@ -15,6 +15,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
 class QaGenerationBridgeConfigurationTest {
     private final ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withPropertyValues("DASHSCOPE_GENERAL_MODEL=qwen3.8-flash", "LLM_VERIFIED_IMAGE_TOKEN_BOUND=2562")
             .withUserConfiguration(QaGenerationBridgeConfiguration.class);
 
     @Test

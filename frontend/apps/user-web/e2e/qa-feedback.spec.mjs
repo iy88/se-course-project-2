@@ -146,7 +146,7 @@ test("问答组件按版本反馈、幂等重试、原反馈异议、额度刷�
     await expect(quota).not.toContainText(/剩余|重置|%/);
     adminUsage.fiveHour = { knownCost: 2.5, callCount: 1, missingCostCount: 0 };
     await click("生成结束");
-    await expect(quota).toContainText("2.5 credits");
+    await expect(quota).toContainText("2.50 credits");
   } finally {
     await server.server.close();
   }

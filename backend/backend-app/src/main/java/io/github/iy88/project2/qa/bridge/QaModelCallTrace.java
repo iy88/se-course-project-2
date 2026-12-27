@@ -1,5 +1,6 @@
 package io.github.iy88.project2.qa.bridge;
 
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.model.QaModelCalls;
@@ -65,13 +66,13 @@ final class QaModelCallTrace {
                 invocation.provider(), invocation.model(), pricingVersion,
                 QaPorts.CallStatus.OUTBOUND_AUTHORIZED, null, QaPorts.OutputStatus.NONE,
                 clock.instant(), null, null, null);
-        transactions.inTransaction(() -> {
+        invocation.timing().measure(ModelDispatchTiming.Stage.TRACE, () -> transactions.inTransaction(() -> {
             trace.recordCallInTx(traceCall);
             if (inputs != null && !inputs.isEmpty()) {
                 trace.recordInputsInTx(callId, inputs);
             }
             return null;
-        });
+        }));
     }
 
     void recordSent(UUID callId) {

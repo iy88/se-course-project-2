@@ -19,12 +19,6 @@ public record DatabasePoolSettings(
     // One ordinary HTTP request and one emergency operation must still be able to borrow.
     private static final int API_RESERVED_CONNECTIONS = 2;
 
-    public static final int DEFAULT_MAX_SIZE = 20;
-    public static final int DEFAULT_MIN_IDLE = 3;
-    public static final long DEFAULT_CONNECTION_TIMEOUT_MS = 10_000L;
-    public static final long DEFAULT_MAX_LIFETIME_MS = 1_800_000L;
-    public static final long DEFAULT_LEAK_DETECTION_THRESHOLD_MS = 0L;
-
     public DatabasePoolSettings {
         if (maxSize < 1) {
             throw new IllegalArgumentException(MAX_SIZE_KEY + " must be positive");
@@ -44,26 +38,18 @@ public record DatabasePoolSettings(
     }
 
     public static DatabasePoolSettings from(Environment environment) {
-        String role = environment.getProperty("APP_ROLE", "api");
-        int roleDefault = switch (role) {
-            case "api" -> 16;
-            case "worker" -> 22;
-            case "scheduler" -> 8;
-            default -> DEFAULT_MAX_SIZE;
-        };
-        int maximum = integer(environment, role.toUpperCase(java.util.Locale.ROOT) + "_" + MAX_SIZE_KEY,
-                integer(environment, MAX_SIZE_KEY, roleDefault));
-        if (("scheduler".equals(role) && maximum < 4) || ("worker".equals(role) && maximum < 2)) {
+        AppRole role = AppRole.require(environment.getRequiredProperty(AppRole.PROPERTY));
+        int maximum = integer(environment, role.name() + "_" + MAX_SIZE_KEY);
+        if ((role == AppRole.SCHEDULER && maximum < 4) || (role == AppRole.WORKER && maximum < 2)) {
             throw new IllegalArgumentException("Database pool cannot serve the configured runtime role");
         }
         var settings = new DatabasePoolSettings(
                 maximum,
-                integer(environment, MIN_IDLE_KEY, DEFAULT_MIN_IDLE),
-                longValue(environment, CONNECTION_TIMEOUT_MS_KEY, DEFAULT_CONNECTION_TIMEOUT_MS),
-                longValue(environment, MAX_LIFETIME_MS_KEY, DEFAULT_MAX_LIFETIME_MS),
-                longValue(environment, LEAK_DETECTION_THRESHOLD_MS_KEY,
-                        "scheduler".equals(role) ? 0 : DEFAULT_LEAK_DETECTION_THRESHOLD_MS));
-        if ("api".equals(role)) {
+                integer(environment, MIN_IDLE_KEY),
+                longValue(environment, CONNECTION_TIMEOUT_MS_KEY),
+                longValue(environment, MAX_LIFETIME_MS_KEY),
+                longValue(environment, LEAK_DETECTION_THRESHOLD_MS_KEY));
+        if (role == AppRole.API) {
             int reads = sseConcurrentReads(environment);
             if (reads < 1 || reads > maximum - API_RESERVED_CONNECTIONS) {
                 throw new IllegalArgumentException(SSE_READS_KEY
@@ -74,14 +60,11 @@ public record DatabasePoolSettings(
     }
 
     public static int sseConcurrentReads(Environment environment) {
-        return integer(environment, SSE_READS_KEY, 2);
+        return integer(environment, SSE_READS_KEY);
     }
 
-    private static int integer(Environment environment, String key, int defaultValue) {
-        String raw = environment.getProperty(key);
-        if (raw == null) {
-            return defaultValue;
-        }
+    private static int integer(Environment environment, String key) {
+        String raw = environment.getRequiredProperty(key);
         try {
             return Integer.parseInt(raw.trim());
         } catch (NumberFormatException failure) {
@@ -89,11 +72,8 @@ public record DatabasePoolSettings(
         }
     }
 
-    private static long longValue(Environment environment, String key, long defaultValue) {
-        String raw = environment.getProperty(key);
-        if (raw == null) {
-            return defaultValue;
-        }
+    private static long longValue(Environment environment, String key) {
+        String raw = environment.getRequiredProperty(key);
         try {
             return Long.parseLong(raw.trim());
         } catch (NumberFormatException failure) {

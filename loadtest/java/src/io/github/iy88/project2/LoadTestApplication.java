@@ -13,6 +13,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.function.Supplier;
 import loadtest.replay.ReplayProvider;
+import loadtest.replay.ReplayStudyMetrics;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.boot.DefaultApplicationArguments;
@@ -28,6 +29,14 @@ public final class LoadTestApplication {
         } catch (Exception failure) {
             for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
                 System.err.println("Load-test application start failure: " + cause.getClass().getSimpleName());
+                // Keep boot failures diagnosable without logging messages that could contain configuration.
+                for (var frame : cause.getStackTrace()) {
+                    if (frame.getClassName().startsWith("loadtest.")
+                            || frame.getClassName().equals(LoadTestApplication.class.getName())) {
+                        System.err.println("Replay location: " + frame.getClassName() + ":" + frame.getLineNumber());
+                        break;
+                    }
+                }
                 if (cause instanceof org.springframework.beans.factory.BeanCreationException bean
                         && bean.getBeanName() != null && bean.getBeanName().matches("[A-Za-z0-9._-]+")) {
                     System.err.println("Bean: " + bean.getBeanName());
@@ -50,28 +59,17 @@ public final class LoadTestApplication {
             throw new IllegalArgumentException("Use APP_ENV=dev for load tests");
         }
         var application = new SpringApplication(Project2Application.class);
+        boolean study = "true".equals(System.getenv("LOADTEST_STUDY_METRICS"));
+        if (study) {
+            application.addPrimarySources(List.of(ReplayStudyMetrics.class));
+        }
         application.setAdditionalProfiles(envFile.mode());
         application.setRegisterShutdownHook(true);
         application.addInitializers(context -> {
             var environment = context.getEnvironment();
             envFile.applyTo(environment);
             String role = environment.getRequiredProperty("APP_ROLE");
-            var replay = ReplayProvider.fromClasspath(environment.getRequiredProperty("DASHSCOPE_GENERAL_MODEL"),
-                    environment.getProperty("loadtest.replay-speed", Double.class, 1.0),
-                    environment.getProperty("loadtest.replay-fault", "none"),
-                    environment.getProperty("loadtest.replay-fault-every", Integer.class, 1),
-                    environment.getProperty("loadtest.replay-fault-timeout-ms", Integer.class, 1_500));
-            if (!"none".equals(environment.getProperty("loadtest.replay-fault", "none"))) {
-                // Keep file I/O off the measured path. Each JVM writes its own count.
-                Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                    try {
-                        Path counts = run.resolve("injections-" + ProcessHandle.current().pid() + ".json");
-                        Files.writeString(counts, Long.toString(replay.injectionCount()), StandardOpenOption.CREATE_NEW);
-                    } catch (IOException failure) {
-                        System.err.println("Failed to write injection count");
-                    }
-                }));
-            }
+            var replay = ReplayProvider.fromClasspath(environment.getRequiredProperty("DASHSCOPE_GENERAL_MODEL"));
             if (environment.getProperty("loadtest.watch-stdin", Boolean.class, false)) {
                 Thread.ofVirtual().name("loadtest-parent-watch").start(LoadTestApplication::exitOnParentClose);
             }
@@ -86,13 +84,16 @@ public final class LoadTestApplication {
             });
         });
         var context = application.run(args);
-        if (context.getBeanProvider(ModelProviderLimiter.class).getIfAvailable()
-                instanceof RedisModelProviderLimiter limiter) {
+        if (study) {
+            context.getBean(ReplayStudyMetrics.class).start(context, run);
+        }
+        var limiter = context.getBeanProvider(ModelProviderLimiter.class).getIfAvailable();
+        if (limiter != null) {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 Path counts = run.resolve("admission-" + ProcessHandle.current().pid() + ".json");
                 try {
                     Files.writeString(counts, JsonMapper.builder().build().writeValueAsString(
-                            limiter.admissionCounters()), StandardOpenOption.CREATE_NEW);
+                            ((RedisModelProviderLimiter) limiter).admissionCounters()), StandardOpenOption.CREATE_NEW);
                 } catch (IOException failure) {
                     System.err.println("Failed to write admission totals");
                 }

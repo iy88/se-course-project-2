@@ -16,6 +16,8 @@ export type QaRouteSearch = {
   courseId?: string;
   sectionId?: string;
   materialVersionId?: string;
+  practiceVersionId?: string;
+  questionIndex?: number;
 };
 
 export type QaPathSelection = {
@@ -34,6 +36,12 @@ export function qaEntryHref(search: QaRouteSearch = {}): string {
   if (search.materialVersionId !== undefined) {
     query.set("materialVersionId", resourceId(search.materialVersionId));
   }
+  if (search.practiceVersionId !== undefined) {
+    query.set("practiceVersionId", resourceId(search.practiceVersionId));
+    if (search.questionIndex !== undefined) {
+      query.set("questionIndex", String(validQuestion(search.questionIndex)));
+    }
+  }
   const serialized = query.toString();
   return serialized.length === 0 ? qaRoute : `${qaRoute}?${serialized}`;
 }
@@ -47,12 +55,25 @@ export function parseQaPath(pathname?: string): QaPathSelection | undefined {
   return undefined;
 }
 
+function validQuestion(value: number) {
+  if (!Number.isInteger(value) || value < 0 || value >= 40)
+    throw new TypeError("Invalid question.");
+  return value;
+}
+
 export function parseQaRouteSearch(search: Record<string, unknown>): QaRouteSearch {
   const result: QaRouteSearch = {};
-  for (const key of ["courseId", "sectionId", "materialVersionId"] as const) {
+  for (const key of ["courseId", "sectionId", "materialVersionId", "practiceVersionId"] as const) {
     const value = search[key];
     if (typeof value === "string" && uuid.test(value)) result[key] = value;
   }
+  const index = search.questionIndex;
+  if (
+    result.practiceVersionId &&
+    (typeof index === "number" || typeof index === "string") &&
+    /^(?:[0-9]|[1-3][0-9])$/u.test(String(index))
+  )
+    result.questionIndex = Number(index);
   return result;
 }
 
@@ -62,6 +83,19 @@ export function qaCreateSessionRequest(search: QaRouteSearch): QaCreateSessionRe
   const sectionId = search.sectionId === undefined ? undefined : resourceId(search.sectionId);
   const materialVersionId =
     search.materialVersionId === undefined ? undefined : resourceId(search.materialVersionId);
+  if (search.practiceVersionId !== undefined) {
+    if (!courseId || materialVersionId)
+      throw new TypeError("A practice requires one course and no material.");
+    return {
+      origin: "PRACTICE",
+      courseId,
+      practiceVersionId: resourceId(search.practiceVersionId),
+      ...(sectionId ? { sectionId } : {}),
+      ...(search.questionIndex !== undefined
+        ? { questionIndex: validQuestion(search.questionIndex) }
+        : {}),
+    };
+  }
   if (materialVersionId !== undefined) {
     if (!courseId) throw new TypeError("A material question requires a source course.");
     return sectionId

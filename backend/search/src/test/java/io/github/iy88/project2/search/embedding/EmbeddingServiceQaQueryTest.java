@@ -135,6 +135,11 @@ class EmbeddingServiceQaQueryTest {
         }
 
         @Override
+        public boolean verify(Allocated permit) {
+            return true;
+        }
+
+        @Override
         public void release(UUID permitId) {
             releases.incrementAndGet();
         }
@@ -195,7 +200,8 @@ class EmbeddingServiceQaQueryTest {
         }
 
         @Override
-        public void confirmSent(UUID callId, Instant sentAt) {
+        public void confirmSent(UUID callId, java.time.Clock clock) {
+            Instant sentAt = clock.instant();
             sentConfirmations.add(callId);
             ModelCall call = calls.get(callId);
             if (call != null) {

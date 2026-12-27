@@ -1,5 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
+import remarkMath from "remark-math";
+import { KatexMath } from "@project2/ui/course-markdown";
 import remarkGfm from "remark-gfm";
 import type { MarkdownDisplayProps } from "../../reading/types";
 import type { SectionMaterialReference } from "../../reading/api";
@@ -18,6 +20,24 @@ function safeUrlTransform(url: string): string {
 }
 
 const markdownComponents: Components = {
+  pre: ({ node, children }) => {
+    const code = node?.children[0];
+    if (
+      code?.type === "element" &&
+      code.tagName === "code" &&
+      String(code.properties.className).includes("math-display")
+    ) {
+      const text = code.children[0];
+      if (text?.type === "text") return <KatexMath display expression={text.value.trim()} />;
+    }
+    return <pre>{children}</pre>;
+  },
+  code: ({ children, className }) =>
+    className?.includes("math-inline") ? (
+      <KatexMath display={false} expression={String(children)} />
+    ) : (
+      <code className={className}>{children}</code>
+    ),
   a: ({ href, children }) => {
     if (!href || safeUrlTransform(href) === "") {
       return <span>{children}</span>;
@@ -73,6 +93,11 @@ function splitMarkdown(markdown: string, references: readonly SectionMaterialRef
   };
 
   for (const line of markdown.split(/\r?\n/u)) {
+    const single = /^\s*\$\$(.+)\$\$\s*$/u.exec(line);
+    if (!fence && single) {
+      buffer.push("$$", single[1], "$$");
+      continue;
+    }
     const fenceMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
     if (fence !== undefined) {
       if (closesFence(fence, fenceMatch)) fence = undefined;
@@ -116,7 +141,7 @@ export function ReadingMarkdown({
             <ReactMarkdown
               key={`markdown-${index}`}
               skipHtml
-              remarkPlugins={[remarkGfm]}
+              remarkPlugins={[remarkGfm, remarkMath]}
               disallowedElements={hiddenMarkdownElements}
               urlTransform={safeUrlTransform}
               components={markdownComponents}

@@ -73,7 +73,7 @@ writeFileSync(
     host,
     port,
     pid: process.pid,
-    backendPort: process.env.APP_BACKEND_PORT,
+    backendPort: process.env.APP_BACKEND_PORT ?? null,
     backendPorts: process.env.APP_BACKEND_PORTS,
     appRole: process.env.APP_ROLE ?? null,
   }),
@@ -107,9 +107,16 @@ async function findFreePortBlock(count) {
   throw new Error("No consecutive free test ports found");
 }
 
-function setupFixture() {
+async function setupFixture() {
+  // Keep all fixture listeners independent of a developer's running services.
+  const basePort = await findFreePortBlock(8);
+  const spaPorts = { "user-web": basePort + 5, "admin-web": basePort + 6 };
   const root = mkdtempSync(join(tmpdir(), "project2-dev-supervisor-"));
   mkdirSync(join(root, "scripts/dev"), { recursive: true });
+  writeFileSync(
+    join(root, "scripts/dev/ports.mjs"),
+    `export const controlPort = ${basePort + 7};\nexport const spaPorts = ${JSON.stringify(spaPorts)};\n`,
+  );
   copyFileSync(join(devDirectory, "config.mjs"), join(root, "scripts/dev/config.mjs"));
   copyFileSync(join(devDirectory, "supervisor.mjs"), join(root, "scripts/dev/supervisor.mjs"));
   mkdirSync(join(root, "backend/backend-app/target"), { recursive: true });
@@ -131,7 +138,7 @@ function setupFixture() {
   const grandchildFile = join(root, "grandchildren.txt");
   writeFileSync(grandchildFile, "");
   const envPath = join(root, "fixture.settings");
-  return { root, javaHome, recordDir, grandchildFile, envPath };
+  return { root, javaHome, recordDir, grandchildFile, envPath, basePort };
 }
 
 function baseEnv(fixture, extra = {}) {
@@ -271,13 +278,13 @@ function spaRecords(records) {
 }
 
 test("start runs 2+2+1 with identifiable status and stop reaps process trees", async () => {
-  const fixture = setupFixture();
+  const fixture = await setupFixture();
   let supervisorPid;
   try {
-    const basePort = await findFreePortBlock(5);
+    const { basePort } = fixture;
     writeFileSync(
       fixture.envPath,
-      "APP_ENV=dev\nAPP_BACKEND_PORT=" + basePort + "\n",
+      "APP_ENV=dev\nAPP_BACKEND_PORT=" + basePort + "\nAPI_INSTANCE_COUNT=2\nWORKER_INSTANCE_COUNT=2\n",
     );
     const started = await runCommand(fixture, baseEnv(fixture), [
       "start",
@@ -327,8 +334,8 @@ test("start runs 2+2+1 with identifiable status and stop reaps process trees", a
         ])
         .sort(),
       [
-        ["admin-web", 3001, String(basePort), basePort + "," + (basePort + 1), null],
-        ["user-web", 3000, String(basePort), basePort + "," + (basePort + 1), null],
+        ["admin-web", basePort + 6, null, basePort + "," + (basePort + 1), null],
+        ["user-web", basePort + 5, null, basePort + "," + (basePort + 1), null],
       ],
     );
 
@@ -376,9 +383,9 @@ test("start runs 2+2+1 with identifiable status and stop reaps process trees", a
 });
 
 test("instance counts can be adjusted through the process environment", async () => {
-  const fixture = setupFixture();
+  const fixture = await setupFixture();
   try {
-    const basePort = await findFreePortBlock(4);
+    const { basePort } = fixture;
     writeFileSync(
       fixture.envPath,
       "APP_ENV=dev\nAPP_BACKEND_PORT=" + basePort + "\nAPI_INSTANCE_COUNT=1\n",
@@ -403,7 +410,7 @@ test("instance counts can be adjusted through the process environment", async ()
       ],
     );
     for (const spa of spaRecords(records)) {
-      assert.equal(spa.backendPort, String(basePort));
+      assert.equal(spa.backendPort, null);
       assert.equal(spa.backendPorts, String(basePort));
     }
     const status = await runCommand(fixture, baseEnv(fixture), ["status"]);
@@ -419,12 +426,12 @@ test("instance counts can be adjusted through the process environment", async ()
 });
 
 test("a failed instance exits with an error and reaps every spawned process", async () => {
-  const fixture = setupFixture();
+  const fixture = await setupFixture();
   try {
-    const basePort = await findFreePortBlock(5);
+    const { basePort } = fixture;
     writeFileSync(
       fixture.envPath,
-      "APP_ENV=dev\nAPP_BACKEND_PORT=" + basePort + "\n",
+      "APP_ENV=dev\nAPP_BACKEND_PORT=" + basePort + "\nAPI_INSTANCE_COUNT=2\nWORKER_INSTANCE_COUNT=2\n",
     );
     const failed = await runCommand(
       fixture,
@@ -444,13 +451,13 @@ test("a failed instance exits with an error and reaps every spawned process", as
 });
 
 test("SIGTERM stops foreground services and reaps process trees", async () => {
-  const fixture = setupFixture();
+  const fixture = await setupFixture();
   let foreground;
   try {
-    const basePort = await findFreePortBlock(5);
+    const { basePort } = fixture;
     writeFileSync(
       fixture.envPath,
-      "APP_ENV=dev\nAPP_BACKEND_PORT=" + basePort + "\n",
+      "APP_ENV=dev\nAPP_BACKEND_PORT=" + basePort + "\nAPI_INSTANCE_COUNT=2\nWORKER_INSTANCE_COUNT=2\n",
     );
     foreground = spawn(
       process.execPath,

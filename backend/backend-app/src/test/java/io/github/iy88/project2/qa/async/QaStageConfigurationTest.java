@@ -101,10 +101,19 @@ class QaStageConfigurationTest {
                 .withPropertyValues(
                         "DASHSCOPE_GENERAL_MODEL=qwen3.8-flash",
                         "DASHSCOPE_RERANKER_MODEL=rerank-test",
+                        "MODEL_MAX_ATTEMPTS=1",
                         "LLM_CONTEXT_LIMIT_TOKENS=32000",
                         "LLM_INPUT_LIMIT_TOKENS=24000",
                         "LLM_MAX_OUTPUT_TOKENS=4000",
                         "LLM_VERIFIED_IMAGE_TOKEN_BOUND=2562",
+                        "LLM_THINKING_INPUT_LIMIT_TOKENS=24000",
+                        "QA_PLAN_MAX_SUBQUERIES=4",
+                        "QA_PLAN_MAX_INPUT_TOKENS=2048",
+                        "QA_PLAN_MAX_OUTPUT_TOKENS=256",
+                        "QA_PLAN_TIMEOUT_MS=15000",
+                        "QA_RERANK_MIN_SCORE=0.60",
+                        "QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED=false",
+                        "QA_HISTORY_VECTOR_WEIGHT=0.0",
                         "APP_LLM_QUOTA_PRICING_VERSION=price-test");
         for (Class<?> type : List.of(
                 RagPipeline.class, QaPorts.QaReadPort.class, QaPorts.DependencyAccess.class,
@@ -327,10 +336,19 @@ class QaStageConfigurationTest {
         return new String[] {
                 "DASHSCOPE_GENERAL_MODEL=qwen3.8-flash",
                 "DASHSCOPE_RERANKER_MODEL=rerank-test",
+                "MODEL_MAX_ATTEMPTS=1",
                 "LLM_CONTEXT_LIMIT_TOKENS=32000",
                 "LLM_INPUT_LIMIT_TOKENS=24000",
                 "LLM_MAX_OUTPUT_TOKENS=4000",
                 "LLM_VERIFIED_IMAGE_TOKEN_BOUND=2562",
+                "LLM_THINKING_INPUT_LIMIT_TOKENS=24000",
+                "QA_PLAN_MAX_SUBQUERIES=4",
+                "QA_PLAN_MAX_INPUT_TOKENS=2048",
+                "QA_PLAN_MAX_OUTPUT_TOKENS=256",
+                "QA_PLAN_TIMEOUT_MS=15000",
+                "QA_RERANK_MIN_SCORE=0.60",
+                "QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED=false",
+                "QA_HISTORY_VECTOR_WEIGHT=0.0",
                 "APP_LLM_QUOTA_PRICING_VERSION=price-test"
         };
     }
@@ -373,10 +391,19 @@ class QaStageConfigurationTest {
         return new MockEnvironment()
                 .withProperty("DASHSCOPE_GENERAL_MODEL", "qwen3.8-flash")
                 .withProperty("DASHSCOPE_RERANKER_MODEL", "rerank-test")
+                .withProperty("MODEL_MAX_ATTEMPTS", "1")
                 .withProperty("LLM_CONTEXT_LIMIT_TOKENS", "32000")
                 .withProperty("LLM_INPUT_LIMIT_TOKENS", "24000")
                 .withProperty("LLM_MAX_OUTPUT_TOKENS", "4000")
                 .withProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "2562")
+                .withProperty("LLM_THINKING_INPUT_LIMIT_TOKENS", "24000")
+                .withProperty("QA_PLAN_MAX_SUBQUERIES", "4")
+                .withProperty("QA_PLAN_MAX_INPUT_TOKENS", "2048")
+                .withProperty("QA_PLAN_MAX_OUTPUT_TOKENS", "256")
+                .withProperty("QA_PLAN_TIMEOUT_MS", "15000")
+                .withProperty("QA_RERANK_MIN_SCORE", "0.60")
+                .withProperty("QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED", "false")
+                .withProperty("QA_HISTORY_VECTOR_WEIGHT", "0.0")
                 .withProperty("APP_LLM_QUOTA_PRICING_VERSION", "price-test");
     }
 }

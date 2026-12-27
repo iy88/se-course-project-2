@@ -1,3 +1,8 @@
+import { KatexMath } from "./qa-markdown";
+import { parseMathInline } from "./qa-markdown-math";
+export { parseMathInline } from "./qa-markdown-math";
+export { renderKatex } from "./qa-markdown-extensions";
+export { KatexMath };
 import { Fragment, type ReactNode } from "react";
 
 export type CourseDisplayMode = "IMAGE" | "PDF" | "DOWNLOAD";
@@ -36,6 +41,20 @@ function safeHref(raw: string): string | undefined {
   return undefined;
 }
 
+function inlineLink(rest: string, key: string) {
+  const match = /^\[([^\]]+)\]\(([^)\s]+)\)/u.exec(rest);
+  if (!match) return null;
+  const href = safeHref(match[2]);
+  const node = href ? (
+    <a key={key} href={href} target="_blank" rel="noopener noreferrer">
+      {match[1]}
+    </a>
+  ) : (
+    <Fragment key={key}>{match[1]}</Fragment>
+  );
+  return { length: match[0].length, node };
+}
+
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   let index = 0;
@@ -50,6 +69,24 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
 
   while (index < text.length) {
     const rest = text.slice(index);
+    if (rest.startsWith("\\$")) {
+      plain += "$";
+      index += 2;
+      continue;
+    }
+    const math = parseMathInline(text, index);
+    if (math) {
+      flush();
+      nodes.push(
+        <KatexMath
+          key={`${keyPrefix}-math${nodes.length}`}
+          display={false}
+          expression={math.expression}
+        />,
+      );
+      index = math.end;
+      continue;
+    }
     if (rest.startsWith("`")) {
       const end = text.indexOf("`", index + 1);
       if (end > index + 1) {
@@ -85,28 +122,12 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
         continue;
       }
     }
-    if (rest.startsWith("[")) {
-      const match = /^\[([^\]]+)\]\(([^)\s]+)\)/u.exec(rest);
-      if (match) {
-        flush();
-        const href = safeHref(match[2]);
-        nodes.push(
-          href ? (
-            <a
-              key={`${keyPrefix}-a${nodes.length}`}
-              href={href}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {match[1]}
-            </a>
-          ) : (
-            <Fragment key={`${keyPrefix}-a${nodes.length}`}>{match[1]}</Fragment>
-          ),
-        );
-        index += match[0].length;
-        continue;
-      }
+    const link = inlineLink(rest, `${keyPrefix}-a${nodes.length}`);
+    if (link) {
+      flush();
+      nodes.push(link.node);
+      index += link.length;
+      continue;
     }
     plain += text[index];
     index += 1;
@@ -154,6 +175,7 @@ function startsBlock(line: string): boolean {
   return (
     trimmed === "" ||
     trimmed.startsWith("```") ||
+    trimmed.startsWith("$$") ||
     materialPattern.test(trimmed) ||
     /^#{1,6}\s+/u.test(trimmed) ||
     /^>\s?/u.test(trimmed) ||
@@ -186,6 +208,28 @@ function parseFence(lines: string[], index: number, keyIndex: number): ParsedBlo
     ),
     next,
   };
+}
+
+function parseDisplay(lines: string[], index: number, key: number): ParsedBlock | undefined {
+  const first = lines[index].trim();
+  if (!first.startsWith("$$")) return;
+  let next = index + 1;
+  let expression = first.slice(2);
+  if (!expression.endsWith("$$")) {
+    if (expression.trim()) return;
+    const parts = [];
+    while (next < lines.length && lines[next].trim() !== "$$") {
+      if (materialPattern.test(lines[next].trim())) return;
+      parts.push(lines[next++]);
+    }
+    if (next >= lines.length) return;
+    next++;
+    expression = parts.join("\n");
+  } else {
+    expression = expression.slice(0, -2);
+  }
+  if (!expression.trim()) return;
+  return { node: <KatexMath key={`math-${key}`} display expression={expression.trim()} />, next };
 }
 
 function parseMaterial(
@@ -343,6 +387,7 @@ export function CourseMarkdown({
     const keyIndex = blocks.length;
     const parsed =
       parseFence(lines, index, keyIndex) ??
+      parseDisplay(lines, index, keyIndex) ??
       parseMaterial(trimmed, context, index, keyIndex) ??
       parseHeading(trimmed, index, keyIndex) ??
       parseHorizontalRule(trimmed, index, keyIndex) ??

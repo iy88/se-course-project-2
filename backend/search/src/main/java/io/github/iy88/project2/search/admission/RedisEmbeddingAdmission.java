@@ -24,8 +24,15 @@ public final class RedisEmbeddingAdmission implements EmbeddingAdmissionPort {
             local maxRequests = tonumber(ARGV[3])
             local maxUnits = tonumber(ARGV[4])
             local maxInflight = tonumber(ARGV[5])
-            local amountField = 'units'
-            """ + RedisAdmissionContinuity.CHECK + """
+            """ + RedisAdmissionContinuity.check(RedisAdmissionContinuity.Kind.EMBEDDING) + """
+            if ARGV[9] == 'verify' then
+              local score = tonumber(redis.call('ZSCORE', inflight, permit))
+              local sendBefore = tonumber(ARGV[10])
+              if score and score == sendBefore + timeoutMs and sendBefore > now then
+                return {1, 0, 0, 0}
+              end
+              return {6, 0, 0, 0}
+            end
             if inflightType == 'zset' then
               redis.call('ZREMRANGEBYSCORE', inflight, '-inf', now)
               local prunedCard = redis.call('ZCARD', inflight)
@@ -181,7 +188,8 @@ public final class RedisEmbeddingAdmission implements EmbeddingAdmissionPort {
     public void initialize(RedisAdmissionContinuity.Bootstrap bootstrap) {
         bootstrap.initialize(RedisAdmissionContinuity.Kind.EMBEDDING,
                 fresh -> RedisAdmissionContinuity.prepare(redis, SCRIPT,
-                        new String[] {budgetKey, inflightKey, continuityKey}, settings.callTimeoutMillis(), fresh));
+                        new String[] {budgetKey, inflightKey, continuityKey}, settings.callTimeoutMillis(),
+                        settings.sendWindowMillis(), fresh));
     }
 
     @Override
@@ -196,7 +204,7 @@ public final class RedisEmbeddingAdmission implements EmbeddingAdmissionPort {
                     Integer.toString(settings.requestsPerMinute()),
                     Long.toString(settings.inputUnitsPerMinute()),
                     Integer.toString(settings.maxInFlight()),
-                    Integer.toString(settings.callTimeoutMillis()));
+                    Integer.toString(settings.callTimeoutMillis()), "", Integer.toString(settings.sendWindowMillis()));
             if (result == null || result.size() < 4) {
                 return unavailable();
             }
@@ -215,6 +223,20 @@ public final class RedisEmbeddingAdmission implements EmbeddingAdmissionPort {
             };
         } catch (RuntimeException unavailable) {
             return unavailable();
+        }
+    }
+
+    @Override
+    public boolean verify(Allocated permit) {
+        try {
+            List<?> result = redis.eval(SCRIPT, ScriptOutputType.MULTI,
+                    new String[] {budgetKey, inflightKey, continuityKey}, permit.permitId().toString(),
+                    "0", "0", "0", "0", Integer.toString(settings.callTimeoutMillis()), "",
+                    Integer.toString(settings.sendWindowMillis()), "verify",
+                    Long.toString(permit.sendBefore().toEpochMilli()));
+            return result != null && result.size() == 4 && number(result.getFirst()) == 1;
+        } catch (RuntimeException unavailable) {
+            return false;
         }
     }
 

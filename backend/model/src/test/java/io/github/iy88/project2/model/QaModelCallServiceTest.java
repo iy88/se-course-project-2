@@ -47,7 +47,7 @@ class QaModelCallServiceTest {
         var budget = new FakeBudget(new ModelCosting.Rates(new BigDecimal("2"), new BigDecimal("3"),
                 new BigDecimal("1")), false);
         var limiter = limiter();
-        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var service = service(store, budget, limiter, "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
         var invoked = new AtomicInteger();
         QaModelCalls.CallResult result = service.call(call, invocation -> {
@@ -82,7 +82,7 @@ class QaModelCallServiceTest {
             time.set(NOW.plusSeconds(9));
         };
         limiter.grantedAt = NOW.plusSeconds(9);
-        var service = new QaModelCallService(store, budget, limiter, "group", time);
+        var service = service(store, budget, limiter, "group", time);
         var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
         var result = service.call(call, invocation -> {
             invocation.verifySendWindow();
@@ -99,7 +99,7 @@ class QaModelCallServiceTest {
     @Test
     void throttledAndIncompleteRepliesKeepTheOriginalEstimate() {
         var limiter = new RecordingLimiter(true);
-        var service = new QaModelCallService(new FakeStore(clock), new FakeBudget(ModelCosting.GENERATION, false),
+        var service = service(new FakeStore(clock), new FakeBudget(ModelCosting.GENERATION, false),
                 limiter, "group", clock);
         service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), invocation -> {
             invocation.verifySendWindow();
@@ -120,7 +120,7 @@ class QaModelCallServiceTest {
     @Test
     void anUnknownOutcomeIsNotEvidenceOfThrottling() {
         var limiter = new RecordingLimiter(true);
-        var service = new QaModelCallService(new FakeStore(clock), new FakeBudget(ModelCosting.GENERATION, false),
+        var service = service(new FakeStore(clock), new FakeBudget(ModelCosting.GENERATION, false),
                 limiter, "group", clock);
         var result = service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), invocation -> {
             invocation.verifySendWindow();
@@ -135,7 +135,7 @@ class QaModelCallServiceTest {
     @Test
     void inconsistentGenerationTotalsCannotReturnTokensToTheSharedWindow() {
         var limiter = new RecordingLimiter(true);
-        var service = new QaModelCallService(new FakeStore(clock), new FakeBudget(ModelCosting.GENERATION, false),
+        var service = service(new FakeStore(clock), new FakeBudget(ModelCosting.GENERATION, false),
                 limiter, "group", clock);
         service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), invocation -> {
             invocation.verifySendWindow();
@@ -154,7 +154,7 @@ class QaModelCallServiceTest {
         var limiter = new RecordingLimiter(true);
         limiter.beforeGrant = () -> time.set(NOW.plusSeconds(60));
         limiter.grantedAt = NOW.plusSeconds(60);
-        var service = new QaModelCallService(store, budget, limiter, "group", time);
+        var service = service(store, budget, limiter, "group", time);
         var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
         var result = service.call(call, invocation -> {
             throw new AssertionError("An expired call cannot dispatch");
@@ -168,7 +168,7 @@ class QaModelCallServiceTest {
     @Test
     void generationRegistersTheClaimedTaskBeforeDispatch() {
         var store = new FakeStore(clock);
-        var service = new QaModelCallService(store, new FakeBudget(ModelCosting.GENERATION, false),
+        var service = service(store, new FakeBudget(ModelCosting.GENERATION, false),
                 limiter(), "group", clock);
         UUID generationId = UUID.randomUUID();
         UUID taskId = UUID.randomUUID();
@@ -203,7 +203,7 @@ class QaModelCallServiceTest {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, true);
         var limiter = limiter();
-        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var service = service(store, budget, limiter, "group", clock);
         var invoked = new AtomicInteger();
         QaModelCalls.CallResult result = service.call(call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY),
                 invocation -> {
@@ -223,7 +223,7 @@ class QaModelCallServiceTest {
     void callbackFailureWithoutUsageSettlesAsUnknown() {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
-        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var service = service(store, budget, limiter(), "group", clock);
         QaModelCalls.CallResult result = service.call(call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY),
                 invocation -> {
                     invocation.verifySendWindow();
@@ -246,7 +246,7 @@ class QaModelCallServiceTest {
     void successfulGenerationWithoutPriceableBreakdownPreservesReceiptAndUnknownCost() {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.GENERATION, false);
-        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var service = service(store, budget, limiter(), "group", clock);
         var totalOnly = new ModelBudgetPort.Usage(null, null, 42L, null, null, null);
 
         var result = service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION),
@@ -270,7 +270,7 @@ class QaModelCallServiceTest {
         var store = new FakeStore(clock);
         store.stale = true;
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
-        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var service = service(store, budget, limiter(), "group", clock);
         var invoked = new AtomicInteger();
         UUID taskId = UUID.randomUUID();
         var base = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
@@ -291,7 +291,7 @@ class QaModelCallServiceTest {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(new ModelCosting.Rates(new BigDecimal("2"), BigDecimal.ZERO,
                 BigDecimal.ZERO), false);
-        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var service = service(store, budget, limiter(), "group", clock);
         QaModelCalls.CallResult result = service.call(call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY),
                 invocation -> {
                     invocation.verifySendWindow();
@@ -310,7 +310,7 @@ class QaModelCallServiceTest {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(new ModelCosting.Rates(new BigDecimal("100"), new BigDecimal("337.5"),
                 new BigDecimal("25")), false);
-        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var service = service(store, budget, limiter(), "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
 
         QaModelCalls.CallResult result = service.call(call, invocation -> {
@@ -334,7 +334,7 @@ class QaModelCallServiceTest {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
         var limiter = new RecordingLimiter(true);
-        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var service = service(store, budget, limiter, "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
         var invoked = new AtomicInteger();
 
@@ -358,7 +358,7 @@ class QaModelCallServiceTest {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
         var limiter = new RecordingLimiter(true);
-        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var service = service(store, budget, limiter, "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
 
         QaModelCalls.CallResult result = service.call(call, invocation -> {
@@ -378,13 +378,43 @@ class QaModelCallServiceTest {
     }
 
     @Test
+    void aCommittedClaimCannotDispatchAfterExpiryOrLostPermit() {
+        for (boolean expired : List.of(true, false)) {
+            var time = new MutableClock(NOW);
+            var store = new FakeStore(time);
+            var budget = new FakeBudget(ModelCosting.GENERATION, false);
+            var admission = new RecordingLimiter(true);
+            store.onConfirmation = () -> {
+                if (expired) {
+                    time.set(NOW.plusSeconds(1));
+                } else {
+                    admission.valid = false;
+                }
+            };
+            var service = service(store, budget, admission, "group", time);
+            var invoked = new AtomicInteger();
+            var result = service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), attempt -> {
+                attempt.verifySendWindow();
+                invoked.incrementAndGet();
+                return QaModelCalls.ProviderReply.unknown("UNEXPECTED");
+            });
+            assertThat(invoked).hasValue(0);
+            assertThat(store.confirmed).isOne();
+            assertThat(store.notSentCount).isOne();
+            assertThat(result.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
+            assertThat(budget.releases).hasSize(1);
+            assertThat(budget.settlements).isEmpty();
+        }
+    }
+
+    @Test
     void finalSendWindowCheckRejectsBeforeDispatchWithoutSentRecord() {
         var clock = new MutableClock(NOW);
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
-        var limiter = new SlidingWindowModelProviderLimiter(clock, "group", 10, 100_000, 2,
+        var limiter = new SlidingWindowModelProviderLimiter(clock, "group", 100_000, 2,
                 Duration.ofSeconds(10), Duration.ofSeconds(1));
-        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var service = service(store, budget, limiter, "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
 
         QaModelCalls.CallResult result = service.call(call, invocation -> {
@@ -409,7 +439,7 @@ class QaModelCallServiceTest {
         store.confirmResult = false;
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
         var limiter = new RecordingLimiter(true);
-        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var service = service(store, budget, limiter, "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
         var invoked = new AtomicInteger();
 
@@ -436,7 +466,7 @@ class QaModelCallServiceTest {
         store.confirmThrows = true;
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
         var limiter = new RecordingLimiter(true);
-        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var service = service(store, budget, limiter, "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
         var invoked = new AtomicInteger();
 
@@ -462,7 +492,7 @@ class QaModelCallServiceTest {
     void missingAuthorizationRateSnapshotFallsBackToCallRates() {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(null, false);
-        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var service = service(store, budget, limiter(), "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION);
 
         QaModelCalls.CallResult result = service.call(call, invocation -> {
@@ -481,7 +511,7 @@ class QaModelCallServiceTest {
     void conservativeEstimateStaysUntilTerminalSettlementWithoutInventedProgress() {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
-        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var service = service(store, budget, limiter(), "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
         var progressDuringCall = new AtomicInteger(-1);
 
@@ -502,7 +532,7 @@ class QaModelCallServiceTest {
     void callbackMustConfirmSendWindowBeforeReturningReply() {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
-        var service = new QaModelCallService(store, budget, limiter(), "group", clock);
+        var service = service(store, budget, limiter(), "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
 
         QaModelCalls.CallResult result = service.call(call, invocation ->
@@ -521,7 +551,7 @@ class QaModelCallServiceTest {
         var store = new FakeStore(clock);
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
         var limiter = new RecordingLimiter(false);
-        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var service = service(store, budget, limiter, "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
         var invoked = new AtomicInteger();
 
@@ -544,7 +574,7 @@ class QaModelCallServiceTest {
         var budget = new FakeBudget(ModelCosting.INPUT_ONLY, false);
         budget.authorizationSendBefore = NOW.minusSeconds(1);
         var limiter = new RecordingLimiter(true);
-        var service = new QaModelCallService(store, budget, limiter, "group", clock);
+        var service = service(store, budget, limiter, "group", clock);
         var call = call(ModelUsagePort.Purpose.QA_QUERY, ModelCosting.INPUT_ONLY);
         var invoked = new AtomicInteger();
 
@@ -562,8 +592,14 @@ class QaModelCallServiceTest {
         assertThat(limiter.released).containsExactly(call.callId().toString());
     }
 
+    private static QaModelCallService service(ModelAttemptStore store, ModelBudgetPort budget,
+            ModelProviderLimiter limiter, String group, Clock clock) {
+        return new QaModelCallService(store, budget, limiter, group, clock,
+                Duration.ofSeconds(60), Duration.ofSeconds(60), Duration.ofMinutes(3));
+    }
+
     private SlidingWindowModelProviderLimiter limiter() {
-        return new SlidingWindowModelProviderLimiter(clock, "group", 10, 100_000, 2,
+        return new SlidingWindowModelProviderLimiter(clock, "group", 100_000, 2,
                 Duration.ofSeconds(10), Duration.ofSeconds(1));
     }
 
@@ -619,6 +655,7 @@ class QaModelCallServiceTest {
     }
 
     private static final class FakeStore implements ModelAttemptStore {
+        private Runnable onConfirmation = () -> { };
         private final Clock clock;
         private final java.util.concurrent.CountDownLatch heartbeats = new java.util.concurrent.CountDownLatch(2);
 
@@ -671,8 +708,9 @@ class QaModelCallServiceTest {
         }
 
         @Override
-        public boolean confirmDispatch(UUID callId, Instant now) {
+        public boolean confirmDispatch(UUID callId, java.time.Clock clock) {
             confirmed++;
+            onConfirmation.run();
             if (confirmThrows) {
                 throw new IllegalStateException("dispatch confirmation lost");
             }
@@ -709,7 +747,8 @@ class QaModelCallServiceTest {
         }
 
         @Override
-        public void notSent(UUID callId, Instant endedAt, Long latencyMs, String errorCode, ModelBudgetPort budget,
+        public void notSent(UUID callId, boolean confirmedLocally, Instant endedAt, Long latencyMs, String errorCode,
+            ModelBudgetPort budget,
                 ModelBudgetPort.ReleaseBasis basis) {
             notSentCount++;
             notSentError = errorCode;
@@ -725,7 +764,7 @@ class QaModelCallServiceTest {
     }
 
     private static final class RecordingLimiter implements ModelProviderLimiter {
-        private final boolean valid;
+        private boolean valid;
         private Runnable beforeGrant = () -> { };
         private Instant grantedAt = NOW;
         private Long actualTokens;
@@ -763,17 +802,12 @@ class QaModelCallServiceTest {
         public void release(Permit permit, Long actual, boolean limited) {
             actualTokens = actual;
             throttled = limited;
-            release(permit);
+            released.add(permit.permitRef());
         }
 
         @Override
-        public void release(String permitRef) {
-            released.add(permitRef);
-        }
-
-        @Override
-        public void release(Permit permit) {
-            release(permit == null ? null : permit.permitRef());
+        public boolean renew(Permit permit) {
+            return valid;
         }
     }
 

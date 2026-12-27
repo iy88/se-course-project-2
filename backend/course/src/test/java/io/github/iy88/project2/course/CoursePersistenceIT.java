@@ -112,7 +112,7 @@ class CoursePersistenceIT {
                 CourseReviewService.class, CourseReadService.class, CoursePublicationService.class,
                 CourseMaintenanceService.class, CourseMaintenanceWorkflow.class, CoursePortsAdapter.class,
                 JpaRuntimeStateStore.class, PostgresOutboxNotification.class, JpaOutboxStore.class,
-                CourseIndexOutbox.class);
+                CourseIndexOutbox.class, PracticeRepository.class, PracticeService.class, MistakeNotebook.class);
         context.registerBean(NotificationRegistration.class, () -> mock(NotificationRegistration.class));
         context.registerBean(ActiveAdministratorReader.class, () -> mock(ActiveAdministratorReader.class));
         context.registerBean(CourseAccountNames.class, () -> new CourseAccountNames() {
@@ -237,6 +237,121 @@ class CoursePersistenceIT {
                 .isEqualTo("OFFLINE");
         verifyAdminEditing(authoring, users);
         verifyFrozenCandidate(authoring, reviews, jdbc, users);
+        verifyPractices(context, jdbc, users);
+    }
+
+    private static void verifyPractices(AnnotationConfigApplicationContext context, JdbcTemplate jdbc,
+            FlowUsers users) throws Exception {
+        var editor = context.getBean(CourseAuthoringService.class);
+        var service = context.getBean(PracticeService.class);
+        var review = context.getBean(CourseReviewService.class);
+        var id = editor.create(users.teacher(), new CourseAuthoringService.CreateRequest("试卷", "原介绍")).courseId();
+        var tree = editor.saveStructure(users.teacher(), id, new CourseAuthoringService.StructureRequest(0,
+                List.of(new CourseAuthoringService.ChapterInput(null, 0, "章节",
+                        List.of(new CourseAuthoringService.SectionInput(null, 0, "小节"))))));
+        UUID section = tree.chapters().getFirst().sections().getFirst().sectionId();
+        var choice = new PracticeViews.Item("SINGLE", "选择一项", List.of("甲", "乙", "丙"), 2);
+        var bool = new PracticeViews.Item("BOOLEAN", "判断题", List.of("正确", "错误"), 0);
+        var edit = new PracticeViews.Edit(1L, section, List.of(choice, bool));
+        var other = new CourseSupport.Actor(UUID.randomUUID(), "TEACHER", false);
+        assertThatThrownBy(() -> service.edit(other, id, edit)).isInstanceOfSatisfying(CourseFailure.class,
+                failure -> assertThat(failure.status()).isEqualTo(403));
+        service.edit(users.teacher(), id, edit);
+        assertThatThrownBy(() -> service.edit(users.teacher(), id, edit)).isInstanceOfSatisfying(CourseFailure.class,
+                failure -> assertThat(failure.status()).isEqualTo(409));
+        service.edit(users.admin(), id, new PracticeViews.Edit(2L, null, List.of(bool)));
+        assertThat(editor.getDraft(users.admin(), id).practices()).hasSize(2);
+        var first = review.submit(users.teacher(), id, new CourseReviewService.Submission("FIRST_PUBLISH", 3, null));
+        assertThat(review.detail(first.requestId()).candidate().content().practices()).hasSize(2);
+        UUID student = UUID.randomUUID();
+        assertThatThrownBy(() -> service.read(student, id, section)).isInstanceOf(CourseFailure.class);
+        publishPaper(context, jdbc, users, first);
+        var paper = service.read(student, id, section);
+        assertThat(paper.questions()).hasSize(2);
+        assertThat(service.read(student, id, null).questions()).hasSize(1);
+        UUID version = paper.target().versionId();
+        assertThat(service.context(id, section, version, 1).questions()).extracting(item -> item.stem())
+                .containsExactly(bool.stem());
+        assertThat(service.context(id, section, version, null).questions()).extracting(item -> item.stem())
+                .containsExactly(choice.stem(), bool.stem());
+        assertThatThrownBy(() -> service.submit(student, id, new PracticeViews.Submission(version, List.of(3, 1))))
+                .isInstanceOf(CourseFailure.class);
+        var wrong = service.submit(student, id, new PracticeViews.Submission(version, List.of(0, 0)));
+        service.submit(student, id, new PracticeViews.Submission(version, List.of(2, 0)));
+        var history = service.list(student, false, 1, 2, id);
+        assertThat(history.total()).isEqualTo(2);
+        assertThat(history.items()).extracting(PracticeViews.Summary::correctCount).containsExactly(2, 1);
+        assertThat(service.list(student, false, 2, 1, null).items().getFirst().attemptId())
+                .isEqualTo(wrong.summary().attemptId());
+        assertThatThrownBy(() -> service.result(other.accountId(), wrong.summary().attemptId()))
+                .isInstanceOf(CourseFailure.class);
+        verifyPersonalLibrary(context, student, id, section, wrong);
+        editor.saveMetadata(users.teacher(), id, new CourseAuthoringService.MetadataRequest("私有修改", "未发布", 3));
+        var removed = new PracticeViews.Edit(4L, section, List.of());
+        service.edit(users.teacher(), id, removed);
+        var only = review.submit(users.teacher(), id, new CourseReviewService.Submission("PRACTICE_UPDATE", 5, null));
+        var frozen = review.detail(only.requestId());
+        assertThat(frozen.candidate().content().intro()).isEqualTo("原介绍");
+        assertThat(frozen.candidate().content().practices()).hasSize(1);
+        assertThat(frozen.previous().content().practices()).hasSize(2);
+        publishPaper(context, jdbc, users, only);
+        assertThatThrownBy(() -> service.read(student, id, section)).isInstanceOf(CourseFailure.class);
+        assertThatThrownBy(() -> service.submit(student, id, new PracticeViews.Submission(version, List.of(0, 1))))
+                .isInstanceOfSatisfying(CourseFailure.class, failure -> assertThat(failure.status()).isEqualTo(409));
+        assertThat(service.result(student, wrong.summary().attemptId()).questions()).containsExactly(choice, bool);
+        assertThat(service.list(student, true, 1, 20, null).items()).isEmpty();
+        var notebook = context.getBean(MistakeNotebook.class);
+        var entry = notebook.list(student, null, 1, 10).items().getFirst();
+        assertThat(entry.question()).isEqualTo(choice);
+        notebook.remove(student, entry.mistakeId());
+        assertThat(notebook.list(student, version, 1, 10).total()).isZero();
+        assertThatThrownBy(() -> review.submit(users.admin(), id,
+                new CourseReviewService.Submission("PRACTICE_UPDATE", 5, null)))
+                .isInstanceOfSatisfying(CourseFailure.class, f -> assertThat(f.code()).isEqualTo("PRACTICE_UNCHANGED"));
+    }
+
+    private static void publishPaper(AnnotationConfigApplicationContext context, JdbcTemplate jdbc, FlowUsers users,
+            CourseViews.ReviewRequestView request) {
+        var review = context.getBean(CourseReviewService.class);
+        var publication = context.getBean(CoursePublicationService.class);
+        UUID candidate = review.decide(users.admin(), request.requestId(), new CourseReviewService.Decision(
+                "APPROVE", request.targetRevision(), null, false, null)).publishedContentId();
+        long epoch = jdbc.queryForObject("SELECT publication_epoch FROM public.course WHERE id = ?", Long.class,
+                request.courseId());
+        publication.activateVerified(new PublicationPort.ExecutionKey(new PublicationPort.Candidate(
+                PublicationPort.Kind.COURSE, request.courseId(), candidate, epoch, publicationDigest(jdbc, candidate)), 1));
+    }
+
+    private static void verifyPersonalLibrary(AnnotationConfigApplicationContext context, UUID owner,
+            UUID course, UUID section, PracticeViews.Result result) throws Exception {
+        var service = context.getBean(PracticeService.class);
+        var notebook = context.getBean(MistakeNotebook.class);
+        UUID attempt = result.summary().attemptId();
+        assertThatThrownBy(() -> notebook.add(owner, attempt, 1)).isInstanceOf(CourseFailure.class);
+        assertThatThrownBy(() -> notebook.add(UUID.randomUUID(), attempt, 0)).isInstanceOf(CourseFailure.class);
+        var gate = new CountDownLatch(1);
+        Callable<UUID> save = () -> {
+            gate.await(10, TimeUnit.SECONDS);
+            service.setCourseFavorite(owner, course, new PracticeViews.Saved(true));
+            service.setFavorite(owner, course, new PracticeViews.Favorite(section, true));
+            return notebook.add(owner, attempt, 0).mistakeId();
+        };
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(save);
+            var second = pool.submit(save);
+            gate.countDown();
+            assertThat(first.get(15, TimeUnit.SECONDS)).isEqualTo(second.get(15, TimeUnit.SECONDS));
+            notebook.remove(UUID.randomUUID(), first.get());
+        }
+        assertThat(notebook.list(owner, result.summary().target().versionId(), 1, 10).total()).isEqualTo(1);
+        assertThat(service.courseFavorite(owner, course).saved()).isTrue();
+        assertThat(service.courses(owner, 1, 10).items()).hasSize(1);
+        service.setCourseFavorite(owner, course, new PracticeViews.Saved(false));
+        assertThat(service.courses(owner, 1, 10).items()).isEmpty();
+        assertThat(service.list(owner, true, 1, 10, course).total()).isEqualTo(1);
+        service.setFavorite(owner, course, new PracticeViews.Favorite(section, false));
+        assertThat(service.list(owner, true, 1, 10, null).total()).isZero();
+        service.setFavorite(owner, course, new PracticeViews.Favorite(section, true));
     }
 
     private static void verifyAdminEditing(CourseAuthoringService authoring, FlowUsers users) {

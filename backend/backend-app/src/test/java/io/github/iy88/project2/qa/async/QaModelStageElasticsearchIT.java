@@ -16,7 +16,6 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelResults;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
-import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaViews;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
 import io.github.iy88.project2.qa.generation.GenerationState;
@@ -60,11 +59,10 @@ public class QaModelStageElasticsearchIT {
     private static final String SCOPE = "scope-qa-es-it";
     private static final long PUBLICATION_EPOCH = 2L;
     private static final long SOURCE_REVISION = 3L;
-    private static final QaGenerationOptions.Resolved DEFAULT_OPTIONS = QaGenerationOptions.resolve(
-            QaGenerationOptions.Request.defaults(), QaGenerationOptions.Policy.dashScopeVerified());
 
     @Test
-    void realPostgresAndElasticsearchDistinguishQaOriginsAndSharedBindings() throws IOException {
+    void realPostgresAndElasticsearchDistinguishQaOriginsAndSharedBindings()
+            throws IOException, ClassNotFoundException {
         String url = System.getenv("SK07_ES_TEST_URL");
         assumeTrue(url != null, "Requires the isolated Elasticsearch shard");
         URI origin = URI.create(url);
@@ -111,12 +109,12 @@ public class QaModelStageElasticsearchIT {
                 QaModelStageWorker worker = fixture.workerWithSearch(counted);
 
                 QaGenerationModelStageEntity embeddingStage = fixture.initialStage();
-                worker.processModel(embeddingStage.route(), modelTask(embeddingStage));
+                worker.processModel(embeddingStage.route(), fixture.modelTask(embeddingStage));
                 assertThat(embeddingStage.taskState()).isEqualTo(TaskState.SUCCEEDED);
                 worker.processCompleted(completedReceipt(fixture.generation(), embeddingStage));
 
                 QaGenerationModelStageEntity rerankStage = activeStage(fixture);
-                worker.processModel(rerankStage.route(), modelTask(rerankStage));
+                worker.processModel(rerankStage.route(), fixture.modelTask(rerankStage));
                 assertThat(rerankStage.taskState()).isEqualTo(TaskState.SUCCEEDED);
                 assertThat(counted.searchCalls()).isEqualTo(1);
                 worker.processCompleted(completedReceipt(fixture.generation(), rerankStage));
@@ -127,7 +125,7 @@ public class QaModelStageElasticsearchIT {
                 projection.refresh(index);
 
                 QaGenerationModelStageEntity generateStage = activeStage(fixture);
-                worker.processModel(generateStage.route(), modelTask(generateStage));
+                worker.processModel(generateStage.route(), fixture.modelTask(generateStage));
                 assertThat(generateStage.taskState()).isEqualTo(TaskState.SUCCEEDED);
                 assertThat(counted.searchCalls()).isEqualTo(1);
                 assertThat(counted.restoreCalls()).isGreaterThanOrEqualTo(1);
@@ -252,11 +250,6 @@ public class QaModelStageElasticsearchIT {
         UUID taskId = fixture.generation().activeModelTaskId();
         return fixture.stages().stream().filter(row -> row.taskId().equals(taskId))
                 .findFirst().orElseThrow();
-    }
-
-    static GenerationPayloads.ModelTask modelTask(QaGenerationModelStageEntity row) {
-        return new GenerationPayloads.ModelTask(row.taskId(), row.itemId(), row.dispatchNo(),
-                DEFAULT_OPTIONS.frozen());
     }
 
     static GenerationPayloads.ModelCompleted completedReceipt(QaGenerationEntity generation,

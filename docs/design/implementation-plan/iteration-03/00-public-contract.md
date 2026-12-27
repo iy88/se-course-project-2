@@ -49,7 +49,7 @@
 
 ## 会话与发送
 
-Origin = DIRECT | COURSE | SECTION | MATERIAL。DIRECT 无课程限定，其他入口服务端核验并冻结来源快照；后续不允许修改原归属。无题空会话不出历史列表。QA-01 仅在进入工作区实际需要会话 ID（发送或上传）时创建；同一页面并发动作共用创建请求，失败可重试；无题空会话清理策略不作为本轮业务新增。生成版本、原问题与纯附件占位文本分别记录，不对用户原问题做破坏性 trim 或换行归一化；去重哈希规范化与原文分离。
+Origin = DIRECT | COURSE | SECTION | MATERIAL | PRACTICE。练习入口传 courseId、practiceVersionId 及按需提供的 sectionId、questionIndex。按 [Q-11](../../decisions/questions/Q-11-课程与小节练习.md) 核对当前试卷及题目，冻结无答案题面和课程发布身份。DIRECT 无课程限定，其他入口服务端核验并冻结来源快照；后续不允许修改原归属。无题空会话不出历史列表。QA-01 仅在进入工作区实际需要会话 ID（发送或上传）时创建；同一页面并发动作共用创建请求，失败可重试；无题空会话清理策略不作为本轮业务新增。生成版本、原问题与纯附件占位文本分别记录，不对用户原问题做破坏性 trim 或换行归一化；去重哈希规范化与原文分离。
 
 GenerationRequest 为判别联合，各操作可独立携带 `options`：
 - ASK {requestId,operation:"ASK",text?,attachmentIds?,base:{tailAnswerVersionId|null,historyRevision}}；文本非空或已确认有效附件至少一项。

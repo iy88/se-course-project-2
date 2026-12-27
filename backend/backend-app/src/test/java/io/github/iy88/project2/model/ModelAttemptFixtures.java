@@ -86,7 +86,7 @@ final class ModelAttemptFixtures {
     }
 
     static final class MutableClock extends Clock {
-        private Instant now;
+        private volatile Instant now;
 
         MutableClock(Instant now) {
             this.now = now;

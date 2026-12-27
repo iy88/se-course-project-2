@@ -181,7 +181,7 @@ CREATE TABLE public.course_tag_rename_proposal (
 CREATE TABLE public.course_review_request (
     id uuid PRIMARY KEY,
     course_id uuid NOT NULL REFERENCES public.course(id) ON DELETE CASCADE,
-    type text NOT NULL CHECK (type IN ('FIRST_PUBLISH', 'UPDATE_PUBLISH', 'REPUBLISH', 'OFFLINE')),
+    type text NOT NULL CHECK (type IN ('FIRST_PUBLISH', 'UPDATE_PUBLISH', 'PRACTICE_UPDATE', 'REPUBLISH', 'OFFLINE')),
     status text NOT NULL CHECK (status IN ('OPEN', 'APPROVED', 'REJECTED', 'WITHDRAWN')),
     target_revision bigint NOT NULL CHECK (target_revision >= 0),
     applicant_id uuid NOT NULL,
@@ -303,7 +303,7 @@ CREATE TABLE public.course_maintenance_event (
 CREATE TABLE public.course_snapshot (
     id uuid PRIMARY KEY,
     course_id uuid NOT NULL REFERENCES public.course(id) ON DELETE CASCADE,
-    event text NOT NULL CHECK (event IN ('FIRST_PUBLISH', 'UPDATE_PUBLISH', 'REPUBLISH', 'OFFLINE', 'CASCADE_OFFLINE')),
+    event text NOT NULL CHECK (event IN ('FIRST_PUBLISH', 'UPDATE_PUBLISH', 'PRACTICE_UPDATE', 'REPUBLISH', 'OFFLINE', 'CASCADE_OFFLINE')),
     content_id uuid NOT NULL REFERENCES public.course_content(id),
     published_flag boolean NOT NULL,
     review_request_id uuid UNIQUE REFERENCES public.course_review_request(id),

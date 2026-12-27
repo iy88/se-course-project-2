@@ -8,6 +8,7 @@ import statistics
 import time
 from urllib.request import Request, urlopen
 
+PROMPT = Path(__file__).with_name("question.txt").read_text(encoding="utf-8").strip()
 QUESTIONS = [
     "2026 年秋季的软件工程实验可以在截止后多久补交，成绩上限是多少？",
     "图书馆研讨室能提前几天预约？迟到多久后时段会释放？",
@@ -19,7 +20,7 @@ QUESTIONS = [
 
 
 def request(root, question):
-    payload = {"prompt": question + "请在 120 字以内回答，并引用资料。"}
+    payload = {"prompt": PROMPT.format(question=question)}
     req = Request(root + "/api/ask", json.dumps(payload).encode(),
                   {"Content-Type": "application/json", "Accept": "text/event-stream"})
     start = time.perf_counter()

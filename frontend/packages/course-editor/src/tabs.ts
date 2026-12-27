@@ -1,4 +1,11 @@
-export const draftTabIds = ["metadata", "structure", "taxonomy", "bindings", "review"] as const;
+export const draftTabIds = [
+  "metadata",
+  "structure",
+  "taxonomy",
+  "bindings",
+  "practice",
+  "review",
+] as const;
 export type DraftTab = (typeof draftTabIds)[number];
 
 export function isDraftTab(value: unknown): value is DraftTab {

@@ -10,6 +10,7 @@ final class RecordingLimiter implements ModelProviderLimiter {
     final List<PermitRequest> requests = new ArrayList<>();
     final List<String> verified = new ArrayList<>();
     final List<String> released = new ArrayList<>();
+    Runnable afterClaim = () -> { };
     private Instant sendBefore;
     private Instant expiresAt;
 
@@ -18,6 +19,7 @@ final class RecordingLimiter implements ModelProviderLimiter {
     }
 
     void reset() {
+        afterClaim = () -> { };
         requests.clear();
         verified.clear();
         released.clear();
@@ -42,16 +44,24 @@ final class RecordingLimiter implements ModelProviderLimiter {
     @Override
     public boolean verify(Permit permit, Instant now) {
         verified.add(permit.permitRef());
+        if (verified.size() == 3) {
+            afterClaim.run();
+        }
         return now.isBefore(permit.sendBefore()) && now.isBefore(permit.expiresAt());
     }
 
     @Override
-    public void release(Permit permit) {
-        release(permit.permitRef());
+    public Decision acquireWhenReady(PermitRequest request) {
+        return acquire(request);
     }
 
     @Override
-    public void release(String permitRef) {
-        released.add(permitRef);
+    public boolean renew(Permit permit) {
+        return clock.instant().isBefore(permit.expiresAt());
+    }
+
+    @Override
+    public void release(Permit permit, Long actualTokens, boolean throttled) {
+        released.add(permit.permitRef());
     }
 }

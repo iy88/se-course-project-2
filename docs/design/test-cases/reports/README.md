@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.6
-Version-Datetime: 2026-12-26T13:18:13+08:00
+Version: 0.1.8
+Version-Datetime: 2026-12-27T16:54:13+08:00
 -->
 
 # 测试报告索引
@@ -17,10 +17,10 @@ Version-Datetime: 2026-12-26T13:18:13+08:00
 |---|---|---|
 | [业务集成与发布验证](integration/测试报告.md) | 会话、资料发布、学习统计、消息重投、问答引用与额度 | [阶段记录](../../acceptance/阶段准入与合并回溯.md) · [部署验收](../../acceptance/最终部署验收记录.md) |
 | [Playwright 自动化测试](frontend-playwright/测试报告.md) | 管理端、业务端与问答交互 | [运行摘要](frontend-playwright/执行摘要.txt) · [文件统计](frontend-playwright/回归统计.csv) |
-| [loadtest 性能测试](../../evidence/loadtest/测试报告.md) | 普通操作、混合负载、首段正文与完整问答 | [性能记录](../../evidence/本地性能验证.md) · [混合负载摘要](../../evidence/loadtest/测试报告.md#限流分析与复测) · [语义接口摘要](../../evidence/loadtest/语义接口压测.md#复测摘要) · [单机验收](../../evidence/loadtest/问答链路优化.md#空库复验) |
+| [loadtest 性能测试](../../evidence/loadtest/测试报告.md) | 三组单机验收及[关闭附加观测的补充验收](../../evidence/loadtest/测试报告.md#附加观测对照)，共四轮，覆盖九类普通操作、流式问答和额度审计 | [性能汇总](../../evidence/本地性能验证.md) |
 
 [测试策略](../../implementation-plan/02-测试策略与依据.md) · [报告模板](模板.md)
 
 ## 课程网络扩展
 
-[学习推荐与知识网络](coverage/学习推荐与知识网络.md)新增 10 项，全部通过。原有 226 项与新增用例合计 236 项，其中 25 项通过、209 项部分覆盖、2 项调整判据。新增记录在逐项表的执行依据栏关联 CI 475 或本地 Playwright。性能结果见[语义接口压测](../../evidence/loadtest/语义接口压测.md)与[26 档容量记录](../../evidence/loadtest/capacity-2026-12-24.md)。
+[学习推荐与知识网络](coverage/学习推荐与知识网络.md)新增 10 项，全部通过。原有 226 项与新增用例合计 236 项，其中 25 项通过、209 项部分覆盖、2 项调整判据。新增记录在逐项表的执行依据栏关联 CI 475 或本地 Playwright。性能结果见[最新压测报告](../../evidence/loadtest/测试报告.md)。

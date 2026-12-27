@@ -589,7 +589,7 @@ public class CoursePublicationService extends CourseSupport {
         CourseSnapshotEntity snapshot = new CourseSnapshotEntity();
         snapshot.id = UUID.randomUUID();
         snapshot.courseId = course.id;
-        snapshot.event = event;
+        snapshot.event = request != null && "PRACTICE_UPDATE".equals(request.type) ? request.type : event;
         snapshot.contentId = content.id;
         snapshot.publishedFlag = true;
         snapshot.reviewRequestId = request == null ? null : request.id;

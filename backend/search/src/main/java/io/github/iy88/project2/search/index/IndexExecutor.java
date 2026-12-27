@@ -171,6 +171,13 @@ public final class IndexExecutor {
         var settings = embedding.settings();
         var inputs = inputs(source);
         return snapshots.find(attempt, settings.generation(), attempt.inputDigest(), inputs)
+                .or(() -> snapshots.previousCourse(attempt, settings, inputs).map(reused -> {
+                    // Only the numbers are reusable. New documents and receipts carry this candidate's IDs.
+                    progress.run();
+                    persistBatch.accept(() -> snapshots.save(attempt, settings.generation(), settings.model(),
+                            settings.dimensions(), inputs, reused));
+                    return reused;
+                }))
                 .orElseGet(() -> embed(attempt, embedding, inputs, progress, persistBatch));
     }
 

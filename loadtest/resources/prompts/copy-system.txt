@@ -1,0 +1,1 @@
+Copy the user's public example verbatim. Output the example only, with no preface or code fence.

@@ -24,8 +24,11 @@ import io.github.iy88.project2.material.access.MaterialOpenFeedHeadRepository;
 import io.github.iy88.project2.material.access.MaterialOpenProjectionOutbox;
 import io.github.iy88.project2.material.access.MaterialPortsImpl;
 import io.github.iy88.project2.material.access.MaterialRecordTitlesAdapter;
+import io.github.iy88.project2.material.access.MaterialSourcePortsAdapter;
 import io.github.iy88.project2.material.audit.MaterialChangeLogRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractionBlockImageRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionBlockRepository;
+import io.github.iy88.project2.material.extraction.MaterialExtractionImageRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractionRepository;
 import io.github.iy88.project2.material.extraction.MaterialExtractions;
 import io.github.iy88.project2.material.kernel.MaterialFailure;
@@ -34,6 +37,7 @@ import io.github.iy88.project2.material.review.MaterialReviewRepository;
 import io.github.iy88.project2.material.review.MaterialReviews;
 import io.github.iy88.project2.material.tasks.MaterialTasks;
 import io.github.iy88.project2.material.upload.MaterialObjectRepository;
+import io.github.iy88.project2.material.upload.MaterialObjectStorage;
 import io.github.iy88.project2.material.upload.MaterialUploads;
 import io.github.iy88.project2.material.version.MaterialFileRepository;
 import io.github.iy88.project2.material.version.MaterialRepository;
@@ -46,6 +50,7 @@ import io.github.iy88.project2.postgresql.PostgresOutboxNotification;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -55,6 +60,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import jakarta.persistence.EntityManagerFactory;
 import org.flywaydb.core.Flyway;
@@ -587,6 +594,58 @@ class MaterialOpenPersistenceIT {
         transactions.executeWithoutResult(status -> assertTrue(activation().lockAndValidate(targets()).isEmpty()));
     }
 
+    @Test
+    void qaLocksCurrentAndHistoricalParentsInPostgresUuidOrderBeforeVersions() throws Exception {
+        // This parent sorts before MATERIAL in Java but after it in PostgreSQL.
+        UUID history = UUID.fromString("80000000-0000-0000-0000-000000000001");
+        UUID version = UUID.randomUUID();
+        seedMaterial(history, version, UUID.randomUUID());
+        var sources = context.getBean(MaterialSourcePortsAdapter.class);
+        String parent = "SELECT id FROM public.material WHERE id = ? FOR UPDATE NOWAIT";
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor();
+                var blocker = appSource.getConnection();
+                var lock = blocker.prepareStatement(parent)) {
+            blocker.setAutoCommit(false);
+            lock.setObject(1, history);
+            try (var row = lock.executeQuery()) {
+                assertTrue(row.next());
+            }
+            var reader = workers.submit(() -> transactions.executeWithoutResult(status -> {
+                sources.lockSources(List.of(version), List.of(MATERIAL));
+                assertLocked(parent, MATERIAL);
+                assertLocked(parent, history);
+                assertLocked("SELECT id FROM public.material_version WHERE id = ? FOR UPDATE NOWAIT", version);
+            }));
+            try {
+                awaitBlockedReader(blocker);
+                assertLocked(parent, MATERIAL);
+                assertEquals(version, jdbc.queryForObject(
+                        "SELECT id FROM public.material_version WHERE id = ? FOR UPDATE NOWAIT", UUID.class, version));
+            } finally {
+                blocker.rollback();
+            }
+            reader.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    private static void awaitBlockedReader(Connection blocker) throws SQLException, InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        try (var probe = blocker.prepareStatement("""
+                SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted
+                    AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))
+                """)) {
+            do {
+                try (var row = probe.executeQuery()) {
+                    if (row.next() && row.getBoolean(1)) {
+                        return;
+                    }
+                }
+                Thread.sleep(10);
+            } while (System.nanoTime() < deadline);
+        }
+        throw new AssertionError("QA did not wait for the historical material");
+    }
+
     private void assertLocked(String sql, UUID id) {
         try (var connection = appSource.getConnection();
                 var statement = connection.prepareStatement(sql)) {
@@ -636,7 +695,9 @@ class MaterialOpenPersistenceIT {
                 MaterialExtractionRepository.class, MaterialExtractionBlockRepository.class, MaterialPortsImpl.class,
                 MaterialRecordTitlesAdapter.class, MaterialReviewRepository.class, MaterialChangeLogRepository.class,
                 MaterialObjectRepository.class, JpaRuntimeStateStore.class, PostgresOutboxNotification.class,
-                JpaOutboxStore.class, MaterialOpenProjectionOutbox.class);
+                JpaOutboxStore.class, MaterialOpenProjectionOutbox.class, MaterialSourcePortsAdapter.class,
+                MaterialExtractionImageRepository.class, MaterialExtractionBlockImageRepository.class);
+        application.registerBean(MaterialObjectStorage.class, () -> mock(MaterialObjectStorage.class));
         MaterialUploads uploads = mock(MaterialUploads.class);
         CoursePorts ports = mock(CoursePorts.class);
         MaterialVersions versions = mock(MaterialVersions.class);

@@ -76,7 +76,10 @@ public class JpaModelCallRepository implements ModelCallRepository {
         var entity = ModelCallEntity.prepared(call);
         Instant authorizedAt = authorization.authorizedAt() == null ? call.startedAt()
                 : authorization.authorizedAt();
-        Instant sendBefore = request.sendBefore() == null ? authorization.sendBefore() : request.sendBefore();
+        Instant sendBefore = request.sendBefore();
+        if (authorization.sendBefore() != null && (sendBefore == null || authorization.sendBefore().isBefore(sendBefore))) {
+            sendBefore = authorization.sendBefore();
+        }
         entity.authorize(authorization, sendBefore, authorizedAt, request.providerPermitRef(),
                 request.providerPermitExpiresAt());
         entities.persist(entity);
@@ -86,14 +89,17 @@ public class JpaModelCallRepository implements ModelCallRepository {
 
     @Override
     @Transactional
-    public void confirmSent(UUID callId, Instant sentAt) {
+    public void confirmSent(UUID callId, java.time.Clock clock) {
+        // Read the clock after connection checkout and the attempt row lock, not before either wait.
+        entities.createNativeQuery("SELECT call_id FROM public.model_attempt WHERE call_id = :callId FOR UPDATE")
+                .setParameter("callId", callId).getSingleResult();
+        Instant sentAt = clock.instant();
         int updated = entities.createNativeQuery("""
                 UPDATE public.model_attempt
                 SET outbound_state = 'SENT', sent_at = :sentAt
                 WHERE call_id = :callId AND outcome = 'PREPARED' AND sent_at IS NULL AND ended_at IS NULL
-                  AND outbound_state IN ('PREPARED', 'AUTHORIZED')
-                  AND (send_before IS NULL OR send_before > :sentAt)
-                  AND (provider_permit_expires_at IS NULL OR provider_permit_expires_at > :sentAt)
+                  AND outbound_state = 'AUTHORIZED'
+                  AND send_before > :sentAt AND provider_permit_expires_at > :sentAt
                 """).setParameter("sentAt", sentAt).setParameter("callId", callId).executeUpdate();
         if (updated == 0) {
             throw new IllegalStateException("Model call dispatch was not confirmed");

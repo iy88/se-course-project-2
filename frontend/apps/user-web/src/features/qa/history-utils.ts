@@ -24,6 +24,13 @@ export function originLabel(origin: QaOrigin): string {
   if (origin.type === "SECTION") {
     return origin.titleSnapshots?.sectionTitle || origin.titleSnapshots?.courseTitle || "章节问答";
   }
+  if (origin.type === "PRACTICE") {
+    const label =
+      origin.titleSnapshots?.sectionTitle || origin.titleSnapshots?.courseTitle || "练习问答";
+    return (
+      label + (origin.questionIndex == null ? " · 整卷" : ` · 第 ${origin.questionIndex + 1} 题`)
+    );
+  }
   if (origin.type === "MATERIAL") return origin.titleSnapshots?.materialTitle || "资料问答";
   return "直接提问";
 }

@@ -1,3 +1,4 @@
+import { ReviewPractices } from "./ReviewPractices";
 import { NavigationIcon } from "@project2/ui/shell";
 import type { ReactNode } from "react";
 import { CourseMarkdown, courseDisplayModeLabel } from "@project2/ui/course-markdown";
@@ -37,6 +38,7 @@ const entityIcons = {
   章节: "tasks",
   小节: "chapter",
   资料: "material",
+  练习: "tasks",
 } as const;
 
 function DiffName({ type, name }: { type: keyof typeof entityIcons; name: string }) {
@@ -256,6 +258,7 @@ export function ReviewDiffSummary({ diff }: { diff: ReviewDiff }) {
           </ChangeRow>
         ))}
       />
+      <DiffGroup title="练习" items={diff.practiceChanges.map(summaryRow)} />
       <DiffGroup title="分类与标签" items={diff.taxonomyChanges.map(summaryRow)} />
     </section>
   );
@@ -286,6 +289,7 @@ export function ReviewCandidateContent({
         </p>
         <p className="muted">{candidate.content.intro}</p>
       </div>
+      <ReviewPractices content={candidate.content} />
       <h4>小节正文（安全渲染与差异）</h4>
       {sections.length === 0 ? <p className="muted">没有小节。</p> : null}
       {sections.map((section) => (

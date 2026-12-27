@@ -2,6 +2,9 @@ package io.github.iy88.project2.model;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming.Outcome;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming.Stage;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.async.runtime.WorkLease;
 import java.math.BigDecimal;
@@ -29,17 +32,6 @@ public final class QaModelCallService implements QaModelCalls {
     private final Duration recoveryGrace;
     private final Duration executionLease;
     private final Duration progressLimit;
-
-    public QaModelCallService(ModelAttemptStore attempts, ModelBudgetPort budget, ModelProviderLimiter limiter,
-            String quotaGroup, Clock clock) {
-        this(attempts, budget, limiter, quotaGroup, clock, Duration.ofSeconds(60));
-    }
-
-    public QaModelCallService(ModelAttemptStore attempts, ModelBudgetPort budget, ModelProviderLimiter limiter,
-            String quotaGroup, Clock clock, Duration recoveryGrace) {
-        this(attempts, budget, limiter, quotaGroup, clock, recoveryGrace, Duration.ofSeconds(60),
-                Duration.ofMinutes(3));
-    }
 
     public QaModelCallService(ModelAttemptStore attempts, ModelBudgetPort budget, ModelProviderLimiter limiter,
             String quotaGroup, Clock clock, Duration recoveryGrace, Duration executionLease, Duration progressLimit) {
@@ -96,17 +88,29 @@ public final class QaModelCallService implements QaModelCalls {
         }
         // Waiting for a local turn is not provider latency or a budget reservation.
         Instant startedAt = clock.instant();
+        var timing = new ModelDispatchTiming(call.purpose(), permitOutcome.permit().grantedAt(), startedAt);
+        timing.window(permitOutcome.permit().grantedAt(), permitOutcome.permit().sendBefore());
+        try {
+            return admitted(call, callback, streamingTask, permitOutcome, startedAt, timing);
+        } finally {
+            timing.finish(Outcome.REJECTED);
+        }
+    }
+
+    private CallResult admitted(QaCall call, ProviderCallback callback, boolean streamingTask,
+            PermitOutcome permitOutcome, Instant startedAt, ModelDispatchTiming timing) {
         if (!startedAt.isBefore(permitOutcome.sendBefore())) {
+            timing.finish(Outcome.EXPIRED);
             limiter.release(permitOutcome.permit());
             return notSent(call.callId(), SEND_WINDOW_EXPIRED);
         }
         AuthorizationOutcome authorizationOutcome = authorize(call, startedAt, permitOutcome.permit(),
-                permitOutcome.sendBefore(), streamingTask);
+                permitOutcome.sendBefore(), streamingTask, timing);
         if (authorizationOutcome.failure() != null) {
             return authorizationOutcome.failure();
         }
         return dispatchAndComplete(call, callback, startedAt, authorizationOutcome.authorization(),
-                permitOutcome.permit(), authorizationOutcome.effectiveSendBefore());
+                permitOutcome.permit(), authorizationOutcome.effectiveSendBefore(), timing);
     }
 
     private PermitOutcome acquirePermit(QaCall call) {
@@ -139,10 +143,10 @@ public final class QaModelCallService implements QaModelCalls {
     }
 
     private AuthorizationOutcome authorize(QaCall call, Instant startedAt, ModelProviderLimiter.Permit permit,
-            Instant sendBefore, boolean streamingTask) {
+            Instant sendBefore, boolean streamingTask, ModelDispatchTiming timing) {
         var authorizationRequest = new ModelBudgetPort.AuthorizationRequest(call.callId(), call.actor(),
                 call.provider(), call.model(), call.operation(), call.purpose(), call.pricingVersion(),
-                call.estimatedTokens(), call.rates().estimate(Math.max(1L, call.estimatedTokens())),
+                call.estimatedTokens(), call.rates().estimate(call.estimatedTokens()),
                 call.deadline(), permit.permitRef(), permit.expiresAt(), sendBefore);
         var prepared = new ModelAttemptStore.PreparedCall(call.callId(), call.taskId(), call.itemId(),
                 call.answerVersionId(), call.executionEpoch(), call.provider(), call.model(), call.operation(),
@@ -150,14 +154,15 @@ public final class QaModelCallService implements QaModelCalls {
                 call.requestKey(), permit.permitRef(), permit.expiresAt(), call.rates());
         ModelBudgetPort.Authorization authorization;
         try {
-            authorization = streamingTask
+            authorization = timing.measure(Stage.AUTHORIZATION, () -> streamingTask
                     ? attempts.prepareStreamingTaskAuthorized(streamingTask(call, startedAt), prepared,
                             authorizationRequest, budget)
-                    : attempts.prepareAuthorized(prepared, authorizationRequest, budget);
+                    : attempts.prepareAuthorized(prepared, authorizationRequest, budget));
         } catch (ModelCallRejectedException rejected) {
             limiter.release(permit);
             return new AuthorizationOutcome(null, null, rejected(call.callId(), rejected));
         } catch (RuntimeException failure) {
+            timing.finish(clock.instant().isBefore(sendBefore) ? Outcome.REJECTED : Outcome.EXPIRED);
             limiter.release(permit);
             return new AuthorizationOutcome(null, null, notAuthorized(call.callId(), CallState.NOT_SENT,
                     ModelUsagePort.Outcome.PREPARED, "MODEL_AUTHORIZATION_UNCONFIRMED", true, null, null));
@@ -166,12 +171,14 @@ public final class QaModelCallService implements QaModelCalls {
                 earliest(authorization.sendBefore(), permit.expiresAt()));
         Instant checkAt = clock.instant();
         if (!checkAt.isBefore(effectiveSendBefore)) {
+            timing.finish(Outcome.EXPIRED);
             return new AuthorizationOutcome(null, null,
                     abortSendWindow(call.callId(), startedAt, authorization, permit));
         }
-        if (!verifyPermit(permit, checkAt)) {
+        if (!timing.measure(Stage.INITIAL_VERIFY, () -> verifyPermit(permit, checkAt))) {
             limiter.release(permit);
             if (!clock.instant().isBefore(effectiveSendBefore)) {
+                timing.finish(Outcome.EXPIRED);
                 return new AuthorizationOutcome(null, null,
                         cancelForSendWindow(call.callId(), startedAt, authorization));
             }
@@ -209,11 +216,11 @@ public final class QaModelCallService implements QaModelCalls {
 
     private CallResult dispatchAndComplete(QaCall call, ProviderCallback callback, Instant startedAt,
             ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit,
-            Instant effectiveSendBefore) {
+            Instant effectiveSendBefore, ModelDispatchTiming timing) {
         boolean throttled = false;
         Long tokens = null;
         try {
-            var dispatch = dispatch(call, callback, startedAt, authorization, permit, effectiveSendBefore);
+            var dispatch = dispatch(call, callback, startedAt, authorization, permit, effectiveSendBefore, timing);
             if (dispatch.failure() != null) {
                 return dispatch.failure();
             }
@@ -248,12 +255,13 @@ public final class QaModelCallService implements QaModelCalls {
 
     private DispatchOutcome dispatch(QaCall call, ProviderCallback callback, Instant startedAt,
             ModelBudgetPort.Authorization authorization, ModelProviderLimiter.Permit permit,
-            Instant effectiveSendBefore) {
+            Instant effectiveSendBefore, ModelDispatchTiming timing) {
         Instant invocationSentAt = clock.instant();
         if (!invocationSentAt.isBefore(effectiveSendBefore)) {
+            timing.finish(Outcome.EXPIRED);
             return new DispatchOutcome(null, cancelForSendWindow(call.callId(), startedAt, authorization));
         }
-        DispatchGuard guard = new DispatchGuard(call.callId(), permit, effectiveSendBefore);
+        DispatchGuard guard = new DispatchGuard(call.callId(), permit, effectiveSendBefore, timing);
         ProviderReply reply = null;
         String preDispatchError = null;
         boolean indeterminate = false;
@@ -261,7 +269,7 @@ public final class QaModelCallService implements QaModelCalls {
                 () -> renew(guard, permit))) {
             ProviderInvocation invocation = new ProviderInvocation(call.callId(), call.taskId(), call.itemId(),
                     call.answerVersionId(), call.provider(), call.model(), call.operation(), call.purpose(),
-                    invocationSentAt, effectiveSendBefore, guard::verify, lease::progress);
+                    invocationSentAt, effectiveSendBefore, guard::verify, lease::progress, timing);
             try {
                 reply = callback.invoke(invocation);
             } catch (InterruptedException interrupted) {
@@ -286,6 +294,11 @@ public final class QaModelCallService implements QaModelCalls {
             }
         }
         if (preDispatchError != null) {
+            if (guard.confirmedLocally && !guard.confirmed()) {
+                // The same guard committed the claim but has never returned control to the transport.
+                cancelBeforeDispatch(call.callId(), startedAt, authorization, preDispatchError, true);
+                return new DispatchOutcome(null, notSent(call.callId(), preDispatchError));
+            }
             return new DispatchOutcome(null,
                     abortPreDispatch(call.callId(), startedAt, authorization, preDispatchError, indeterminate));
         }
@@ -314,12 +327,16 @@ public final class QaModelCallService implements QaModelCalls {
         private final UUID callId;
         private final ModelProviderLimiter.Permit permit;
         private final Instant effectiveSendBefore;
+        private final ModelDispatchTiming timing;
         private boolean confirmed;
+        private boolean confirmedLocally;
         private boolean failed;
         private boolean indeterminate;
         private String failureCode;
 
-        private DispatchGuard(UUID callId, ModelProviderLimiter.Permit permit, Instant effectiveSendBefore) {
+        private DispatchGuard(UUID callId, ModelProviderLimiter.Permit permit, Instant effectiveSendBefore,
+                ModelDispatchTiming timing) {
+            this.timing = timing;
             this.callId = callId;
             this.permit = permit;
             this.effectiveSendBefore = effectiveSendBefore;
@@ -340,26 +357,40 @@ public final class QaModelCallService implements QaModelCalls {
                 fail(SEND_WINDOW_EXPIRED, false);
                 throw new DispatchGuardException(failureCode);
             }
-            if (!verifyPermit(permit, now)) {
+            if (!timing.measure(Stage.FINAL_VERIFY, () -> verifyPermit(permit, now))) {
                 Instant recheck = clock.instant();
                 fail(recheck.isBefore(effectiveSendBefore) ? LIMITER_UNAVAILABLE : SEND_WINDOW_EXPIRED, false);
                 throw new DispatchGuardException(failureCode);
             }
+            Instant dispatchAt = clock.instant();
+            if (!dispatchAt.isBefore(effectiveSendBefore)) {
+                fail(SEND_WINDOW_EXPIRED, false);
+                throw new DispatchGuardException(failureCode);
+            }
             boolean dispatched;
             try {
-                dispatched = attempts.confirmDispatch(callId, now);
+                dispatched = timing.measure(Stage.CONFIRM, () -> attempts.confirmDispatch(callId, clock));
             } catch (RuntimeException unconfirmed) {
                 fail(DISPATCH_UNCONFIRMED, true);
                 throw new DispatchGuardException(failureCode);
             }
             if (!dispatched) {
-                fail(DISPATCH_NOT_CONFIRMED, false);
+                fail(clock.instant().isBefore(effectiveSendBefore) ? DISPATCH_NOT_CONFIRMED : SEND_WINDOW_EXPIRED,
+                        false);
+                throw new DispatchGuardException(failureCode);
+            }
+            confirmedLocally = true;
+            boolean valid = timing.measure(Stage.OUTBOUND_VERIFY, () -> verifyPermit(permit, clock.instant()));
+            Instant beforeProvider = clock.instant();
+            if (!valid || !timing.confirmBefore(beforeProvider, effectiveSendBefore)) {
+                fail(beforeProvider.isBefore(effectiveSendBefore) ? LIMITER_UNAVAILABLE : SEND_WINDOW_EXPIRED, false);
                 throw new DispatchGuardException(failureCode);
             }
             confirmed = true;
         }
 
         private void fail(String code, boolean uncertain) {
+            timing.finish(SEND_WINDOW_EXPIRED.equals(code) ? Outcome.EXPIRED : Outcome.REJECTED);
             failureCode = code;
             indeterminate = uncertain;
             failed = true;
@@ -375,15 +406,6 @@ public final class QaModelCallService implements QaModelCalls {
 
         private synchronized String errorCodeOr(String fallback) {
             return failed && failureCode != null ? failureCode : fallback;
-        }
-    }
-
-    private static final class DispatchGuardException extends RuntimeException {
-        @java.io.Serial
-        private static final long serialVersionUID = 1L;
-
-        private DispatchGuardException(String code) {
-            super(code);
         }
     }
 
@@ -463,13 +485,18 @@ public final class QaModelCallService implements QaModelCalls {
 
     private void cancelBeforeDispatch(UUID callId, Instant startedAt, ModelBudgetPort.Authorization authorization,
             String errorCode) {
+        cancelBeforeDispatch(callId, startedAt, authorization, errorCode, false);
+    }
+
+    private void cancelBeforeDispatch(UUID callId, Instant startedAt, ModelBudgetPort.Authorization authorization,
+            String errorCode, boolean confirmedLocally) {
         Instant endedAt = clock.instant();
         long latency = Math.max(0, Duration.between(startedAt, endedAt).toMillis());
         ModelBudgetPort.ReleaseBasis basis = authorization.exempt() ? null
                 : new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
                         SEND_WINDOW_EXPIRED.equals(errorCode) ? "SEND_WINDOW_EXPIRED" : "PRE_SEND",
                         "PRE_SEND_CANCELLED");
-        attempts.notSent(callId, endedAt, latency, errorCode, budget, basis);
+        attempts.notSent(callId, confirmedLocally, endedAt, latency, errorCode, budget, basis);
     }
 
     private CallResult abortSendWindow(UUID callId, Instant startedAt,

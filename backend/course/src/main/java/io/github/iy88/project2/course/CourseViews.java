@@ -38,7 +38,7 @@ public final class CourseViews {
             List<DraftBindingView> bindings, List<DraftMaterialView> materials, PublishedInfo published,
             boolean previouslyPublished,
             OpenReviewInfo openReviewRequest, PendingOfflineInfo pendingOfflineRequest,
-            PublicationInfo publication) { }
+            PublicationInfo publication, List<PracticeViews.Draft> practices) { }
 
     public record DraftMaterialView(UUID materialId, String materialName, UUID logicalFileId, String fileName,
             String mediaType, UUID availableVersionId, Integer availableVersionNo, UUID targetVersionId,
@@ -118,7 +118,7 @@ public final class CourseViews {
     public record FrozenCandidate(FrozenContent content, List<SnapshotBinding> bindings) { }
 
     public record FrozenContent(String name, String intro, String cover, List<SnapshotChapter> chapters,
-            List<SnapshotSection> sections) { }
+            List<SnapshotSection> sections, List<PracticeViews.Draft> practices) { }
 
     public record SnapshotChapter(UUID chapterId, int seq, String title) { }
 
@@ -148,13 +148,13 @@ public final class CourseViews {
 
     public record CourseDetail(UUID courseId, UUID contentId, String name, String intro, List<CourseChapter> chapters,
             List<CourseMaterial> materials, AccessSummary accessSummary, int materialTotal,
-            List<String> materialTypes) { }
+            List<String> materialTypes, boolean hasPractice) { }
 
     public record CourseOutline(UUID courseId, UUID contentId, List<CourseChapter> chapters) { }
 
     public record SectionBody(UUID courseId, UUID contentId, UUID sectionId, String title, String chapterTitle,
             String bodyMarkdown, List<SectionReferenceView> references, long prefetchBytes, Neighbor prev,
-            Neighbor next) { }
+            Neighbor next, boolean hasPractice) { }
 
     public record Neighbor(UUID sectionId, String title) { }
 

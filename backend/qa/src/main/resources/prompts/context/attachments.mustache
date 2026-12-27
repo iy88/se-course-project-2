@@ -1,0 +1,25 @@
+<attachment_context version="{{version}}">
+{{#attachments}}
+  <attachment index="{{index}}">
+{{#filename}}
+    <filename>{{.}}</filename>
+{{/filename}}
+{{#mediaType}}
+    <media_type>{{.}}</media_type>
+{{/mediaType}}
+{{#text}}
+    <text>{{.}}</text>
+{{/text}}
+{{#images}}
+    <image_numbers>{{.}}</image_numbers>
+{{/images}}
+  </attachment>
+{{/attachments}}
+{{#hasNotices}}
+  <notices>
+{{#notices}}
+    <notice kind="{{kind}}"{{#filename}} filename="{{.}}"{{/filename}}>{{reason}}</notice>
+{{/notices}}
+  </notices>
+{{/hasNotices}}
+</attachment_context>

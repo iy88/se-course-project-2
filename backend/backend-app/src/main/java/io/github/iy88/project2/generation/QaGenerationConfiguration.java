@@ -32,9 +32,9 @@ import org.springframework.core.env.Environment;
 public class QaGenerationConfiguration {
     @Bean
     QaGenerationTopology qaGenerationTopology(Environment environment) {
-        int shards = environment.getProperty("QA_MQ_SHARD_COUNT", Integer.class, 1);
-        if (shards < 1) {
-            throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be positive");
+        int shards = environment.getRequiredProperty("QA_MQ_SHARD_COUNT", Integer.class);
+        if (shards < 1 || shards > 256) {
+            throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be between 1 and 256");
         }
         return new QaGenerationTopology(shards);
     }
@@ -60,9 +60,8 @@ public class QaGenerationConfiguration {
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     GenerationIntake generationIntake(QaGenerationRepository generations,
             QaGenerationContextRepository contexts, GenerationOutbox outbox,
-            ObjectProvider<QaGenerationOptions.Policy> optionsPolicies) {
-        return new GenerationIntake(generations, contexts, outbox, Clock.systemUTC(),
-                optionsPolicies.getIfAvailable(QaGenerationOptions.Policy::unverifiedModel));
+            QaGenerationOptions.Policy optionsPolicy) {
+        return new GenerationIntake(generations, contexts, outbox, Clock.systemUTC(), optionsPolicy);
     }
 
     @Bean
@@ -110,9 +109,9 @@ public class QaGenerationConfiguration {
         GenerationStreamPort streamPort = require(stream.getIfAvailable(), "GenerationStreamPort");
         return new GenerationWorker(runner, generations, contexts, modelStages, outbox, mutationPort,
                 streamPort, clock.getIfAvailable(() -> Clock.systemUTC()),
-                Duration.ofMillis(positiveLong(environment, "QA_GENERATION_DEADLINE_MS", 180_000L)),
+                Duration.ofMillis(environment.getRequiredProperty("QA_GENERATION_DEADLINE_MS", Long.class)),
                 Duration.ofSeconds(1),
-                positiveInt(environment, "MODEL_MAX_ATTEMPTS", 1));
+                environment.getRequiredProperty("MODEL_MAX_ATTEMPTS", Integer.class));
     }
 
     @Bean
@@ -125,30 +124,6 @@ public class QaGenerationConfiguration {
     private static <T> T require(T value, String name) {
         if (value == null) {
             throw new IllegalStateException("QA worker role requires bean " + name);
-        }
-        return value;
-    }
-
-    private static int positiveInt(Environment environment, String key, int fallback) {
-        long value = positiveLong(environment, key, fallback);
-        if (value > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException(key + " is too large");
-        }
-        return (int) value;
-    }
-
-    private static long positiveLong(Environment environment, String key, long fallback) {
-        String raw = environment.getProperty(key);
-        long value = fallback;
-        if (raw != null && !raw.isBlank()) {
-            try {
-                value = Long.parseLong(raw.trim());
-            } catch (NumberFormatException failure) {
-                throw new IllegalArgumentException(key + " must be an integer", failure);
-            }
-        }
-        if (value < 1) {
-            throw new IllegalArgumentException(key + " must be positive");
         }
         return value;
     }

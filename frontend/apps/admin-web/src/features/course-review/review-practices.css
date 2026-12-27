@@ -1,0 +1,58 @@
+.review-paper summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 0.2rem;
+  color: var(--ink-soft);
+}
+.review-paper-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr));
+  gap: 1.1rem;
+}
+.review-question {
+  padding: 1rem 0.35rem;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.review-question h5,
+.review-question li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.review-question strong {
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  color: #077159;
+}
+.review-question h5 strong {
+  margin-inline-start: auto;
+}
+.review-question ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.review-question li {
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.55rem;
+  background: var(--bg);
+}
+.review-question li[data-answer="true"] {
+  background: #edf9f5;
+  color: #075e4b;
+}
+.review-question li .markdown-preview {
+  min-width: 0;
+  flex: 1;
+}
+.review-question li p {
+  margin: 0;
+}
+.review-question li > span {
+  font-size: 0.86rem;
+  font-weight: 650;
+}

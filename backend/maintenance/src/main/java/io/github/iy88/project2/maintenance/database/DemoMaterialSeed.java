@@ -55,6 +55,14 @@ final class DemoMaterialSeed {
         for (String fileName : allFileNames()) {
             assets.put(fileName, readAsset(fileName));
         }
+        ctx.catalog = DemoCourseCatalog.read();
+        List<MaterialPlan> plans = materialPlans();
+        for (String key : DemoCourseCatalog.KEYS) {
+            var entry = ctx.catalog.get(key);
+            var course = entry.course();
+            addHandout(assets, plans, course.name(), course.fileName(), course.handout());
+            addHandout(assets, plans, course.name(), entry.supplement().fileName(), entry.supplement().handout());
+        }
         MaterialTextExtractor extractor = new DefaultMaterialTextExtractor(EXTRACTION_LIMITS);
         Map<String, PreparedExtraction> extractions = new LinkedHashMap<>();
         for (var entry : assets.entrySet()) {
@@ -63,7 +71,6 @@ final class DemoMaterialSeed {
             extractions.put(entry.getKey(), new PreparedExtraction(result,
                     MaterialExtractions.contentHash(result.units())));
         }
-        List<MaterialPlan> plans = materialPlans();
         Map<String, Map<Integer, VersionRef>> refs = buildRefs(ctx, plans);
         for (MaterialPlan plan : plans) {
             for (VersionPlan version : plan.versions()) {
@@ -75,6 +82,14 @@ final class DemoMaterialSeed {
             }
         }
         return new Prepared(Map.copyOf(assets), List.copyOf(plans), refs, Map.copyOf(extractions));
+    }
+
+    private static void addHandout(Map<String, byte[]> assets, List<MaterialPlan> plans, String course,
+            String file, DemoCourseCatalog.Handout handout) throws IOException {
+        assets.put(file, DemoHandout.encode(course, handout));
+        VersionPlan candidate = new VersionPlan(file, 1, course + " · " + handout.title(),
+                "EDITING", false, null, null, null, true);
+        plans.add(new MaterialPlan(file, handout.title(), List.of(candidate)));
     }
 
     static void upload(DemoContext ctx, Prepared prepared) throws IOException {

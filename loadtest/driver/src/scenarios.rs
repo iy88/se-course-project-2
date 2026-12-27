@@ -1,18 +1,14 @@
 use std::time::{Duration, Instant};
 
-use clap::ValueEnum;
 use reqwest::{Method, RequestBuilder};
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::http::{Session, field, id_field, request_id};
 use crate::metrics::{Metrics, Outcome};
 use crate::sse::{self, Snapshot, Stream, Terminal};
 
-#[derive(Clone, Copy, Debug, Serialize, ValueEnum)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug)]
 pub enum Operation {
-  Ordinary,
   Search,
   Browse,
   History,
@@ -23,12 +19,6 @@ pub enum Operation {
   SectionNetwork,
   NodeSearch,
   Qa,
-  QaRace,
-  QaReconnect,
-  #[value(skip)]
-  QaFailure,
-  #[value(skip)]
-  SseIdle,
 }
 
 pub const ORDINARY: [Operation; 5] = [
@@ -47,16 +37,8 @@ pub const SEMANTIC: [Operation; 4] = [
 ];
 
 impl Operation {
-  pub fn is_read_or_browse(self) -> bool {
-    ORDINARY
-      .into_iter()
-      .chain(SEMANTIC)
-      .any(|op| op.name() == self.name())
-  }
-
   pub fn name(self) -> &'static str {
     match self {
-      Self::Ordinary => "ordinary",
       Self::Search => "search",
       Self::Browse => "browse",
       Self::History => "history",
@@ -67,30 +49,15 @@ impl Operation {
       Self::NodeSearch => "node_search",
       Self::Stats => "stats",
       Self::Qa => "qa",
-      Self::QaRace => "qa_race",
-      Self::QaReconnect => "qa_reconnect",
-      Self::QaFailure => "qa_failure",
-      Self::SseIdle => "sse_idle",
     }
   }
-
-  pub fn needs_course(self) -> bool {
-    matches!(
-      self,
-      Self::Ordinary | Self::Search | Self::Browse | Self::Stats | Self::SectionNetwork
-    )
-  }
 }
-
-#[derive(Clone)]
 pub struct Workload {
+  pub delivery: Option<std::sync::Arc<crate::delivery::DeliveryLog>>,
   pub qa_turns: u32,
   pub keywords: Vec<String>,
   pub qa_timeout: Duration,
   pub http_timeout: Duration,
-  pub idle_duration: Duration,
-  pub min_heartbeats: u64,
-  pub expected_qa_failure_code: Option<String>,
 }
 
 pub struct Conversation {
@@ -116,13 +83,8 @@ impl User {
     config: &Workload,
     metrics: &Metrics,
   ) -> Outcome<()> {
-    let operation = match operation {
-      Operation::Ordinary => ORDINARY[(index % ORDINARY.len() as u64) as usize],
-      operation => operation,
-    };
     let start = Instant::now();
     let result = match operation {
-      Operation::Ordinary => unreachable!("ordinary operation already resolved"),
       Operation::Search => self
         .search(config.keyword(index), metrics)
         .await
@@ -152,21 +114,19 @@ impl User {
       }
       Operation::SectionNetwork => self.section_network(metrics).await,
       Operation::NodeSearch => {
+        let keyword = config.keyword(index);
         let request = self
           .session
           .request(Method::GET, "/api/v1/semantic-network/nodes")
-          .query(&[("q", "选课")]);
+          .query(&[("q", keyword)]);
         self
           .checked("network_nodes", request, 200, metrics, |body| {
-            crate::semantic::search(items(&body)?)
+            crate::semantic::search(items(&body)?, keyword)
           })
           .await
       }
       Operation::Stats => self.stats(metrics).await,
-      Operation::SseIdle => self.sse_idle(config, metrics).await,
-      Operation::Qa | Operation::QaRace | Operation::QaReconnect | Operation::QaFailure => {
-        self.qa(operation, config, metrics).await
-      }
+      Operation::Qa => self.qa(&json!({"origin":"DIRECT"}), config, metrics).await,
     };
     metrics.record(operation.name(), start.elapsed(), &result);
     result
@@ -179,8 +139,7 @@ impl User {
       .query(&[("keyword", keyword), ("size", "10")]);
     self
       .checked("course_search", request, 200, metrics, |data| {
-        let course = items(&data)?.first().ok_or("NO_SEARCH_RESULT")?;
-        Ok(id_field(course, "courseId")?.to_owned())
+        course_for_title(&data, keyword)
       })
       .await
   }
@@ -324,13 +283,14 @@ impl User {
       .await
   }
 
-  async fn create_session(&self, metrics: &Metrics) -> Outcome<(String, String)> {
+  async fn create_session(&self, origin: &Value, metrics: &Metrics) -> Outcome<(String, String)> {
     let create = self
       .session
       .request(Method::POST, "/api/v1/qa/sessions")
-      .json(&json!({"origin":"DIRECT"}));
+      .json(origin);
     self
       .checked("qa_session_create", create, 201, metrics, |body| {
+        check_origin(origin, &body["origin"])?;
         Ok((
           id_field(&body, "sessionId")?.to_owned(),
           field(&body, "historyRevision")?.to_owned(),
@@ -339,20 +299,7 @@ impl User {
       .await
   }
 
-  async fn sse_idle(&self, config: &Workload, metrics: &Metrics) -> Outcome<()> {
-    let (id, _) = self.create_session(metrics).await?;
-    let path = format!("/api/v1/qa/sessions/{id}/events");
-    let (mut stream, snapshot) =
-      sse::open(&self.session, &path, None, config.http_timeout, metrics).await?;
-    if snapshot.session_id() != Some(id.as_str()) {
-      return Err("SSE_SESSION_MISMATCH".into());
-    }
-    stream
-      .hold(config.idle_duration, config.min_heartbeats, metrics)
-      .await
-  }
-
-  async fn qa(&self, operation: Operation, config: &Workload, metrics: &Metrics) -> Outcome<()> {
+  async fn qa(&self, origin: &Value, config: &Workload, metrics: &Metrics) -> Outcome<()> {
     // Each virtual user has one in-flight operation. Discard state on any failure.
     let cached = self.conversation.lock().unwrap().take();
     let Conversation {
@@ -365,10 +312,10 @@ impl User {
     } = match cached {
       Some(active) => active,
       None => {
-        let (id, revision) = self.create_session(metrics).await?;
+        let (id, revision) = self.create_session(origin, metrics).await?;
         let events = format!("/api/v1/qa/sessions/{id}/events");
         let (stream, snapshot) =
-          sse::open(&self.session, &events, None, config.http_timeout, metrics).await?;
+          sse::open(&self.session, &events, config.http_timeout, metrics).await?;
         if snapshot.session_id() != Some(id.as_str()) {
           return Err("SSE_SESSION_MISMATCH".into());
         }
@@ -383,18 +330,9 @@ impl User {
       }
     };
     let path = format!("/api/v1/qa/sessions/{id}");
-    let reconnect = matches!(operation, Operation::QaReconnect);
-    let mut stream = Some(stream);
-    if reconnect {
-      stream.take();
-    }
     let request_id = request_id()?;
-    let prompt = if matches!(operation, Operation::QaFailure) {
-      "请用一句话说明课程问答失败重试测试。"
-    } else {
-      "如何测量校园不同地面的温度差？"
-    };
-    let mut body = json!({
+    let prompt = include_str!("../../resources/prompts/question.txt").trim();
+    let body = json!({
         "requestId": request_id,
         "operation": "ASK",
         "text": prompt,
@@ -402,50 +340,24 @@ impl User {
     });
     let generate = format!("{path}/generations");
     let submitted = Instant::now();
-    let answer = if matches!(operation, Operation::QaRace) {
-      self
-        .race(&generate, &mut body, &request_id, metrics)
-        .await?
-    } else {
-      self.accept(&generate, &body, &request_id, metrics).await?
-    };
-    let (mut stream, mut snapshot) = match stream {
-      Some(stream) => (stream, initial),
-      None => {
-        sse::open(
-          &self.session,
-          &format!("{path}/events"),
-          Some(initial.seq),
-          config.http_timeout,
-          metrics,
-        )
-        .await?
-      }
-    };
-    if snapshot.session_id() != Some(id.as_str()) {
-      return Err("SSE_SESSION_MISMATCH".into());
-    }
+    let answer = self.accept(&generate, &body, &request_id, metrics).await?;
+    let (mut stream, mut snapshot) = (stream, initial);
     let terminal = Self::qa_terminal(
       &mut stream,
       &mut snapshot,
       &answer,
       submitted,
       config,
-      operation,
       metrics,
     )
     .await?;
     let revision = self
       .get_checked("qa_terminal_history", &path, metrics, |body| {
         equal_field(&body, "sessionId", &id)?;
+        check_origin(origin, &body["origin"])?;
         let messages = body["messages"]
           .as_array()
           .ok_or("MISSING_FIELD:messages")?;
-        let expected_status = if matches!(operation, Operation::QaFailure) {
-          "FAILED"
-        } else {
-          "COMPLETED"
-        };
         let answers = messages
           .iter()
           .filter(|message| message["role"] == "ASSISTANT")
@@ -455,30 +367,19 @@ impl User {
         }
         let response = answers[turns as usize];
         equal_field(response, "messageId", &answer)?;
-        equal_field(response, "status", expected_status)?;
-        if expected_status == "COMPLETED" {
-          let content = field(response, "content")?;
-          if terminal.content != content {
-            return Err("SSE_READBACK_CONTENT_MISMATCH".into());
-          }
-          if terminal.thinking != response["thinking"].as_str().unwrap_or_default() {
-            return Err("SSE_READBACK_THINKING_MISMATCH".into());
-          }
-        } else if field(response, "failureCode")?
-          != config
-            .expected_qa_failure_code
-            .as_deref()
-            .unwrap_or_default()
-        {
-          return Err("SSE_READBACK_FAILURE_MISMATCH".into());
+        equal_field(response, "status", "COMPLETED")?;
+        let content = field(response, "content")?;
+        if terminal.content != content {
+          return Err("SSE_READBACK_CONTENT_MISMATCH".into());
         }
-        if matches!(operation, Operation::Qa) {
-          equal_field(&body, "tailAnswerVersionId", &answer)?;
+        if terminal.thinking != response["thinking"].as_str().unwrap_or_default() {
+          return Err("SSE_READBACK_THINKING_MISMATCH".into());
         }
+        equal_field(&body, "tailAnswerVersionId", &answer)?;
         Ok(field(&body, "historyRevision")?.to_owned())
       })
       .await?;
-    if matches!(operation, Operation::Qa) && turns + 1 < config.qa_turns {
+    if turns + 1 < config.qa_turns {
       *self.conversation.lock().unwrap() = Some(Conversation {
         id,
         revision,
@@ -489,31 +390,6 @@ impl User {
       });
     }
     Ok(())
-  }
-
-  async fn race(
-    &self,
-    path: &str,
-    body: &mut Value,
-    id: &str,
-    metrics: &Metrics,
-  ) -> Outcome<String> {
-    let (left, right) = tokio::join!(
-      self.accept(path, body, id, metrics),
-      self.accept(path, body, id, metrics),
-    );
-    let answer = left?;
-    if answer != right? {
-      return Err("QA_RACE_DIFFERENT_ANSWERS".into());
-    }
-    body["text"] = "同一请求标识的不同问题。".into();
-    let request = self.session.request(Method::POST, path).json(body);
-    self
-      .checked("qa_request_id_conflict", request, 409, metrics, |data| {
-        equal_field(&data, "code", "REQUEST_ID_REUSED")
-      })
-      .await?;
-    Ok(answer)
   }
 
   async fn accept(&self, path: &str, body: &Value, id: &str, metrics: &Metrics) -> Outcome<String> {
@@ -532,30 +408,11 @@ impl User {
     answer: &str,
     submitted: Instant,
     config: &Workload,
-    operation: Operation,
     metrics: &Metrics,
   ) -> Outcome<Terminal> {
-    let reconnect = matches!(operation, Operation::QaReconnect);
-    let terminal = if reconnect {
-      snapshot.recovered_terminal(answer, submitted)
-    } else {
-      None
-    };
-    let result = match terminal {
-      Some(terminal) => {
-        metrics.record(
-          "qa_terminal_recovered_from_snapshot",
-          terminal.duration,
-          &terminal.result,
-        );
-        Ok(terminal)
-      }
-      None => {
-        stream
-          .terminal(answer, snapshot, submitted, config.qa_timeout)
-          .await
-      }
-    };
+    let result = stream
+      .terminal(answer, snapshot, submitted, config.qa_timeout)
+      .await;
     let mut terminal = match result {
       Ok(terminal) => terminal,
       Err(error) => {
@@ -565,19 +422,16 @@ impl User {
       }
     };
     let result = std::mem::replace(&mut terminal.result, Ok(()));
-    let result = if matches!(operation, Operation::QaFailure) {
-      match (result, config.expected_qa_failure_code.as_deref()) {
-        (Err(actual), Some(expected)) if actual == format!("QA_FAILED:{expected}") => Ok(()),
-        (Err(actual), _) => Err(actual),
-        (Ok(()), _) => Err("QA_UNEXPECTED_COMPLETION".into()),
-      }
-    } else {
-      result
-    };
     metrics.record("qa_terminal", terminal.duration, &result);
+    if let Some(log) = &config.delivery
+      && result.is_ok()
+      && let Some(first) = terminal.first_content
+    {
+      log.record(answer, submitted, first, terminal.duration);
+    }
     if let Some(elapsed) = terminal.first_content {
       metrics.record("qa_first_content", elapsed, &Ok(()));
-    } else if result.is_ok() && !reconnect && !matches!(operation, Operation::QaFailure) {
+    } else if result.is_ok() {
       metrics.record(
         "qa_first_content",
         terminal.duration,
@@ -631,6 +485,31 @@ impl Workload {
   }
 }
 
+fn check_origin(sent: &Value, received: &Value) -> Outcome<()> {
+  if received["type"] != sent["origin"]
+    || [
+      "courseId",
+      "sectionId",
+      "materialVersionId",
+      "practiceVersionId",
+      "questionIndex",
+    ]
+    .iter()
+    .any(|key| received[key] != sent[key])
+  {
+    return Err("QA_ORIGIN_MISMATCH".into());
+  }
+  Ok(())
+}
+
+fn course_for_title(data: &Value, title: &str) -> Outcome<String> {
+  let course = items(data)?
+    .iter()
+    .find(|course| course["name"] == title)
+    .ok_or("MISSING_SEED_COURSE_IN_RESULTS")?;
+  Ok(id_field(course, "courseId")?.to_owned())
+}
+
 fn items(body: &Value) -> Outcome<&[Value]> {
   body["items"]
     .as_array()
@@ -650,4 +529,23 @@ fn nonnegative(body: &Value, key: &str) -> Outcome<()> {
     .as_u64()
     .map(|_| ())
     .ok_or_else(|| format!("INVALID_COUNT:{key}"))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn select_the_requested_course_even_when_another_course_ranks_first() {
+    let id = "d4fa12af-bc6c-4161-bc28-cf8f307c9056";
+    let data = json!({"items":[
+      {"name":"软件工程导论","courseId":"fb652ea5-608c-4654-8120-6fd0630e7214"},
+      {"name":"软件工程","courseId":id}
+    ]});
+    assert_eq!(course_for_title(&data, "软件工程"), Ok(id.into()));
+    assert_eq!(
+      course_for_title(&data, "软件"),
+      Err("MISSING_SEED_COURSE_IN_RESULTS".into())
+    );
+  }
 }

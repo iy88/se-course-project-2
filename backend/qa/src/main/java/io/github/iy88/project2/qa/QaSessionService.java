@@ -72,11 +72,15 @@ public class QaSessionService implements ApplicationEventPublisherAware {
         QaPorts.OriginType type = parseOrigin(command.origin());
         validateOriginFields(type, command.courseId(), command.sectionId(),
                 command.materialVersionId());
+        if (type == QaPorts.OriginType.PRACTICE ? command.practiceVersionId() == null
+                : command.practiceVersionId() != null || command.questionIndex() != null) {
+            throw QaFailure.input("practiceVersionId");
+        }
         QaPorts.OriginSnapshot origin = resolveOrigin(actorId, type, command);
         Instant now = Instant.now();
         QaSessionEntity session = QaSessionEntity.create(UUID.randomUUID(), actorId, type.name(),
                 QaOriginCodec.encode(origin), origin.courseId(),
-                type == QaPorts.OriginType.SECTION ? origin.sectionId() : null,
+                type != QaPorts.OriginType.MATERIAL ? origin.sectionId() : null,
                 origin.materialVersionId(), now);
         repo.addSession(session);
         return snapshots.snapshot(session, null, actorId);
@@ -91,8 +95,11 @@ public class QaSessionService implements ApplicationEventPublisherAware {
         if (sourceAccess == null) {
             throw QaFailure.unavailable();
         }
-        QaPorts.OriginSnapshot verified = sourceAccess.verifyOrigin(actorId, type,
-                command.courseId(), command.sectionId(), command.materialVersionId());
+        QaPorts.OriginSnapshot verified = type == QaPorts.OriginType.PRACTICE
+                ? sourceAccess.verifyPractice(command.courseId(), command.sectionId(),
+                        command.practiceVersionId(), command.questionIndex())
+                : sourceAccess.verifyOrigin(actorId, type, command.courseId(),
+                        command.sectionId(), command.materialVersionId());
         if (verified == null || verified.type() != type || verified.titleSnapshots() == null) {
             throw QaFailure.unavailable();
         }
@@ -110,6 +117,7 @@ public class QaSessionService implements ApplicationEventPublisherAware {
             case DIRECT -> courseId == null && sectionId == null && materialVersionId == null;
             case COURSE -> courseId != null && sectionId == null && materialVersionId == null;
             case SECTION -> courseId != null && sectionId != null && materialVersionId == null;
+            case PRACTICE -> courseId != null && materialVersionId == null;
             case MATERIAL -> courseId != null && materialVersionId != null;
         };
         if (!shaped) {
@@ -119,6 +127,11 @@ public class QaSessionService implements ApplicationEventPublisherAware {
 
     private static void requireRequestedOrigin(CreateSessionCommand command,
             QaPorts.OriginSnapshot verified) {
+        if (verified.type() == QaPorts.OriginType.PRACTICE && (verified.practice() == null
+                || !Objects.equals(command.practiceVersionId(), verified.practice().versionId())
+                || !Objects.equals(command.questionIndex(), verified.practice().questionIndex()))) {
+            throw QaFailure.unavailable();
+        }
         if (command.courseId() != null && !command.courseId().equals(verified.courseId())
                 || !Objects.equals(command.sectionId(), verified.sectionId())
                 || command.materialVersionId() != null
@@ -412,6 +425,7 @@ public class QaSessionService implements ApplicationEventPublisherAware {
             case DIRECT -> courseId == null && sectionId == null && materialVersionId == null;
             case COURSE -> courseId != null && sectionId == null && materialVersionId == null;
             case SECTION -> courseId != null && sectionId != null && materialVersionId == null;
+            case PRACTICE -> courseId != null && materialVersionId == null;
             case MATERIAL -> courseId != null && materialVersionId != null;
         };
         if (!valid) {
@@ -427,7 +441,11 @@ public class QaSessionService implements ApplicationEventPublisherAware {
     }
 
     public record CreateSessionCommand(String origin, UUID courseId, UUID sectionId,
-            UUID materialVersionId) { }
+            UUID materialVersionId, UUID practiceVersionId, Integer questionIndex) {
+        public CreateSessionCommand(String origin, UUID courseId, UUID sectionId, UUID materialVersionId) {
+            this(origin, courseId, sectionId, materialVersionId, null, null);
+        }
+    }
 
     public record GenerationBase(UUID tailAnswerVersionId, String historyRevision) { }
 

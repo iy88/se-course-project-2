@@ -46,6 +46,7 @@ final class DemoContext {
     final Map<String, AccountInfo> accounts = new LinkedHashMap<>();
     final Map<String, MaterialRef> materials = new LinkedHashMap<>();
     final Map<String, CoverRef> covers = new LinkedHashMap<>();
+    Map<String, DemoCourseCatalog.Entry> catalog = Map.of();
     final Map<String, CourseRef> courses = new LinkedHashMap<>();
     private final Map<String, PendingNotification> notifications = new LinkedHashMap<>();
     private final Instant timelineStart;
@@ -216,7 +217,7 @@ final class DemoContext {
 
     record ChapterRef(UUID chapterId, List<UUID> sectionIds) { }
 
-    record ReferenceRef(UUID referenceId, int materialIndex, String displayMode) { }
+    record ReferenceRef(UUID referenceId, String materialKey, String displayMode) { }
 
     private record PendingNotification(String subjectType, UUID subjectId, String eventKey, String eventType,
             Instant occurredAt, List<UUID> recipientIds, UUID transferId) { }

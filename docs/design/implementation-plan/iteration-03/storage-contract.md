@@ -14,14 +14,17 @@
 | `V4__material_baseline.sql` | 资料版本、对象、上传票、文件、审核、提取块/图像、提取心跳 `lease_heartbeat_at`、撤下与打开事实 |
 | `V5__search_baseline.sql` | 索引尝试/重试/退休、活动范围、Embedding 代、向量快照（含 `vector` 扩展）与索引 revision 触发器 |
 | `V6__model_baseline.sql` | 模型限流首次初始化记录 `model_admission_bootstrap`、`model_task`、`model_task_item`、`model_attempt` 和执行租约 `lease_expires_at`、`model_completion_receipt` 及不可变触发器 |
-| `V7__statistics_baseline.sql` | 学习访问、资料打开投影/检查点、`student_question_projection` |
+| `V7__statistics_baseline.sql` | 学习访问（含练习记录入口 `practice_title`）、资料打开投影/检查点、`student_question_projection` |
 | `V8__feedback_baseline.sql` | 反馈主表（含 QA 引用数组与 `feedback_qa_scope` CHECK）、相关材料、事件、转办请求 |
 | `V9__notification_baseline.sql` | 通知 Outbox 与通知 |
-| `V10__qa_baseline.sql` | QA 会话（`generated_title` 与同会话的 `title_question_id` 成对写入）、首轮标题任务（`qa_title_task` 按生成 ID 去重）/问题/回答/活动、反馈证据、生成与上下文、受理期限 `intake_deadline`、到期预约 `scheduled_deadline`、附件及提取心跳 `lease_heartbeat_at` 和活跃代次索引、现行引用 `qa_citation` 与依据 `qa_answer_basis`、流事件/批次、模型阶段、`qa_llm_message`/`qa_llm_call`/输入与对象引用、跨切片守卫 |
+| `V10__qa_baseline.sql` | `qa_answer_version.course_evidence` 记录生成时使用的课程片段标识，允许 SQL 空值或 JSON 数组。QA 会话（`generated_title` 与同会话的 `title_question_id` 成对写入）、首轮标题任务（`qa_title_task` 按生成 ID 去重）/问题/回答/活动、反馈证据、生成与上下文、受理期限 `intake_deadline`、到期预约 `scheduled_deadline`、附件及提取心跳 `lease_heartbeat_at` 和活跃代次索引、现行引用 `qa_citation` 与依据 `qa_answer_basis`、流事件/批次、模型阶段、`qa_llm_message`/`qa_llm_call`/输入与对象引用、跨切片守卫 |
 | `V11__semantic_projections.sql` | 课程语料、学习索引、推荐与网络投影、活动网络算法及三族 K、异步任务及回执 |
 | `V12__maintenance_redrive.sql` | 维护角色专用的索引清理重投函数和轮次审计表 |
 | `V13__recovery_ledger.sql` | 业务事务回执、待确认索引、检查点清单和数据库实例标识 |
-| `V14__qa_course_evidence.sql` | 在 `qa_answer_version` 新增 `course_evidence`，记录生成时使用的课程片段标识，允许 SQL 空值或 JSON 数组 |
+| `V14__course_practice.sql` | 课程版本下的课程练习和小节练习，按位置唯一 |
+| `V15__practice_attempt.sql` | 本人每次作答的版本、选择和判题记录 |
+| `V16__learning_favorites.sql` | 课程收藏与练习收藏，按账号及逻辑目标去重 |
+| `V17__mistake_notebook.sql` | 错题快照、原作答和题号 |
 
 ## 现行存储契约
 

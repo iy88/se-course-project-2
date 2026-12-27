@@ -78,12 +78,12 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public void lockSourcesInTx(QaPorts.DependencySet dependencies) {
+    public void lockSourcesInTx(QaPorts.DependencySet dependencies, List<UUID> currentMaterialIds) {
         if (dependencies == null) {
             return;
         }
         Set<UUID> materialVersions = materialVersions(dependencies);
-        materials.lockSources(new ArrayList<>(materialVersions));
+        materials.lockSources(new ArrayList<>(materialVersions), currentMaterialIds);
     }
 
     @Override
@@ -143,6 +143,7 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
         for (var ref : sections) {
             expected.add(new CoursePorts.ActiveCourseIdentity(ref.courseId(), ref.contentId(), ref.publicationEpoch()));
         }
+        contentReader.practicePublication(dependencies.sessionId()).ifPresent(expected::add);
         return expected.isEmpty() || courses.lockAndCheckPublications(expected);
     }
 

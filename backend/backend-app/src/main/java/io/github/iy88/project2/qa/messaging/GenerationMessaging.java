@@ -35,10 +35,6 @@ import org.springframework.context.event.EventListener;
  */
 public final class GenerationMessaging implements QueueSubscriptionSource, AutoCloseable {
     public record Limits(int consumerConcurrency, int consumerPrefetch, int generateConcurrency) {
-        public Limits(int consumerConcurrency, int consumerPrefetch) {
-            this(consumerConcurrency, consumerPrefetch, consumerConcurrency);
-        }
-
         public Limits {
             if (consumerConcurrency < 1 || consumerPrefetch < 1 || generateConcurrency < 1) {
                 throw new IllegalArgumentException("Generation messaging limits must be positive");

@@ -228,6 +228,11 @@ class ModelUsageServiceTest {
         }
 
         @Override
+        public void confirmSent(java.util.UUID callId, java.time.Clock clock) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public void prepare(ModelCall call) {
             throw new UnsupportedOperationException();
         }

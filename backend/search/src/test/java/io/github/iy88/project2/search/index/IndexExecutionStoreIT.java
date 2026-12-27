@@ -14,18 +14,11 @@ import io.github.iy88.project2.contracts.course.PublicationPort.Candidate;
 import io.github.iy88.project2.contracts.course.PublicationPort.ExecutionKey;
 import io.github.iy88.project2.contracts.course.PublicationPort.Verification;
 import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
-import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.contracts.semantic.SemanticSourcePort;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
-import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
-import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
-import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -45,22 +38,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.context.ApplicationEvent;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.PayloadApplicationEvent;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class IndexExecutionStoreIT {
     private static AnnotationConfigApplicationContext context;
-    private static MutableClock clock;
-    private static MutableRuntime runtime;
+    private static IndexStoreTestConfiguration.MutableClock clock;
+    private static IndexStoreTestConfiguration.MutableRuntime runtime;
 
     @BeforeAll
     static void start() {
@@ -72,15 +61,15 @@ class IndexExecutionStoreIT {
         source.setUser(required("I02_PG_TEST_USERNAME"));
         source.setPassword(System.getenv().getOrDefault("I02_PG_TEST_PASSWORD", ""));
         Flyway.configure().dataSource(source).load().migrate();
-        clock = new MutableClock(Instant.parse("2026-12-11T01:00:00Z"));
-        runtime = new MutableRuntime();
         context = new AnnotationConfigApplicationContext();
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(JdbcTemplate.class, () -> new JdbcTemplate(source));
         context.registerBean(PlatformTransactionManager.class,
                 () -> new DataSourceTransactionManager(source));
-        context.register(TestConfiguration.class);
+        context.register(IndexStoreTestConfiguration.class);
         context.refresh();
+        clock = context.getBean(IndexStoreTestConfiguration.MutableClock.class);
+        runtime = context.getBean(IndexStoreTestConfiguration.MutableRuntime.class);
     }
 
     @AfterAll
@@ -341,6 +330,80 @@ class IndexExecutionStoreIT {
     }
 
     @Test
+    void concurrentFirstWorkersWaitBeforeInsertingEvenWhenTheyRequestDifferentGenerations() throws Exception {
+        var jdbc = context.getBean(JdbcTemplate.class);
+        var generations = context.getBean(IndexGenerationStore.class);
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        var first = generationSettings("gen-first");
+        var other = generationSettings("gen-other");
+        var activated = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(3)) {
+            var holder = pool.submit(() -> transactions.execute(status -> {
+                var active = generations.ensure(first);
+                activated.countDown();
+                awaitRelease(release);
+                return active;
+            }));
+            var contenders = new ArrayList<Future<IndexGeneration>>();
+            try {
+                assertThat(activated.await(10, TimeUnit.SECONDS)).isTrue();
+                for (var requested : List.of(first, other)) {
+                    var backend = new CompletableFuture<Integer>();
+                    contenders.add(pool.submit(() -> transactions.execute(status -> {
+                        backend.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                        return generations.ensure(requested);
+                    })));
+                    int pid = backend.get(10, TimeUnit.SECONDS);
+                    awaitBlockedSession(pid);
+                    // Waiting only after entering INSERT can deadlock across the two unique indexes.
+                    assertThat(jdbc.queryForObject("""
+                            SELECT EXISTS (SELECT FROM pg_locks WHERE pid = ?
+                                AND relation = 'public.search_embedding_generation'::regclass
+                                AND mode = 'ShareRowExclusiveLock' AND NOT granted)
+                            """, Boolean.class, pid)).isTrue();
+                }
+            } finally {
+                release.countDown();
+            }
+            var winner = holder.get(10, TimeUnit.SECONDS);
+            assertThat(winner.generation()).isEqualTo(first.generation());
+            assertThat(winner.active()).isTrue();
+            for (var contender : contenders) {
+                assertThat(contender.get(10, TimeUnit.SECONDS)).isEqualTo(winner);
+            }
+        }
+        assertThat(jdbc.queryForList("""
+                SELECT generation_status FROM search_embedding_generation ORDER BY generation
+                """, String.class)).containsExactly("ACTIVE", "PREPARED");
+        assertThat(jdbc.queryForObject("SELECT revision FROM public.search_index_revision WHERE singleton",
+                Long.class)).isEqualTo(1L);
+    }
+
+    @Test
+    void alreadyActiveGenerationUsesOnlyAReadLockAndStillChecksThePrefix() {
+        var generations = context.getBean(IndexGenerationStore.class);
+        var settings = generationSettings("gen-known");
+        var active = generations.ensure(settings);
+        new TransactionTemplate(context.getBean(PlatformTransactionManager.class)).executeWithoutResult(status -> {
+            assertThat(generations.ensure(settings)).isEqualTo(active);
+            assertThat(context.getBean(JdbcTemplate.class).queryForList("""
+                    SELECT mode FROM pg_locks WHERE pid = pg_backend_pid()
+                        AND relation = 'public.search_embedding_generation'::regclass AND granted
+                    """, String.class)).containsExactly("AccessShareLock");
+        });
+        var foreign = new EmbeddingSettings("dashscope", "model", 3, 1000, "rag-chunks-gother-",
+                settings.generation(), "rag-chunks-gother-" + settings.generation());
+        assertThatThrownBy(() -> generations.ensure(foreign))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("outside the configured index prefix");
+    }
+
+    private static EmbeddingSettings generationSettings(String generation) {
+        return new EmbeddingSettings("dashscope", "model", 3, 1000,
+                "rag-chunks-gtest-", generation, "rag-chunks-gtest-" + generation);
+    }
+
+    @Test
     void generationGuardsRejectForeignPrefixesSilentReplacementAndRetiredReuse() {
         var jdbc = context.getBean(JdbcTemplate.class);
         var generations = context.getBean(IndexGenerationStore.class);
@@ -391,6 +454,36 @@ class IndexExecutionStoreIT {
         assertThat(found).isPresent();
         assertThat(found.get().getFirst()).containsExactly(1f, 2f, 3f);
         assertThat(snapshots.find(attempt, "gtest", "sha256:other", List.of(input))).isEmpty();
+    }
+
+    @Test
+    void practiceRevisionReusesOnlyVerifiedVectorsWithExactlyTheSameInputs() {
+        var store = context.getBean(IndexExecutionStore.class);
+        var snapshots = context.getBean(SnapshotStore.class);
+        var prior = course("sha256:before");
+        saveSemanticVectors(store, snapshots, prior, UUID.randomUUID(), UUID.randomUUID(), "scope-before");
+        var current = new Candidate(prior.kind(), prior.subjectId(), UUID.randomUUID(), 2, "sha256:after");
+        store.register(new PublicationPort.Intent(current, prior.candidateId(), null, null));
+        var claim = store.claimDue().orElseThrow();
+        var candidate = claim.attempt();
+        var model = new EmbeddingSettings("dashscope", "model", 3, 1000, "rag-chunks-gtest-", "gtest", "rag-chunks-gtest-gtest");
+        var section = UUID.randomUUID();
+        var doc = new IndexDocument("body", "SECTION_BODY", current.subjectId(), current.candidateId(), section,
+                null, null, null, "标题", "正文", null, "SECTION", "section", "正文", Map.of());
+        var body = new SnapshotStore.SnapshotInput("body", "正文", "标题", Map.of(), doc);
+        var outline = new SnapshotStore.SnapshotInput("outline", "目录", "标题", Map.of(), doc);
+        var expected = List.of(outline, body);
+        var reused = snapshots.previousCourse(candidate, model, expected).orElseThrow();
+        assertThat(snapshots.previousCourse(candidate, model, List.of(body))).isEmpty();
+        var changed = new SnapshotStore.SnapshotInput("body", "新正文", "标题", Map.of(), doc);
+        assertThat(snapshots.previousCourse(candidate, model, List.of(outline, changed))).isEmpty();
+        var other = new EmbeddingSettings("dashscope", "model2", 3, 1000, "rag-chunks-gtest-", "gtest", "rag-chunks-gtest-gtest");
+        assertThat(snapshots.previousCourse(candidate, other, expected)).isEmpty();
+        assertThat(store.saveBatch(claim, () -> snapshots.save(candidate, "gtest", "model", 3, expected, reused)))
+                .isTrue();
+        var saved = snapshots.find(candidate, "gtest", current.inputDigest(), expected).orElseThrow();
+        assertThat(saved.getFirst()).containsExactly(0, 1, 0);
+        assertThat(saved.getLast()).containsExactly(1, 0, 0);
     }
 
     @Test
@@ -912,7 +1005,7 @@ class IndexExecutionStoreIT {
     private static void awaitRelease(CountDownLatch release) {
         try {
             if (!release.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("The retry holder was not released");
+                throw new IllegalStateException("The lock holder was not released");
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -929,7 +1022,7 @@ class IndexExecutionStoreIT {
             }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
         }
-        throw new AssertionError("The contender did not queue behind the retry holder");
+        throw new AssertionError("The contender did not queue behind the lock holder");
     }
 
     private static int attempts(Candidate candidate) {
@@ -970,120 +1063,5 @@ class IndexExecutionStoreIT {
             throw new IllegalArgumentException("Missing " + name);
         }
         return value;
-    }
-
-    @Configuration
-    @EnableTransactionManagement(proxyTargetClass = true)
-    static class TestConfiguration {
-        @Bean
-        Clock clock() {
-            return clock;
-        }
-
-        @Bean
-        MutableRuntime runtimeStateStore() {
-            return runtime;
-        }
-
-        @Bean
-        IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime,
-                ApplicationEventPublisher events) {
-            return new IndexExecutionStore(jdbc, clock, runtime, IndexWakeSignal.NONE, events);
-        }
-
-        @Bean
-        IndexGenerationStore indexGenerationStore(JdbcTemplate jdbc) {
-            return new IndexGenerationStore(jdbc);
-        }
-
-        @Bean
-        SemanticCourseCatalogPort semanticCourseCatalog() {
-            return mock(SemanticCourseCatalogPort.class);
-        }
-
-        @Bean
-        SemanticVectorSource semanticVectorSource(JdbcTemplate jdbc, RuntimeStateStore runtime,
-                IndexGenerationStore generations, SemanticCourseCatalogPort catalog, IndexExecutionStore store) {
-            return new SemanticVectorSource(jdbc, runtime, generations, catalog, store);
-        }
-
-        @Bean
-        OutboxStore semanticOutboxStore() {
-            return mock(OutboxStore.class);
-        }
-
-        @Bean
-        GenerationRolloverStore generationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations,
-                RuntimeStateStore runtime, OutboxStore outbox) {
-            return new GenerationRolloverStore(jdbc, generations, runtime, new SemanticEventOutbox(outbox, runtime));
-        }
-
-        @Bean
-        SnapshotStore snapshotStore(JdbcTemplate jdbc) {
-            return new SnapshotStore(jdbc);
-        }
-    }
-
-    /** In-memory recovery gate and epoch; the application reads the same port from PostgreSQL. */
-    static final class MutableRuntime implements RuntimeStateStore {
-        private volatile AsyncRuntimeState state = open();
-
-        private static AsyncRuntimeState open() {
-            return new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, UUID.randomUUID(), "index-it");
-        }
-
-        void reset() {
-            state = open();
-        }
-
-        void fence() {
-            state = new AsyncRuntimeState(AsyncRuntimeState.GateState.FENCED, state.recoveryEpoch(), "index-it");
-        }
-
-        void rotate() {
-            state = open();
-        }
-
-        UUID epoch() {
-            return state.recoveryEpoch();
-        }
-
-        @Override
-        public Optional<AsyncRuntimeState> current() {
-            return Optional.of(state);
-        }
-
-        @Override
-        public Optional<AsyncRuntimeState> lockCurrent() {
-            // In-memory runtime has no row to lock; the IT drives the port directly.
-            return current();
-        }
-    }
-
-    static final class MutableClock extends Clock {
-        private Instant now;
-
-        private MutableClock(Instant now) {
-            this.now = now;
-        }
-
-        void advance(Duration duration) {
-            now = now.plus(duration);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
     }
 }

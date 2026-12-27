@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.22
-Version-Datetime: 2026-12-26T20:34:00+08:00
+Version: 0.1.23
+Version-Datetime: 2026-12-26T23:07:41+08:00
 -->
 
 # 课程模块接口契约
@@ -21,6 +21,8 @@ Version-Datetime: 2026-12-26T20:34:00+08:00
 | 隐私 | 不返回学生标识、他人会话或未授权对象；日志记录操作者、对象标识与结果，不记录资料正文 |
 
 ## 数据结构
+
+课程详情与小节响应提供 `hasPractice`，草稿和审核快照的 `practices` 带答案。仅练习审核冻结现有公开内容并替换练习，整课审核按草稿整体冻结。见[练习与收藏接口](课程练习与个人收藏.md)。
 
 | 名称 | 主要字段 |
 |---|---|
@@ -115,7 +117,7 @@ C-04 的学生节正文和教师节编辑／草稿预览按[节正文与资料�
 | 需求与决策依据 | FR-01、FR-03 边界；BR-05、BR-06、BR-10、BR-12；UC-06 主过程4、UC-07A |
 | 方法与路径 | `POST /api/v1/courses/{courseId}/review-requests` |
 | 调用者及权限 | 获批教师且为当前维护人，或管理员；待批教师与学生 403 |
-| 请求 | `type` ∈ `FIRST_PUBLISH`／`UPDATE_PUBLISH`／`REPUBLISH`；`draftRevision` 为调用方所见草稿版本；`note` 可选，≤500 字 |
+| 请求 | `type` ∈ `FIRST_PUBLISH`／`UPDATE_PUBLISH`／`PRACTICE_UPDATE`／`REPUBLISH`；`draftRevision` 为调用方所见草稿版本；`note` 可选，≤500 字 |
 | 成功响应 | 201 `ReviewRequestView`，另附 `precheck[]`：绑定资料可用性、章／节与绑定的引用完整性等只读检查结果（D-02，提示不阻断） |
 | 失败响应 | 401 `UNAUTHENTICATED`；403 `COURSE_NOT_MAINTAINED`；404 `COURSE_NOT_FOUND`；409 `REVIEW_REQUEST_EXISTS`（返回现有 `requestId`）、`DRAFT_REVISION_CONFLICT`（`draftRevision` 非当前值）、`REVIEW_TYPE_INVALID`（所选首次上线、更新上线或重新上线与课程实际状态不符） |
 | 前置与后置 | 前置：课程存在、操作者为维护人或管理员、既无 `OPEN` 申请，也无进行中的发布、`type` 与可见性前提一致；后置：新增 `OPEN` 申请，`targetRevision = draftRevision`，学生可见内容不变 |

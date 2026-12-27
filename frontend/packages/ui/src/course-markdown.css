@@ -111,3 +111,23 @@
   color: var(--danger);
   font-size: 0.86rem;
 }
+
+:is(.markdown-preview, .reading-markdown, .formula-node, .formula-preview) .qa-math-block {
+  display: block;
+  margin-block: 0.9rem;
+  padding: 0.8rem;
+  border-radius: 9px;
+  background: var(--bg);
+  max-width: 100%;
+  overflow-x: auto;
+  text-align: center;
+}
+:is(.markdown-preview, .reading-markdown, .formula-node, .formula-preview) .katex-display {
+  margin: 0;
+}
+:is(.markdown-preview, .reading-markdown, .formula-node, .formula-preview) .qa-math-inline {
+  display: inline-block;
+  max-width: 100%;
+  overflow: auto hidden;
+  vertical-align: middle;
+}

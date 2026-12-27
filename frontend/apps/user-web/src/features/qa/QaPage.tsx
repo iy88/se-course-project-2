@@ -23,10 +23,19 @@ export function QaPage({
   components: QaWorkspaceProps["components"];
 }) {
   const identity = sessionIdentity(useSessionState());
-  const initialOrigin = useMemo(
-    () => (search.materialVersionId && !search.courseId ? undefined : buildInitialOrigin(search)),
-    [search.courseId, search.sectionId, search.materialVersionId],
-  );
+  const initialOrigin = useMemo(() => {
+    try {
+      return buildInitialOrigin(search);
+    } catch {
+      return undefined;
+    }
+  }, [
+    search.courseId,
+    search.sectionId,
+    search.materialVersionId,
+    search.practiceVersionId,
+    search.questionIndex,
+  ]);
   if (!identity) {
     return <LoadingScreen label="正在确认登录状态…" />;
   }

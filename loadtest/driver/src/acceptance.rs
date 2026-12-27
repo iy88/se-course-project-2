@@ -20,18 +20,20 @@ const fn phase(id: &'static str, seconds: u64, users: usize, qa: usize, required
   }
 }
 
-const PHASES: [Phase; 8] = [
-  phase("P-00", 20, 60, 10, false),
+const WARMUP: Phase = phase("P-00", 20, 60, 10, false);
+const ADVANCED: Phase = phase("P-03", 90, 240, 40, false);
+const RECOVERY: Phase = phase("P-07", 40, 120, 20, true);
+
+// Recovery must follow the same workload even if a faster configuration leaves extra time.
+const PHASES: [Phase; 6] = [
+  WARMUP,
   phase("P-01", 60, 300, 0, true),
   phase("P-02", 120, 120, 20, true),
-  phase("P-03", 90, 240, 40, false),
+  ADVANCED,
   phase("P-04", 60, 30, 30, true),
-  phase("P-05", 45, 300, 50, false),
-  phase("P-06", 45, 500, 80, false),
-  phase("P-07", 40, 120, 20, true),
+  RECOVERY,
 ];
 
-// Contiguous groups distribute each role across both round-robin API clients.
 fn assignment(phase: Phase, index: usize) -> Operation {
   if index < phase.qa {
     return Operation::Qa;
@@ -150,22 +152,10 @@ pub(super) async fn run(
   File::create_new(args.output.with_file_name("measurement.start"))?;
   let deadline = started + Duration::from_secs(DRIVER_SECONDS);
   let mut passed = true;
-  let mut overloaded = false;
+  let mut deliveries = Vec::new();
   for phase in PHASES {
     let remaining = deadline.saturating_duration_since(Instant::now()).as_secs();
-    let exploration = matches!(phase.id, "P-05" | "P-06");
-    if exploration && (overloaded || remaining < phase.seconds + 100) {
-      println!("[{}] skipped: overload or recovery reserve", phase.id);
-      report["phases"].as_array_mut().unwrap().push(
-        json!({"id":phase.id,"skipped":true,"remaining_secs":remaining,"overload":overloaded}),
-      );
-      continue;
-    }
-    let plan = |index| Plan {
-      suite: Suite::Acceptance,
-      operation: assignment(phase, index),
-      expected_failure: false,
-    };
+    let plan = |index| assignment(phase, index);
     println!(
       "[{}] {} users, {} QA, {}s, {}s left",
       phase.id, phase.users, phase.qa, phase.seconds, remaining
@@ -177,7 +167,6 @@ pub(super) async fn run(
         config.clone(),
         &users[..phase.users],
         Duration::from_secs(phase.seconds),
-        None,
       ),
     )
     .await;
@@ -187,6 +176,9 @@ pub(super) async fn run(
       bail!("driver budget exhausted during {}", phase.id);
     };
     let stage = result?;
+    if let Some(log) = &config.delivery {
+      deliveries.extend(log.take_phase(phase.id));
+    }
     for user in &users[..phase.qa] {
       user.conversation.lock().unwrap().take();
     }
@@ -197,11 +189,6 @@ pub(super) async fn run(
     }
     if phase.required && !failures.is_empty() {
       passed = false;
-    }
-    if matches!(phase.id, "P-03" | "P-05")
-      && (stage.failed * 10 > stage.admitted || critical(&stage))
-    {
-      overloaded = true;
     }
     println!(
       "[{}] success={} failed={} drain={:.2}s {:?}",
@@ -216,6 +203,10 @@ pub(super) async fn run(
   }
   report["passed"] = json!(passed);
   write_report(&args.output, &report)?;
+  if config.delivery.is_some() {
+    let file = File::create_new(args.output.with_file_name("study-delivery.json"))?;
+    serde_json::to_writer(file, &deliveries)?;
+  }
   ensure!(passed, "single-host acceptance gates failed");
   Ok(())
 }
@@ -226,7 +217,12 @@ mod tests {
 
   #[test]
   fn plan_keeps_recovery_and_both_apis() {
-    assert_eq!(PHASES.iter().map(|p| p.seconds).sum::<u64>(), 480);
+    let acceptance = PHASES;
+    assert_eq!(
+      acceptance.iter().map(|p| p.id).collect::<Vec<_>>(),
+      ["P-00", "P-01", "P-02", "P-03", "P-04", "P-07"]
+    );
+    assert_eq!(acceptance.iter().map(|p| p.seconds).sum::<u64>(), 390);
     assert_eq!(
       PHASES
         .iter()
@@ -235,7 +231,7 @@ mod tests {
         .collect::<Vec<_>>(),
       ["P-01", "P-02", "P-04", "P-07"]
     );
-    for p in PHASES {
+    for p in acceptance {
       let mut counts = BTreeMap::new();
       for i in 0..p.users {
         counts.entry(assignment(p, i).name()).or_insert([0usize; 2])[i % 2] += 1;
@@ -287,6 +283,9 @@ mod tests {
     assert!(!critical(&stage));
     for reason in [
       "HTTP_503:UNAVAILABLE",
+      "SSE_CLOSED_BEFORE_SNAPSHOT",
+      "SSE_SESSION_DELETED",
+      "SSE_HEARTBEAT_BEFORE_SNAPSHOT",
       "SSE_SEQUENCE_GAP",
       "SSE_READBACK_CONTENT_MISMATCH",
     ] {

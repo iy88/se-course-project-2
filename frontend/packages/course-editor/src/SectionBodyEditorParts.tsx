@@ -1,5 +1,7 @@
 import { EditorIcon } from "./EditorIcon";
-import type { ReactNode } from "react";
+import { FormulaInput } from "./FormulaInput";
+import { formulaMarkdown } from "./FormulaNode";
+import { useRef, type ReactNode } from "react";
 import type { SectionMaterialReference } from "./api";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { courseErrorMessage, isSectionNotFound } from "./messages";
@@ -116,12 +118,30 @@ export function SectionBodyContent({
   renderedReferences: (reference: SectionMaterialReference) => ReactNode;
   onBodyMarkdownChange: (value: string) => void;
 }) {
+  const source = useRef<HTMLTextAreaElement>(null);
   if (mode === "source") {
     return (
       <div className="form">
+        <FormulaInput
+          disabled={busy || locked}
+          onInsert={(expression, display) => {
+            const node = source.current;
+            if (!node) return;
+            const value = formulaMarkdown(expression, display);
+            node.setRangeText(
+              display ? "\n\n" + value + "\n\n" : value,
+              node.selectionStart,
+              node.selectionEnd,
+              "end",
+            );
+            onBodyMarkdownChange(node.value);
+            requestAnimationFrame(() => node.focus());
+          }}
+        />
         <label className="field">
           <span>Markdown 源码</span>
           <textarea
+            ref={source}
             rows={12}
             value={bodyMarkdown}
             onChange={(event) => onBodyMarkdownChange(event.target.value)}

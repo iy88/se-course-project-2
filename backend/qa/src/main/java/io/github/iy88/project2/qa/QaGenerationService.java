@@ -177,7 +177,7 @@ class QaGenerationService {
                     requestedOptions, actorId));
         }
         if (preflight.dependencySet() != null) {
-            dependencies.lockSourcesInTx(preflight.dependencySet());
+            dependencies.lockSourcesInTx(preflight.dependencySet(), List.of());
         }
         QaSessionEntity session = lockOwned(actorId, sessionId);
         Optional<QaPorts.GenerationHandle> existing = intake.findByRequest(sessionId,

@@ -109,6 +109,11 @@ public abstract class CourseSupport {
         requireEditor(courseId, actor);
     }
 
+    List<PracticeViews.Draft> practiceDrafts(UUID contentId) {
+        return repo.practices(contentId).stream()
+                .map(row -> new PracticeViews.Draft(row.sectionId, PracticeRules.items(row))).toList();
+    }
+
     CourseContentEntity draft(UUID courseId) {
         return repo.draftContent(courseId).orElseThrow(() -> CourseFailure.notFound(
                 "COURSE_DRAFT_NOT_FOUND", "Course draft not found."));

@@ -29,7 +29,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -393,7 +392,7 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
     }
 
     @Override
-    public void lockSources(List<UUID> materialVersionIds) {
+    public void lockSources(List<UUID> materialVersionIds, List<UUID> currentMaterialIds) {
         if (materialVersionIds == null || materialVersionIds.isEmpty()) {
             return;
         }
@@ -404,11 +403,12 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
             }
             versions.find(versionId, false).ifPresent(version -> materialByVersion.put(versionId, version.materialId()));
         }
-        List<UUID> materialIds = new ArrayList<>(new HashSet<>(materialByVersion.values()));
-        materialIds.sort(Comparator.naturalOrder());
-        for (UUID materialId : materialIds) {
-            materials.find(materialId, true);
-        }
+        // Use the same database UUID order as evidence activation, including across the sign bit.
+        // Taking history and current evidence in separate batches could invert the parent locks.
+        Set<UUID> materialIds = new HashSet<>(materialByVersion.values());
+        materialIds.addAll(currentMaterialIds);
+        var locked = materials.lockByIds(List.copyOf(materialIds));
+        materials.refreshLocked(locked);
         List<UUID> versionIds = new ArrayList<>(materialByVersion.keySet());
         versionIds.sort((left, right) -> {
             int compared = materialByVersion.get(left).compareTo(materialByVersion.get(right));
