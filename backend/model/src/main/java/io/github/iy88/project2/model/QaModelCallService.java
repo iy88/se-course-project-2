@@ -378,15 +378,6 @@ public final class QaModelCallService implements QaModelCalls {
         }
     }
 
-    private static final class DispatchGuardException extends RuntimeException {
-        @java.io.Serial
-        private static final long serialVersionUID = 1L;
-
-        private DispatchGuardException(String code) {
-            super(code);
-        }
-    }
-
     private record DispatchOutcome(ProviderReply reply, CallResult failure) { }
 
     private record PermitOutcome(ModelProviderLimiter.Permit permit, Instant sendBefore,

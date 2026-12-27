@@ -129,11 +129,11 @@ final class QaGenerationCall {
                     : new GenerationWorkFailure(GENERATION_FAILED, false, failure));
         }
         try {
-            invocation.verifySendWindow();
+            QaModelCallGateway.verifySendWindow(invocation);
             dispatchConfirmed.set(true);
         } catch (RuntimeException failure) {
-            throw abort(new GenerationWorkFailure(QaModelCallTrace.failureCode(failure, GENERATION_FAILED),
-                    false, failure));
+            throw abort(failure instanceof GenerationWorkFailure ? failure
+                    : new GenerationWorkFailure(GENERATION_FAILED, false, failure));
         }
     }
 

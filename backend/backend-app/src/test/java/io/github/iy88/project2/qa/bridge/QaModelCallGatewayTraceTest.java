@@ -510,7 +510,7 @@ class QaModelCallGatewayTraceTest {
         assertThat(provider.streamCalls).isZero();
         assertThat(trace.events).doesNotContain("trace.sent");
 
-        calls.sendGuardFailure = new IllegalStateException("MODEL_SEND_WINDOW_EXPIRED");
+        calls.sendGuardFailure = new QaModelCalls.DispatchGuardException("MODEL_SEND_WINDOW_EXPIRED");
         calls.invocationCallId = UUID.randomUUID();
         assertThatThrownBy(() -> gateway.generate(context,
                 List.of(RagMessage.user("q", List.of())), 10L, DEADLINE, () -> { },
@@ -523,6 +523,40 @@ class QaModelCallGatewayTraceTest {
         assertThat(second.sentAt()).isNull();
         assertThat(second.outputStatus()).isEqualTo(QaPorts.OutputStatus.NONE);
         assertThat(provider.streamCalls).isZero();
+    }
+
+    @Test
+    void preservesSendWindowFailuresAcrossAllModelStagesBeforeDispatch() {
+        var trace = new FakeTrace();
+        var calls = new FakeCalls();
+        var provider = new FakeProvider(trace.events);
+        var gateway = new QaModelCallGateway(provider, calls, settings(), trace,
+                new RecordingTransactions(trace), CLOCK);
+        var ctx = context("expired");
+        var request = new io.github.iy88.project2.qa.QaSessionTitles.Request(
+                ctx.sessionId(), ctx.generationId(), ctx.answerVersionId());
+        var title = new io.github.iy88.project2.qa.QaSessionTitles.Input(
+                request, ctx.actorId(), ctx.questionVersionId(), "问题", "回答");
+        var messages = List.of(RagMessage.system("sys"), RagMessage.user("q", List.of()));
+        for (Runnable invoke : List.<Runnable>of(
+                () -> gateway.rerank(ctx, "q", List.of(new RagPipeline.RerankCandidate("e1", "Title", "Text")),
+                        DEADLINE, () -> { }),
+                () -> gateway.plan(ctx, messages, 20L, 20, DEADLINE, () -> { }),
+                () -> gateway.title(title, () -> { }),
+                () -> gateway.generate(ctx, messages, 20L, DEADLINE, () -> { },
+                        ignored -> { }, ignored -> 1L, calls.taskId, calls.itemId))) {
+            calls.sendGuardFailure = new QaModelCalls.DispatchGuardException("MODEL_SEND_WINDOW_EXPIRED");
+            calls.invocationCallId = UUID.randomUUID();
+            assertThatThrownBy(invoke::run).isInstanceOfSatisfying(GenerationWorkFailure.class, failure -> {
+                assertThat(failure.failureCode()).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");
+                assertThat(failure.retryable()).isFalse();
+            });
+            var recorded = trace.readCall(calls.invocationCallId).orElseThrow();
+            assertThat(recorded.failureCode()).isEqualTo("MODEL_SEND_WINDOW_EXPIRED");
+            assertThat(recorded.sentAt()).isNull();
+        }
+        assertThat(provider.streamCalls).isZero();
+        assertThat(trace.events).doesNotContain("trace.sent", "provider.rerank");
     }
 
     @Test
@@ -718,7 +752,7 @@ class QaModelCallGatewayTraceTest {
         RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(32000, 24000, 200);
         return new QaGenerationBridgeSettings("general-model", "rerank-model",
                 limits, RagPipeline.Budget.defaults(), "price-v1", 100L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
     }
 
     private record GenerationImages(RagMessage.ImagePart attachment, RagMessage.ImagePart material,

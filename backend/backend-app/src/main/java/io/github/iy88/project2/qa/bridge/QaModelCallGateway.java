@@ -196,7 +196,7 @@ public final class QaModelCallGateway {
                         settings.rerankerModel(), query, documents, candidates.size());
                 try {
                     beforeProvider.run();
-                    invocation.verifySendWindow();
+                    verifySendWindow(invocation);
                 } catch (RuntimeException failure) {
                     aborted.compareAndSet(null, failure);
                     return QaModelCalls.ProviderReply.failure(RERANK_FAILED, false);
@@ -364,6 +364,14 @@ public final class QaModelCallGateway {
 
     private UUID retryOfCallId(GenerationWorkContext context, String stage) {
         return trace.retryOfCallId(context, stage);
+    }
+
+    static void verifySendWindow(QaModelCalls.ProviderInvocation invocation) {
+        try {
+            invocation.verifySendWindow();
+        } catch (QaModelCalls.DispatchGuardException rejected) {
+            throw new GenerationWorkFailure(rejected.code(), false, rejected);
+        }
     }
 
     static QaModelCalls.ProviderReply failureReply(GenerationProvider.CallFailure failure) {

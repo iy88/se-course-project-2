@@ -46,6 +46,22 @@ public interface QaModelCalls {
 
     }
 
+    /** A rejected dispatch is a typed pre-send result, including when raised in a provider callback. */
+    final class DispatchGuardException extends RuntimeException {
+        @java.io.Serial
+        private static final long serialVersionUID = 1L;
+        private final String code;
+
+        public DispatchGuardException(String code) {
+            super(code);
+            this.code = code;
+        }
+
+        public String code() {
+            return code;
+        }
+    }
+
     record ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
             String model, ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, Instant sentAt,
             Instant sendBefore, Runnable sendGuard, Runnable progressGuard) {
