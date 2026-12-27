@@ -580,7 +580,7 @@ class QaLlmTracePersistenceIT {
         RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(32000, 24000, 200);
         return new QaGenerationBridgeSettings("general-model", "rerank-model",
                 limits, RagPipeline.Budget.defaults(), "price-v1", 100L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
     }
 
     private record Seeded(UUID sessionId, UUID historyQuestionId, UUID historyAnswerId,

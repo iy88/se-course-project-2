@@ -134,9 +134,14 @@ public class QaModelStageWorkerTest {
     }
 
     private void initialize(RagPipeline.Budget budget, QaModelStageWorkerTest previous, String planResponse) {
+        RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(10_000, 8_000, 200);
+        settings = new QaGenerationBridgeSettings("general-model", "rerank-model",
+                limits, budget, "price", 100L,
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
         boolean rewrite = planResponse != null;
         var options = QaGenerationOptions.resolve(new QaGenerationOptions.Request(rewrite, null),
-                QaGenerationOptions.Policy.dashScopeVerified());
+                new QaGenerationOptions.Policy(settings.optionsVersion(), true,
+                        QaGenerationOptions.Policy.dashScopeVerified().supportedThinkingLevels()));
         sessionId = previous == null ? UUID.randomUUID() : previous.sessionId;
         actorId = previous == null ? UUID.randomUUID() : previous.actorId;
         questionId = UUID.randomUUID();
@@ -255,10 +260,6 @@ public class QaModelStageWorkerTest {
             embeddedQueries.add(text);
             return new float[] {0.5f, 0.25f};
         };
-        RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(10_000, 8_000, 200);
-        settings = new QaGenerationBridgeSettings("general-model", "rerank-model",
-                limits, budget, "price", 100L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
         ragPipeline = new RagPipeline(search, media, new Utf8UpperBoundTokenCounter(100L));
         when(materials.citationFileNames(any())).thenAnswer(invocation -> {
             Collection<CitationSource> sources = invocation.getArgument(0);

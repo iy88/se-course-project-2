@@ -7,7 +7,6 @@ import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.call.RetainedAnswer;
 import io.github.iy88.project2.qa.rag.PathContextMeter;
 import io.github.iy88.project2.qa.rag.PathContextReader;
-import io.github.iy88.project2.qa.rag.RagPipeline;
 import jakarta.persistence.EntityManager;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
@@ -34,8 +33,8 @@ public class QaProjectionConfiguration {
     @Bean
     QaPorts.ContextMeter qaContextMeter(Environment environment,
             ObjectProvider<PathContextReader> pathReaders, AnswerUsageReader usage, EntityManager entities) {
-        var limits = modelLimits(environment);
-        var thinking = limits == null ? null : QaGenerationBridgeSettings.thinkingLimits(environment, limits);
+        var limits = QaGenerationBridgeSettings.modelLimits(environment);
+        var thinking = QaGenerationBridgeSettings.thinkingLimits(environment, limits);
         return new PathContextMeter(pathReaders.getIfAvailable(), PathContextMeter.SYSTEM_PROMPT,
                 thinking, limits, answerId -> {
                     var receipt = usage.generationReceipt(answerId);
@@ -56,33 +55,5 @@ public class QaProjectionConfiguration {
             }
             return read.readCurrentPath(sessionId, orderedRefs);
         };
-    }
-
-    private static RagPipeline.ModelLimits modelLimits(Environment environment) {
-        Integer context = optionalPositiveInt(environment, "LLM_CONTEXT_LIMIT_TOKENS");
-        Integer input = optionalPositiveInt(environment, "LLM_INPUT_LIMIT_TOKENS");
-        Integer output = optionalPositiveInt(environment, "LLM_MAX_OUTPUT_TOKENS");
-        // Missing or invalid model limits keep the bean startable and fail closed in measure.
-        if (context == null || input == null || output == null) {
-            return null;
-        }
-        try {
-            return new RagPipeline.ModelLimits(context, input, output);
-        } catch (IllegalArgumentException invalid) {
-            return null;
-        }
-    }
-
-    private static Integer optionalPositiveInt(Environment environment, String key) {
-        String raw = environment.getProperty(key);
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        try {
-            int value = Integer.parseInt(raw.trim());
-            return value > 0 ? value : null;
-        } catch (NumberFormatException invalid) {
-            return null;
-        }
     }
 }

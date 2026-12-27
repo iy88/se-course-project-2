@@ -76,9 +76,9 @@ public class StreamConfiguration {
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     SseSettings sseSettings(Environment environment) {
         return new SseSettings(
-                Duration.ofSeconds(positiveLong(environment, "QA_SSE_HEARTBEAT_SECONDS", 15L)),
-                positiveInt(environment, "QA_SSE_MAX_PENDING_BYTES", 512 * 1024),
-                positiveInt(environment, "QA_SSE_CATCHUP_LIMIT", 100),
+                Duration.ofSeconds(positiveLong(environment, "QA_SSE_HEARTBEAT_SECONDS")),
+                positiveInt(environment, "QA_SSE_MAX_PENDING_BYTES"),
+                positiveInt(environment, "QA_SSE_CATCHUP_LIMIT"),
                 Duration.ofSeconds(15),
                 DatabasePoolSettings.sseConcurrentReads(environment));
     }
@@ -86,9 +86,9 @@ public class StreamConfiguration {
     @Bean
     StreamBatchPolicy streamBatchPolicy(Environment environment) {
         return new StreamBatchPolicy(
-                positiveInt(environment, "QA_STREAM_BATCH_MAX_MS", 100),
-                positiveInt(environment, "QA_STREAM_BATCH_MAX_BYTES", 8 * 1024),
-                positiveInt(environment, "QA_STREAM_BATCH_MAX_ITEMS", 32));
+                positiveInt(environment, "QA_STREAM_BATCH_MAX_MS"),
+                positiveInt(environment, "QA_STREAM_BATCH_MAX_BYTES"),
+                positiveInt(environment, "QA_STREAM_BATCH_MAX_ITEMS"));
     }
 
     @Bean
@@ -152,7 +152,7 @@ public class StreamConfiguration {
         return new StreamRetentionService(repository,
                 new TransactionTemplate(transactionManager), Clock.systemUTC(),
                 Duration.ofSeconds(positiveLong(environment,
-                        "QA_STREAM_EVENT_RETENTION_SECONDS", 86400L)),
+                        "QA_STREAM_EVENT_RETENTION_SECONDS")),
                 16, 100);
     }
 
@@ -172,23 +172,21 @@ public class StreamConfiguration {
         return value;
     }
 
-    private static int positiveInt(Environment environment, String key, int fallback) {
-        long value = positiveLong(environment, key, fallback);
+    private static int positiveInt(Environment environment, String key) {
+        long value = positiveLong(environment, key);
         if (value > Integer.MAX_VALUE) {
             throw new IllegalArgumentException(key + " is too large");
         }
         return (int) value;
     }
 
-    private static long positiveLong(Environment environment, String key, long fallback) {
-        String raw = environment.getProperty(key);
-        long value = fallback;
-        if (raw != null && !raw.isBlank()) {
-            try {
-                value = Long.parseLong(raw.trim());
-            } catch (NumberFormatException failure) {
-                throw new IllegalArgumentException(key + " must be an integer", failure);
-            }
+    private static long positiveLong(Environment environment, String key) {
+        String raw = environment.getRequiredProperty(key);
+        long value;
+        try {
+            value = Long.parseLong(raw.trim());
+        } catch (NumberFormatException failure) {
+            throw new IllegalArgumentException(key + " must be an integer", failure);
         }
         if (value < 1) {
             throw new IllegalArgumentException(key + " must be positive");

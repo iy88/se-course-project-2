@@ -70,6 +70,10 @@ class QuestionActivityMessagingConfigurationTest {
         }
         for (String key : List.of("QUESTION_ACTIVITY_MQ_CONNECTION_TIMEOUT_MS",
                 "QUESTION_ACTIVITY_MQ_CONSUMER_CONCURRENCY", "QUESTION_ACTIVITY_MQ_CONSUMER_PREFETCH")) {
+            assertThatThrownBy(() -> configuration.questionActivityMessaging(runtime, receipts, transactions,
+                    facts, projector, clock, environment().withProperty(key, "")))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining(key);
             for (String value : List.of("0", "-1")) {
                 assertThatThrownBy(() -> configuration.questionActivityMessaging(runtime, receipts, transactions,
                         facts, projector, clock, environment().withProperty(key, value)))
@@ -190,6 +194,9 @@ class QuestionActivityMessagingConfigurationTest {
     private static MockEnvironment environment() {
         return new MockEnvironment()
                 .withProperty("QA_MQ_SHARD_COUNT", "1")
+                .withProperty("QUESTION_ACTIVITY_MQ_CONNECTION_TIMEOUT_MS", "3000")
+                .withProperty("QUESTION_ACTIVITY_MQ_CONSUMER_CONCURRENCY", "1")
+                .withProperty("QUESTION_ACTIVITY_MQ_CONSUMER_PREFETCH", "1")
                 .withProperty("RABBITMQ_HOST", "127.0.0.1")
                 .withProperty("RABBITMQ_PORT", "5672")
                 .withProperty("RABBITMQ_VHOST", "/synthetic")
@@ -201,6 +208,9 @@ class QuestionActivityMessagingConfigurationTest {
         return new String[] {
             "APP_ROLE=" + role,
             "QA_MQ_SHARD_COUNT=1",
+            "QUESTION_ACTIVITY_MQ_CONNECTION_TIMEOUT_MS=3000",
+            "QUESTION_ACTIVITY_MQ_CONSUMER_CONCURRENCY=1",
+            "QUESTION_ACTIVITY_MQ_CONSUMER_PREFETCH=1",
             "RABBITMQ_HOST=127.0.0.1",
             "RABBITMQ_PORT=5672",
             "RABBITMQ_VHOST=/synthetic",

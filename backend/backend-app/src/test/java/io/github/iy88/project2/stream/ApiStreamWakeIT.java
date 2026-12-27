@@ -173,12 +173,18 @@ class ApiStreamWakeIT {
                     String failureCode, java.time.Instant endedAt) {
             }
         };
-        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("api-wake", Map.of(
-                "APP_ROLE", "api",
-                "QA_SSE_MAX_CONCURRENT_READS", "2",
-                "REDIS_NAMESPACE", namespace,
-                "spring.flyway.enabled", "false",
-                "spring.jpa.hibernate.ddl-auto", "none")));
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("api-wake", Map.ofEntries(
+                Map.entry("APP_ROLE", "api"),
+                Map.entry("QA_SSE_MAX_CONCURRENT_READS", "2"),
+                Map.entry("QA_STREAM_BATCH_MAX_MS", "100"),
+                Map.entry("QA_STREAM_BATCH_MAX_BYTES", "8192"),
+                Map.entry("QA_STREAM_BATCH_MAX_ITEMS", "32"),
+                Map.entry("QA_SSE_HEARTBEAT_SECONDS", "15"),
+                Map.entry("QA_SSE_MAX_PENDING_BYTES", "524288"),
+                Map.entry("QA_SSE_CATCHUP_LIMIT", "100"),
+                Map.entry("REDIS_NAMESPACE", namespace),
+                Map.entry("spring.flyway.enabled", "false"),
+                Map.entry("spring.jpa.hibernate.ddl-auto", "none"))));
         context.registerBean(jakarta.persistence.EntityManager.class, () -> entityManager);
         context.registerBean(JpaTransactionManager.class, () -> sessionManager);
         context.registerBean(QaPorts.QaMutationPort.class, () -> mutations);

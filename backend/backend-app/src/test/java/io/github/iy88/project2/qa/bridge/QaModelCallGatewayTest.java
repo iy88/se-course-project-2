@@ -269,7 +269,7 @@ class QaModelCallGatewayTest {
         var limits = new RagPipeline.ModelLimits(32768, 28672, 4096);
         var settings = new QaGenerationBridgeSettings("qwen3.8-flash", "rerank-model",
                 limits, RagPipeline.Budget.defaults(), "price-v1", 2562L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
         var calls = new RecordingCalls();
         var provider = new FakeProvider();
         var gateway = newGateway(provider, calls, settings);
@@ -411,7 +411,7 @@ class QaModelCallGatewayTest {
         var limits = new RagPipeline.ModelLimits(260, 250, 200);
         var settings = new QaGenerationBridgeSettings("general-model", "rerank-model",
                 limits, RagPipeline.Budget.defaults(), "price-v1", 100L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
         var gateway = newGateway(provider, calls, settings);
         // A ten-token provider tolerance would leave no room for any output.
         var messages = List.of(RagMessage.user("x".repeat(230), List.of()));
@@ -433,7 +433,7 @@ class QaModelCallGatewayTest {
         RagPipeline.ModelLimits limits = new RagPipeline.ModelLimits(32000, 24000, 200);
         return new QaGenerationBridgeSettings("general-model", "rerank-model",
                 limits, RagPipeline.Budget.defaults(), "price-v1", 100L,
-                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits));
+                new RetrievalOptions(null, false, 0.0), PlanSettings.defaultsFor(limits), limits.inputLimitTokens());
     }
 
     private static GenerationWorkContext context() {

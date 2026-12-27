@@ -30,10 +30,10 @@ class QuestionActivityMessagingConfiguration {
         client.setPassword(required(environment, "RABBITMQ_CONSUMER_PASSWORD"));
         client.setAutomaticRecoveryEnabled(false);
         client.setConnectionTimeout(
-                positive(environment, "QUESTION_ACTIVITY_MQ_CONNECTION_TIMEOUT_MS", 3000));
+                positive(environment, "QUESTION_ACTIVITY_MQ_CONNECTION_TIMEOUT_MS"));
         var limits = new QuestionActivityMessaging.Limits(
-                positive(environment, "QUESTION_ACTIVITY_MQ_CONSUMER_CONCURRENCY", 1),
-                positive(environment, "QUESTION_ACTIVITY_MQ_CONSUMER_PREFETCH", 1));
+                positive(environment, "QUESTION_ACTIVITY_MQ_CONSUMER_CONCURRENCY"),
+                positive(environment, "QUESTION_ACTIVITY_MQ_CONSUMER_PREFETCH"));
         int shardCount = environment.getRequiredProperty("QA_MQ_SHARD_COUNT", Integer.class);
         if (shardCount < 1 || shardCount > 256) {
             throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be between 1 and 256");
@@ -43,8 +43,8 @@ class QuestionActivityMessagingConfiguration {
                 facts, projector, clock, connection, shardCount, limits);
     }
 
-    private static int positive(Environment environment, String key, int fallback) {
-        int value = environment.getProperty(key, Integer.class, fallback);
+    private static int positive(Environment environment, String key) {
+        int value = environment.getRequiredProperty(key, Integer.class);
         if (value < 1) {
             throw new IllegalArgumentException(key + " must be positive.");
         }

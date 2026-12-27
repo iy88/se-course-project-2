@@ -12,16 +12,12 @@ public record SchedulerOutboxSettings(int publishBatchSize, int publishConfirmTi
         requireRange("OUTBOX_RECOVERY_INTERVAL_MS", recoveryIntervalMs, 0, 3_600_000);
     }
 
-    public static SchedulerOutboxSettings defaults() {
-        return new SchedulerOutboxSettings(20, 3_000, 3_000);
-    }
-
     public static SchedulerOutboxSettings from(PropertyResolver environment) {
         Objects.requireNonNull(environment, "environment");
         return new SchedulerOutboxSettings(
-                integer(environment, "OUTBOX_PUBLISH_BATCH_SIZE", 20),
-                integer(environment, "OUTBOX_PUBLISH_CONFIRM_TIMEOUT_MS", 3_000),
-                integer(environment, "OUTBOX_RECOVERY_INTERVAL_MS", 3_000));
+                integer(environment, "OUTBOX_PUBLISH_BATCH_SIZE"),
+                integer(environment, "OUTBOX_PUBLISH_CONFIRM_TIMEOUT_MS"),
+                integer(environment, "OUTBOX_RECOVERY_INTERVAL_MS"));
     }
 
     public Duration publishConfirmTimeout() {
@@ -33,10 +29,10 @@ public record SchedulerOutboxSettings(int publishBatchSize, int publishConfirmTi
         return recoveryIntervalMs > 0;
     }
 
-    private static int integer(PropertyResolver environment, String key, int fallback) {
+    private static int integer(PropertyResolver environment, String key) {
         String value = environment.getProperty(key);
         if (value == null || value.isBlank()) {
-            return fallback;
+            throw new IllegalArgumentException(key + " must be configured");
         }
         try {
             return Integer.parseInt(value);

@@ -370,6 +370,9 @@ class GenerationEventChainIT {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
         properties.put("APP_ROLE", "worker");
+        properties.put("QA_STREAM_BATCH_MAX_MS", "100");
+        properties.put("QA_STREAM_BATCH_MAX_BYTES", "8192");
+        properties.put("QA_STREAM_BATCH_MAX_ITEMS", "32");
         properties.put("QA_GENERATION_DEADLINE_MS", "180000");
         properties.put("MODEL_MAX_ATTEMPTS", "1");
         properties.put("RABBITMQ_HOST", rabbit.host());
@@ -423,6 +426,9 @@ class GenerationEventChainIT {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
         properties.put("APP_ROLE", "api");
+        properties.put("QA_STREAM_BATCH_MAX_MS", "100");
+        properties.put("QA_STREAM_BATCH_MAX_BYTES", "8192");
+        properties.put("QA_STREAM_BATCH_MAX_ITEMS", "32");
         properties.put("QA_SSE_MAX_CONCURRENT_READS", "2");
         properties.put("REDIS_NAMESPACE", namespace);
         properties.put("QA_SSE_HEARTBEAT_SECONDS", "15");

@@ -14,15 +14,7 @@ import org.springframework.mock.env.MockEnvironment;
 class QaGenerationBridgeSettingsTest {
     @Test
     void readsModelAndContextLimitConfiguration() {
-        MockEnvironment environment = new MockEnvironment()
-                .withProperty("DASHSCOPE_GENERAL_MODEL", "qwen3.8-flash")
-                .withProperty("DASHSCOPE_RERANKER_MODEL", "qwen3.7-text-rerank")
-                .withProperty("LLM_CONTEXT_LIMIT_TOKENS", "32000")
-                .withProperty("LLM_INPUT_LIMIT_TOKENS", "24000")
-                .withProperty("LLM_MAX_OUTPUT_TOKENS", "4000")
-                .withProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "2562")
-                .withProperty("APP_LLM_QUOTA_PRICING_VERSION", "price-v1");
-
+        MockEnvironment environment = validEnvironment();
         QaGenerationBridgeSettings settings = QaGenerationBridgeSettings.fromEnvironment(environment);
 
         assertThat(settings.generationModel()).isEqualTo("qwen3.8-flash");
@@ -73,12 +65,15 @@ class QaGenerationBridgeSettingsTest {
             assertThat(changed.supportsOptions(snapshot)).isFalse();
         }
         var defaultProfile = QaGenerationOptions.resolve(null, QaGenerationOptions.Policy.dashScopeVerified());
-        assertThat(settings.supportsOptions(defaultProfile)).isTrue();
+        assertThat(settings.supportsOptions(defaultProfile)).isFalse();
     }
 
     @Test
-    void derivesTheBoundOnlyForTheVerifiedTransportAndRejectsUnsafeOverrides() {
+    void requiresAnExplicitValidatedImageBoundForVision() {
         var env = new MockEnvironment().withProperty("DASHSCOPE_GENERAL_MODEL", "qwen3.8-flash");
+        assertThatThrownBy(() -> QaGenerationBridgeSettings.imageBound(env))
+                .hasMessageContaining("LLM_VERIFIED_IMAGE_TOKEN_BOUND");
+        env.setProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "2562");
         assertThat(QaGenerationBridgeSettings.imageBound(env)).isEqualTo(2562L);
         env.setProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "2561");
         assertThatThrownBy(() -> QaGenerationBridgeSettings.imageBound(env))
@@ -88,7 +83,10 @@ class QaGenerationBridgeSettingsTest {
         assertThatThrownBy(() -> QaGenerationBridgeSettings.imageBound(env))
                 .isInstanceOf(IllegalArgumentException.class);
         env.setProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "");
-        assertThat(QaGenerationBridgeSettings.imageBound(env)).isEqualTo(Long.MAX_VALUE);
+        assertThatThrownBy(() -> QaGenerationBridgeSettings.imageBound(env))
+                .hasMessageContaining("LLM_VERIFIED_IMAGE_TOKEN_BOUND");
+        var textOnly = new MockEnvironment().withProperty("DASHSCOPE_GENERAL_MODEL", "text-only");
+        assertThat(QaGenerationBridgeSettings.imageBound(textOnly)).isEqualTo(Long.MAX_VALUE);
     }
 
     @Test
@@ -121,22 +119,35 @@ class QaGenerationBridgeSettingsTest {
     }
 
     @Test
-    void retrievalAndPlanConfigurationDefaultsValidateRangesAndKeepLegacyUncalibrated() {
-        MockEnvironment legacy = validEnvironment();
-        QaGenerationBridgeSettings defaults = QaGenerationBridgeSettings.fromEnvironment(legacy);
-        assertThat(defaults.retrievalOptions().rerankMinScore()).isEqualTo(0.60);
-        assertThat(QaGenerationBridgeSettings.fromEnvironment(validEnvironment()
-                .withProperty("DASHSCOPE_RERANKER_MODEL", "unvalidated"))
-                .retrievalOptions().rerankMinScore()).isNull();
-        assertThat(QaGenerationBridgeSettings.fromEnvironment(validEnvironment()
-                .withProperty("QA_RERANK_MIN_SCORE", ""))
-                .retrievalOptions().rerankMinScore()).isNull();
-        assertThat(defaults.retrievalOptions().historyVectorEnhancementEnabled()).isFalse();
-        assertThat(defaults.retrievalOptions().historyVectorWeight()).isZero();
-        assertThat(defaults.planSettings().maxSubqueries()).isEqualTo(4);
-        assertThat(defaults.planSettings().maxInputTokens()).isEqualTo(2048);
-        assertThat(defaults.planSettings().maxOutputTokens()).isEqualTo(256);
-        assertThat(defaults.planSettings().timeoutMillis()).isEqualTo(15_000L);
+    void requiresEveryModelSettingAndRejectsConflictingProfiles() {
+        for (String key : java.util.List.of("LLM_THINKING_INPUT_LIMIT_TOKENS", "QA_PLAN_MAX_SUBQUERIES",
+                "QA_PLAN_MAX_INPUT_TOKENS", "QA_PLAN_MAX_OUTPUT_TOKENS", "QA_PLAN_TIMEOUT_MS",
+                "QA_RERANK_MIN_SCORE", "QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED", "QA_HISTORY_VECTOR_WEIGHT",
+                "APP_LLM_QUOTA_PRICING_VERSION", "LLM_VERIFIED_IMAGE_TOKEN_BOUND")) {
+            var missing = validEnvironment();
+            var properties = (org.springframework.core.env.MapPropertySource)
+                    missing.getPropertySources().get("mockProperties");
+            properties.getSource().remove(key);
+            assertThatThrownBy(() -> QaGenerationBridgeSettings.fromEnvironment(missing))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(key);
+            assertThatThrownBy(() -> QaGenerationBridgeSettings.fromEnvironment(validEnvironment()
+                    .withProperty(key, "  "))).hasMessageContaining(key);
+        }
+        assertThatThrownBy(() -> QaGenerationBridgeSettings.fromEnvironment(validEnvironment()
+                .withProperty("DASHSCOPE_RERANKER_MODEL", "qwen3.8-flash")))
+                .hasMessageContaining("DASHSCOPE_RERANKER_MODEL");
+    }
+
+    @Test
+    void readsExplicitPlanAndRetrievalLimitsAndValidatesRanges() {
+        var settings = QaGenerationBridgeSettings.fromEnvironment(validEnvironment());
+        assertThat(settings.retrievalOptions().rerankMinScore()).isEqualTo(0.60);
+        assertThat(settings.retrievalOptions().historyVectorEnhancementEnabled()).isFalse();
+        assertThat(settings.retrievalOptions().historyVectorWeight()).isZero();
+        assertThat(settings.planSettings().maxSubqueries()).isEqualTo(4);
+        assertThat(settings.planSettings().maxInputTokens()).isEqualTo(2048);
+        assertThat(settings.planSettings().maxOutputTokens()).isEqualTo(256);
+        assertThat(settings.planSettings().timeoutMillis()).isEqualTo(15_000L);
 
         MockEnvironment tuned = validEnvironment()
                 .withProperty("QA_PLAN_MAX_SUBQUERIES", "6")
@@ -167,9 +178,6 @@ class QaGenerationBridgeSettingsTest {
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining(invalid[0]);
         }
-        MockEnvironment blankThreshold = validEnvironment().withProperty("QA_RERANK_MIN_SCORE", " ");
-        assertThat(QaGenerationBridgeSettings.fromEnvironment(blankThreshold).retrievalOptions()
-                .rerankMinScore()).isNull();
         MockEnvironment conflict = validEnvironment()
                 .withProperty("QA_PLAN_MAX_INPUT_TOKENS", "30000")
                 .withProperty("QA_PLAN_MAX_OUTPUT_TOKENS", "4000");
@@ -185,6 +193,14 @@ class QaGenerationBridgeSettingsTest {
                 .withProperty("LLM_INPUT_LIMIT_TOKENS", "24000")
                 .withProperty("LLM_MAX_OUTPUT_TOKENS", "4000")
                 .withProperty("LLM_VERIFIED_IMAGE_TOKEN_BOUND", "2562")
+                .withProperty("LLM_THINKING_INPUT_LIMIT_TOKENS", "24000")
+                .withProperty("QA_PLAN_MAX_SUBQUERIES", "4")
+                .withProperty("QA_PLAN_MAX_INPUT_TOKENS", "2048")
+                .withProperty("QA_PLAN_MAX_OUTPUT_TOKENS", "256")
+                .withProperty("QA_PLAN_TIMEOUT_MS", "15000")
+                .withProperty("QA_RERANK_MIN_SCORE", "0.60")
+                .withProperty("QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED", "false")
+                .withProperty("QA_HISTORY_VECTOR_WEIGHT", "0.0")
                 .withProperty("APP_LLM_QUOTA_PRICING_VERSION", "price-v1");
     }
 }

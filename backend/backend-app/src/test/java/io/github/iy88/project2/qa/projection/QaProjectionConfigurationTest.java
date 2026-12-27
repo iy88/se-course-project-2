@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.projection;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -72,7 +73,7 @@ class QaProjectionConfigurationTest {
     }
 
     @Test
-    void staysStartableAndFailsClosedWhenSlicePortsOrLimitsAreMissing() {
+    void rejectsInvalidConfigurationAndKeepsMissingEvidenceUnavailable() {
         PathContextReader reader = (sessionId, orderedPath) -> new QaPorts.FrozenPath(
                 UUID.randomUUID(), new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null,
                         null, null), 1L, List.of(new QaPorts.FrozenMessage("USER",
@@ -82,13 +83,12 @@ class QaProjectionConfigurationTest {
                 environment("1000", "900", "100"), provider(null), receipts, entities);
         assertUnavailable(missingPath.measure(SESSION, List.of(), null, List.of()));
 
-        QaPorts.ContextMeter missingLimits = configuration.qaContextMeter(
-                mock(Environment.class), provider(reader), receipts, entities);
-        assertUnavailable(missingLimits.measure(SESSION, List.of(), null, List.of()));
-
-        QaPorts.ContextMeter invalidLimits = configuration.qaContextMeter(
-                environment("100", "90", "200"), provider(reader), receipts, entities);
-        assertUnavailable(invalidLimits.measure(SESSION, List.of(), null, List.of()));
+        assertThatThrownBy(() -> configuration.qaContextMeter(
+                mock(Environment.class), provider(reader), receipts, entities))
+                .hasMessageContaining("LLM_CONTEXT_LIMIT_TOKENS");
+        assertThatThrownBy(() -> configuration.qaContextMeter(
+                environment("100", "90", "200"), provider(reader), receipts, entities))
+                .isInstanceOf(IllegalArgumentException.class);
 
         QaPorts.ContextMeter withAttachments = configuration.qaContextMeter(
                 environment("1000", "900", "100"), provider(reader), receipts, entities);
@@ -136,6 +136,7 @@ class QaProjectionConfigurationTest {
         when(environment.getProperty("LLM_CONTEXT_LIMIT_TOKENS")).thenReturn(context);
         when(environment.getProperty("LLM_INPUT_LIMIT_TOKENS")).thenReturn(input);
         when(environment.getProperty("LLM_MAX_OUTPUT_TOKENS")).thenReturn(output);
+        when(environment.getProperty("LLM_THINKING_INPUT_LIMIT_TOKENS")).thenReturn(input);
         return environment;
     }
 

@@ -33,8 +33,8 @@ public class QaGenerationConfiguration {
     @Bean
     QaGenerationTopology qaGenerationTopology(Environment environment) {
         int shards = environment.getRequiredProperty("QA_MQ_SHARD_COUNT", Integer.class);
-        if (shards < 1) {
-            throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be positive");
+        if (shards < 1 || shards > 256) {
+            throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be between 1 and 256");
         }
         return new QaGenerationTopology(shards);
     }
@@ -60,9 +60,8 @@ public class QaGenerationConfiguration {
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
     GenerationIntake generationIntake(QaGenerationRepository generations,
             QaGenerationContextRepository contexts, GenerationOutbox outbox,
-            ObjectProvider<QaGenerationOptions.Policy> optionsPolicies) {
-        return new GenerationIntake(generations, contexts, outbox, Clock.systemUTC(),
-                optionsPolicies.getIfAvailable(QaGenerationOptions.Policy::unverifiedModel));
+            QaGenerationOptions.Policy optionsPolicy) {
+        return new GenerationIntake(generations, contexts, outbox, Clock.systemUTC(), optionsPolicy);
     }
 
     @Bean

@@ -8,6 +8,7 @@ import io.github.iy88.project2.core.async.outbox.OutboxRoute;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
 import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
+import io.github.iy88.project2.qa.QaGenerationOptions;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.GenerationIntake;
@@ -140,6 +141,7 @@ class QaGenerationConfigurationTest {
                 .withBean(QaPorts.UsageProjection.class, () -> mock(QaPorts.UsageProjection.class))
                 .withBean(QaPorts.ContextMeter.class, () -> mock(QaPorts.ContextMeter.class))
                 .withBean(TransactionRunner.class, () -> mock(TransactionRunner.class))
+                .withBean(QaGenerationOptions.Policy.class, QaGenerationOptions.Policy::dashScopeVerified)
                 .withBean(Clock.class, () -> clock)
                 .withPropertyValues("QA_MQ_SHARD_COUNT=2", "QA_GENERATION_DEADLINE_MS=180000", "MODEL_MAX_ATTEMPTS=1");
 
