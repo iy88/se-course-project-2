@@ -173,27 +173,21 @@ pub struct Snapshot {
 pub async fn open(
   session: &Session,
   path: &str,
-  since: Option<u64>,
   timeout: Duration,
   metrics: &Metrics,
 ) -> Outcome<(Stream, Snapshot)> {
   let start = Instant::now();
   let result = tokio::time::timeout(timeout, async {
     let mut stream = WireStream {
-      response: session.stream(path, since).await?,
+      response: session.stream(path).await?,
       parser: Parser::default(),
     };
-    let snapshot = Snapshot::first(stream.next().await?, since)?;
+    let snapshot = Snapshot::first(stream.next().await?)?;
     Ok((Stream::start(stream), snapshot))
   })
   .await
   .unwrap_or_else(|_| Err("SSE_OPEN_TIMEOUT".into()));
-  let metric = if since.is_some() {
-    "qa_sse_reconnect"
-  } else {
-    "qa_sse_open"
-  };
-  metrics.record(metric, start.elapsed(), &result);
+  metrics.record("qa_sse_open", start.elapsed(), &result);
   result
 }
 
@@ -206,7 +200,7 @@ pub struct Terminal {
 }
 
 impl Snapshot {
-  fn first(frame: Frame, since: Option<u64>) -> Outcome<Self> {
+  fn first(frame: Frame) -> Outcome<Self> {
     match frame.event.as_str() {
       "snapshot" => {}
       "subscription_closed" => return Err("SSE_CLOSED_BEFORE_SNAPSHOT".into()),
@@ -215,11 +209,10 @@ impl Snapshot {
       _ => return Err("SSE_EXPECTED_SNAPSHOT".into()),
     }
     let seq = frame.id.ok_or("SSE_SNAPSHOT_NO_ID")?;
-    if since.is_some_and(|old| seq < old)
-      || frame.data["throughSeq"]
-        .as_str()
-        .and_then(|value| value.parse::<u64>().ok())
-        != Some(seq)
+    if frame.data["throughSeq"]
+      .as_str()
+      .and_then(|value| value.parse::<u64>().ok())
+      != Some(seq)
     {
       return Err("SSE_SNAPSHOT_SEQUENCE".into());
     }
@@ -249,66 +242,9 @@ impl Snapshot {
       message["thinking"].as_str().unwrap_or_default().to_owned(),
     )
   }
-
-  pub fn recovered_terminal(&self, answer: &str, submitted: Instant) -> Option<Terminal> {
-    let message = self.answer(answer)?;
-    let (content, thinking) = self.answer_text(answer);
-    let result = match message["status"].as_str() {
-      Some("COMPLETED") if !content.is_empty() => Ok(()),
-      Some("COMPLETED") => Err("QA_EMPTY_COMPLETED_ANSWER".into()),
-      Some("FAILED") => Err(format!(
-        "QA_FAILED:{}",
-        code(message["failureCode"].as_str())
-      )),
-      _ => return None,
-    };
-    Some(Terminal {
-      result,
-      duration: submitted.elapsed(),
-      first_content: None,
-      content,
-      thinking,
-    })
-  }
 }
 
 impl Stream {
-  pub async fn hold(
-    &mut self,
-    duration: Duration,
-    required_heartbeats: u64,
-    metrics: &Metrics,
-  ) -> Outcome<()> {
-    let deadline = tokio::time::Instant::now() + duration;
-    let mut last = Instant::now();
-    let mut heartbeats = 0;
-    loop {
-      match tokio::time::timeout_at(deadline, self.next()).await {
-        Ok(Ok(frame)) if frame.heartbeat => {
-          heartbeats += 1;
-          metrics.record(
-            "qa_sse_heartbeat",
-            frame.received.saturating_duration_since(last),
-            &Ok(()),
-          );
-          last = frame.received;
-        }
-        Ok(Ok(frame))
-          if matches!(
-            frame.event.as_str(),
-            "subscription_closed" | "session_deleted"
-          ) =>
-        {
-          return Err("SSE_IDLE_CLOSED_EARLY".into());
-        }
-        Ok(Ok(_)) => {}
-        Ok(Err(error)) => return Err(error),
-        Err(_) if heartbeats >= required_heartbeats => return Ok(()),
-        Err(_) => return Err("SSE_MISSING_HEARTBEATS".into()),
-      }
-    }
-  }
-
   pub async fn terminal(
     &mut self,
     answer: &str,
@@ -390,11 +326,11 @@ mod tests {
   use super::*;
 
   #[test]
-  fn first_frame_preserves_close_reason_and_validates_reconnect_cursor() {
+  fn first_frame_preserves_close_reason_and_validates_snapshot_sequence() {
     let first = |raw: &str| {
       let mut parser = Parser::default();
       parser.feed(raw.as_bytes(), Instant::now()).unwrap();
-      Snapshot::first(parser.ready.pop_front().unwrap(), Some(7)).map(|s| s.seq)
+      Snapshot::first(parser.ready.pop_front().unwrap()).map(|s| s.seq)
     };
     for (raw, expected) in [
       (
@@ -407,10 +343,6 @@ mod tests {
       ),
       (":heartbeat\n\n", "SSE_HEARTBEAT_BEFORE_SNAPSHOT"),
       ("event: delta\ndata: {}\n\n", "SSE_EXPECTED_SNAPSHOT"),
-      (
-        "id: 6\nevent: snapshot\ndata: {\"throughSeq\":\"6\"}\n\n",
-        "SSE_SNAPSHOT_SEQUENCE",
-      ),
       (
         "id: 7\nevent: snapshot\ndata: {\"throughSeq\":\"8\"}\n\n",
         "SSE_SNAPSHOT_SEQUENCE",
@@ -518,23 +450,5 @@ mod tests {
       .await
       .err();
     assert_eq!(error.as_deref(), Some("SSE_SEQUENCE_GAP"));
-  }
-
-  #[tokio::test]
-  async fn idle_detects_closes_and_missing_heartbeat() {
-    let (mut stream, _) = fixture("event: subscription_closed\ndata: {}\n\n");
-    let metrics = Metrics::default();
-    let result = stream.hold(Duration::from_secs(1), 0, &metrics).await;
-    assert_eq!(result, Err("SSE_IDLE_CLOSED_EARLY".into()));
-    let (mut stream, _) = fixture("");
-    let result = stream.hold(Duration::from_millis(1), 1, &metrics).await;
-    assert_eq!(result, Err("SSE_MISSING_HEARTBEATS".into()));
-    let (mut stream, _) = fixture(":heartbeat\n\n");
-    assert!(
-      stream
-        .hold(Duration::from_millis(1), 1, &metrics)
-        .await
-        .is_ok()
-    );
   }
 }

@@ -4,7 +4,7 @@ mod quota;
 mod runtime;
 mod study;
 use anyhow::{Context, Result, bail, ensure};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand};
 use runtime::{Cluster, interrupt_point, java, launch_driver, wait};
 use serde_json::json;
 use std::{
@@ -32,7 +32,7 @@ enum Task {
   /// Bounded live model calls using synthetic inputs. Writes a NEW capture for review.
   Record,
   /// Provision, seed, measure and destroy one isolated environment.
-  Run(Box<Options>),
+  Run(Options),
   /// Resume interrupted teardown for a specific run.
   Cleanup { id: String },
   /// Find stale runs. Pass --apply to clean unlocked, journalled runs.
@@ -41,187 +41,26 @@ enum Task {
     apply: bool,
   },
 }
-#[derive(Args, Clone)]
+#[derive(Args)]
 struct Options {
-  #[arg(long, default_value="smoke",value_parser=["smoke","steady","mixed","capacity","race","sse","resilience","materials","verify","acceptance","exploration"])]
+  #[arg(long, value_parser=["acceptance"])]
   suite: String,
-  /// Compare the single-host acceptance profile with adjusted pool and SSE reader limits.
-  #[arg(long)]
-  tuned: bool,
-  /// Diagnostic replay only: raise provider and embedding admission limits.
-  #[arg(long)]
-  relax_model_limits: bool,
-  /// Collect queue, connection and SSE metrics during the fixed single-host acceptance suite.
-  #[arg(long, value_enum, conflicts_with_all = ["tuned", "relax_model_limits"])]
+  /// Collect additional process, queue and SSE delivery samples.
+  #[arg(long, value_enum)]
   model_study: Option<study::ModelStudy>,
-  #[arg(long, default_value_t=10, value_parser=clap::value_parser!(u32).range(1..=10000))]
-  #[arg(default_value_if("suite", "acceptance", "500"))]
-  #[arg(default_value_if("suite", "exploration", "500"))]
-  users: u32,
-  #[arg(long,default_value_t=1,value_parser=clap::value_parser!(u16).range(1..=16))]
-  #[arg(default_value_if("suite", "acceptance", "2"))]
-  #[arg(default_value_if("suite", "exploration", "2"))]
-  apis: u16,
-  #[arg(long,default_value_t=1,value_parser=clap::value_parser!(u16).range(1..=16))]
-  #[arg(default_value_if("suite", "acceptance", "2"))]
-  #[arg(default_value_if("suite", "exploration", "2"))]
-  workers: u16,
-  #[arg(long,default_value_t=240,value_parser=clap::value_parser!(u32).range(1..=3600))]
-  ready_secs: u32,
-  /// Worker memory estimate in MiB for building the semantic network.
-  #[arg(long, default_value_t=512, value_parser=clap::value_parser!(u16).range(1..=1024))]
-  network_memory_mb: u16,
-  /// 1.0 preserves recorded relative timings.
-  #[arg(long, default_value = "1.0")]
-  replay_speed: f64,
-  #[arg(long, value_enum, default_value = "none")]
-  fault: Fault,
-  #[arg(long,default_value_t=1,value_parser=clap::value_parser!(u32).range(1..))]
-  fault_every: u32,
-  /// Allow one retry after an injected pre-output 429 in the resilience suite.
-  #[arg(long)]
-  retry_rate_limit: bool,
-  /// Begin measuring while seed publications are in progress.
-  #[arg(long)]
-  overlap: bool,
-  #[arg(long)]
-  duration_secs: Option<u32>,
-  /// Max questions per SSE session for mixed and steady QA.
-  #[arg(long, value_parser=clap::value_parser!(u32).range(1..=100))]
-  qa_turns: Option<u32>,
-  #[arg(long)]
-  warmup_secs: Option<u32>,
-  #[arg(long)]
-  min_samples: Option<u32>,
-  #[arg(long)]
-  target_rps: Option<f64>,
-  #[arg(long,value_parser=["ordinary","search","browse","history","notifications","stats","recommendations","course-network","section-network","node-search","practice","practice-qa","qa","qa-race","qa-reconnect"])]
-  operation: Option<String>,
-  #[arg(long)]
-  qa_timeout_secs: Option<u32>,
-  #[arg(long)]
-  min_samples_per_operation: Option<u32>,
-  #[arg(long)]
-  sse_min_heartbeats: Option<u32>,
-  #[arg(long)]
-  ordinary_p95_ms: Option<f64>,
-  #[arg(long)]
-  qa_first_content_p95_ms: Option<f64>,
-  #[arg(long)]
-  max_error_rate: Option<f64>,
-  #[arg(long)]
-  expected_qa_failure_code: Option<String>,
-  #[arg(long)]
-  timeout_secs: Option<u32>,
-  #[arg(long)]
-  iterations: Option<u32>,
 }
-#[derive(ValueEnum, Clone, Copy, PartialEq)]
-enum Fault {
-  None,
-  RateLimit,
-  GenerationTimeout,
-  MidStream,
-  EmbeddingUnavailable,
-  RerankUnavailable,
-}
-impl Fault {
-  fn label(self) -> String {
-    self.to_possible_value().unwrap().get_name().into()
-  }
-}
+
+const USERS: u32 = 500;
+const APIS: u16 = 2;
+const WORKERS: u16 = 2;
+const READY_SECS: u32 = 240;
+const NETWORK_MEMORY_MB: u16 = 512;
 
 struct Inputs {
   dev: PathBuf,
   admin: PathBuf,
   root: PathBuf,
 }
-impl Options {
-  fn rate_limit_attempts(&self) -> Result<Option<u8>> {
-    let throttle = self.suite == "resilience" && self.fault == Fault::RateLimit;
-    ensure!(
-      !self.retry_rate_limit
-        || (throttle && self.fault_every > 1 && self.expected_qa_failure_code.is_none()),
-      "--retry-rate-limit requires resilience, --fault rate-limit, --fault-every >= 2 and a successful response"
-    );
-    Ok(throttle.then_some(if self.retry_rate_limit { 2 } else { 1 }))
-  }
-
-  fn single_host(&self) -> bool {
-    matches!(self.suite.as_str(), "acceptance" | "exploration")
-  }
-
-  fn practice_qa(&self) -> bool {
-    matches!(self.suite.as_str(), "steady" | "capacity")
-      && self.operation.as_deref() == Some("practice-qa")
-  }
-
-  fn validate_acceptance(&self) -> Result<()> {
-    ensure!(
-      self.model_study.is_none() || self.suite == "acceptance",
-      "--model-study requires --suite acceptance"
-    );
-    if !self.single_host() {
-      ensure!(
-        !self.tuned,
-        "--tuned requires --suite acceptance or exploration"
-      );
-      return Ok(());
-    }
-    ensure!(
-      (self.users, self.apis, self.workers) == (500, 2, 2)
-        && self.replay_speed == 1.0
-        && self.fault == Fault::None
-        && self.network_memory_mb == 512
-        && !self.overlap
-        && self.operation.is_none()
-        && self.target_rps.is_none()
-        && self.ordinary_p95_ms.is_none()
-        && self.qa_first_content_p95_ms.is_none()
-        && self.max_error_rate.is_none()
-        && [
-          self.warmup_secs,
-          self.duration_secs,
-          self.iterations,
-          self.min_samples,
-          self.min_samples_per_operation,
-          self.sse_min_heartbeats,
-          self.timeout_secs,
-          self.qa_timeout_secs,
-          self.qa_turns
-        ]
-        .iter()
-        .all(Option::is_none),
-      "fixed single-host profile: use run --suite acceptance|exploration [--tuned] [--relax-model-limits] or run --suite acceptance --model-study e-combined"
-    );
-    Ok(())
-  }
-
-  fn validate_overlap(&self) -> Result<()> {
-    let needs_course = match self.suite.as_str() {
-      "steady" | "capacity" => matches!(
-        self.operation.as_deref().unwrap_or("ordinary"),
-        "ordinary"
-          | "search"
-          | "browse"
-          | "stats"
-          | "course-network"
-          | "section-network"
-          | "node-search"
-          | "practice"
-          | "practice-qa"
-      ),
-      "race" | "resilience" | "sse" => false,
-      _ => true,
-    };
-    ensure!(
-      !self.overlap || !needs_course,
-      "--overlap requires a workload independent of published course fixtures"
-    );
-    Ok(())
-  }
-}
-
 impl Inputs {
   fn action(&self, task: &str, dir: &Path) -> Result<()> {
     let mut cmd = java("loadtest.env.Environment");
@@ -272,10 +111,6 @@ impl Inputs {
   }
   fn run(&self, opts: &Options) -> Result<()> {
     ensure!(
-      (0.0..=100.0).contains(&opts.replay_speed),
-      "invalid replay speed"
-    );
-    ensure!(
       Path::new("resources/replay/profile.json").is_file(),
       "missing replay profile"
     );
@@ -283,53 +118,10 @@ impl Inputs {
       Path::new("driver/target/release/p2-driver").is_file(),
       "build driver first"
     );
-    ensure!(
-      opts
-        .target_rps
-        .is_none_or(|v| (0.001..=100_000.).contains(&v))
-        && opts.max_error_rate.is_none_or(|v| (0.0..=1.0).contains(&v))
-        && [opts.timeout_secs, opts.qa_timeout_secs, opts.duration_secs]
-          .into_iter()
-          .flatten()
-          .all(|s| (1..=86400).contains(&s))
-        && opts.warmup_secs.is_none_or(|s| s <= 86400)
-        && [
-          opts.iterations,
-          opts.min_samples,
-          opts.min_samples_per_operation
-        ]
-        .into_iter()
-        .flatten()
-        .all(|v| v > 0)
-        && [opts.ordinary_p95_ms, opts.qa_first_content_p95_ms]
-          .into_iter()
-          .flatten()
-          .all(|v| v.is_finite() && v > 0.)
-        && (opts.iterations.is_none() || opts.suite != "capacity")
-        && (opts.expected_qa_failure_code.is_none() || opts.suite == "resilience"),
-      "invalid load parameters"
-    );
-    opts.validate_acceptance()?;
-    if matches!(opts.operation.as_deref(), Some("practice" | "practice-qa")) {
-      ensure!(
-        matches!(opts.suite.as_str(), "steady" | "capacity"),
-        "practice operations require --suite steady or capacity"
-      );
-    }
-    ensure!(
-      !opts.practice_qa() || opts.qa_turns.is_none_or(|n| n == 1),
-      "practice-qa opens a fresh session for each paper or question"
-    );
-    let rate_limit_attempts = opts.rate_limit_attempts()?;
-    opts.validate_overlap()?;
-    let accounts = runtime::account_count(opts)?;
     let dir = fresh(&self.root)?;
     let _lease = lease(&dir)?;
     let id = dir.file_name().unwrap().to_string_lossy();
     println!("Run {id} — reports in {}", dir.display());
-    if opts.relax_model_limits {
-      println!("[diagnostic] relaxed offline model limits, excluded from baseline acceptance");
-    }
     if let Some(group) = opts.model_study {
       println!(
         "[acceptance] {} with queue, connection and SSE sampling",
@@ -342,20 +134,17 @@ impl Inputs {
       self.action("init", &dir)?;
       interrupt_point()?;
       let seed_start = Instant::now();
-      wait(&mut fixture("seed", &dir, accounts), "seed", false)?;
+      wait(&mut fixture("seed", &dir, USERS), "seed", false)?;
       let seed_ms = seed_start.elapsed().as_millis();
       fs::write(
         dir.join("run.json"),
         serde_json::to_vec_pretty(&json!({
-            "run_id":id,"suite":opts.suite,"users":opts.users,"seeded_accounts":accounts,"apis":opts.apis,
-            "acceptance_profile":runtime::profile(opts),
-            "model_limit_overrides":runtime::model_limit_overrides(opts),
+            "run_id":id,"suite":opts.suite,"users":USERS,"seeded_accounts":USERS,"apis":APIS,
+            "acceptance_profile":runtime::profile(),
             "model_study":opts.model_study.map(study::ModelStudy::label),
-            "rate_limit_attempts":rate_limit_attempts,
-            "workers":opts.workers,"scheduler":1,"seed_ms":seed_ms,
-            "network_memory_mb":opts.network_memory_mb,
-            "provider":"offline-replay","speed":opts.replay_speed,"fault":opts.fault.label(),
-            "fault_every":opts.fault_every,"overlap":opts.overlap,
+            "workers":WORKERS,"scheduler":1,"seed_ms":seed_ms,
+            "network_memory_mb":NETWORK_MEMORY_MB,
+            "provider":"offline-replay","speed":1.0,
             "profile_sha256":profile_hash()?,
         }))?,
       )?;
@@ -363,29 +152,14 @@ impl Inputs {
       let mut cluster = Cluster::start(opts, &dir)?;
       let mut sampler = None;
       let result = (|| {
-        let mut publish = fixture("publish", &dir, opts.ready_secs);
-        if opts.overlap && opts.suite != "materials" {
-          let mut monitor = publish.spawn()?;
-          let measured = launch_driver(opts, &dir, &mut cluster);
-          if measured.is_err() {
-            let _ = monitor.kill();
-          }
-          let settled = monitor.wait()?;
-          measured?;
-          ensure!(settled.success(), "publication failed");
-        } else {
-          cluster.observe(&mut publish, "publication")?;
-          if opts.single_host() {
-            sampler = Some(
-              fixture("sample", &dir, 5)
-                .stdin(std::process::Stdio::piped())
-                .spawn()?,
-            );
-          }
-          if opts.suite != "materials" {
-            launch_driver(opts, &dir, &mut cluster)?;
-          }
-        }
+        let mut publish = fixture("publish", &dir, READY_SECS);
+        cluster.observe(&mut publish, "publication")?;
+        sampler = Some(
+          fixture("sample", &dir, 5)
+            .stdin(std::process::Stdio::piped())
+            .spawn()?,
+        );
+        launch_driver(opts, &dir, &mut cluster)?;
         cluster.healthy()
       })();
       let drain = cluster.observe(&mut fixture("drain", &dir, 30), "drain");
@@ -409,50 +183,43 @@ impl Inputs {
         Ok(())
       })();
       drop(cluster);
-      let audit = audit_run(&dir, opts);
-      let qa = if opts.single_host() || opts.practice_qa() || opts.retry_rate_limit {
-        qa_audit::verify(&dir, opts.workers as usize)
-      } else {
-        Ok(())
-      };
+      let audit = audit_run(&dir);
+      let qa = qa_audit::verify(&dir, WORKERS as usize);
       let study = if opts.model_study.is_some() {
-        wait(&mut fixture("study", &dir, 0), "study", true).and_then(|_| study::verify(&dir, opts))
+        wait(&mut fixture("study", &dir, 0), "study", true).and_then(|_| study::verify(&dir))
       } else {
         Ok(())
       };
-      let budget = check_budget(&dir, opts);
-      if opts.single_host() {
-        let checks = [
-          ("driver", result),
-          ("sampler", sampled),
-          ("drain", drain),
-          ("audit", audit),
-          ("qa", qa),
-          ("study", study),
-          ("budget", budget),
-        ];
-        let failed: Vec<_> = checks
-          .iter()
-          .filter_map(|(key, r)| r.is_err().then_some(*key))
-          .collect();
-        fs::write(
-          dir.join(format!("{}.json", opts.suite)),
-          serde_json::to_vec_pretty(&json!({"failed_checks":failed}))?,
-        )?;
-        for (key, r) in &checks {
-          if let Err(error) = r {
-            eprintln!("[{key}] {error:#}");
-          }
+      let budget = check_budget(&dir);
+      let checks = [
+        ("driver", result),
+        ("sampler", sampled),
+        ("drain", drain),
+        ("audit", audit),
+        ("qa", qa),
+        ("study", study),
+        ("budget", budget),
+      ];
+      let failed: Vec<_> = checks
+        .iter()
+        .filter_map(|(key, r)| r.is_err().then_some(*key))
+        .collect();
+      fs::write(
+        dir.join(format!("{}.json", opts.suite)),
+        serde_json::to_vec_pretty(&json!({"failed_checks":failed}))?,
+      )?;
+      for (key, r) in &checks {
+        if let Err(error) = r {
+          eprintln!("[{key}] {error:#}");
         }
-        ensure!(
-          failed.is_empty(),
-          "single-host {} failed: {}",
-          opts.suite,
-          failed.join(", ")
-        );
-        return Ok(());
       }
-      result.and(drain).and(audit).and(qa).and(budget)
+      ensure!(
+        failed.is_empty(),
+        "single-host {} failed: {}",
+        opts.suite,
+        failed.join(", ")
+      );
+      Ok(())
     })();
     let cleanup = if dir.join("ownership.properties").exists() {
       self.cleanup(&dir)
@@ -480,43 +247,26 @@ impl Inputs {
   }
 }
 
-fn check_budget(dir: &Path, opts: &Options) -> Result<()> {
-  if opts.single_host() {
-    let elapsed = dir
-      .join("measurement.start")
-      .metadata()?
-      .modified()?
-      .elapsed()?;
-    fs::write(
-      dir.join("budget.json"),
-      serde_json::to_vec_pretty(&json!({
-        "elapsed_ms":elapsed.as_millis(), "limit_ms":600000
-      }))?,
-    )?;
-    ensure!(
-      elapsed.as_secs_f64() <= 600.,
-      "acceptance exceeded 600 seconds"
-    );
-  }
+fn check_budget(dir: &Path) -> Result<()> {
+  let elapsed = dir
+    .join("measurement.start")
+    .metadata()?
+    .modified()?
+    .elapsed()?;
+  fs::write(
+    dir.join("budget.json"),
+    serde_json::to_vec_pretty(&json!({
+      "elapsed_ms":elapsed.as_millis(), "limit_ms":600000
+    }))?,
+  )?;
+  ensure!(
+    elapsed.as_secs_f64() <= 600.,
+    "acceptance exceeded 600 seconds"
+  );
   Ok(())
 }
 
-fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
-  let mut injections = 0u64;
-  let mut processes = 0u32;
-  if opts.fault != Fault::None {
-    for item in fs::read_dir(dir)? {
-      let path = item?.path();
-      if path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with("injections-") && name.ends_with(".json"))
-      {
-        injections += fs::read_to_string(path)?.parse::<u64>()?;
-        processes += 1;
-      }
-    }
-  }
+fn audit_run(dir: &Path) -> Result<()> {
   let attempts: Vec<serde_json::Value> =
     serde_json::from_slice(&fs::read(dir.join("model-attempts.json"))?)?;
   let prepared: u64 = attempts
@@ -528,43 +278,19 @@ fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
     .iter()
     .any(|row| row["reservation_status"] == "RESERVED");
   let accounted = prepared == 0 && !reserved;
-  let throttling = opts.rate_limit_attempts()?.is_some();
-  let timeouts = matches!(opts.fault, Fault::MidStream | Fault::GenerationTimeout);
-  let checked = (accounted && (opts.single_host() || opts.practice_qa() || timeouts || throttling))
-    .then(|| quota::verify(dir, opts.fault, opts.retry_rate_limit))
-    .transpose();
-  let verified = checked.as_ref().ok().copied().flatten();
-  let complete = accounted
-    && checked
-      .as_ref()
-      .is_ok_and(|count| count.is_none_or(|n| n == injections));
+  let checked = quota::verify(dir);
   fs::write(
     dir.join("audit.json"),
     serde_json::to_vec_pretty(&json!({
-      "fault":opts.fault.label(), "injections":injections, "prepared_model_attempts":prepared,
-      "accounting_complete":complete,
-      "verified_timeout_receipts":verified.filter(|_| timeouts),
-      "verified_rate_limit_receipts":verified.filter(|_| throttling)
+      "prepared_model_attempts":prepared,
+      "accounting_complete":accounted && checked.is_ok()
     }))?,
   )?;
   ensure!(
     accounted,
     "unfinished model attempts or reservations; see model-attempts.json"
   );
-  if let Some(verified) = checked.context("quota reconciliation failed; see quota-audit.json")? {
-    ensure!(
-      verified == injections,
-      "fault count mismatch; see quota-audit.json"
-    );
-  }
-  if opts.fault != Fault::None {
-    ensure!(
-      processes == u32::from(opts.apis) + u32::from(opts.workers) + 1,
-      "missing fault counters"
-    );
-    ensure!(injections > 0, "configured fault was never triggered");
-  }
-  Ok(())
+  checked.context("quota reconciliation failed; see quota-audit.json")
 }
 
 fn fixture(action: &str, dir: &Path, n: u32) -> std::process::Command {
@@ -673,136 +399,56 @@ mod tests {
     let Task::Run(opts) = cli.task else {
       unreachable!()
     };
-    *opts
-  }
-
-  #[test]
-  fn rate_limit_recovery_is_opt_in_and_cannot_override_acceptance() {
-    let flags = ["--suite", "resilience", "--fault", "rate-limit"];
-    assert_eq!(run_options(&flags).rate_limit_attempts().unwrap(), Some(1));
-    assert!(
-      run_options(&["--suite", "acceptance", "--retry-rate-limit"])
-        .rate_limit_attempts()
-        .is_err()
-    );
-    let mut opts = run_options(&flags);
-    opts.retry_rate_limit = true;
-    assert!(opts.rate_limit_attempts().is_err());
-    opts.fault_every = 2;
-    assert_eq!(opts.rate_limit_attempts().unwrap(), Some(2));
-    opts.expected_qa_failure_code = Some("GENERATION_RATE_LIMITED".into());
-    assert!(opts.rate_limit_attempts().is_err());
+    opts
   }
 
   #[test]
   fn acceptance_profile_is_fixed() {
-    for flags in [
-      &["--suite", "acceptance"][..],
-      &["--suite", "acceptance", "--tuned"],
-      &["--suite", "exploration"],
-      &["--suite", "exploration", "--tuned"],
-    ] {
-      let opts = run_options(flags);
-      assert!(opts.validate_acceptance().is_ok());
-      let limits = runtime::profile(&opts).unwrap();
-      assert_eq!(limits["QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY"], 8);
-      assert_eq!(limits["QA_GENERATION_MQ_CONSUMER_CONCURRENCY"], 2);
-      assert_eq!(limits["QA_GENERATION_MQ_CONSUMER_PREFETCH"], 1);
-      assert_eq!(limits["MODEL_MAX_INFLIGHT"], 16);
-      assert_eq!(limits["MODEL_MAX_ATTEMPTS"], 1);
-      assert_eq!(limits["MODEL_CONNECT_TIMEOUT_MS"], 15_000);
-      assert_eq!(limits["MODEL_FIRST_RESPONSE_TIMEOUT_MS"], 120_000);
-      assert_eq!(limits["MODEL_STREAM_IDLE_TIMEOUT_MS"], 90_000);
-      assert_eq!(limits["MODEL_EXECUTION_LEASE_MS"], 60_000);
-      for lane in ["MODEL", "RERANK", "EMBEDDING"] {
-        assert_eq!(limits[format!("{lane}_SEND_WINDOW_MS").as_str()], 5_000);
-      }
-      assert_eq!(limits["RERANK_REQUESTS_PER_MINUTE"], 2400);
-      assert_eq!(limits["RERANK_TOKENS_PER_MINUTE"], 7_200_000);
-      assert_eq!(limits["RERANK_MAX_INFLIGHT"], 8);
-      assert_eq!(limits["EMBEDDING_REQUESTS_PER_MINUTE"], 6000);
-      assert_eq!(limits["EMBEDDING_INPUT_UNITS_PER_MINUTE"], 5_000_000);
-      assert_eq!(limits["EMBEDDING_MAX_IN_FLIGHT"], 16);
-      assert_eq!(
-        limits
-          .keys()
-          .filter(|k| k.ends_with("REQUESTS_PER_MINUTE"))
-          .count(),
-        2
-      );
-      assert_eq!(limits["MODEL_TOKENS_PER_MINUTE"], 5_000_000);
-      assert_eq!(limits["LLM_MAX_OUTPUT_TOKENS"], 131_072);
+    let limits = runtime::profile();
+    assert_eq!(limits["QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY"], 8);
+    assert_eq!(limits["QA_GENERATION_MQ_CONSUMER_CONCURRENCY"], 2);
+    assert_eq!(limits["QA_GENERATION_MQ_CONSUMER_PREFETCH"], 1);
+    assert_eq!(limits["MODEL_MAX_INFLIGHT"], 16);
+    assert_eq!(limits["MODEL_MAX_ATTEMPTS"], 1);
+    assert_eq!(limits["MODEL_CONNECT_TIMEOUT_MS"], 15_000);
+    assert_eq!(limits["MODEL_FIRST_RESPONSE_TIMEOUT_MS"], 120_000);
+    assert_eq!(limits["MODEL_STREAM_IDLE_TIMEOUT_MS"], 90_000);
+    assert_eq!(limits["MODEL_EXECUTION_LEASE_MS"], 60_000);
+    for lane in ["MODEL", "RERANK", "EMBEDDING"] {
+      assert_eq!(limits[format!("{lane}_SEND_WINDOW_MS").as_str()], 5_000);
     }
-    for flag in ["--users", "--duration-secs", "--qa-first-content-p95-ms"] {
-      assert!(
-        run_options(&["--suite", "acceptance", flag, "10"])
-          .validate_acceptance()
-          .is_err()
-      );
-    }
-    assert!(run_options(&["--tuned"]).validate_acceptance().is_err());
-    assert!(
-      run_options(&["--suite", "exploration", "--replay-speed", "0"])
-        .validate_acceptance()
-        .is_err()
+    assert_eq!(limits["RERANK_REQUESTS_PER_MINUTE"], 2400);
+    assert_eq!(limits["RERANK_TOKENS_PER_MINUTE"], 7_200_000);
+    assert_eq!(limits["RERANK_MAX_INFLIGHT"], 8);
+    assert_eq!(limits["EMBEDDING_REQUESTS_PER_MINUTE"], 6000);
+    assert_eq!(limits["EMBEDDING_INPUT_UNITS_PER_MINUTE"], 5_000_000);
+    assert_eq!(limits["EMBEDDING_MAX_IN_FLIGHT"], 16);
+    assert_eq!(
+      limits
+        .keys()
+        .filter(|k| k.ends_with("REQUESTS_PER_MINUTE"))
+        .count(),
+      2
     );
-  }
-
-  #[test]
-  fn relaxed_replay_changes_only_the_eight_provider_limits() {
+    assert_eq!(limits["MODEL_TOKENS_PER_MINUTE"], 5_000_000);
+    assert_eq!(limits["LLM_MAX_OUTPUT_TOKENS"], 131_072);
     for args in [
-      &["--suite", "acceptance"][..],
-      &["--suite", "acceptance", "--tuned"],
-      &["--suite", "exploration"],
-      &["--suite", "exploration", "--tuned"],
-      &["--suite", "mixed"],
-      &["--suite", "capacity", "--operation", "qa"],
-      &["--suite", "resilience", "--fault", "rate-limit"],
+      ["--suite", "other"],
+      ["--users", "10"],
+      ["--duration-secs", "30"],
+      ["--model-study", "other"],
+      ["--replay-speed", "0"],
     ] {
-      let plain = run_options(args);
-      assert!(runtime::model_limit_overrides(&plain).is_none());
-      let relaxed = run_options(&[args, &["--relax-model-limits"]].concat());
-      relaxed.validate_acceptance().unwrap();
-      let overrides = runtime::model_limit_overrides(&relaxed).unwrap();
-      assert_eq!(overrides.len(), 8);
-      assert_eq!(overrides["RERANK_REQUESTS_PER_MINUTE"], 1_000_000);
-      assert_eq!(overrides["RERANK_TOKENS_PER_MINUTE"], 1_000_000_000_000);
-      assert_eq!(overrides["RERANK_MAX_INFLIGHT"], 100_000);
-      assert_eq!(overrides["MODEL_TOKENS_PER_MINUTE"], 1_000_000_000_000);
-      assert_eq!(overrides["MODEL_MAX_INFLIGHT"], 100_000);
-      assert_eq!(overrides["EMBEDDING_REQUESTS_PER_MINUTE"], 1_000_000);
-      assert_eq!(
-        overrides["EMBEDDING_INPUT_UNITS_PER_MINUTE"],
-        1_000_000_000_000
+      assert!(
+        Cli::try_parse_from(
+          ["cli", "run", "--suite", "acceptance"]
+            .into_iter()
+            .chain(args)
+        )
+        .is_err()
       );
-      assert_eq!(overrides["EMBEDDING_MAX_IN_FLIGHT"], 100_000);
-      for role in ["api", "worker", "scheduler"] {
-        let mut expected = runtime::replay_application(&plain, role).unwrap();
-        for (key, value) in &overrides {
-          expected.env(key, value.to_string());
-        }
-        let actual = runtime::replay_application(&relaxed, role).unwrap();
-        assert!(expected.get_args().eq(actual.get_args()));
-        assert!(expected.get_envs().eq(actual.get_envs()));
-      }
-      let expected = runtime::profile(&plain).map(|mut limits| {
-        limits.extend(overrides);
-        limits
-      });
-      assert_eq!(runtime::profile(&relaxed), expected);
     }
-    assert!(Cli::try_parse_from(["cli", "record", "--relax-model-limits"]).is_err());
-    assert!(
-      run_options(&[
-        "--suite",
-        "acceptance",
-        "--relax-model-limits",
-        "--replay-speed",
-        "0"
-      ])
-      .validate_acceptance()
-      .is_err()
-    );
+    assert!(Cli::try_parse_from(["cli", "run"]).is_err());
   }
 
   #[test]
@@ -810,35 +456,20 @@ mod tests {
     let baseline = run_options(&["--suite", "acceptance"]);
     let flags = ["--suite", "acceptance", "--model-study", "e-combined"];
     let opts = run_options(&flags);
-    opts.validate_acceptance().unwrap();
     assert_eq!(opts.model_study.unwrap().label(), "e-combined");
-    assert_eq!(runtime::profile(&opts), runtime::profile(&baseline));
     for role in ["api", "worker", "scheduler"] {
-      let mut expected = runtime::replay_application(&baseline, role).unwrap();
+      let mut expected = runtime::replay_application(&baseline, role);
       expected.env("LOADTEST_STUDY_METRICS", "true");
-      let actual = runtime::replay_application(&opts, role).unwrap();
+      let actual = runtime::replay_application(&opts, role);
       assert!(expected.get_args().eq(actual.get_args()));
       assert!(expected.get_envs().eq(actual.get_envs()));
     }
-    for flag in ["--tuned", "--relax-model-limits"] {
-      assert!(Cli::try_parse_from(["cli", "run"].iter().chain(&flags).chain([&flag])).is_err());
-    }
-    for suite in ["mixed", "exploration"] {
-      assert!(
-        run_options(&["--suite", suite, "--model-study", "e-combined"])
-          .validate_acceptance()
-          .is_err()
-      );
-    }
-    let mut zero = opts.clone();
-    zero.replay_speed = 0.;
-    assert!(zero.validate_acceptance().is_err());
     assert!(Cli::try_parse_from(["cli", "record", "--model-study", "e-combined"]).is_err());
   }
 
   #[test]
   fn deployment_examples_match_the_single_host_profile() {
-    let mut expected = runtime::profile(&run_options(&["--suite", "acceptance"])).unwrap();
+    let mut expected = runtime::profile();
     // One loopback client signs in every student. Only deployment permits a safe retry.
     expected.remove("ACCOUNT_ENTRY_IP_LIMIT");
     expected.remove("ACCOUNT_LOGIN_IP_LIMIT");
@@ -858,88 +489,6 @@ mod tests {
         assert_eq!(values, [value.to_string()], "{name}: {key}");
       }
     }
-  }
-
-  #[test]
-  fn network_memory_matches_worker_bounds() {
-    assert_eq!(run_options(&[]).network_memory_mb, 512);
-    assert_eq!(
-      run_options(&["--network-memory-mb", "1"]).network_memory_mb,
-      1
-    );
-    for value in ["0", "1025"] {
-      assert!(Cli::try_parse_from(["cli", "run", "--network-memory-mb", value]).is_err());
-    }
-  }
-
-  #[test]
-  fn verification_isolates_stage_accounts() {
-    let opts = run_options(&["--suite", "verify", "--users", "2"]);
-    assert_eq!(runtime::account_count(&opts).unwrap(), 12);
-    let big = run_options(&["--suite", "verify", "--users", "1700"]);
-    assert!(runtime::account_count(&big).is_err());
-    assert_eq!(
-      runtime::account_count(&run_options(&["--users", "2"])).unwrap(),
-      2
-    );
-  }
-
-  #[test]
-  fn early_measurement_never_requires_course_discovery() {
-    let early = |op| run_options(&["--suite", "steady", "--overlap", "--operation", op]);
-    for op in [
-      "browse",
-      "course-network",
-      "section-network",
-      "node-search",
-      "practice",
-      "practice-qa",
-    ] {
-      assert!(early(op).validate_overlap().is_err());
-    }
-    assert!(early("recommendations").validate_overlap().is_ok());
-    assert!(early("qa").validate_overlap().is_ok());
-    assert!(run_options(&["--overlap"]).validate_overlap().is_err());
-  }
-
-  #[test]
-  fn fault_gate_requires_evidence_and_flags_unsettled_accounting() -> Result<()> {
-    let opts = run_options(&["--suite", "resilience", "--fault", "generation-timeout"]);
-    let dir = fresh(&std::env::temp_dir().canonicalize()?)?;
-    fs::write(
-      dir.join("model-attempts.json"),
-      br#"[{"outcome":"PREPARED","calls":2}]"#,
-    )?;
-    for pid in [1, 2, 3] {
-      fs::write(dir.join(format!("injections-{pid}.json")), b"0")?;
-    }
-    assert!(audit_run(&dir, &opts).is_err());
-    fs::write(dir.join("injections-2.json"), b"2")?;
-    assert!(audit_run(&dir, &opts).is_err());
-    let report: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("audit.json"))?)?;
-    assert_eq!(report["injections"], 2);
-    assert_eq!(report["accounting_complete"], false);
-    fs::write(
-      dir.join("model-attempts.json"),
-      br#"[{"outcome":"UNKNOWN","calls":2}]"#,
-    )?;
-    assert!(audit_run(&dir, &opts).is_err());
-    let failed: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("audit.json"))?)?;
-    assert_eq!(failed["accounting_complete"], false);
-    quota::tests::write_timeout_report(&dir)?;
-    audit_run(&dir, &opts)?;
-    fs::write(
-      dir.join("model-attempts.json"),
-      br#"[{"outcome":"UNKNOWN","calls":2},{"outcome":"PREPARED","ended":true,"reservation_status":"RELEASED","calls":1}]"#,
-    )?;
-    audit_run(&dir, &opts)?;
-    fs::remove_file(dir.join("injections-1.json"))?;
-    assert!(audit_run(&dir, &opts).is_err());
-    for entry in fs::read_dir(&dir)? {
-      fs::remove_file(entry?.path())?;
-    }
-    fs::remove_dir(dir)?;
-    Ok(())
   }
 
   #[test]

@@ -43,7 +43,7 @@ class PackagedPromptTest(unittest.TestCase):
         (root / benchmark.parent).mkdir(parents=True)
         shutil.copyfile(QUALITY.parent / benchmark, root / benchmark)
         verify_prompts(root)
-        for path in (benchmark, replay / "practice.txt", replay / "reasoning.txt", replay / "record-question.mustache",
+        for path in (benchmark, replay / "question.txt", replay / "reasoning.txt", replay / "record-question.mustache",
                      experiments[0] / "system.txt", experiments[1] / "empty.txt",
                      experiments[0] / "material.st", experiments[1] / "question.st"):
             with self.subTest(path=path):

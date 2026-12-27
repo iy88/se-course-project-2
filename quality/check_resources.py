@@ -56,8 +56,8 @@ def replay_inputs():
 
 
 # ReplayPrompts and the Rust driver share inputs. Both RAG prototypes have the same render contract.
-REPLAY_TEXT = ("answer", "conflict", "control-document", "copy-system", "decoy", "failure",
-               "plan", "practice", "primary-document", "question", "reasoning", "record-system", "title")
+REPLAY_TEXT = ("answer", "control-document", "copy-system", "decoy",
+               "plan", "primary-document", "question", "reasoning", "record-system", "title")
 REPLAY_TEMPLATES = {"record-question.mustache": {"primary", "control", "question"}}
 RAG_TEMPLATES = {
     "image.st": {"markers", "locator"},

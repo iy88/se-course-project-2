@@ -34,24 +34,6 @@ const PHASES: [Phase; 6] = [
   RECOVERY,
 ];
 
-// A fresh run keeps the ramp-up and recovery without changing the acceptance budget.
-fn phases(suite: Suite) -> Vec<Phase> {
-  if matches!(suite, Suite::Exploration) {
-    return vec![
-      WARMUP,
-      Phase {
-        required: true,
-        ..ADVANCED
-      },
-      phase("P-05", 45, 300, 50, true),
-      phase("P-06", 45, 500, 80, true),
-      RECOVERY,
-    ];
-  }
-  PHASES.to_vec()
-}
-
-// Contiguous groups distribute each role across both round-robin API clients.
 fn assignment(phase: Phase, index: usize) -> Operation {
   if index < phase.qa {
     return Operation::Qa;
@@ -157,10 +139,9 @@ pub(super) async fn run(
   users: &[Arc<User>],
   preparation: Metrics,
 ) -> Result<()> {
-  let phases = phases(args.suite);
   let mut report = json!({
-    "version":1, "suite":args.suite, "ready_users":users.len(), "api_nodes":args.base_url.len(),
-    "preparation":preparation.summarize(), "passed":false, "phases":[], "plan":phases,
+    "version":1, "suite":"acceptance", "ready_users":users.len(), "api_nodes":args.base_url.len(),
+    "preparation":preparation.summarize(), "passed":false, "phases":[], "plan":PHASES,
   });
   write_report(&args.output, &report)?;
   ensure!(
@@ -171,27 +152,10 @@ pub(super) async fn run(
   File::create_new(args.output.with_file_name("measurement.start"))?;
   let deadline = started + Duration::from_secs(DRIVER_SECONDS);
   let mut passed = true;
-  let mut overloaded = false;
   let mut deliveries = Vec::new();
-  for phase in phases {
+  for phase in PHASES {
     let remaining = deadline.saturating_duration_since(Instant::now()).as_secs();
-    let exploration = matches!(phase.id, "P-05" | "P-06");
-    if exploration && (overloaded || remaining < phase.seconds + 100) {
-      if phase.required {
-        passed = false;
-      }
-      println!("[{}] skipped: overload or recovery reserve", phase.id);
-      report["phases"].as_array_mut().unwrap().push(
-        json!({"id":phase.id,"skipped":true,"remaining_secs":remaining,"overload":overloaded}),
-      );
-      write_report(&args.output, &report)?;
-      continue;
-    }
-    let plan = |index| Plan {
-      suite: args.suite,
-      operation: assignment(phase, index),
-      expected_failure: false,
-    };
+    let plan = |index| assignment(phase, index);
     println!(
       "[{}] {} users, {} QA, {}s, {}s left",
       phase.id, phase.users, phase.qa, phase.seconds, remaining
@@ -203,7 +167,6 @@ pub(super) async fn run(
         config.clone(),
         &users[..phase.users],
         Duration::from_secs(phase.seconds),
-        None,
       ),
     )
     .await;
@@ -227,11 +190,6 @@ pub(super) async fn run(
     if phase.required && !failures.is_empty() {
       passed = false;
     }
-    if matches!(phase.id, "P-03" | "P-05")
-      && (stage.failed * 10 > stage.admitted || critical(&stage))
-    {
-      overloaded = true;
-    }
     println!(
       "[{}] success={} failed={} drain={:.2}s {:?}",
       phase.id, stage.succeeded, stage.failed, stage.drain_secs, failures
@@ -249,7 +207,7 @@ pub(super) async fn run(
     let file = File::create_new(args.output.with_file_name("study-delivery.json"))?;
     serde_json::to_writer(file, &deliveries)?;
   }
-  ensure!(passed, "single-host {:?} gates failed", args.suite);
+  ensure!(passed, "single-host acceptance gates failed");
   Ok(())
 }
 
@@ -259,16 +217,7 @@ mod tests {
 
   #[test]
   fn plan_keeps_recovery_and_both_apis() {
-    let exploration = phases(Suite::Exploration);
-    assert_eq!(
-      exploration
-        .iter()
-        .filter(|p| p.required)
-        .map(|p| p.id)
-        .collect::<Vec<_>>(),
-      ["P-03", "P-05", "P-06", "P-07"]
-    );
-    let acceptance = phases(Suite::Acceptance);
+    let acceptance = PHASES;
     assert_eq!(
       acceptance.iter().map(|p| p.id).collect::<Vec<_>>(),
       ["P-00", "P-01", "P-02", "P-03", "P-04", "P-07"]
@@ -282,7 +231,7 @@ mod tests {
         .collect::<Vec<_>>(),
       ["P-01", "P-02", "P-04", "P-07"]
     );
-    for p in acceptance.into_iter().chain(exploration) {
+    for p in acceptance {
       let mut counts = BTreeMap::new();
       for i in 0..p.users {
         counts.entry(assignment(p, i).name()).or_insert([0usize; 2])[i % 2] += 1;

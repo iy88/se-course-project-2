@@ -1,20 +1,14 @@
-mod practice;
-
 use std::time::{Duration, Instant};
 
-use clap::ValueEnum;
 use reqwest::{Method, RequestBuilder};
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::http::{Session, field, id_field, request_id};
 use crate::metrics::{Metrics, Outcome};
 use crate::sse::{self, Snapshot, Stream, Terminal};
 
-#[derive(Clone, Copy, Debug, Serialize, ValueEnum)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Copy, Debug)]
 pub enum Operation {
-  Ordinary,
   Search,
   Browse,
   History,
@@ -24,15 +18,7 @@ pub enum Operation {
   CourseNetwork,
   SectionNetwork,
   NodeSearch,
-  Practice,
-  PracticeQa,
   Qa,
-  QaRace,
-  QaReconnect,
-  #[value(skip)]
-  QaFailure,
-  #[value(skip)]
-  SseIdle,
 }
 
 pub const ORDINARY: [Operation; 5] = [
@@ -51,16 +37,8 @@ pub const SEMANTIC: [Operation; 4] = [
 ];
 
 impl Operation {
-  pub fn is_read_or_browse(self) -> bool {
-    ORDINARY
-      .into_iter()
-      .chain(SEMANTIC)
-      .any(|op| op.name() == self.name())
-  }
-
   pub fn name(self) -> &'static str {
     match self {
-      Self::Ordinary => "ordinary",
       Self::Search => "search",
       Self::Browse => "browse",
       Self::History => "history",
@@ -69,42 +47,17 @@ impl Operation {
       Self::CourseNetwork => "course_network",
       Self::SectionNetwork => "section_network",
       Self::NodeSearch => "node_search",
-      Self::Practice => "practice",
-      Self::PracticeQa => "practice_qa",
       Self::Stats => "stats",
       Self::Qa => "qa",
-      Self::QaRace => "qa_race",
-      Self::QaReconnect => "qa_reconnect",
-      Self::QaFailure => "qa_failure",
-      Self::SseIdle => "sse_idle",
     }
   }
-
-  pub fn needs_course(self) -> bool {
-    matches!(
-      self,
-      Self::Ordinary
-        | Self::Search
-        | Self::Browse
-        | Self::Stats
-        | Self::SectionNetwork
-        | Self::NodeSearch
-        | Self::Practice
-        | Self::PracticeQa
-    )
-  }
 }
-
-#[derive(Clone)]
 pub struct Workload {
   pub delivery: Option<std::sync::Arc<crate::delivery::DeliveryLog>>,
   pub qa_turns: u32,
   pub keywords: Vec<String>,
   pub qa_timeout: Duration,
   pub http_timeout: Duration,
-  pub idle_duration: Duration,
-  pub min_heartbeats: u64,
-  pub expected_qa_failure_code: Option<String>,
 }
 
 pub struct Conversation {
@@ -132,7 +85,6 @@ impl User {
   ) -> Outcome<()> {
     let start = Instant::now();
     let result = match operation {
-      Operation::Ordinary => unreachable!("ordinary operation already resolved"),
       Operation::Search => self
         .search(config.keyword(index), metrics)
         .await
@@ -174,18 +126,7 @@ impl User {
           .await
       }
       Operation::Stats => self.stats(metrics).await,
-      Operation::Practice => self.practice(config.practice_variant(index), metrics).await,
-      Operation::PracticeQa => {
-        self
-          .practice_qa(config.practice_variant(index), config, metrics)
-          .await
-      }
-      Operation::SseIdle => self.sse_idle(config, metrics).await,
-      Operation::Qa | Operation::QaRace | Operation::QaReconnect | Operation::QaFailure => {
-        self
-          .qa(operation, &json!({"origin":"DIRECT"}), config, metrics)
-          .await
-      }
+      Operation::Qa => self.qa(&json!({"origin":"DIRECT"}), config, metrics).await,
     };
     metrics.record(operation.name(), start.elapsed(), &result);
     result
@@ -358,28 +299,7 @@ impl User {
       .await
   }
 
-  async fn sse_idle(&self, config: &Workload, metrics: &Metrics) -> Outcome<()> {
-    let (id, _) = self
-      .create_session(&json!({"origin":"DIRECT"}), metrics)
-      .await?;
-    let path = format!("/api/v1/qa/sessions/{id}/events");
-    let (mut stream, snapshot) =
-      sse::open(&self.session, &path, None, config.http_timeout, metrics).await?;
-    if snapshot.session_id() != Some(id.as_str()) {
-      return Err("SSE_SESSION_MISMATCH".into());
-    }
-    stream
-      .hold(config.idle_duration, config.min_heartbeats, metrics)
-      .await
-  }
-
-  async fn qa(
-    &self,
-    operation: Operation,
-    origin: &Value,
-    config: &Workload,
-    metrics: &Metrics,
-  ) -> Outcome<()> {
+  async fn qa(&self, origin: &Value, config: &Workload, metrics: &Metrics) -> Outcome<()> {
     // Each virtual user has one in-flight operation. Discard state on any failure.
     let cached = self.conversation.lock().unwrap().take();
     let Conversation {
@@ -395,7 +315,7 @@ impl User {
         let (id, revision) = self.create_session(origin, metrics).await?;
         let events = format!("/api/v1/qa/sessions/{id}/events");
         let (stream, snapshot) =
-          sse::open(&self.session, &events, None, config.http_timeout, metrics).await?;
+          sse::open(&self.session, &events, config.http_timeout, metrics).await?;
         if snapshot.session_id() != Some(id.as_str()) {
           return Err("SSE_SESSION_MISMATCH".into());
         }
@@ -410,20 +330,9 @@ impl User {
       }
     };
     let path = format!("/api/v1/qa/sessions/{id}");
-    let reconnect = matches!(operation, Operation::QaReconnect);
-    let mut stream = Some(stream);
-    if reconnect {
-      stream.take();
-    }
     let request_id = request_id()?;
-    let prompt = if matches!(operation, Operation::QaFailure) {
-      include_str!("../../resources/prompts/failure.txt").trim()
-    } else if matches!(operation, Operation::PracticeQa) {
-      include_str!("../../resources/prompts/practice.txt").trim()
-    } else {
-      include_str!("../../resources/prompts/question.txt").trim()
-    };
-    let mut body = json!({
+    let prompt = include_str!("../../resources/prompts/question.txt").trim();
+    let body = json!({
         "requestId": request_id,
         "operation": "ASK",
         "text": prompt,
@@ -431,36 +340,14 @@ impl User {
     });
     let generate = format!("{path}/generations");
     let submitted = Instant::now();
-    let answer = if matches!(operation, Operation::QaRace) {
-      self
-        .race(&generate, &mut body, &request_id, metrics)
-        .await?
-    } else {
-      self.accept(&generate, &body, &request_id, metrics).await?
-    };
-    let (mut stream, mut snapshot) = match stream {
-      Some(stream) => (stream, initial),
-      None => {
-        sse::open(
-          &self.session,
-          &format!("{path}/events"),
-          Some(initial.seq),
-          config.http_timeout,
-          metrics,
-        )
-        .await?
-      }
-    };
-    if snapshot.session_id() != Some(id.as_str()) {
-      return Err("SSE_SESSION_MISMATCH".into());
-    }
+    let answer = self.accept(&generate, &body, &request_id, metrics).await?;
+    let (mut stream, mut snapshot) = (stream, initial);
     let terminal = Self::qa_terminal(
       &mut stream,
       &mut snapshot,
       &answer,
       submitted,
       config,
-      operation,
       metrics,
     )
     .await?;
@@ -471,11 +358,6 @@ impl User {
         let messages = body["messages"]
           .as_array()
           .ok_or("MISSING_FIELD:messages")?;
-        let expected_status = if matches!(operation, Operation::QaFailure) {
-          "FAILED"
-        } else {
-          "COMPLETED"
-        };
         let answers = messages
           .iter()
           .filter(|message| message["role"] == "ASSISTANT")
@@ -485,30 +367,19 @@ impl User {
         }
         let response = answers[turns as usize];
         equal_field(response, "messageId", &answer)?;
-        equal_field(response, "status", expected_status)?;
-        if expected_status == "COMPLETED" {
-          let content = field(response, "content")?;
-          if terminal.content != content {
-            return Err("SSE_READBACK_CONTENT_MISMATCH".into());
-          }
-          if terminal.thinking != response["thinking"].as_str().unwrap_or_default() {
-            return Err("SSE_READBACK_THINKING_MISMATCH".into());
-          }
-        } else if field(response, "failureCode")?
-          != config
-            .expected_qa_failure_code
-            .as_deref()
-            .unwrap_or_default()
-        {
-          return Err("SSE_READBACK_FAILURE_MISMATCH".into());
+        equal_field(response, "status", "COMPLETED")?;
+        let content = field(response, "content")?;
+        if terminal.content != content {
+          return Err("SSE_READBACK_CONTENT_MISMATCH".into());
         }
-        if matches!(operation, Operation::Qa | Operation::PracticeQa) {
-          equal_field(&body, "tailAnswerVersionId", &answer)?;
+        if terminal.thinking != response["thinking"].as_str().unwrap_or_default() {
+          return Err("SSE_READBACK_THINKING_MISMATCH".into());
         }
+        equal_field(&body, "tailAnswerVersionId", &answer)?;
         Ok(field(&body, "historyRevision")?.to_owned())
       })
       .await?;
-    if matches!(operation, Operation::Qa) && turns + 1 < config.qa_turns {
+    if turns + 1 < config.qa_turns {
       *self.conversation.lock().unwrap() = Some(Conversation {
         id,
         revision,
@@ -519,33 +390,6 @@ impl User {
       });
     }
     Ok(())
-  }
-
-  async fn race(
-    &self,
-    path: &str,
-    body: &mut Value,
-    id: &str,
-    metrics: &Metrics,
-  ) -> Outcome<String> {
-    let (left, right) = tokio::join!(
-      self.accept(path, body, id, metrics),
-      self.accept(path, body, id, metrics),
-    );
-    let answer = left?;
-    if answer != right? {
-      return Err("QA_RACE_DIFFERENT_ANSWERS".into());
-    }
-    body["text"] = include_str!("../../resources/prompts/conflict.txt")
-      .trim()
-      .into();
-    let request = self.session.request(Method::POST, path).json(body);
-    self
-      .checked("qa_request_id_conflict", request, 409, metrics, |data| {
-        equal_field(&data, "code", "REQUEST_ID_REUSED")
-      })
-      .await?;
-    Ok(answer)
   }
 
   async fn accept(&self, path: &str, body: &Value, id: &str, metrics: &Metrics) -> Outcome<String> {
@@ -564,30 +408,11 @@ impl User {
     answer: &str,
     submitted: Instant,
     config: &Workload,
-    operation: Operation,
     metrics: &Metrics,
   ) -> Outcome<Terminal> {
-    let reconnect = matches!(operation, Operation::QaReconnect);
-    let terminal = if reconnect {
-      snapshot.recovered_terminal(answer, submitted)
-    } else {
-      None
-    };
-    let result = match terminal {
-      Some(terminal) => {
-        metrics.record(
-          "qa_terminal_recovered_from_snapshot",
-          terminal.duration,
-          &terminal.result,
-        );
-        Ok(terminal)
-      }
-      None => {
-        stream
-          .terminal(answer, snapshot, submitted, config.qa_timeout)
-          .await
-      }
-    };
+    let result = stream
+      .terminal(answer, snapshot, submitted, config.qa_timeout)
+      .await;
     let mut terminal = match result {
       Ok(terminal) => terminal,
       Err(error) => {
@@ -597,15 +422,6 @@ impl User {
       }
     };
     let result = std::mem::replace(&mut terminal.result, Ok(()));
-    let result = if matches!(operation, Operation::QaFailure) {
-      match (result, config.expected_qa_failure_code.as_deref()) {
-        (Err(actual), Some(expected)) if actual == format!("QA_FAILED:{expected}") => Ok(()),
-        (Err(actual), _) => Err(actual),
-        (Ok(()), _) => Err("QA_UNEXPECTED_COMPLETION".into()),
-      }
-    } else {
-      result
-    };
     metrics.record("qa_terminal", terminal.duration, &result);
     if let Some(log) = &config.delivery
       && result.is_ok()
@@ -615,7 +431,7 @@ impl User {
     }
     if let Some(elapsed) = terminal.first_content {
       metrics.record("qa_first_content", elapsed, &Ok(()));
-    } else if result.is_ok() && !reconnect && !matches!(operation, Operation::QaFailure) {
+    } else if result.is_ok() {
       metrics.record(
         "qa_first_content",
         terminal.duration,
@@ -664,11 +480,6 @@ impl User {
 }
 
 impl Workload {
-  // Rotate paper and question choices when user counts are multiples of the course count.
-  fn practice_variant(&self, index: u64) -> u64 {
-    (index + index / self.keywords.len() as u64) % 4
-  }
-
   pub fn keyword(&self, index: u64) -> &str {
     &self.keywords[(index % self.keywords.len() as u64) as usize]
   }

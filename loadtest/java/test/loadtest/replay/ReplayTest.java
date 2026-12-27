@@ -24,13 +24,12 @@ public final class ReplayTest {
     public static void main(String[] args) {
         generation();
         embeddingAndRerank();
-        faults();
         recorder();
         System.out.println("Replay tests passed");
     }
 
     private static void generation() {
-        var replay = replay("none", 1);
+        var replay = ReplayProvider.fromClasspath(MODEL);
         var evidence = Message.user("<context version=\"v\"><rag_context version=\"v\">"
                 + "<allowed_citation_numbers>3,4</allowed_citation_numbers></rag_context></context>");
         var request = new GenerationRequest(List.of(Message.system("Answer the question"), evidence,
@@ -61,7 +60,7 @@ public final class ReplayTest {
     }
 
     private static void embeddingAndRerank() {
-        var replay = replay("none", 1);
+        var replay = ReplayProvider.fromClasspath(MODEL);
         var request = new TextEmbeddingModel.Request(List.of(Recorder.PRIMARY_DOCUMENT, Recorder.CONTROL_DOCUMENT),
                 TextEmbeddingModel.TextType.DOCUMENT, MODEL, 1024);
         var document = replay.embed(request);
@@ -79,56 +78,6 @@ public final class ReplayTest {
                 List.of("图书馆借阅通知", Recorder.PRIMARY_DOCUMENT, Recorder.CONTROL_DOCUMENT), 2));
         check(rank.items().size() == 2 && rank.items().getFirst().index() == 1
                 && rank.usage().totalTokens() > 0, "rank shape and relevance");
-    }
-
-    private static void faults() {
-        var request = question("Answer the question");
-        var limited = replay("rate-limit", 2);
-        limited.stream(request, delta -> { });
-        try {
-            limited.stream(request, delta -> { throw new AssertionError("early payload"); });
-            throw new AssertionError("missing 429");
-        } catch (GenerationProvider.CallFailure failure) {
-            check(failure.httpStatusCode() == 429 && failure.retryable() && !failure.unknownOutcome(), "429");
-        }
-        check(limited.injectionCount() == 1, "only injected attempts count");
-        for (String fault : List.of("generation-timeout", "mid-stream")) {
-            var provider = replay(fault, 1);
-            var deltas = new ArrayList<GenerationDelta>();
-            try {
-                provider.stream(request, deltas::add);
-                throw new AssertionError("missing timeout");
-            } catch (GenerationProvider.CallFailure failure) {
-                check(failure.sent() && failure.unknownOutcome() && !failure.retryable()
-                        && provider.injectionCount() == 1
-                        && deltas.size() == (fault.equals("mid-stream") ? 1 : 0), "timeout outcomes");
-                if (fault.equals("mid-stream")) {
-                    var first = ReplayProfile.load().answer().chunks().stream().filter(c -> !c.text().isEmpty())
-                            .findFirst().orElseThrow();
-                    check(failure.providerRequestId() != null && failure.usage().equals(first.usage())
-                            && failure.errorCode().equals("GENERATION_IDLE_TIMEOUT")
-                            && failure.usage().outputTokens() < ReplayProfile.load().answer().usage().outputTokens(),
-                            "only observed usage is billed");
-                } else {
-                    check(failure.providerRequestId() == null && !failure.usage().hasReportedUsage()
-                            && failure.errorCode().equals("GENERATION_FIRST_RESPONSE_TIMEOUT"), "timeout before first frame");
-                }
-            }
-        }
-        try {
-            replay("embedding-unavailable", 1).embed(new TextEmbeddingModel.Request(List.of(Recorder.QUESTION),
-                    TextEmbeddingModel.TextType.QUERY, MODEL, 1024));
-            throw new AssertionError("missing embedding failure");
-        } catch (TextEmbeddingModel.CallFailure failure) {
-            check(failure.sent() && "EMBEDDING_UNAVAILABLE".equals(failure.errorCode()), "embedding failure");
-        }
-        try {
-            replay("rerank-unavailable", 1).rerank(new RerankRequest(MODEL, Recorder.QUESTION,
-                    List.of(Recorder.PRIMARY_DOCUMENT), 1));
-            throw new AssertionError("missing rerank failure");
-        } catch (GenerationProvider.CallFailure failure) {
-            check(failure.httpStatusCode() == 503 && failure.retryable(), "rerank failure");
-        }
     }
 
     private static void recorder() {
@@ -185,10 +134,6 @@ public final class ReplayTest {
 
     private static GenerationRequest question(String system) {
         return new GenerationRequest(List.of(Message.system(system), Message.user(Recorder.QUESTION)), MODEL, 512);
-    }
-
-    private static ReplayProvider replay(String fault, int every) {
-        return ReplayProvider.fromClasspath(MODEL, 0, fault, every, 1);
     }
 
     private static void check(boolean condition, String context) {

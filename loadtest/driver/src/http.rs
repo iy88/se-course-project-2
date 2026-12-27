@@ -78,9 +78,8 @@ pub fn code(raw: Option<&str>) -> &str {
 }
 
 impl Http {
-  pub fn new(base: Url, origin: Option<&str>, timeout: Duration) -> anyhow::Result<Self> {
+  pub fn new(base: Url, timeout: Duration) -> anyhow::Result<Self> {
     let default_origin = base.origin().ascii_serialization();
-    let origin = origin.unwrap_or(&default_origin);
     let client = Client::builder()
       .redirect(reqwest::redirect::Policy::none())
       .connect_timeout(timeout)
@@ -90,7 +89,7 @@ impl Http {
     Ok(Self {
       client,
       base,
-      origin: HeaderValue::from_str(origin)?,
+      origin: HeaderValue::from_str(&default_origin)?,
       timeout,
     })
   }
@@ -167,13 +166,10 @@ impl Session {
     json_reply(response).await
   }
 
-  pub async fn stream(&self, path: &str, last_event_id: Option<u64>) -> Outcome<Response> {
-    let mut request = self
+  pub async fn stream(&self, path: &str) -> Outcome<Response> {
+    let request = self
       .request(Method::GET, path)
       .header(ACCEPT, "text/event-stream");
-    if let Some(id) = last_event_id {
-      request = request.header("Last-Event-ID", id.to_string());
-    }
     let response = request.send().await.map_err(transport)?;
     if response.status().as_u16() != 200 {
       return Err(json_reply(response).await?.error());

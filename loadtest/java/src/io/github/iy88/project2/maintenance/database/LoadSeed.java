@@ -190,7 +190,6 @@ public final class LoadSeed {
                 Files.writeString(directory.resolve("model-attempts.json"), JSON.writeValueAsString(attempts));
                 writeQuotaAudit();
                 writeQaDiagnostics();
-                writePracticeAudit();
                 if (attempts.isEmpty()) throw new IllegalStateException("Missing replay evidence");
                 long restored = 0;
                 for (var row : attempts) {
@@ -205,47 +204,6 @@ public final class LoadSeed {
                     throw new IllegalStateException("Missing historical index calls");
                 }
             }
-        }
-    }
-
-    private void writePracticeAudit() throws Exception {
-        var summary = jdbc.queryForMap("""
-                WITH published AS (
-                    SELECT current_published_content_id AS id FROM public.course WHERE publication_status='PUBLISHED'
-                ), papers AS (
-                    SELECT p.* FROM public.course_practice p JOIN published c ON c.id=p.content_id
-                ), students AS (
-                    SELECT id FROM public.account WHERE email_normalized LIKE 'load-%@example.test'
-                ), practice_qa AS (
-                    SELECT q.course_id, q.section_id, q.origin_snapshot #>> '{practice,questionIndex}' AS question_index
-                    FROM public.qa_session q JOIN students s ON s.id=q.owner_id WHERE q.origin_type='PRACTICE'
-                )
-                SELECT (SELECT count(*) FROM public.course_chapter h JOIN published c ON c.id=h.content_id) AS chapters,
-                       (SELECT count(*) FROM papers WHERE section_id IS NULL) AS course_papers,
-                       (SELECT count(*) FROM papers WHERE section_id IS NOT NULL) AS section_papers,
-                       (SELECT sum(jsonb_array_length(questions)) FROM papers) AS questions,
-                       count(*) AS attempts,
-                       count(DISTINCT p.content_id) AS attempted_courses,
-                       count(DISTINCT p.id) AS attempted_papers,
-                       (SELECT count(DISTINCT course_id) FROM practice_qa) AS qa_courses,
-                       (SELECT count(*) FROM practice_qa WHERE section_id IS NULL AND question_index IS NULL) AS qa_course_papers,
-                       (SELECT count(*) FROM practice_qa WHERE section_id IS NOT NULL AND question_index IS NULL) AS qa_section_papers,
-                       (SELECT count(*) FROM practice_qa WHERE section_id IS NULL AND question_index IS NOT NULL) AS qa_course_questions,
-                       (SELECT count(*) FROM practice_qa WHERE section_id IS NOT NULL AND question_index IS NOT NULL) AS qa_section_questions,
-                       count(*) FILTER (WHERE v.practice_title IS NOT NULL AND NOT v.counts_as_student
-                           AND v.content_id=p.content_id AND v.section_id IS NOT DISTINCT FROM p.section_id) AS matched_visits,
-                       (SELECT count(*) FROM public.practice_mistake WHERE account_id IN (SELECT id FROM students)) AS mistakes,
-                       (SELECT count(*) FROM public.course_favorite WHERE account_id IN (SELECT id FROM students)) AS course_favorites,
-                       (SELECT count(*) FROM public.practice_favorite WHERE account_id IN (SELECT id FROM students)) AS practice_favorites
-                FROM public.practice_attempt a JOIN students s ON s.id=a.account_id
-                JOIN public.course_practice p ON p.id=a.version_id
-                LEFT JOIN public.learning_visit v ON v.account_id=a.account_id AND v.visit_id=a.id
-                """);
-        Files.writeString(directory.resolve("practice-audit.json"), JSON.writeValueAsString(summary));
-        if (!summary.get("attempts").equals(summary.get("matched_visits"))
-                || (long) summary.get("mistakes") + (long) summary.get("course_favorites")
-                        + (long) summary.get("practice_favorites") != 0) {
-            throw new IllegalStateException("Mismatched practice visits or residual personal records");
         }
     }
 

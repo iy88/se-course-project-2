@@ -15,13 +15,13 @@ impl ModelStudy {
   }
 }
 
-pub fn verify(dir: &Path, opts: &crate::Options) -> Result<()> {
+pub fn verify(dir: &Path) -> Result<()> {
   let read = |file: &str| -> Result<Value> {
     Ok(serde_json::from_slice(
       &std::fs::read(dir.join(file)).with_context(|| format!("missing {file}"))?,
     )?)
   };
-  let planned = crate::runtime::profile(opts).context("missing study profile")?;
+  let planned = crate::runtime::profile();
   for worker in ["worker-1", "worker-2"] {
     let profile = read(&format!("study-profile-{worker}.json"))?;
     for key in [
@@ -162,7 +162,20 @@ fn verify_dispatch(
         "unexpected actual permit window for {instance} {key}"
       );
       if stem.ends_with(".CONFIRMED") {
-        for segment in ["AUTHORIZATION", "FINAL_VERIFY", "CONFIRM"] {
+        let remaining = &stats[format!("{stem}.REMAINING")];
+        ensure!(
+          remaining["count"] == row["count"]
+            && remaining["samples"].as_array().is_some_and(|values| values
+              .iter()
+              .all(|value| value.as_u64().is_some_and(|n| n > 0))),
+          "missing or expired post-confirmation deadline for {instance} {stem}"
+        );
+        for segment in [
+          "AUTHORIZATION",
+          "FINAL_VERIFY",
+          "CONFIRM",
+          "OUTBOUND_VERIFY",
+        ] {
           ensure!(
             stats[format!("{stem}.{segment}")]["count"] == row["count"],
             "missing {instance} {stem} {segment} samples"

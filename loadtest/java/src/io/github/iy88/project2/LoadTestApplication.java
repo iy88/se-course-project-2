@@ -69,22 +69,7 @@ public final class LoadTestApplication {
             var environment = context.getEnvironment();
             envFile.applyTo(environment);
             String role = environment.getRequiredProperty("APP_ROLE");
-            var replay = ReplayProvider.fromClasspath(environment.getRequiredProperty("DASHSCOPE_GENERAL_MODEL"),
-                    environment.getProperty("loadtest.replay-speed", Double.class, 1.0),
-                    environment.getProperty("loadtest.replay-fault", "none"),
-                    environment.getProperty("loadtest.replay-fault-every", Integer.class, 1),
-                    environment.getProperty("loadtest.replay-fault-timeout-ms", Integer.class, 1_500));
-            if (!"none".equals(environment.getProperty("loadtest.replay-fault", "none"))) {
-                // Keep file I/O off the measured path. Each JVM writes its own count.
-                Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                    try {
-                        Path counts = run.resolve("injections-" + ProcessHandle.current().pid() + ".json");
-                        Files.writeString(counts, Long.toString(replay.injectionCount()), StandardOpenOption.CREATE_NEW);
-                    } catch (IOException failure) {
-                        System.err.println("Failed to write injection count");
-                    }
-                }));
-            }
+            var replay = ReplayProvider.fromClasspath(environment.getRequiredProperty("DASHSCOPE_GENERAL_MODEL"));
             if (environment.getProperty("loadtest.watch-stdin", Boolean.class, false)) {
                 Thread.ofVirtual().name("loadtest-parent-watch").start(LoadTestApplication::exitOnParentClose);
             }

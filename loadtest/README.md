@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.10
-Version-Datetime: 2026-12-27T10:37:05+08:00
+Version: 0.1.11
+Version-Datetime: 2026-12-27T16:49:30+08:00
 -->
 
 # Project2 接口与异步链路压测
@@ -38,6 +38,14 @@ chmod 600 .env.admin
 ## 单机验收
 
 构建、预检通过后，使用正式应用的模型准入与消费者参数启动一次隔离验收。测试使用原速模型回放，不调用线上模型。
+
+基础验收使用以下命令。
+
+```sh
+./cli run --suite acceptance
+```
+
+需要额外检查连接池、队列、SSE 投递和发送分段时，使用以下命令。两种模式使用相同的账号数、六档计划、应用参数和回放速度。每次执行都会创建独立环境。
 
 ```sh
 ./cli run --suite acceptance --model-study e-combined
@@ -77,12 +85,12 @@ chmod 600 .env.admin
 
 ## 验收核对
 
-1. 核对 `run.json` 和两个 Worker 的生效参数，查看 `acceptance.json` 中的 `failed_checks`。进一步检查 `budget.json` 的耗时、`drain.json` 的排空状态、`audit.json` 的额度审计和 `status.json` 的运行与清理结果。
+1. 核对 `run.json` 中的启动参数，查看 `acceptance.json` 中的 `failed_checks`。进一步检查 `budget.json` 的耗时、`drain.json` 的排空状态、`audit.json` 的额度审计和 `status.json` 的运行与清理结果。
 2. `outbox.jsonl` 每约 5 秒记录各路由待发、到期、最老到期等待、确认和重试。总待发包含未来定时任务。`qa_stages` 记录阶段及模型任务状态与最老在途年龄，`qa_titles` 记录未完成标题数及最老等待时间。
 3. `qa-diagnostics.json` 记录阶段结果、阶段创建至首次发送和最后一次回执的耗时、首轮成功回答的标题状态及写回耗时。`qa-audit.json` 汇总两个 Worker 的准入统计，核对每个成功首轮恰有一次标题发送、可对应的成功回执和正确的会话写回。缺报告、少写、重发、未完成均失败。`waited` 按等待过的调用计数，同一调用可经历多种 `wait.*` 原因，不能直接相加。`wait_ms` 是各调用等待时间之和。控制器还核对逐次费用和账号的五小时、七日窗口。
 4. [回执核对规则](../docs/design/detailed-design/key-designs/接口与异步链路压测.md#单机混合验收)按启动前保存的调用 ID 区分教学种子历史索引，其他成功调用须有回放回执。排空导出失败直接计入验收失败。只分享脱敏统计。
 
-`study-profile-worker-*.json` 保存两个 Worker 的 19 项生效值。`study-dispatch-*.json` 按进程、模型用途和出站结果保存许可窗口与分段耗时，单位为微秒。按用途和结果分别核对实际许可窗口、总数和是否截断，合并同一分段的原始样本后计算分位数。确认、过期和拒绝分开统计，不对各进程的分位数取平均。`study-audit.json` 还核对学生调用的发送截止、许可失效时间、账号预留和发送记录。
+基础验收保留准入、应用内发送计时、进程、Outbox、问答、标题和额度核对。启用附加观测后，`study-profile-worker-*.json` 保存两个 Worker 的 19 项生效值。`study-dispatch-*.json` 按进程、模型用途和出站结果保存许可窗口与分段耗时，单位为微秒。按用途和结果分别核对实际许可窗口、总数和是否截断，合并同一分段的原始样本后计算分位数。确认、过期和拒绝分开统计，不对各进程的分位数取平均。成功样本须有提交后的 Redis 复核记录和正的窗口余量。`study-audit.json` 还核对学生调用的发送截止、许可失效时间、账号预留和发送记录。
 
 ## 隔离、报告与恢复
 
