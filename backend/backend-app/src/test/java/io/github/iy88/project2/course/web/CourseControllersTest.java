@@ -6,8 +6,11 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -21,6 +24,7 @@ import io.github.iy88.project2.course.CourseMaintenanceService;
 import io.github.iy88.project2.course.CourseReadService;
 import io.github.iy88.project2.course.CourseReviewService;
 import io.github.iy88.project2.course.CourseViews;
+import io.github.iy88.project2.course.MistakeNotebook;
 import io.github.iy88.project2.http.ApiAccess;
 import io.github.iy88.project2.http.ApiErrorAdvice;
 import io.github.iy88.project2.http.ApiFailure;
@@ -103,6 +107,32 @@ class CourseControllersTest {
         assertThatThrownBy(() -> controller.listMine(identity, null, 1, 101))
                 .isInstanceOfSatisfying(ApiFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("INVALID_REQUEST"));
+    }
+
+    @Test
+    void reviewQueueAcceptsPracticeOnlyFilter() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(new CourseReviewController(reviews, authoring, limits)).build();
+        when(reviews.queue("PRACTICE_UPDATE", "OPEN", 1, 20))
+                .thenReturn(new CourseViews.ReviewQueuePage(List.of(), 1, 20, 0));
+        mvc.perform(get("/api/v1/admin/course-review-requests")
+                        .param("type", "PRACTICE_UPDATE").param("status", "OPEN"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
+        verify(reviews).queue("PRACTICE_UPDATE", "OPEN", 1, 20);
+    }
+
+    @Test
+    void repeatedMistakeRemovalReturnsTheRequestedIdForTheCaller() throws Exception {
+        var notebook = mock(MistakeNotebook.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new MistakeController(notebook, limits)).build();
+        UUID mistakeId = UUID.randomUUID();
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(delete("/api/v1/me/mistakes/{mistakeId}", mistakeId)
+                            .requestAttr(ApiAccess.IDENTITY, identity))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.mistakeId").value(mistakeId.toString()));
+        }
+        verify(notebook, times(2)).remove(identity.accountId(), mistakeId);
     }
 
     @Test

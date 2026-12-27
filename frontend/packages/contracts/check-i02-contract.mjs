@@ -211,6 +211,20 @@ for (const path of [
   assert.equal(spec.paths[path].post.responses["403"].$ref, "#/components/responses/Forbidden");
 }
 
+const reviewFilter = operationParameter(spec.paths["/admin/course-review-requests"].get, "type");
+assert.equal(reviewFilter.in, "query");
+const submissionTypes = spec.components.schemas.CourseReviewSubmission.properties.type.enum;
+assert.ok(submissionTypes.includes("PRACTICE_UPDATE"));
+for (const type of [...submissionTypes, "OFFLINE"]) {
+  assert.ok(matches(reviewFilter.schema, type), `Cannot filter course reviews by ${type}`);
+}
+
+const removeMistake = spec.paths["/me/mistakes/{mistakeId}"].delete;
+assert.ok(removeMistake.responses[200]);
+for (const status of [404, 409, 422]) {
+  assert.equal(removeMistake.responses[status], undefined);
+}
+
 const publicCourseTags = spec.paths["/public/course-tags"].get;
 assert.deepEqual(publicCourseTags.security, []);
 assert.deepEqual(

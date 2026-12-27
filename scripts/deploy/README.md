@@ -26,6 +26,7 @@
 - `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT` 写在 `/etc/project2/application.env`，必须分别填入 1 至 8 的整数，样例各设 2。Scheduler 固定一个，不提供数量开关。端口按实例序号分配：API 使用 `18180` 起、Worker 使用 `18280` 起、Scheduler 使用 `18380`，最大到 `18187`／`18287`，不能与其它服务重叠。
 - 每个进程由 systemd 设置 `APP_ROLE` 和该实例唯一的 `APP_BACKEND_PORT`；`application.env` 只保存应用配置，不写 `APP_ROLE`。systemd 进程环境优先于环境文件中的 `APP_BACKEND_PORT`。
 - 稳定运行时全部实例共用同一个发布目录和同一个 `backend/backend-app.jar`。健康检查统一为回环 `http://127.0.0.1:<port>/readyz`，要求 `status=UP`；只有 API 端口进入 Nginx `project2_api` 上游。
+- 正式和教学环境的[发布预检](activate-release.py)都要求 `maintenance.env` 与 `application.env` 逐项填写相同的 `APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT`、`APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT` 和 `APP_LLM_QUOTA_PRICING_VERSION`。任一项缺失或不一致时停止发布。
 
 ### 单机 20 vCPU、16 GiB 预设
 
@@ -58,7 +59,7 @@
 
 单分片下，双 Worker 共有 16 个规划与正文消费者、2 个标题消费者。标题队列为 `project2.task.qa.title.0`。规划、正文和标题共享生成模型的 16 个在途名额和每分钟 500 万 Token，标题同时最多占用 1 个。重排和向量各自独立准入，按[生产部署指南](../../docs/生产部署指南.md)核对配置。Scheduler 每路最多读取 40 条 Outbox 消息，每个发布窗口最多 32 条在途。
 
-发布前检查 `MODEL_SEND_WINDOW_MS`、`RERANK_SEND_WINDOW_MS`、`EMBEDDING_SEND_WINDOW_MS`，按顺序对应生成、重排和向量。三项均为正整数，样例各为 5,000 毫秒。核对三路模型标识、五项 Token 费率和两个初始额度。计价版本及费率在所有角色间保持一致。
+发布前检查 `MODEL_SEND_WINDOW_MS`、`RERANK_SEND_WINDOW_MS`、`EMBEDDING_SEND_WINDOW_MS`，按顺序对应生成、重排和向量。三项均为正整数，样例各为 5,000 毫秒。三路模型标识和五项 Token 费率由各角色共用的 `application.env` 提供。
 
 样例的 `MODEL_MAX_ATTEMPTS=2` 包含首次执行，保护条件允许时最多补一次。已提交可见输出、结果未知或标题进入发送状态后不自动重发。供应商返回 429 时，同一模型的实例共享退避状态。
 
@@ -164,9 +165,7 @@
 
 ## 教学演示数据
 
-`maintenance.env` 与 `application.env` 中的 `APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT`、`APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT` 和 `APP_LLM_QUOTA_PRICING_VERSION` 必须逐项一致。`db seed` 从维护配置读取初始额度及计价版本。部署预检拒绝缺项或配置不一致。
-
-教学环境需要演示数据时，在初始化完成后、启动服务前，由运维使用同一份维护 JAR 执行 `db seed`。Jenkins 不执行 seed。正式环境按[首次初始化与账号](../../docs/生产部署指南.md#4-首次初始化与账号)创建管理员邀请。
+教学环境需要演示数据时，在初始化完成后、启动服务前，由运维使用同一份维护 JAR 执行 `db seed`。策略表为空时，`db seed` 从维护配置读取初始额度和计价版本并写入策略表。Jenkins 不执行 seed。正式环境按[首次初始化与账号](../../docs/生产部署指南.md#4-首次初始化与账号)创建管理员邀请。
 
 执行前核对维护配置中的数据库、拓扑版本和专属 `OSS_PREFIX`。确认资料桶 `OSS_MATERIAL_BUCKET` 和问答附件桶 `OSS_QA_BUCKET` 均与应用配置一致，维护账号能在两个桶的演示对象前缀下查询对象元数据（HEAD）和上传文件（PUT）。提前为维护账号建立可写的私有输出目录，权限 0700。生成的凭据清单仅该账号可读，权限 0600。
 
@@ -180,7 +179,7 @@ sudo -u project2-maintenance /opt/project2/java/bin/java -jar /path/to/maintenan
 
 维护工具先准备提取结果，将资料原件和课程封面上传到资料桶，将演示问答附件上传到问答附件桶。随后在单笔 PostgreSQL 事务中写入账号、课程及其封面引用、资料、审核记录、冻结摘要和待执行索引任务，并重放[问答样例](../../backend/maintenance/src/main/resources/demo/qa/README.md)及模型调用记录。数据库写入失败时整笔事务回滚，已上传的 OSS 对象保留。重跑会按确定性对象键复用符合要求的文件，已完成初始化的演示账号保留首次凭据。
 
-命令成功后再构建并发布。等待 Worker 完成课程与资料的索引核验和联合发布。用示例学生账号搜索“城市热岛”并打开各节资料，再从历史会话打开章节首问的有效 PDF 和图片附件，分别验证两个桶的读取。切换教师和管理员查看事项与通知。
+命令成功后再构建并发布。等待 Worker 完成课程与资料的索引核验和联合发布。用示例学生账号搜索《概率论基础》，打开「样本空间与事件运算」中的图片和 PDF，验证资料桶读取。再从历史会话「校园气温记录与期望温差」打开首问的 PDF 和图片附件，验证问答桶读取。切换教师和管理员查看事项与通知。
 
 ## 发布预检、切换与冒烟
 
