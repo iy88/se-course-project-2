@@ -113,17 +113,18 @@ async function waitFor(predicate, message, timeoutMs = 2000) {
   throw new Error("Timed out waiting for " + message);
 }
 
-test("parseBackendPorts handles lists, fallback, and invalid input", () => {
+test("parseBackendPorts requires an explicit list for one or more APIs", () => {
   assert.deepEqual(parseBackendPorts({ APP_BACKEND_PORTS: "18080, 18081" }), [18080, 18081]);
   assert.deepEqual(
     parseBackendPorts({ APP_BACKEND_PORTS: "18080,18081", APP_BACKEND_PORT: "9000" }),
     [18080, 18081],
   );
-  assert.deepEqual(parseBackendPorts({ APP_BACKEND_PORT: "8080" }), [8080]);
+  assert.deepEqual(parseBackendPorts({ APP_BACKEND_PORTS: "8080" }), [8080]);
+  assert.throws(() => parseBackendPorts({ APP_BACKEND_PORT: "8080" }), /APP_BACKEND_PORTS/);
   for (const ports of ["", " ", "0", "65536", "abc", "18080,", ",18080", "18080,18080"]) {
     assert.throws(() => parseBackendPorts({ APP_BACKEND_PORTS: ports }), /APP_BACKEND_PORTS/);
   }
-  assert.throws(() => parseBackendPorts({}), /APP_BACKEND_PORT must be an integer/);
+  assert.throws(() => parseBackendPorts({}), /APP_BACKEND_PORTS must list ports/);
 });
 
 test("proxy round-robins both APIs, polls health, and preserves host and bodies", async () => {

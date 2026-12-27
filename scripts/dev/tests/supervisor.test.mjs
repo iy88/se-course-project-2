@@ -73,7 +73,7 @@ writeFileSync(
     host,
     port,
     pid: process.pid,
-    backendPort: process.env.APP_BACKEND_PORT,
+    backendPort: process.env.APP_BACKEND_PORT ?? null,
     backendPorts: process.env.APP_BACKEND_PORTS,
     appRole: process.env.APP_ROLE ?? null,
   }),
@@ -334,8 +334,8 @@ test("start runs 2+2+1 with identifiable status and stop reaps process trees", a
         ])
         .sort(),
       [
-        ["admin-web", basePort + 6, String(basePort), basePort + "," + (basePort + 1), null],
-        ["user-web", basePort + 5, String(basePort), basePort + "," + (basePort + 1), null],
+        ["admin-web", basePort + 6, null, basePort + "," + (basePort + 1), null],
+        ["user-web", basePort + 5, null, basePort + "," + (basePort + 1), null],
       ],
     );
 
@@ -410,7 +410,7 @@ test("instance counts can be adjusted through the process environment", async ()
       ],
     );
     for (const spa of spaRecords(records)) {
-      assert.equal(spa.backendPort, String(basePort));
+      assert.equal(spa.backendPort, null);
       assert.equal(spa.backendPorts, String(basePort));
     }
     const status = await runCommand(fixture, baseEnv(fixture), ["status"]);

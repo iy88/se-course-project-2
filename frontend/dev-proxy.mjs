@@ -17,23 +17,20 @@ function integerPort(name, value) {
 }
 
 export function parseBackendPorts(env = process.env) {
-  if (env.APP_BACKEND_PORTS !== undefined) {
-    const raw = env.APP_BACKEND_PORTS;
-    if (typeof raw !== "string" || !raw.trim()) {
+  const raw = env.APP_BACKEND_PORTS;
+  if (typeof raw !== "string" || !raw.trim()) {
+    throw new Error("APP_BACKEND_PORTS must list ports from 1 to 65535");
+  }
+  const ports = raw.split(",").map((entry) => {
+    if (!entry.trim()) {
       throw new Error("APP_BACKEND_PORTS must list ports from 1 to 65535");
     }
-    const ports = raw.split(",").map((entry) => {
-      if (!entry.trim()) {
-        throw new Error("APP_BACKEND_PORTS must list ports from 1 to 65535");
-      }
-      return integerPort("APP_BACKEND_PORTS", entry);
-    });
-    if (new Set(ports).size !== ports.length) {
-      throw new Error("APP_BACKEND_PORTS must not repeat a port");
-    }
-    return ports;
+    return integerPort("APP_BACKEND_PORTS", entry);
+  });
+  if (new Set(ports).size !== ports.length) {
+    throw new Error("APP_BACKEND_PORTS must not repeat a port");
   }
-  return [integerPort("APP_BACKEND_PORT", env.APP_BACKEND_PORT)];
+  return ports;
 }
 
 function requestHeaders(req) {

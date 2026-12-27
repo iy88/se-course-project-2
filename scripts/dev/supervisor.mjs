@@ -73,7 +73,7 @@ function createServices(settings, envFile) {
   }));
   const spaEnvironment = { ...process.env };
   delete spaEnvironment.APP_ROLE;
-  delete spaEnvironment.APP_BACKEND_PORTS;
+  delete spaEnvironment.APP_BACKEND_PORT;
   const spaServices = Object.entries(spaPorts).map(([name, port]) => ({
     name,
     cwd: resolve(root, "frontend/apps", name),
@@ -85,7 +85,6 @@ function createServices(settings, envFile) {
       ...spaEnvironment,
       PROJECT2_DEV_HOST: host,
       PROJECT2_DEV_PORT: String(port),
-      APP_BACKEND_PORT: String(apiPorts[0]),
       APP_BACKEND_PORTS: apiPorts.join(","),
     },
   }));
