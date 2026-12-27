@@ -19,6 +19,8 @@ Lucene 本地索引、`IndexWriter`、`SearcherManager`、本地索引卷和 pgv
 
 每个全库 `embeddingGeneration` 使用独立索引，名称为 `ELASTICSEARCH_INDEX_PREFIX + embeddingGeneration`，例如部署前缀 `rag-chunks-gdev-` 与代次键 `g<generation-key>` 组成 `rag-chunks-gdev-g<generation-key>`。索引映射设置 `dynamic: strict`，首版可使用 1 primary shard、0 replica。
 
+空库还没有可加行锁的代次。多个 Worker 首次[登记向量代次](../../../../backend/search/src/main/java/io/github/iy88/project2/search/index/IndexGenerationStore.java)时，在写入前取得 `search_embedding_generation` 的 `SHARE ROW EXCLUSIVE` 表锁。登记后重新读取活动代次，仅在仍无活动代次时激活当前配置。并发登记的不同代次保持待切换状态。部署目标登记和修复也先取得同一把锁，锁随事务结束释放，事务内不访问 Elasticsearch。已生效的配置只读活动代次并核对索引前缀。
+
 | 字段 | 类型或配置 | 用途 |
 |---|---|---|
 | `document_kind` | `keyword` | `COURSE_METADATA`、`COURSE_OUTLINE`、`SECTION_BODY`、`MATERIAL` 或 `manifest`；召回按查询场景限定文档种类 |

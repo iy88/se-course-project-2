@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.46
-Version-Datetime: 2026-12-26T23:53:36+08:00
+Version: 0.1.47
+Version-Datetime: 2026-12-27T10:37:05+08:00
 -->
 
 # 课笺（Kejian）
@@ -112,8 +112,7 @@ Version-Datetime: 2026-12-26T23:53:36+08:00
 
 ## 相关文档
 
-<a id="用选课系统演示推荐和知识网络"></a>
-
 - [完整课堂演示](docs/开发指南.md#完整课堂演示) · [推荐与知识网络演示](docs/开发指南.md#课程章节与知识网络) · [问答示例与附件](backend/maintenance/src/main/resources/demo/qa/README.md)
 - [开发指南与 Windows 启动方式](docs/开发指南.md) · [数据库与示例数据](docs/开发指南.md#本地-postgresqlredis-和示例数据) · [统一重置](docs/开发指南.md#统一重置-postgresqlrabbitmqredisoss-和-elasticsearch)
 - [需求规格说明书](docs/需求规格说明书.md) · [设计基线索引](docs/design/基线索引.md) · [共享 API](docs/开发指南.md#sk-05-共享-api) · [质量门禁](docs/开发指南.md#sk-06-质量门禁) · [生产部署指南](docs/生产部署指南.md)
+- [本地性能汇总](docs/design/evidence/本地性能验证.md) · [压测明细](docs/design/evidence/loadtest/测试报告.md) · [复现命令](loadtest/README.md)

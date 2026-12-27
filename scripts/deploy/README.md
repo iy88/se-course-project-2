@@ -17,19 +17,19 @@
 
 同一个发布包里的 `backend/backend-app.jar` 按角色启动，角色由 systemd 进程环境 `APP_ROLE` 提供。
 
-| 角色 | systemd 模板 | 默认实例数 | 回环端口 | 说明 |
+| 角色 | systemd 模板 | 样例实例数 | 回环端口 | 说明 |
 | --- | --- | --- | --- | --- |
 | API | `project2-api@.service` | 2 | `18180`、`18181` | 唯一对外提供业务 API，由 Nginx 上游负载均衡 |
 | Worker | `project2-worker@.service` | 2 | `18280`、`18281` | 独占异步任务消费；只在本机回环开放健康检查 |
 | Scheduler | `project2-scheduler@.service` | 1（固定） | `18380` | 独占 Spring 定时和数据库锁；只在本机回环开放健康检查 |
 
-- `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT` 写在 `/etc/project2/application.env`，默认均为 2，可分别调整为 1 至 8；Scheduler 固定一个，不提供数量开关。端口按实例序号分配：API 使用 `18180` 起、Worker 使用 `18280` 起、Scheduler 使用 `18380`，最大到 `18187`／`18287`，不能与其它服务重叠。
+- `API_INSTANCE_COUNT`、`WORKER_INSTANCE_COUNT` 写在 `/etc/project2/application.env`，必须分别填入 1 至 8 的整数，样例各设 2。Scheduler 固定一个，不提供数量开关。端口按实例序号分配：API 使用 `18180` 起、Worker 使用 `18280` 起、Scheduler 使用 `18380`，最大到 `18187`／`18287`，不能与其它服务重叠。
 - 每个进程由 systemd 设置 `APP_ROLE` 和该实例唯一的 `APP_BACKEND_PORT`；`application.env` 只保存应用配置，不写 `APP_ROLE`。systemd 进程环境优先于环境文件中的 `APP_BACKEND_PORT`。
 - 稳定运行时全部实例共用同一个发布目录和同一个 `backend/backend-app.jar`。健康检查统一为回环 `http://127.0.0.1:<port>/readyz`，要求 `status=UP`；只有 API 端口进入 Nginx `project2_api` 上游。
 
 ### 单机 20 vCPU、16 GiB 预设
 
-以下为容量估算示例。请按可用资源和实际实例数调整。JVM 参数在 systemd 模板中，连接池和队列参数见 [生产样例](../../backend/.env.prod.example)。压测使用的机器和模型回放条件见[实测报告](../../docs/design/evidence/loadtest/问答链路优化.md#测试范围)。
+以下为容量估算示例。请按可用资源和实际实例数调整。JVM 参数在 systemd 模板中，连接池和队列参数见 [生产样例](../../backend/.env.prod.example)。压测使用的机器和模型回放条件见[实测报告](../../docs/design/evidence/loadtest/测试报告.md#测试范围)。
 
 | 角色 | 实例数 | 单实例堆上限 | ActiveProcessorCount | 单实例数据库连接上限 |
 | --- | ---: | ---: | ---: | ---: |
@@ -37,7 +37,7 @@
 | Worker | 2 | 1792 MiB | 5 | 22 |
 | Scheduler | 1 | 768 MiB | 2 | 8 |
 
-五个 JVM 堆上限合计 6.25 GiB。线程栈、直接内存、元空间、操作系统和同机中间件另占内存。ActiveProcessorCount 用于 JVM 线程池等并行度计算，不绑定 CPU。应用池合计最多 84 个连接，另须为维护、迁移及其他客户端保留 PostgreSQL 连接。样例显式设置了各角色的连接池上限，优先于通用的 `DATABASE_POOL_MAX_SIZE`。
+五个 JVM 堆上限合计 6.25 GiB。线程栈、直接内存、元空间、操作系统和同机中间件另占内存。ActiveProcessorCount 用于 JVM 线程池等并行度计算，不绑定 CPU。应用池合计最多 84 个连接，另须为维护、迁移及其他客户端保留 PostgreSQL 连接。分别填写 `API_DATABASE_POOL_MAX_SIZE`、`WORKER_DATABASE_POOL_MAX_SIZE` 和 `SCHEDULER_DATABASE_POOL_MAX_SIZE`。每个 API 的 `QA_SSE_MAX_CONCURRENT_READS` 为 2，须给其他请求至少留两个连接。
 
 以下按生产样例的单个问答分片、每个 Worker 启用全部工作订阅计算。队列分组见[公共运行时](../../docs/design/detailed-design/interfaces/公共运行时.md)。
 
@@ -48,19 +48,21 @@
 | 站内通知 | 1 | 3 | 4 |
 | 访问统计 | 1 | 1 | 4 |
 | 资料提取、运行恢复、问答附件清理 | 3 | 1 | 1 |
-| 问答编排与超时、查询向量化、重排、完成回执 | 5 | 1 | 1 |
-| 模型规划与正文生成 | 1 | 2 | 1 |
+| 问答编排与超时、查询向量化、重排、完成回执 | 5 | 2 | 1 |
+| 模型规划与正文生成 | 1 | 8 | 1 |
 | 会话标题 | 1 | 1 | 1 |
 | 问题受理统计 | 1 | 1 | 1 |
 | 语义事件与四个语义任务分片 | 5 | 1 | 1 |
 
-每个 Worker 对 26 条工作队列配置 37 个消费者。各队列的消费者数乘以预取数再求和，得到每个 Worker 101 条未确认投递的配置上限。语义队列在多个 Worker 之间采用单活消费，备用消费者不同时处理消息。两条隔离队列不计入工作订阅。[发布契约](release-contract.json)列出的 27 条必备队列包含 `project2.dead.semantic`，不含 `project2.dead.quarantine`。
+每个 Worker 对 26 条工作队列配置 48 个消费者。各队列的消费者数乘以预取数再求和，得到每个 Worker 112 条未确认投递的配置上限。语义队列在多个 Worker 之间采用单活消费，备用消费者不同时处理消息。两条隔离队列不计入工作订阅。[发布契约](release-contract.json)列出的 27 条必备队列包含 `project2.dead.semantic`，不含 `project2.dead.quarantine`。
 
-单分片下，双 Worker 共有 4 个规划与正文消费者、2 个标题消费者。标题队列为 `project2.task.qa.title.0`。同组模型共用 4 个在途名额，标题同时最多占用 1 个。Scheduler 每路最多读取 40 条 Outbox 消息，每个发布窗口最多 32 条在途。
+单分片下，双 Worker 共有 16 个规划与正文消费者、2 个标题消费者。标题队列为 `project2.task.qa.title.0`。规划、正文和标题共享生成模型的 16 个在途名额和每分钟 500 万 Token，标题同时最多占用 1 个。重排和向量各自独立准入，按[生产部署指南](../../docs/生产部署指南.md)核对配置。Scheduler 每路最多读取 40 条 Outbox 消息，每个发布窗口最多 32 条在途。
 
-样例的 `MODEL_MAX_ATTEMPTS=2` 包含首次执行，保护条件允许时最多补一次。已提交可见输出、结果未知或标题进入发送状态后不自动重发。压测验收将次数锁为 1，单独用[限流故障注入](../../loadtest/README.md#供应商限流与恢复)验证恢复。
+发布前检查 `MODEL_SEND_WINDOW_MS`、`RERANK_SEND_WINDOW_MS`、`EMBEDDING_SEND_WINDOW_MS`，按顺序对应生成、重排和向量。三项均为正整数，样例各为 5,000 毫秒。核对三路模型标识、五项 Token 费率和两个初始额度。计价版本及费率在所有角色间保持一致。
 
-问答分片数每增加 1，工作队列增加 8 条。按表中并发与预取值，每个 Worker 增加 9 个消费者和 9 条预取额度。调整分片时同步核对生产者、消费者、拓扑及发布和排空清单。
+样例的 `MODEL_MAX_ATTEMPTS=2` 包含首次执行，保护条件允许时最多补一次。已提交可见输出、结果未知或标题进入发送状态后不自动重发。供应商返回 429 时，同一模型的实例共享退避状态。
+
+问答分片数每增加 1，工作队列增加 8 条。按表中并发与预取值，每个 Worker 增加 20 个消费者和 20 条预取额度。调整分片时同步核对生产者、消费者、拓扑及发布和排空清单。
 
 这些值是容量规划起点。增加实例或并发前，按实例数重算堆、连接及预取总量，在代表性负载下检查进程常驻内存、GC、数据库连接等待、锁等待、各队列积压和端到端延迟。
 
@@ -90,7 +92,7 @@
 2. 选择 TLS 终止位置，保护代理到应用的传输。限制后端监听地址和允许连接的上游。只有经过验证的代理可设置客户端地址头，客户端传入的同名头应覆盖或移除。
 3. 在[站点模板](nginx/project2-sites.conf.example)中逐项核对站点名、监听端口、代理来源和静态资源根目录。按环境替换相应片段。未使用上游代理时，不要信任客户端提交的转发信息。
 4. 两个站点都将 `/api/v1/` 转发给 API 实例。保留浏览器 Origin，向应用传递已验证的 Host、协议、端口和客户端地址。关闭 SSE 缓冲及缓存。验证登录 Cookie 按站点隔离，断线重连后仍能收到事件。
-5. 发布器生成的 `/etc/nginx/project2/active.conf` 包含：`project2_api` 上游的全部 API 实例（默认 `127.0.0.1:18180`、`18181`）、`project2_release_root` 指向当前发布目录、以及维护态开关 `project2_maintenance`。上游启用 keepalive，API 路由片段设置 `proxy_next_upstream` 以便单个 API 实例故障时切换。
+5. 发布器生成的 `/etc/nginx/project2/active.conf` 包含：`project2_api` 上游的全部 API 实例（样例为 `127.0.0.1:18180`、`18181`）、`project2_release_root` 指向当前发布目录、以及维护态开关 `project2_maintenance`。上游启用 keepalive，API 路由片段设置 `proxy_next_upstream` 以便单个 API 实例故障时切换。
 
 课程关键词搜索（`/api/v1/public/courses` 和 `/api/v1/courses` 带 `keyword`）的应用排名期限最多 24 秒，浏览器等待 28 秒。建议入口和各级代理为请求预留至少 30 秒。沿实际访问路径验证长请求与同词并发，检查是否有更短的超时规则。
 

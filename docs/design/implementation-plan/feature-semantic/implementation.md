@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.5
-Version-Datetime: 2026-12-26T23:07:41+08:00
+Version: 0.1.6
+Version-Datetime: 2026-12-27T10:37:05+08:00
 -->
 
 # Feature 实施计划与验收
@@ -50,7 +50,7 @@ Q-06 的网络计算调整沿用 03 的 Worker、持久投影和读接口。交�
 
 容量基准建议 100课程×50节、1024维、1000个人画像及多批次变化；再用实际部署规模补测。记录全量、增量及分批耗时、PG CPU/连接/IO、存储、每批变化量、查询数、缓存命中、合并率、MQ 积压、dirty age、推荐和图 API P50/P95，以及实际用户端交互。初始目标为只读推荐和图 API P95 < 300 ms（含权限复核，不含浏览器布局），计算负载下现有关键 API P95 退化不超过 20%，正常无故障时在配置窗口和批次容量内派发。实际完成 SLA 按实测确认。超预算后 Worker 分批读取向量并用 EJML 合并 Top-K。缓存不存在或模型更新时不增加供应商调用。
 
-[三平台单线程预研](../../evidence/loadtest/知识网络构建对照.md#三平台单线程预研)使用同一份 `portable-knn.jar`。5,000 个节、1,024 维、分块边长 128、Top-20 条件下，后三轮中位数分别为 macOS ARM64 1.311 秒、Linux x86_64 3.903 秒和 Windows 11 amd64 1.542 秒。三端校验和一致，各自通过 32 个源的标量抽检。项目内核的[线程对照](../../evidence/loadtest/知识网络构建对照.md#分块和线程数)覆盖 macOS 和 Linux。[数据库投影测试](../../evidence/loadtest/知识网络构建对照.md#投影构建)与[语义接口压测](../../evidence/loadtest/语义接口压测.md)在 macOS 分别测量。
+[三平台单线程预研](../../evidence/知识网络构建对照.md#三平台单线程预研)使用同一份 `portable-knn.jar`。5,000 个节、1,024 维、分块边长 128、Top-20 条件下，后三轮中位数分别为 macOS ARM64 1.311 秒、Linux x86_64 3.903 秒和 Windows 11 amd64 1.542 秒。三端校验和一致，各自通过 32 个源的标量抽检。项目内核的[线程对照](../../evidence/知识网络构建对照.md#分块和线程数)覆盖 macOS 和 Linux。[数据库投影测试](../../evidence/知识网络构建对照.md#投影构建)与[语义接口压测](../../evidence/loadtest/测试报告.md#语义接口)在 macOS 分别测量。
 
 CI 复用既有 Maven verify/真实 PG Redis MQ 集成测试、前端 typecheck/lint/build/Playwright；遵循现有行85%/分支65%门禁，不连真实 OSS/LLM 密钥。真实已存生产形态向量的独立隔离验证与合流截图/命令/候选 SHA 另登记。无关现有 migration 不修改。
 
@@ -60,4 +60,4 @@ CI 复用既有 Maven verify/真实 PG Redis MQ 集成测试、前端 typecheck/
 
 ## 5. 执行结果
 
-[测试报告](../../test-cases/reports/coverage/学习推荐与知识网络.md)按场景对应后端 CI、隔离数据库及 Playwright 的实际结果。[接口压测](../../evidence/loadtest/语义接口压测.md)记录固定回放下的读取性能。相关性评估需要独立标注集。
+[测试报告](../../test-cases/reports/coverage/学习推荐与知识网络.md)按场景对应后端 CI、隔离数据库及 Playwright 的实际结果。[接口压测](../../evidence/loadtest/测试报告.md#语义接口)记录固定回放下的读取性能。相关性评估需要独立标注集。
