@@ -341,6 +341,80 @@ class IndexExecutionStoreIT {
     }
 
     @Test
+    void concurrentFirstWorkersWaitBeforeInsertingEvenWhenTheyRequestDifferentGenerations() throws Exception {
+        var jdbc = context.getBean(JdbcTemplate.class);
+        var generations = context.getBean(IndexGenerationStore.class);
+        var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+        var first = generationSettings("gen-first");
+        var other = generationSettings("gen-other");
+        var activated = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(3)) {
+            var holder = pool.submit(() -> transactions.execute(status -> {
+                var active = generations.ensure(first);
+                activated.countDown();
+                awaitRelease(release);
+                return active;
+            }));
+            var contenders = new ArrayList<Future<IndexGeneration>>();
+            try {
+                assertThat(activated.await(10, TimeUnit.SECONDS)).isTrue();
+                for (var requested : List.of(first, other)) {
+                    var backend = new CompletableFuture<Integer>();
+                    contenders.add(pool.submit(() -> transactions.execute(status -> {
+                        backend.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                        return generations.ensure(requested);
+                    })));
+                    int pid = backend.get(10, TimeUnit.SECONDS);
+                    awaitBlockedSession(pid);
+                    // Waiting only after entering INSERT can deadlock across the two unique indexes.
+                    assertThat(jdbc.queryForObject("""
+                            SELECT EXISTS (SELECT FROM pg_locks WHERE pid = ?
+                                AND relation = 'public.search_embedding_generation'::regclass
+                                AND mode = 'ShareRowExclusiveLock' AND NOT granted)
+                            """, Boolean.class, pid)).isTrue();
+                }
+            } finally {
+                release.countDown();
+            }
+            var winner = holder.get(10, TimeUnit.SECONDS);
+            assertThat(winner.generation()).isEqualTo(first.generation());
+            assertThat(winner.active()).isTrue();
+            for (var contender : contenders) {
+                assertThat(contender.get(10, TimeUnit.SECONDS)).isEqualTo(winner);
+            }
+        }
+        assertThat(jdbc.queryForList("""
+                SELECT generation_status FROM search_embedding_generation ORDER BY generation
+                """, String.class)).containsExactly("ACTIVE", "PREPARED");
+        assertThat(jdbc.queryForObject("SELECT revision FROM public.search_index_revision WHERE singleton",
+                Long.class)).isEqualTo(1L);
+    }
+
+    @Test
+    void alreadyActiveGenerationUsesOnlyAReadLockAndStillChecksThePrefix() {
+        var generations = context.getBean(IndexGenerationStore.class);
+        var settings = generationSettings("gen-known");
+        var active = generations.ensure(settings);
+        new TransactionTemplate(context.getBean(PlatformTransactionManager.class)).executeWithoutResult(status -> {
+            assertThat(generations.ensure(settings)).isEqualTo(active);
+            assertThat(context.getBean(JdbcTemplate.class).queryForList("""
+                    SELECT mode FROM pg_locks WHERE pid = pg_backend_pid()
+                        AND relation = 'public.search_embedding_generation'::regclass AND granted
+                    """, String.class)).containsExactly("AccessShareLock");
+        });
+        var foreign = new EmbeddingSettings("dashscope", "model", 3, 1000, "rag-chunks-gother-",
+                settings.generation(), "rag-chunks-gother-" + settings.generation());
+        assertThatThrownBy(() -> generations.ensure(foreign))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("outside the configured index prefix");
+    }
+
+    private static EmbeddingSettings generationSettings(String generation) {
+        return new EmbeddingSettings("dashscope", "model", 3, 1000,
+                "rag-chunks-gtest-", generation, "rag-chunks-gtest-" + generation);
+    }
+
+    @Test
     void generationGuardsRejectForeignPrefixesSilentReplacementAndRetiredReuse() {
         var jdbc = context.getBean(JdbcTemplate.class);
         var generations = context.getBean(IndexGenerationStore.class);
@@ -942,7 +1016,7 @@ class IndexExecutionStoreIT {
     private static void awaitRelease(CountDownLatch release) {
         try {
             if (!release.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("The retry holder was not released");
+                throw new IllegalStateException("The lock holder was not released");
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -959,7 +1033,7 @@ class IndexExecutionStoreIT {
             }
             LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
         }
-        throw new AssertionError("The contender did not queue behind the retry holder");
+        throw new AssertionError("The contender did not queue behind the lock holder");
     }
 
     private static int attempts(Candidate candidate) {

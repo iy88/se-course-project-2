@@ -33,7 +33,7 @@ public class GenerationRolloverStore {
     // Register once per deployment process. Running instances must not reassert an older target.
     @Transactional
     public EmbeddingSettings register(EmbeddingSettings configured) {
-        jdbc.execute("LOCK TABLE search_embedding_generation IN SHARE ROW EXCLUSIVE MODE");
+        IndexGenerationStore.lockRegistration(jdbc);
         var active = generations.ensure(configured);
         var target = target(configured, active);
         jdbc.update("UPDATE search_embedding_generation SET deployment_target = false WHERE deployment_target");
@@ -85,6 +85,8 @@ public class GenerationRolloverStore {
     @Transactional
     public EmbeddingSettings repair(EmbeddingSettings configured, IndexGeneration source) {
         var replacement = settings(configured, "r" + IndexDocument.digest(source.generation()).substring(0, 32));
+        // Acquire the registration lock before UPDATE to avoid upgrading a competing writer's lock.
+        IndexGenerationStore.lockRegistration(jdbc);
         if (jdbc.update("""
                 UPDATE search_embedding_generation SET deployment_target = false
                 WHERE generation = ? AND deployment_target AND generation_status = 'ACTIVE'

@@ -12,10 +12,6 @@ public class IndexGenerationStore implements GenerationReader {
         this.jdbc = jdbc;
     }
 
-    /**
-     * Registers the configured generation. A greenfield deployment activates it; an existing
-     * active generation is never replaced merely because an environment value changed.
-     */
     @Override
     @Transactional(readOnly = true)
     public java.util.Optional<IndexGeneration> active() {
@@ -47,35 +43,46 @@ public class IndexGenerationStore implements GenerationReader {
                 """, Boolean.class));
     }
 
+    static void lockRegistration(JdbcTemplate jdbc) {
+        // No row exists to lock on first use. Serialize before touching either unique index.
+        jdbc.execute("LOCK TABLE search_embedding_generation IN SHARE ROW EXCLUSIVE MODE");
+    }
+
+    /** First use activates the configured generation. Later configurations can only prepare a replacement. */
     @Transactional
     public IndexGeneration ensure(EmbeddingSettings settings) {
+        var current = active();
+        if (current.isPresent() && current.get().generation().equals(settings.generation())) {
+            return requirePrefix(current.get(), settings);
+        }
+        lockRegistration(jdbc);
         jdbc.update("""
                 INSERT INTO search_embedding_generation
                 (generation, model_id, vector_dimensions, index_name, generation_status)
                 VALUES (?, ?, ?, ?, 'PREPARED')
                 ON CONFLICT (generation) DO NOTHING
                 """, settings.generation(), settings.model(), settings.dimensions(), settings.indexName());
-        List<IndexGeneration> active = jdbc.query("""
-                SELECT generation, model_id, vector_dimensions, index_name, generation_status
-                FROM search_embedding_generation WHERE generation_status = 'ACTIVE'
-                """, (row, index) -> new IndexGeneration(row.getString("generation"),
-                row.getString("model_id"), row.getInt("vector_dimensions"), row.getString("index_name"),
-                row.getString("generation_status")));
-        if (active.isEmpty()) {
-            int activated = jdbc.update("""
-                    UPDATE search_embedding_generation
-                    SET generation_status = 'ACTIVE', activated_at = now()
-                    WHERE generation = ? AND generation_status = 'PREPARED'
-                    """, settings.generation());
-            if (activated != 1) {
-                throw new IllegalStateException("The configured Elasticsearch generation cannot be activated");
-            }
-            return new IndexGeneration(settings.generation(), settings.model(), settings.dimensions(),
-                    settings.indexName(), "ACTIVE");
+        // Another worker may have activated its generation while this transaction waited.
+        var registered = active();
+        if (registered.isPresent()) {
+            return requirePrefix(registered.get(), settings);
         }
-        if (!active.getFirst().indexName().startsWith(settings.indexPrefix())) {
+        int activated = jdbc.update("""
+                UPDATE search_embedding_generation
+                SET generation_status = 'ACTIVE', activated_at = now()
+                WHERE generation = ? AND generation_status = 'PREPARED'
+                """, settings.generation());
+        if (activated != 1) {
+            throw new IllegalStateException("The configured Elasticsearch generation cannot be activated");
+        }
+        return new IndexGeneration(settings.generation(), settings.model(), settings.dimensions(),
+                settings.indexName(), "ACTIVE");
+    }
+
+    private static IndexGeneration requirePrefix(IndexGeneration active, EmbeddingSettings settings) {
+        if (!active.indexName().startsWith(settings.indexPrefix())) {
             throw new IllegalStateException("Active Elasticsearch generation is outside the configured index prefix");
         }
-        return active.getFirst();
+        return active;
     }
 }
