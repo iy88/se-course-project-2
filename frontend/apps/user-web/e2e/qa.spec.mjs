@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   QA_IDS,
+  branchSnapshot,
   citation,
   completedSnapshot,
   contextUsage,
@@ -8,7 +9,7 @@ import {
   unknownUsage,
 } from "./support/fake-qa-api.mjs";
 import { contextLimitAlert, setupQaPage as setup, sseFrame } from "./support/setup-qa-page.mjs";
-import { assistantMessage, userMessage } from "./support/qa-message-fixtures.mjs";
+import { assistantMessage, userMessage, withSecondTurn } from "./support/qa-message-fixtures.mjs";
 
 test("新会话延迟创建，超限和额度拒绝保留草稿", async ({ page }) => {
   const { qa } = await setup(page);
@@ -772,24 +773,83 @@ test("关闭事件后丢弃关闭前发出的旧会话响应", async ({ page }) 
   await expect(page.getByRole("button", { name: "查看引用 1" })).toHaveCount(0);
 });
 
-test("旧路径提问返回刷新视图时提示且不重发", async ({ page }) => {
-  const { qa } = await setup(page);
-  qa.seedSession(completedSnapshot(), { title: "旧路径提问" });
-  await page.goto(`/qa/${QA_IDS.session}`);
-  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
-  qa.seedSession(completedSnapshot({ historyRevision: "3", throughSeq: "3" }), {
-    title: "旧路径提问",
-  });
-  await page.getByRole("textbox", { name: "输入问题" }).fill("旧路径追加");
+async function sendFollowUp(page, qa) {
+  await page.getByRole("textbox", { name: "输入问题" }).fill("请举个例子");
+  const response = page.waitForResponse((res) => res.url().endsWith("/generations"));
   await page.getByRole("button", { name: "发送" }).click();
-  await expect(page.getByText("会话已更新，本条问题已追加到最新记录。")).toBeVisible();
-  await expect(page.getByText("旧路径追加").first()).toBeVisible();
+  await expect(page.locator(".qa-message-list").getByText("请举个例子")).toBeVisible();
+  await expect(page.getByText("正在生成回答…")).toBeVisible();
   const generations = qa.state.requests.filter((item) => item.pathname.endsWith("/generations"));
   expect(generations).toHaveLength(1);
-  expect(generations[0].body.base).toMatchObject({
-    tailAnswerVersionId: QA_IDS.answer,
-    historyRevision: "2",
+  const accepted = await (await response).json();
+  return { base: generations[0].body.base, sync: accepted.sync };
+}
+
+for (const [revision, sync] of [
+  ["2", "CURRENT"],
+  ["1", "REFRESH_REQUIRED"],
+]) {
+  test(`流式回答后沿用结束事件的修订号，追问时静默同步（${sync}）`, async ({ page }) => {
+    const { qa } = await setup(page);
+    qa.seedSession(
+      completedSnapshot({
+        historyRevision: "1",
+        throughSeq: "1",
+        activeGeneration: { answerVersionId: QA_IDS.answer, state: "RUNNING" },
+        messages: [userMessage(), assistantMessage({ status: "RUNNING", endedAt: undefined })],
+      }),
+    );
+    qa.scriptStream(
+      QA_IDS.session,
+      () =>
+        sseFrame("2", "delta", {
+          answerVersionId: QA_IDS.answer,
+          channel: "CONTENT",
+          textAppend: "低通滤波保留低频成分，抑制高频噪声。",
+        }) +
+        sseFrame("3", "completed", {
+          answerVersionId: QA_IDS.answer,
+          state: "COMPLETED",
+          historyRevision: revision,
+          finalCitations: [],
+        }),
+    );
+    await page.goto(`/qa/${QA_IDS.session}`);
+    await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+    qa.seedSession(completedSnapshot({ throughSeq: "3" }));
+    expect(await sendFollowUp(page, qa)).toEqual({
+      base: { tailAnswerVersionId: QA_IDS.answer, historyRevision: revision },
+      sync,
+    });
+    await expect(page.getByText("会话已更新，本条问题已追加到最新记录。")).toHaveCount(0);
   });
+}
+
+test("刷新后的分支无法确认漏看了问答时静默同步", async ({ page }) => {
+  const { qa } = await setup(page);
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  qa.seedSession({
+    ...branchSnapshot(),
+    historyRevision: "4",
+    throughSeq: "5",
+    tailAnswerVersionId: QA_IDS.answer2,
+  });
+  await sendFollowUp(page, qa);
+  await expect(page.getByText("修改后的回答：低通滤波用于保留低频信号。")).toBeVisible();
+  await expect(page.getByText("会话已更新，本条问题已追加到最新记录。")).toHaveCount(0);
+});
+
+test("同一路径确实漏了一轮问答时提示，补齐记录且不重发", async ({ page }) => {
+  const { qa } = await setup(page);
+  const original = completedSnapshot();
+  qa.seedSession(original);
+  await page.goto(`/qa/${QA_IDS.session}`);
+  await expect(page.getByText("低通滤波保留低频成分，抑制高频噪声。")).toBeVisible();
+  qa.seedSession(withSecondTurn(original));
+  await sendFollowUp(page, qa);
+  await expect(page.getByText("会话已更新，本条问题已追加到最新记录。")).toBeVisible();
+  await expect(page.getByText("高通滤波保留高频成分。")).toBeVisible();
 });
 
 test("千条长历史仅挂载视口消息并滚动到最新", async ({ page }) => {

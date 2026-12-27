@@ -169,8 +169,9 @@ class ApiStreamWakeIT {
             }
 
             @Override
-            public void completeInTx(UUID generationId, UUID answerVersionId, String terminalState,
+            public long completeInTx(UUID generationId, UUID answerVersionId, String terminalState,
                     String failureCode, java.time.Instant endedAt) {
+                throw new UnsupportedOperationException();
             }
         };
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("api-wake", Map.ofEntries(

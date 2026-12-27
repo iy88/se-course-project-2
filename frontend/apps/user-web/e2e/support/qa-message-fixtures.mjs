@@ -22,3 +22,25 @@ export const assistantMessage = (overrides = {}) => ({
   endedAt: new Date().toISOString(),
   ...overrides,
 });
+
+export function withSecondTurn(original) {
+  return {
+    ...original,
+    historyRevision: "4",
+    throughSeq: "5",
+    tailAnswerVersionId: QA_IDS.answer2,
+    messages: [
+      ...original.messages,
+      userMessage({
+        messageId: QA_IDS.question2,
+        parentMessageId: original.tailAnswerVersionId,
+        text: "高通滤波呢？",
+      }),
+      assistantMessage({
+        messageId: QA_IDS.answer2,
+        parentMessageId: QA_IDS.question2,
+        content: "高通滤波保留高频成分。",
+      }),
+    ],
+  };
+}

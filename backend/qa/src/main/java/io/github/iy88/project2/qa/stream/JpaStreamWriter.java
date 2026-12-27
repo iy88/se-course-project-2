@@ -144,10 +144,10 @@ public final class JpaStreamWriter implements StreamWriter {
             mutation.validateOwnerAndPath(credentials.sessionId(), credentials.generationId(),
                     credentials.answerVersionId());
             output.sealOutputMessageInTx(credentials.answerVersionId(), terminal.state());
-            mutation.completeInTx(credentials.generationId(), credentials.answerVersionId(),
+            long revision = mutation.completeInTx(credentials.generationId(), credentials.answerVersionId(),
                     terminal.state(), terminal.code(), endedAt);
             long seq = events.appendInTx(credentials.sessionId(), credentials.answerVersionId(),
-                    eventType, terminal);
+                    eventType, terminal.withHistoryRevision(revision));
             generation.markTerminalInTx(credentials.generationId(), credentials.answerVersionId(),
                     terminal.state(), terminal.code(), endedAt);
             return new WriteResult(seq, seq, lock.committedBatchNo(), false);

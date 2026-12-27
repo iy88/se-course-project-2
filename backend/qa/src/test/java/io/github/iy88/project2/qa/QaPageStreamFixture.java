@@ -1,19 +1,25 @@
 package io.github.iy88.project2.qa;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import io.github.iy88.project2.qa.stream.AfterCommitStreamWake;
+import io.github.iy88.project2.qa.stream.GenerationStreamCallback;
 import io.github.iy88.project2.qa.stream.InMemoryStreamWakeHub;
 import io.github.iy88.project2.qa.stream.JpaQaEventPort;
 import io.github.iy88.project2.qa.stream.JpaStreamReader;
+import io.github.iy88.project2.qa.stream.JpaStreamWriter;
 import io.github.iy88.project2.qa.stream.SseFrame;
 import io.github.iy88.project2.qa.stream.SseSession;
 import io.github.iy88.project2.qa.stream.SseSettings;
 import io.github.iy88.project2.qa.stream.SseSubscriptionService;
 import io.github.iy88.project2.qa.stream.SseTransport;
+import io.github.iy88.project2.qa.stream.StreamBatchCredentials;
 import io.github.iy88.project2.qa.stream.StreamEvents;
 import io.github.iy88.project2.qa.stream.StreamPayloadCodec;
 import io.github.iy88.project2.qa.stream.StreamRepository;
+import io.github.iy88.project2.qa.stream.StreamTerminalCredential;
 import jakarta.persistence.EntityManagerFactory;
 
 import java.time.Clock;
@@ -30,12 +36,15 @@ final class QaPageStreamFixture implements SseTransport {
     private final InMemoryStreamWakeHub hub = new InMemoryStreamWakeHub();
     private final List<SseFrame> frames = new ArrayList<>();
     private final SseSubscriptionService subscriptions;
+    private final QaPersistenceIT.Fixture fixture;
+    private final StreamRepository repository;
     private final JpaQaEventPort events;
     private final TransactionTemplate transactions;
 
     QaPageStreamFixture(QaPersistenceIT.Fixture fixture) {
+        this.fixture = fixture;
         var factory = fixture.context.getBean(EntityManagerFactory.class);
-        var repository = new StreamRepository(SharedEntityManagerCreator.createSharedEntityManager(factory));
+        repository = new StreamRepository(SharedEntityManagerCreator.createSharedEntityManager(factory));
         var codec = new StreamPayloadCodec();
         var clock = Clock.systemUTC();
         subscriptions = new SseSubscriptionService(fixture.ports, new JpaStreamReader(repository, 20),
@@ -46,6 +55,34 @@ final class QaPageStreamFixture implements SseTransport {
 
     SseSession subscribe(UUID owner, UUID session) {
         return subscriptions.open(owner, session, this, () -> true, true);
+    }
+
+    String finishAndReadRevision(SseSession stream, UUID answer, String state) {
+        UUID session = stream.sessionId();
+        UUID generation = fixture.persistGenerationForAnswer(answer);
+        UUID attempt = UUID.randomUUID();
+        var callback = mock(GenerationStreamCallback.class);
+        var credential = new StreamTerminalCredential(generation, answer, UUID.randomUUID(), attempt, 1, 0);
+        when(callback.lockStreamStateInTx(session, generation, answer)).thenReturn(
+                new GenerationStreamCallback.GenerationStreamLock(generation, session, answer,
+                        "RUNNING", attempt, 1, 0, null));
+        when(callback.verifyFinalCredentialInTx(credential)).thenReturn(true);
+        var writer = new JpaStreamWriter(fixture.ports, callback, events, repository, transactions,
+                Clock.systemUTC(), mock(QaPorts.OutputMessageStore.class));
+        var usage = QaViews.QueryTokenUsage.unknown();
+        var context = QaViews.ContextUsage.unavailable();
+        var terminal = "COMPLETED".equals(state)
+                ? StreamEvents.Terminal.completed(answer, List.of(), usage, context)
+                : StreamEvents.Terminal.failed(answer, List.of(), usage, context, "QA_GENERATION_FAILED",
+                        "生成失败", false);
+        writer.terminal(new StreamBatchCredentials(generation, session, answer, attempt, 1, 1, "terminal"),
+                terminal, credential);
+        fixture.intake.finish(session);
+        stream.pump();
+        stream.drain();
+        assertThat(frames).extracting(SseFrame::event)
+                .containsExactly("sync", state.toLowerCase(java.util.Locale.ROOT));
+        return new StreamPayloadCodec().readTree(frames.getLast().data()).path("historyRevision").textValue();
     }
 
     void appendUsage(UUID session, UUID answer, QaViews.QueryTokenUsage usage) {

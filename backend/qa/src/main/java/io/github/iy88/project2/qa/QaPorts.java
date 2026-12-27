@@ -506,7 +506,8 @@ public interface QaPorts {
 
         void validateOwnerAndPath(UUID sessionId, UUID generationId, UUID answerVersionId);
 
-        void completeInTx(UUID generationId, UUID answerVersionId, String terminalState,
+        /** Returns the session history revision after applying the terminal state. */
+        long completeInTx(UUID generationId, UUID answerVersionId, String terminalState,
                 String failureCode, Instant endedAt);
     }
 

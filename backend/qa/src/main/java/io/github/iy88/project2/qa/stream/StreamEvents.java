@@ -156,17 +156,23 @@ public final class StreamEvents {
             finalCitations = finalCitations == null ? List.of() : List.copyOf(finalCitations);
         }
 
-        public static Terminal completed(UUID answerVersionId, String historyRevision,
+        public static Terminal completed(UUID answerVersionId,
                 List<QaViews.CitationView> finalCitations, QaViews.QueryTokenUsage queryTokenUsage,
                 QaViews.ContextUsage contextUsage) {
-            return new Terminal(answerVersionId, "COMPLETED", historyRevision, finalCitations,
+            return new Terminal(answerVersionId, "COMPLETED", null, finalCitations,
                     queryTokenUsage, contextUsage, null, null, null);
         }
 
-        public static Terminal failed(UUID answerVersionId, String historyRevision,
+        public static Terminal failed(UUID answerVersionId,
                 List<QaViews.CitationView> finalCitations, QaViews.QueryTokenUsage queryTokenUsage,
                 QaViews.ContextUsage contextUsage, String code, String message, boolean retryable) {
-            return new Terminal(answerVersionId, "FAILED", historyRevision, finalCitations,
+            return new Terminal(answerVersionId, "FAILED", null, finalCitations,
+                    queryTokenUsage, contextUsage, code, message, retryable);
+        }
+
+        // Only the session mutation knows the revision that includes this terminal.
+        Terminal withHistoryRevision(long revision) {
+            return new Terminal(answerVersionId, state, Long.toString(revision), finalCitations,
                     queryTokenUsage, contextUsage, code, message, retryable);
         }
     }
