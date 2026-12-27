@@ -59,12 +59,14 @@ class ModelExecutionConfiguration {
         var generation = new RedisModelProviderLimiter.Generation(
                 env.getRequiredProperty("DASHSCOPE_GENERAL_MODEL").trim(),
                 env.getRequiredProperty("MODEL_TOKENS_PER_MINUTE", Long.class),
-                env.getRequiredProperty("MODEL_MAX_INFLIGHT", Integer.class));
+                env.getRequiredProperty("MODEL_MAX_INFLIGHT", Integer.class),
+                env.getRequiredProperty("MODEL_SEND_WINDOW_MS", Integer.class));
         var rerank = new RedisModelProviderLimiter.Rerank(
                 env.getRequiredProperty("DASHSCOPE_RERANKER_MODEL").trim(),
                 env.getRequiredProperty("RERANK_REQUESTS_PER_MINUTE", Integer.class),
                 env.getRequiredProperty("RERANK_TOKENS_PER_MINUTE", Long.class),
-                env.getRequiredProperty("RERANK_MAX_INFLIGHT", Integer.class));
+                env.getRequiredProperty("RERANK_MAX_INFLIGHT", Integer.class),
+                env.getRequiredProperty("RERANK_SEND_WINDOW_MS", Integer.class));
         var limiter = new RedisModelProviderLimiter(redis.sync(), namespace,
                 env.getRequiredProperty("MODEL_QUOTA_GROUP"), provider.provider(), generation, rerank,
                 lease(env).toMillis());

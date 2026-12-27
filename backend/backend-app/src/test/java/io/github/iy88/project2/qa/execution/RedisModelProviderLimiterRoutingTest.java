@@ -101,8 +101,8 @@ class RedisModelProviderLimiterRoutingTest {
 
     private static RedisModelProviderLimiter limiter(RecordingRedis redis) {
         return new RedisModelProviderLimiter(redis.commands(), "ns", "group", "dashscope",
-                new RedisModelProviderLimiter.Generation("model-a", 5000000, 16),
-                new RedisModelProviderLimiter.Rerank("model-b", 2400, 7200000, 8), 1000);
+                new RedisModelProviderLimiter.Generation("model-a", 5000000, 16, 1000),
+                new RedisModelProviderLimiter.Rerank("model-b", 2400, 7200000, 8, 1000), 1000);
     }
 
     private static ModelProviderLimiter.PermitRequest request(String model, ModelUsagePort.Operation operation,

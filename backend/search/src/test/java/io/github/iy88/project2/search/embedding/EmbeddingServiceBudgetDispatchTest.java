@@ -78,6 +78,21 @@ class EmbeddingServiceBudgetDispatchTest {
     }
 
     @Test
+    void lostRedisPermitCannotDispatchEvenWhileTheLocalWindowIsOpen() throws Exception {
+        admission.valid = false;
+        try (ExecutorService transport = Executors.newVirtualThreadPerTaskExecutor()) {
+            var service = service(transport);
+            assertThatThrownBy(() -> service.embed(ATTEMPT, CALL, null, ModelUsagePort.Purpose.SEARCH_QUERY,
+                    TextEmbeddingModel.TextType.QUERY, List.of("查询"), STUDENT))
+                    .isInstanceOf(EmbeddingUnavailable.class).hasMessageContaining("EMBEDDING_ADMISSION_UNAVAILABLE");
+            assertThat(model.calls.get()).isZero();
+            assertThat(admission.releaseCalls.get()).isOne();
+            assertThat(budget.releases).hasSize(1);
+            assertThat(budget.settlements).isEmpty();
+        }
+    }
+
+    @Test
     void sendBeforeIsCheckedAtActualDispatchAndAnUndispatchedTaskIsNotSent() throws Exception {
         try (ControlledExecutor transport = new ControlledExecutor()) {
             var service = service(transport);
@@ -235,6 +250,7 @@ class EmbeddingServiceBudgetDispatchTest {
     }
 
     private static final class DebitAdmission implements EmbeddingAdmissionPort {
+        private boolean valid = true;
         private final Instant sendBefore;
         final AtomicInteger releaseCalls = new AtomicInteger();
         final AtomicInteger debitedRequests = new AtomicInteger();
@@ -248,6 +264,11 @@ class EmbeddingServiceBudgetDispatchTest {
         public Admission acquire(UUID attemptId, long inputUnits) {
             debitedRequests.incrementAndGet();
             return new Allocated(attemptId, NOW, sendBefore, sendBefore.plusSeconds(1));
+        }
+
+        @Override
+        public boolean verify(Allocated permit) {
+            return valid;
         }
 
         @Override

@@ -79,6 +79,7 @@ class QaModelAttemptRecoveryTest {
                         "QA_GENERATION_DEADLINE_MS=180000",
                         "RERANK_REQUESTS_PER_MINUTE=20",
                         "RERANK_TOKENS_PER_MINUTE=2000",
+                        "MODEL_SEND_WINDOW_MS=5000", "RERANK_SEND_WINDOW_MS=5000",
                         "RERANK_MAX_INFLIGHT=2",
                         "MODEL_TOKENS_PER_MINUTE=1000",
                         "MODEL_MAX_INFLIGHT=1");
@@ -116,6 +117,7 @@ class QaModelAttemptRecoveryTest {
                         "QA_GENERATION_DEADLINE_MS=180000",
                         "RERANK_REQUESTS_PER_MINUTE=20",
                         "RERANK_TOKENS_PER_MINUTE=2000",
+                        "MODEL_SEND_WINDOW_MS=5000", "RERANK_SEND_WINDOW_MS=5000",
                         "RERANK_MAX_INFLIGHT=2",
                         "MODEL_TOKENS_PER_MINUTE=1000",
                         "MODEL_MAX_INFLIGHT=1");
@@ -129,6 +131,7 @@ class QaModelAttemptRecoveryTest {
     @Test
     void everyModelRequiresItsOwnExplicitLimits() {
         var properties = java.util.Map.of("MODEL_TOKENS_PER_MINUTE", "5000000", "MODEL_MAX_INFLIGHT", "16",
+                "MODEL_SEND_WINDOW_MS", "5000", "RERANK_SEND_WINDOW_MS", "5000",
                 "RERANK_REQUESTS_PER_MINUTE", "2400", "RERANK_TOKENS_PER_MINUTE", "7200000", "RERANK_MAX_INFLIGHT", "8");
         var config = new ModelExecutionConfiguration();
         for (String absent : properties.keySet()) {

@@ -90,6 +90,7 @@ class IndexExecutorBatchRetryTest {
                 "sha256:input", null, IntStream.range(0, SECTIONS).mapToObj(index -> new IndexSection(
                         UUID.randomUUID(), "章" + index, UUID.randomUUID(), "节" + index, "正文 " + index)).toList()));
         EmbeddingAdmissionPort admission = mock(EmbeddingAdmissionPort.class);
+        when(admission.verify(any())).thenReturn(true);
         when(admission.acquire(any(), org.mockito.ArgumentMatchers.anyLong())).thenReturn(
                 new EmbeddingAdmissionPort.Allocated(UUID.randomUUID(), NOW, NOW.plusMillis(1_000),
                         NOW.plusMillis(2_000)));

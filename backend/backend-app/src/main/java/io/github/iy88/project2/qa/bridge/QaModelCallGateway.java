@@ -195,7 +195,7 @@ public final class QaModelCallGateway {
                 GenerationProvider.RerankRequest request = new GenerationProvider.RerankRequest(
                         settings.rerankerModel(), query, documents, candidates.size());
                 try {
-                    beforeProvider.run();
+                    invocation.timing().recheck(beforeProvider);
                     verifySendWindow(invocation);
                 } catch (RuntimeException failure) {
                     aborted.compareAndSet(null, failure);

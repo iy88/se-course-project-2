@@ -29,7 +29,10 @@ public final class RedisAdmissionContinuity {
             local timeoutMs = tonumber(ARGV[6])
             local startup = ARGV[7] ~= '' and ARGV[7]
             local windowMs = 60000
-            local sendWindowMs = 1000
+            local sendWindowMs = tonumber(ARGV[8])
+            if not sendWindowMs or sendWindowMs < 1 or sendWindowMs ~= math.floor(sendWindowMs) then
+              return {6, 0, 0, 0}
+            end
             local time = redis.call('TIME')
             local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
             local info = redis.call('INFO', 'server')
@@ -156,9 +159,9 @@ public final class RedisAdmissionContinuity {
             """;
 
     public static void prepare(RedisCommands<String, String> redis, String script, String[] keys,
-            long leaseMillis, boolean fresh) {
+            long leaseMillis, int sendWindowMillis, boolean fresh) {
         List<?> result = redis.eval(script, ScriptOutputType.MULTI, keys, "", "0", "0", "0", "0",
-                Long.toString(leaseMillis), fresh ? "fresh" : "resume");
+                Long.toString(leaseMillis), fresh ? "fresh" : "resume", Integer.toString(sendWindowMillis));
         if (result == null || result.size() != 4 || !(result.getFirst() instanceof Number code)
                 || code.longValue() != 0 && code.longValue() != 5) {
             throw new IllegalStateException("Redis admission continuity unavailable");

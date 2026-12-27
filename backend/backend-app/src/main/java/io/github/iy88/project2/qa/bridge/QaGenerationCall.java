@@ -123,7 +123,7 @@ final class QaGenerationCall {
 
     private void authorize(QaModelCalls.ProviderInvocation invocation) {
         try {
-            beforeProvider.run();
+            invocation.timing().recheck(beforeProvider);
         } catch (RuntimeException failure) {
             throw abort(failure instanceof GenerationWorkFailure ? failure
                     : new GenerationWorkFailure(GENERATION_FAILED, false, failure));

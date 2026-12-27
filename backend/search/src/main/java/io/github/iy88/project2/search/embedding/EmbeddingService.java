@@ -2,6 +2,9 @@ package io.github.iy88.project2.search.embedding;
 
 import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming.Outcome;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming.Stage;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.search.index.IndexGeneration;
@@ -204,7 +207,10 @@ public final class EmbeddingService {
             }
         };
         Instant startedAt = clock.instant();
+        var timing = new ModelDispatchTiming(purpose, allocated.grantedAt(), startedAt);
+        timing.window(allocated.grantedAt(), allocated.sendBefore());
         if (!startedAt.isBefore(allocated.sendBefore())) {
+            timing.finish(Outcome.EXPIRED);
             releaseAdmission.run();
             throw new EmbeddingUnavailable("EMBEDDING_SEND_WINDOW_EXPIRED", null);
         }
@@ -217,16 +223,19 @@ public final class EmbeddingService {
                 allocated.permitId().toString(), allocated.expiresAt(), allocated.sendBefore());
         ModelBudgetPort.Authorization authorization;
         try {
-            authorization = calls.prepareAuthorized(call, authorizationRequest, budget);
+            authorization = timing.measure(Stage.AUTHORIZATION,
+                    () -> calls.prepareAuthorized(call, authorizationRequest, budget));
         } catch (ModelBudgetDeniedException denied) {
+            timing.finish(Outcome.REJECTED);
             releaseAdmission.run();
             throw denied;
         } catch (RuntimeException failure) {
+            timing.finish(clock.instant().isBefore(allocated.sendBefore()) ? Outcome.REJECTED : Outcome.EXPIRED);
             releaseAdmission.run();
             throw new EmbeddingUnavailable("EMBEDDING_PREPARE_FAILED", failure);
         }
-        Dispatch dispatch = new Dispatch(callId, startedAt, allocated.sendBefore(), authorization, releaseAdmission);
-        if (!clock.instant().isBefore(allocated.sendBefore())) {
+        Dispatch dispatch = new Dispatch(callId, startedAt, allocated, authorization, releaseAdmission, timing);
+        if (!clock.instant().isBefore(dispatch.sendBefore)) {
             dispatch.cancelBeforeDispatch("EMBEDDING_SEND_WINDOW_EXPIRED", "SEND_WINDOW_EXPIRED",
                     "PRE_SEND_CANCELLED");
             throw new EmbeddingUnavailable("EMBEDDING_SEND_WINDOW_EXPIRED", null);
@@ -388,6 +397,7 @@ public final class EmbeddingService {
     private enum DispatchResult {
         DISPATCHED,
         EXPIRED,
+        UNAVAILABLE,
         STOPPED
     }
 
@@ -403,6 +413,8 @@ public final class EmbeddingService {
         private final UUID callId;
         private final Instant startedAt;
         private final Instant sendBefore;
+        private final ModelDispatchTiming timing;
+        private final EmbeddingAdmissionPort.Allocated permit;
         private final ModelBudgetPort.Authorization authorization;
         private final boolean constrained;
         private final Runnable releaseAdmission;
@@ -411,11 +423,15 @@ public final class EmbeddingService {
         private boolean preSendRecorded;
         private String preSendCode = "EMBEDDING_CANCELLED";
 
-        private Dispatch(UUID callId, Instant startedAt, Instant sendBefore,
-                ModelBudgetPort.Authorization authorization, Runnable releaseAdmission) {
+        private Dispatch(UUID callId, Instant startedAt, EmbeddingAdmissionPort.Allocated permit,
+                ModelBudgetPort.Authorization authorization, Runnable releaseAdmission, ModelDispatchTiming timing) {
             this.callId = callId;
             this.startedAt = startedAt;
-            this.sendBefore = sendBefore;
+            this.timing = timing;
+            this.permit = permit;
+            this.sendBefore = authorization.sendBefore() != null
+                    && authorization.sendBefore().isBefore(permit.sendBefore())
+                    ? authorization.sendBefore() : permit.sendBefore();
             this.authorization = authorization;
             this.constrained = !authorization.exempt();
             this.releaseAdmission = releaseAdmission;
@@ -430,11 +446,23 @@ public final class EmbeddingService {
                 return DispatchResult.EXPIRED;
             }
             try {
-                calls.confirmSent(callId, now);
+                boolean valid = timing.measure(Stage.FINAL_VERIFY, () -> admission.verify(permit));
+                Instant dispatchAt = clock.instant();
+                if (!dispatchAt.isBefore(sendBefore)) {
+                    phase = Phase.EXPIRED;
+                    return DispatchResult.EXPIRED;
+                }
+                if (!valid) {
+                    return DispatchResult.UNAVAILABLE;
+                }
+                timing.measure(Stage.CONFIRM, () -> {
+                    calls.confirmSent(callId, dispatchAt);
+                    return null;
+                });
             } catch (RuntimeException unconfirmed) {
-                phase = Phase.EXPIRED;
-                return DispatchResult.EXPIRED;
+                return clock.instant().isBefore(sendBefore) ? DispatchResult.UNAVAILABLE : DispatchResult.EXPIRED;
             }
+            timing.finish(Outcome.CONFIRMED);
             phase = Phase.DISPATCHED;
             return DispatchResult.DISPATCHED;
         }
@@ -451,6 +479,7 @@ public final class EmbeddingService {
                 phase = Phase.CANCELLED;
             }
             if (!preSendRecorded) {
+                timing.finish("EMBEDDING_SEND_WINDOW_EXPIRED".equals(code) ? Outcome.EXPIRED : Outcome.REJECTED);
                 preSendCode = code;
                 preSendRecorded = true;
                 try {
@@ -497,8 +526,11 @@ public final class EmbeddingService {
             try {
                 DispatchResult result = dispatch.tryDispatch(clock.instant());
                 if (result != DispatchResult.DISPATCHED) {
-                    String code = result == DispatchResult.EXPIRED
-                            ? "EMBEDDING_SEND_WINDOW_EXPIRED" : "EMBEDDING_CANCELLED";
+                    String code = switch (result) {
+                        case EXPIRED -> "EMBEDDING_SEND_WINDOW_EXPIRED";
+                        case UNAVAILABLE -> "EMBEDDING_ADMISSION_UNAVAILABLE";
+                        default -> "EMBEDDING_CANCELLED";
+                    };
                     dispatch.cancelBeforeDispatch(code, "PRE_SEND_CANCELLED", "PRE_SEND_CANCELLED");
                     throw new PreSendCancelled(dispatch.preSendCode());
                 }

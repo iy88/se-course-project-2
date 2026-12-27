@@ -124,15 +124,15 @@ class ModelAdmissionBootstrapIT {
         var bootstrap = new ModelAdmissionBootstrap(database);
         embedding(connection).initialize(bootstrap);
         var limiter = new RedisModelProviderLimiter(connection.sync(), namespace, "it", PROVIDER,
-                new RedisModelProviderLimiter.Generation(MODEL, 10000, 1),
-                new RedisModelProviderLimiter.Rerank(RERANK, 100, 10000, 1), 60000);
+                new RedisModelProviderLimiter.Generation(MODEL, 10000, 1, 1000),
+                new RedisModelProviderLimiter.Rerank(RERANK, 100, 10000, 1, 1000), 60000);
         limiter.initialize(bootstrap);
         return limiter;
     }
 
     private RedisEmbeddingAdmission embedding(StatefulRedisConnection<String, String> connection) {
         return new RedisEmbeddingAdmission(connection.sync(), namespace,
-                new EmbeddingAdmissionSettings("it", 100, 10000, 1, 10000));
+                new EmbeddingAdmissionSettings("it", 100, 10000, 1, 10000, 1000));
     }
 
     private static ModelProviderLimiter.PermitRequest request(String model) {

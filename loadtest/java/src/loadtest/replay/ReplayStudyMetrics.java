@@ -1,6 +1,7 @@
 package loadtest.replay;
 
 import com.rabbitmq.client.ConnectionFactory;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
@@ -92,6 +93,7 @@ public class ReplayStudyMetrics {
             for (String key : List.of("MODEL_TOKENS_PER_MINUTE", "MODEL_MAX_INFLIGHT",
                     "MODEL_CONNECT_TIMEOUT_MS", "MODEL_FIRST_RESPONSE_TIMEOUT_MS",
                     "MODEL_STREAM_IDLE_TIMEOUT_MS", "MODEL_EXECUTION_LEASE_MS",
+                    "MODEL_SEND_WINDOW_MS", "RERANK_SEND_WINDOW_MS", "EMBEDDING_SEND_WINDOW_MS",
                     "RERANK_REQUESTS_PER_MINUTE", "RERANK_TOKENS_PER_MINUTE",
                     "RERANK_MAX_INFLIGHT", "QA_GENERATION_MQ_CONSUMER_CONCURRENCY",
                     "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", "QA_GENERATION_MQ_CONSUMER_PREFETCH",
@@ -159,6 +161,8 @@ public class ReplayStudyMetrics {
     private void save(Path directory, String instance, Timer timer, Counter timeouts) {
         try {
             var mapper = JsonMapper.builder().build();
+            Files.writeString(directory.resolve("study-dispatch-" + instance + ".json"),
+                    mapper.writeValueAsString(ModelDispatchTiming.snapshot()), StandardOpenOption.CREATE_NEW);
             Files.writeString(directory.resolve("study-pool-" + instance + ".json"),
                     mapper.writeValueAsString(poolSummary(timer, timeouts)), StandardOpenOption.CREATE_NEW);
             if (instance.startsWith("worker-")) {

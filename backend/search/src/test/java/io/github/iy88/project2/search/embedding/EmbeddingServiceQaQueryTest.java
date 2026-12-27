@@ -135,6 +135,11 @@ class EmbeddingServiceQaQueryTest {
         }
 
         @Override
+        public boolean verify(Allocated permit) {
+            return true;
+        }
+
+        @Override
         public void release(UUID permitId) {
             releases.incrementAndGet();
         }

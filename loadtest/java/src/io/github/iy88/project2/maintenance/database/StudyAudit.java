@@ -62,8 +62,22 @@ final class StudyAudit {
                            percentile_disc(0.95) WITHIN GROUP (ORDER BY terminal_lag) AS terminal_p95_us
                     FROM delays GROUP BY phase ORDER BY phase
                     """, Files.readString(received));
+            var dispatch = jdbc.queryForList("""
+                    SELECT m.purpose, count(*) AS attempts, count(m.sent_at) AS confirmed,
+                           count(*) FILTER (WHERE m.error_code IN
+                                ('MODEL_SEND_WINDOW_EXPIRED', 'EMBEDDING_SEND_WINDOW_EXPIRED')) AS expired,
+                           count(*) FILTER (WHERE m.send_before IS NULL OR m.provider_permit_expires_at IS NULL
+                                OR m.send_before > m.provider_permit_expires_at
+                                OR m.sent_at >= m.send_before
+                                OR r.send_before IS DISTINCT FROM m.send_before) AS violations,
+                           min((extract(epoch FROM m.send_before - m.sent_at) * 1000000)::bigint) AS min_headroom_us
+                    FROM public.model_attempt m JOIN public.account a ON a.id = m.account_id
+                    LEFT JOIN public.account_llm_budget_reservation r ON r.attempt_id = m.call_id
+                    WHERE a.email_normalized LIKE 'load-%@example.test'
+                    GROUP BY m.purpose ORDER BY m.purpose
+                    """);
             Files.writeString(directory.resolve("study-audit.json"), JsonMapper.builder().build()
-                    .writeValueAsString(Map.of("stages", stages, "sse", sse)), StandardOpenOption.CREATE_NEW);
+                    .writeValueAsString(Map.of("stages", stages, "sse", sse, "dispatch", dispatch)), StandardOpenOption.CREATE_NEW);
         } finally {
             Files.deleteIfExists(received);
             Files.deleteIfExists(first);

@@ -2,6 +2,7 @@ package io.github.iy88.project2.model;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -64,12 +65,12 @@ public interface QaModelCalls {
 
     record ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
             String model, ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, Instant sentAt,
-            Instant sendBefore, Runnable sendGuard, Runnable progressGuard) {
+            Instant sendBefore, Runnable sendGuard, Runnable progressGuard, ModelDispatchTiming timing) {
         public ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
                 String model, ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, Instant sentAt,
                 Instant sendBefore, Runnable sendGuard) {
             this(callId, taskId, itemId, answerVersionId, provider, model, operation, purpose, sentAt, sendBefore,
-                    sendGuard, () -> { });
+                    sendGuard, () -> { }, new ModelDispatchTiming(purpose, sentAt, sentAt));
         }
 
         public void progress() {

@@ -195,7 +195,8 @@ public class SearchInfrastructureConfiguration {
         var admission = new EmbeddingAdmissionSettings(required(environment, "EMBEDDING_QUOTA_GROUP"),
                 integer(environment, "EMBEDDING_REQUESTS_PER_MINUTE"),
                 longInteger(environment, "EMBEDDING_INPUT_UNITS_PER_MINUTE"),
-                integer(environment, "EMBEDDING_MAX_IN_FLIGHT"), settings.callTimeoutMillis());
+                integer(environment, "EMBEDDING_MAX_IN_FLIGHT"), settings.callTimeoutMillis(),
+                integer(environment, "EMBEDDING_SEND_WINDOW_MS"));
         var limiter = new RedisEmbeddingAdmission(connection.sync(), namespace, admission);
         limiter.initialize(bootstrap);
         return limiter;

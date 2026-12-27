@@ -76,7 +76,10 @@ public class JpaModelCallRepository implements ModelCallRepository {
         var entity = ModelCallEntity.prepared(call);
         Instant authorizedAt = authorization.authorizedAt() == null ? call.startedAt()
                 : authorization.authorizedAt();
-        Instant sendBefore = request.sendBefore() == null ? authorization.sendBefore() : request.sendBefore();
+        Instant sendBefore = request.sendBefore();
+        if (authorization.sendBefore() != null && (sendBefore == null || authorization.sendBefore().isBefore(sendBefore))) {
+            sendBefore = authorization.sendBefore();
+        }
         entity.authorize(authorization, sendBefore, authorizedAt, request.providerPermitRef(),
                 request.providerPermitExpiresAt());
         entities.persist(entity);

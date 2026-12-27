@@ -17,6 +17,9 @@ public interface EmbeddingAdmissionPort {
     /** inputUnits counts UTF-8 input bytes, not provider-reported tokens. */
     Admission acquire(UUID attemptId, long inputUnits);
 
+    /** Rechecks the original permit at dispatch without acquiring or debiting again. */
+    boolean verify(Allocated permit);
+
     /** Idempotently releases the in-flight slot. It does not refund window budgets. */
     void release(UUID permitId);
 }

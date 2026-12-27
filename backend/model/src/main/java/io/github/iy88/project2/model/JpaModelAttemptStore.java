@@ -67,6 +67,10 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                 ? call.rates() : authorization.tokenCreditRates();
         Instant authorizedAt = authorization.authorizedAt() == null ? call.startedAt()
                 : authorization.authorizedAt();
+        Instant sendBefore = request.sendBefore();
+        if (authorization.sendBefore() != null && (sendBefore == null || authorization.sendBefore().isBefore(sendBefore))) {
+            sendBefore = authorization.sendBefore();
+        }
         int inserted = entities.createNativeQuery("""
                 INSERT INTO public.model_attempt
                 (call_id, provider, model, operation, purpose, started_at, outcome, input_count, dimensions,
@@ -101,7 +105,7 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
                 .setParameter("estimatedCost", authorization.estimatedCost())
                 .setParameter("reservationId", authorization.reservationId())
                 .setParameter("authorizedAt", authorizedAt)
-                .setParameter("sendBefore", request.sendBefore())
+                .setParameter("sendBefore", sendBefore)
                 .setParameter("permitRef", call.providerPermitRef())
                 .setParameter("permitExpiresAt", call.providerPermitExpiresAt())
                 .setParameter("inputRate", rates.input())

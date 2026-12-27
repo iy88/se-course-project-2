@@ -714,6 +714,9 @@ mod tests {
       assert_eq!(limits["MODEL_FIRST_RESPONSE_TIMEOUT_MS"], 120_000);
       assert_eq!(limits["MODEL_STREAM_IDLE_TIMEOUT_MS"], 90_000);
       assert_eq!(limits["MODEL_EXECUTION_LEASE_MS"], 60_000);
+      for lane in ["MODEL", "RERANK", "EMBEDDING"] {
+        assert_eq!(limits[format!("{lane}_SEND_WINDOW_MS").as_str()], 5_000);
+      }
       assert_eq!(limits["RERANK_REQUESTS_PER_MINUTE"], 2400);
       assert_eq!(limits["RERANK_TOKENS_PER_MINUTE"], 7_200_000);
       assert_eq!(limits["RERANK_MAX_INFLIGHT"], 8);

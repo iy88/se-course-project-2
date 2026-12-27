@@ -99,13 +99,13 @@ class RedisEmbeddingAdmissionIT {
 
     @Test
     void freshStateQuarantinesForWindowAndPermitLifetimeBeforeFirstAdmission() {
-        var settings = new EmbeddingAdmissionSettings("it-fresh", 10, 1000, 2, 250);
+        var settings = new EmbeddingAdmissionSettings("it-fresh", 10, 1000, 2, 250, 5000);
         var admission = new RedisEmbeddingAdmission(connection.sync(), namespace, settings);
         long before = redisNowMillis(connection);
         var denied = expectDenied(admission.acquire(UUID.randomUUID(), 1), Reason.UNAVAILABLE);
         long after = redisNowMillis(connection);
         long retryAt = denied.retryNotBefore().toEpochMilli();
-        long barrier = 60_000L + 1_000L + settings.callTimeoutMillis();
+        long barrier = 60_000L + 5_000L + settings.callTimeoutMillis();
         assertThat(retryAt).isBetween(before + barrier, after + barrier + 50);
         assertThat(connection.sync().exists(admission.budgetKey())).isZero();
         assertThat(connection.sync().exists(admission.inflightKey())).isZero();
@@ -126,7 +126,7 @@ class RedisEmbeddingAdmissionIT {
     @Test
     void twoInstancesShareGroupBudgetAndFreshInstanceJoinsHealthyContinuity() throws InterruptedException {
         alignToSafeWindow(connection);
-        var settings = new EmbeddingAdmissionSettings("it-shared", 2, 100, 3, 1000);
+        var settings = new EmbeddingAdmissionSettings("it-shared", 2, 100, 3, 1000, 1000);
         var first = recoveredAdmission(connection, namespace, settings);
         assertThat(first.acquire(UUID.randomUUID(), 3)).isInstanceOf(Allocated.class);
         assertThat(connection.sync().hget(first.budgetKey(), "requests")).isEqualTo("1");
@@ -150,7 +150,7 @@ class RedisEmbeddingAdmissionIT {
     @Test
     void requestInputAndInflightLimitsRejectIndependentlyWithoutDeductions() throws InterruptedException {
         alignToSafeWindow(connection);
-        var requestSettings = new EmbeddingAdmissionSettings("it-request", 1, 100, 5, 1000);
+        var requestSettings = new EmbeddingAdmissionSettings("it-request", 1, 100, 5, 1000, 1000);
         var requestAdmission = recoveredAdmission(connection, namespace + ":request", requestSettings);
         UUID first = UUID.randomUUID();
         assertThat(requestAdmission.acquire(first, 5)).isInstanceOf(Allocated.class);
@@ -161,7 +161,7 @@ class RedisEmbeddingAdmissionIT {
         assertThat(connection.sync().zcard(requestAdmission.inflightKey())).isEqualTo(1L);
         assertThat(connection.sync().zscore(requestAdmission.inflightKey(), rejectedRequest.toString())).isNull();
 
-        var inputSettings = new EmbeddingAdmissionSettings("it-input", 5, 5, 5, 1000);
+        var inputSettings = new EmbeddingAdmissionSettings("it-input", 5, 5, 5, 1000, 1000);
         var inputAdmission = recoveredAdmission(connection, namespace + ":input", inputSettings);
         UUID rejectedInput = UUID.randomUUID();
         expectDenied(inputAdmission.acquire(rejectedInput, 6), Reason.INPUT_BUDGET);
@@ -175,7 +175,7 @@ class RedisEmbeddingAdmissionIT {
         assertThat(connection.sync().hget(inputAdmission.budgetKey(), "units")).isEqualTo("5");
         assertThat(connection.sync().zcard(inputAdmission.inflightKey())).isEqualTo(1L);
 
-        var inflightSettings = new EmbeddingAdmissionSettings("it-inflight", 5, 100, 1, 1000);
+        var inflightSettings = new EmbeddingAdmissionSettings("it-inflight", 5, 100, 1, 1000, 1000);
         var inflightAdmission = recoveredAdmission(connection, namespace + ":inflight", inflightSettings);
         assertThat(inflightAdmission.acquire(UUID.randomUUID(), 3)).isInstanceOf(Allocated.class);
         UUID rejectedInflight = UUID.randomUUID();
@@ -189,7 +189,7 @@ class RedisEmbeddingAdmissionIT {
     @Test
     void lastInFlightSlotIsAtomicAcrossTwoInstances() throws Exception {
         alignToSafeWindow(connection);
-        var settings = new EmbeddingAdmissionSettings("it-last-slot", 100, 1000, 1, 1000);
+        var settings = new EmbeddingAdmissionSettings("it-last-slot", 100, 1000, 1, 1000, 1000);
         var first = recoveredAdmission(connection, namespace, settings);
         var secondConnection = openConnection();
         var second = new RedisEmbeddingAdmission(secondConnection.sync(), namespace, settings);
@@ -220,7 +220,7 @@ class RedisEmbeddingAdmissionIT {
     @Test
     void activePermitIdempotencyAndReleaseDoNotRefundOrDoubleDeduct() throws InterruptedException {
         alignToSafeWindow(connection);
-        var settings = new EmbeddingAdmissionSettings("it-idempotent", 2, 100, 2, 1000);
+        var settings = new EmbeddingAdmissionSettings("it-idempotent", 2, 100, 2, 1000, 5000);
         var admission = recoveredAdmission(connection, namespace, settings);
         UUID attemptId = UUID.randomUUID();
         var allocated = (Allocated) admission.acquire(attemptId, 5);
@@ -228,12 +228,18 @@ class RedisEmbeddingAdmissionIT {
         assertThat(reused.permitId()).isEqualTo(attemptId);
         assertThat(reused.grantedAt()).isEqualTo(allocated.grantedAt());
         assertThat(reused.sendBefore()).isEqualTo(allocated.sendBefore());
+        assertThat(allocated.sendBefore()).isEqualTo(allocated.grantedAt().plusSeconds(5));
+        assertThat(allocated.expiresAt()).isEqualTo(allocated.sendBefore().plusSeconds(1));
+        assertThat(admission.verify(allocated)).isTrue();
+        assertThat(admission.verify(new Allocated(attemptId, allocated.grantedAt(),
+                allocated.sendBefore().plusSeconds(1), allocated.expiresAt()))).isFalse();
         assertThat(reused.expiresAt()).isEqualTo(allocated.expiresAt());
         assertThat(connection.sync().hget(admission.budgetKey(), "requests")).isEqualTo("1");
         assertThat(connection.sync().hget(admission.budgetKey(), "units")).isEqualTo("5");
         assertThat(connection.sync().zcard(admission.inflightKey())).isEqualTo(1L);
 
         admission.release(attemptId);
+        assertThat(admission.verify(allocated)).isFalse();
         admission.release(attemptId);
         assertThat(connection.sync().zcard(admission.inflightKey())).isZero();
         assertThat(connection.sync().hget(admission.budgetKey(), "requests")).isEqualTo("1");
@@ -251,7 +257,7 @@ class RedisEmbeddingAdmissionIT {
     @Test
     void expiredPermitFreesInFlightSlotWithoutRefundingBudget() throws Exception {
         alignToSafeWindow(connection);
-        var settings = new EmbeddingAdmissionSettings("it-expiry", 10, 100, 1, 50);
+        var settings = new EmbeddingAdmissionSettings("it-expiry", 10, 100, 1, 50, 1000);
         var admission = recoveredAdmission(connection, namespace, settings);
         UUID firstId = UUID.randomUUID();
         var first = (Allocated) admission.acquire(firstId, 2);
@@ -274,14 +280,14 @@ class RedisEmbeddingAdmissionIT {
         closed.close();
         closedClient.shutdown();
         var admission = new RedisEmbeddingAdmission(closed.sync(), namespace,
-                new EmbeddingAdmissionSettings("it-unavailable", 10, 100, 1, 1000));
+                new EmbeddingAdmissionSettings("it-unavailable", 10, 100, 1, 1000, 1000));
         expectDenied(admission.acquire(UUID.randomUUID(), 1), Reason.UNAVAILABLE);
     }
 
     @Test
     void redisRestartWithEmptyStateSharesBarrierAcrossNewInstances() throws InterruptedException {
         alignToSafeWindow(connection);
-        var settings = new EmbeddingAdmissionSettings("it-restart", 10, 100, 2, 100);
+        var settings = new EmbeddingAdmissionSettings("it-restart", 10, 100, 2, 100, 5000);
         var beforeRestart = recoveredAdmission(connection, namespace, settings);
         assertThat(beforeRestart.acquire(UUID.randomUUID(), 2)).isInstanceOf(Allocated.class);
         connection.sync().del(beforeRestart.budgetKey(), beforeRestart.inflightKey(),
@@ -290,7 +296,7 @@ class RedisEmbeddingAdmissionIT {
         var firstNew = new RedisEmbeddingAdmission(connection.sync(), namespace, settings);
         long before = redisNowMillis(connection);
         var firstDenied = expectDenied(firstNew.acquire(UUID.randomUUID(), 1), Reason.UNAVAILABLE);
-        long barrier = 60_000L + 1_000L + settings.callTimeoutMillis();
+        long barrier = 60_000L + 5_000L + settings.callTimeoutMillis();
         assertThat(firstDenied.retryNotBefore().toEpochMilli()).isGreaterThanOrEqualTo(before + barrier);
         var secondNew = new RedisEmbeddingAdmission(connection.sync(), namespace, settings);
         var secondDenied = expectDenied(secondNew.acquire(UUID.randomUUID(), 1), Reason.UNAVAILABLE);
@@ -307,7 +313,7 @@ class RedisEmbeddingAdmissionIT {
 
     @Test
     void changedRedisRunIdInvalidatesPreservedKeysForNewInstances() {
-        var settings = new EmbeddingAdmissionSettings("it-run-id", 10, 100, 2, 100);
+        var settings = new EmbeddingAdmissionSettings("it-run-id", 10, 100, 2, 100, 1000);
         var admission = recoveredAdmission(connection, namespace, settings);
         assertThat(admission.acquire(UUID.randomUUID(), 2)).isInstanceOf(Allocated.class);
         connection.sync().hset(admission.continuityKey(), "runId", "stale-run-id");
@@ -324,7 +330,7 @@ class RedisEmbeddingAdmissionIT {
 
     @Test
     void partialKeyLossUnderSameRunIdFailsClosedAndRecoversWithFirstAdmission() {
-        var settings = new EmbeddingAdmissionSettings("it-loss", 5, 100, 2, 100);
+        var settings = new EmbeddingAdmissionSettings("it-loss", 5, 100, 2, 100, 1000);
         assertLossTriggersSharedBarrier("budget-deleted", settings,
                 (admission, redis) -> redis.del(admission.budgetKey()));
         assertLossTriggersSharedBarrier("inflight-deleted", settings,
@@ -368,7 +374,7 @@ class RedisEmbeddingAdmissionIT {
     @Test
     void concurrentStartsAfterLossShareSingleBarrierWithoutAdmission() throws Exception {
         alignToSafeWindow(connection);
-        var settings = new EmbeddingAdmissionSettings("it-concurrent", 100, 1000, 10, 100);
+        var settings = new EmbeddingAdmissionSettings("it-concurrent", 100, 1000, 10, 100, 1000);
         var redis = connection.sync();
         var admission = recoveredAdmission(connection, namespace, settings);
         assertThat(admission.acquire(UUID.randomUUID(), 2)).isInstanceOf(Allocated.class);
@@ -403,7 +409,7 @@ class RedisEmbeddingAdmissionIT {
 
     @Test
     void naturalWindowRolloverAndNaturalKeyExpiryDoNotQuarantine() throws Exception {
-        var rolloverSettings = new EmbeddingAdmissionSettings("it-rollover", 1, 100, 5, 1000);
+        var rolloverSettings = new EmbeddingAdmissionSettings("it-rollover", 1, 100, 5, 1000, 1000);
         alignToSafeWindow(connection);
         var redis = connection.sync();
         var rollover = recoveredAdmission(connection, namespace + ":rollover", rolloverSettings);
@@ -417,7 +423,7 @@ class RedisEmbeddingAdmissionIT {
         assertThat(redis.hget(rollover.budgetKey(), "units")).isEqualTo("3");
         assertThat(redis.hget(rollover.continuityKey(), "quarantineUntil")).isEqualTo("0");
 
-        var budgetExpirySettings = new EmbeddingAdmissionSettings("it-budget-expiry", 5, 100, 5, 50);
+        var budgetExpirySettings = new EmbeddingAdmissionSettings("it-budget-expiry", 5, 100, 5, 50, 1000);
         var budgetExpiry = recoveredAdmission(connection, namespace + ":budget-expiry", budgetExpirySettings);
         var held = (Allocated) budgetExpiry.acquire(UUID.randomUUID(), 4);
         budgetExpiry.release(held.permitId());
@@ -433,7 +439,7 @@ class RedisEmbeddingAdmissionIT {
         assertThat(redis.hget(budgetExpiry.budgetKey(), "units")).isEqualTo("4");
         assertThat(redis.hget(budgetExpiry.continuityKey(), "quarantineUntil")).isEqualTo("0");
 
-        var inflightSettings = new EmbeddingAdmissionSettings("it-inflight-expiry", 5, 100, 1, 50);
+        var inflightSettings = new EmbeddingAdmissionSettings("it-inflight-expiry", 5, 100, 1, 50, 1000);
         var inflightExpiry = recoveredAdmission(connection, namespace + ":inflight-expiry", inflightSettings);
         var inflightPermit = (Allocated) inflightExpiry.acquire(UUID.randomUUID(), 2);
         inflightExpiry.release(inflightPermit.permitId());

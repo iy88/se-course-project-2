@@ -49,7 +49,7 @@ public final class AcceptanceEnvironmentInitializer
             }
             for (String key : List.of("DASHSCOPE_BASE_URL", "DASHSCOPE_API_KEY", "DASHSCOPE_EMBEDDING_MODEL",
                     "EMBEDDING_DIMENSIONS", "EMBEDDING_QUOTA_GROUP", "EMBEDDING_REQUESTS_PER_MINUTE",
-                    "EMBEDDING_INPUT_UNITS_PER_MINUTE", "EMBEDDING_MAX_IN_FLIGHT", "EMBEDDING_CALL_TIMEOUT_MS",
+                    "EMBEDDING_INPUT_UNITS_PER_MINUTE", "EMBEDDING_MAX_IN_FLIGHT", "EMBEDDING_SEND_WINDOW_MS", "EMBEDDING_CALL_TIMEOUT_MS",
                     "OSS_REGION", "OSS_ENDPOINT", "OSS_MATERIAL_BUCKET", "OSS_ACCESS_KEY_ID",
                     "OSS_ACCESS_KEY_SECRET")) {
                 if (environment.getProperty(key) == null || environment.getProperty(key).isBlank()) {

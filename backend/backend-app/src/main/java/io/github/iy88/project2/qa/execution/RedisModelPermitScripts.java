@@ -7,7 +7,7 @@ import io.github.iy88.project2.redis.RedisAdmissionContinuity.Kind;
 final class RedisModelPermitScripts {
     private RedisModelPermitScripts() { }
 
-    // ARGV[3] is the queued purpose. Only reranking passes a request budget in ARGV[8].
+    // ARGV[3] is the queued purpose. Only reranking passes a request budget in ARGV[9].
     private static final String INPUT = """
             local budget = KEYS[1]
             local inflight = KEYS[2]
@@ -174,7 +174,7 @@ final class RedisModelPermitScripts {
               redis.call('HSET', budget, 'requests', '0')
             end
             """ + QUEUE + """
-            local maxRequests = tonumber(ARGV[8])
+            local maxRequests = tonumber(ARGV[9])
             local interval = windowMs / maxRequests
             local nextAt = tonumber(redis.call('HGET', budget, 'nextAt')) or now
             if queued then
@@ -254,7 +254,7 @@ final class RedisModelPermitScripts {
             if not renewing then
               -- A different worker can observe a throttle after this grant but before dispatch.
               local blocked = tonumber(redis.call('HGET', KEYS[3], 'blockedUntil')) or 0
-              if expires - timeoutMs <= now or blocked > now then
+              if expires - timeoutMs <= now or tonumber(ARGV[4]) <= now or blocked > now then
                 return 0
               end
             end

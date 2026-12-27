@@ -36,17 +36,19 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         String model();
         long tokensPerMinute();
         int maxInFlight();
+        int sendWindowMillis();
     }
 
-    record Generation(String model, long tokensPerMinute, int maxInFlight) implements Limits {
+    record Generation(String model, long tokensPerMinute, int maxInFlight, int sendWindowMillis) implements Limits {
         Generation {
-            validate(model, tokensPerMinute, maxInFlight);
+            validate(model, tokensPerMinute, maxInFlight, sendWindowMillis);
         }
     }
 
-    record Rerank(String model, int requestsPerMinute, long tokensPerMinute, int maxInFlight) implements Limits {
+    record Rerank(String model, int requestsPerMinute, long tokensPerMinute, int maxInFlight,
+            int sendWindowMillis) implements Limits {
         Rerank {
-            validate(model, tokensPerMinute, maxInFlight);
+            validate(model, tokensPerMinute, maxInFlight, sendWindowMillis);
             if (requestsPerMinute < 1) {
                 throw new IllegalArgumentException("RERANK_REQUESTS_PER_MINUTE must be positive");
             }
@@ -57,7 +59,10 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         }
     }
 
-    private static void validate(String model, long tokensPerMinute, int maxInFlight) {
+    private static void validate(String model, long tokensPerMinute, int maxInFlight, int sendWindowMillis) {
+        if (sendWindowMillis < 1) {
+            throw new IllegalArgumentException("Model send window must be positive");
+        }
         if (model == null || model.isBlank() || tokensPerMinute < 1 || maxInFlight < 1) {
             throw new IllegalArgumentException("Each model requires a name, positive TPM and positive in-flight limit");
         }
@@ -92,7 +97,8 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
             var kind = limits instanceof Rerank ? RedisAdmissionContinuity.Kind.RERANK
                     : RedisAdmissionContinuity.Kind.GENERATION;
             bootstrap.initialize(kind, fresh -> RedisAdmissionContinuity.prepare(redis, acquireScript(limits),
-                    new String[] {keys.budgetKey(), keys.inflightKey(), keys.continuityKey()}, callTimeoutMillis, fresh));
+                    new String[] {keys.budgetKey(), keys.inflightKey(), keys.continuityKey()},
+                    callTimeoutMillis, limits.sendWindowMillis(), fresh));
         });
     }
 
@@ -235,11 +241,10 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         try {
             String[] args = {callIdRef, Long.toString(tokens), queued ? request.purpose().name() : "",
                     Long.toString(limits.tokensPerMinute()), Integer.toString(limits.maxInFlight()),
-                    Long.toString(callTimeoutMillis)};
+                    Long.toString(callTimeoutMillis), "", Integer.toString(limits.sendWindowMillis())};
             if (limits instanceof Rerank rerank) {
-                args = java.util.Arrays.copyOf(args, 8);
-                args[6] = "";
-                args[7] = Integer.toString(rerank.requestsPerMinute());
+                args = java.util.Arrays.copyOf(args, 9);
+                args[8] = Integer.toString(rerank.requestsPerMinute());
             }
             List<?> result = redis.eval(acquireScript(limits), ScriptOutputType.MULTI, keys.admission(queued), args);
             return admissionDecision(request, effectiveGroup, result);
@@ -291,7 +296,7 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         try {
             Long verified = redis.eval(RedisModelPermitScripts.VERIFY, ScriptOutputType.INTEGER,
                     new String[] {keys.inflightKey(), keys.continuityKey(), keys.budgetKey()}, permit.permitRef(),
-                    Long.toString(callTimeoutMillis), operation);
+                    Long.toString(callTimeoutMillis), operation, Long.toString(permit.sendBefore().toEpochMilli()));
             return verified != null && verified == 1L;
         } catch (RuntimeException unavailable) {
             return false;

@@ -31,6 +31,9 @@ pub fn verify(dir: &Path, opts: &crate::Options) -> Result<()> {
       "MODEL_FIRST_RESPONSE_TIMEOUT_MS",
       "MODEL_STREAM_IDLE_TIMEOUT_MS",
       "MODEL_EXECUTION_LEASE_MS",
+      "MODEL_SEND_WINDOW_MS",
+      "RERANK_SEND_WINDOW_MS",
+      "EMBEDDING_SEND_WINDOW_MS",
       "RERANK_REQUESTS_PER_MINUTE",
       "RERANK_TOKENS_PER_MINUTE",
       "RERANK_MAX_INFLIGHT",
@@ -49,6 +52,8 @@ pub fn verify(dir: &Path, opts: &crate::Options) -> Result<()> {
     }
   }
   for name in ["api-1", "api-2", "worker-1", "worker-2", "scheduler-1"] {
+    let dispatch = read(&format!("study-dispatch-{name}.json"))?;
+    verify_dispatch(&dispatch, name, &planned)?;
     let pool = read(&format!("study-pool-{name}.json"))?;
     ensure!(
       pool["count"].as_u64().is_some_and(|n| n > 0),
@@ -103,6 +108,13 @@ pub fn verify(dir: &Path, opts: &crate::Options) -> Result<()> {
     "missing rerank grants"
   );
   let audit = read("study-audit.json")?;
+  let deadlines = audit["dispatch"]
+    .as_array()
+    .context("missing dispatch audit")?;
+  ensure!(
+    !deadlines.is_empty() && deadlines.iter().all(|row| row["violations"] == 0),
+    "inconsistent dispatch deadlines"
+  );
   let stages = audit["stages"].as_array().context("missing task timings")?;
   ensure!(
     stages
@@ -114,6 +126,52 @@ pub fn verify(dir: &Path, opts: &crate::Options) -> Result<()> {
     "invalid task timings"
   );
   verify_receipts(&read("report.json")?, &audit)
+}
+
+fn verify_dispatch(
+  stats: &Value,
+  instance: &str,
+  planned: &std::collections::BTreeMap<&str, u64>,
+) -> Result<()> {
+  let series = stats.as_object().context("invalid dispatch statistics")?;
+  if instance.starts_with("worker-") {
+    ensure!(!series.is_empty(), "missing {instance} dispatch samples");
+  }
+  for (key, row) in series {
+    let samples = row["samples"]
+      .as_array()
+      .context("missing dispatch samples")?;
+    ensure!(
+      row["count"].as_u64() == Some(samples.len() as u64)
+        && !samples.is_empty()
+        && samples.iter().all(Value::is_u64),
+      "invalid or truncated dispatch samples for {instance} {key}"
+    );
+    if let Some(stem) = key.strip_suffix(".TOTAL") {
+      let setting = match stem.split('.').next().unwrap_or_default() {
+        "QA_GENERATION" | "QA_PLAN" | "QA_TITLE" => "MODEL_SEND_WINDOW_MS",
+        "QA_RERANK" => "RERANK_SEND_WINDOW_MS",
+        _ => "EMBEDDING_SEND_WINDOW_MS",
+      };
+      let window = &stats[format!("{stem}.WINDOW")];
+      ensure!(
+        window["count"] == row["count"]
+          && window["samples"].as_array().is_some_and(|values| values
+            .iter()
+            .all(|value| value.as_u64() == Some(1000 * planned[setting]))),
+        "unexpected actual permit window for {instance} {key}"
+      );
+      if stem.ends_with(".CONFIRMED") {
+        for segment in ["AUTHORIZATION", "FINAL_VERIFY", "CONFIRM"] {
+          ensure!(
+            stats[format!("{stem}.{segment}")]["count"] == row["count"],
+            "missing {instance} {stem} {segment} samples"
+          );
+        }
+      }
+    }
+  }
+  Ok(())
 }
 
 fn verify_receipts(report: &Value, audit: &Value) -> Result<()> {

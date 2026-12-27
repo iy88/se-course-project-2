@@ -90,7 +90,7 @@ final class QaAuxiliaryCall {
 
     private void authorize(QaModelCalls.ProviderInvocation invocation) {
         try {
-            beforeProvider.run();
+            invocation.timing().recheck(beforeProvider);
             QaModelCallGateway.verifySendWindow(invocation);
         } catch (RuntimeException failure) {
             throw abort(failure);

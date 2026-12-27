@@ -14,18 +14,11 @@ import io.github.iy88.project2.contracts.course.PublicationPort.Candidate;
 import io.github.iy88.project2.contracts.course.PublicationPort.ExecutionKey;
 import io.github.iy88.project2.contracts.course.PublicationPort.Verification;
 import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
-import io.github.iy88.project2.contracts.semantic.SemanticEventOutbox;
 import io.github.iy88.project2.contracts.semantic.SemanticSourcePort;
 import io.github.iy88.project2.core.async.outbox.OutboxStore;
-import io.github.iy88.project2.core.async.runtime.AsyncRuntimeState;
-import io.github.iy88.project2.core.async.runtime.RuntimeStateStore;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
-import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -45,22 +38,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
 import org.springframework.context.ApplicationEvent;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.PayloadApplicationEvent;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class IndexExecutionStoreIT {
     private static AnnotationConfigApplicationContext context;
-    private static MutableClock clock;
-    private static MutableRuntime runtime;
+    private static IndexStoreTestConfiguration.MutableClock clock;
+    private static IndexStoreTestConfiguration.MutableRuntime runtime;
 
     @BeforeAll
     static void start() {
@@ -72,15 +61,15 @@ class IndexExecutionStoreIT {
         source.setUser(required("I02_PG_TEST_USERNAME"));
         source.setPassword(System.getenv().getOrDefault("I02_PG_TEST_PASSWORD", ""));
         Flyway.configure().dataSource(source).load().migrate();
-        clock = new MutableClock(Instant.parse("2026-12-11T01:00:00Z"));
-        runtime = new MutableRuntime();
         context = new AnnotationConfigApplicationContext();
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(JdbcTemplate.class, () -> new JdbcTemplate(source));
         context.registerBean(PlatformTransactionManager.class,
                 () -> new DataSourceTransactionManager(source));
-        context.register(TestConfiguration.class);
+        context.register(IndexStoreTestConfiguration.class);
         context.refresh();
+        clock = context.getBean(IndexStoreTestConfiguration.MutableClock.class);
+        runtime = context.getBean(IndexStoreTestConfiguration.MutableRuntime.class);
     }
 
     @AfterAll
@@ -1074,120 +1063,5 @@ class IndexExecutionStoreIT {
             throw new IllegalArgumentException("Missing " + name);
         }
         return value;
-    }
-
-    @Configuration
-    @EnableTransactionManagement(proxyTargetClass = true)
-    static class TestConfiguration {
-        @Bean
-        Clock clock() {
-            return clock;
-        }
-
-        @Bean
-        MutableRuntime runtimeStateStore() {
-            return runtime;
-        }
-
-        @Bean
-        IndexExecutionStore indexExecutionStore(JdbcTemplate jdbc, Clock clock, RuntimeStateStore runtime,
-                ApplicationEventPublisher events) {
-            return new IndexExecutionStore(jdbc, clock, runtime, IndexWakeSignal.NONE, events);
-        }
-
-        @Bean
-        IndexGenerationStore indexGenerationStore(JdbcTemplate jdbc) {
-            return new IndexGenerationStore(jdbc);
-        }
-
-        @Bean
-        SemanticCourseCatalogPort semanticCourseCatalog() {
-            return mock(SemanticCourseCatalogPort.class);
-        }
-
-        @Bean
-        SemanticVectorSource semanticVectorSource(JdbcTemplate jdbc, RuntimeStateStore runtime,
-                IndexGenerationStore generations, SemanticCourseCatalogPort catalog, IndexExecutionStore store) {
-            return new SemanticVectorSource(jdbc, runtime, generations, catalog, store);
-        }
-
-        @Bean
-        OutboxStore semanticOutboxStore() {
-            return mock(OutboxStore.class);
-        }
-
-        @Bean
-        GenerationRolloverStore generationRolloverStore(JdbcTemplate jdbc, IndexGenerationStore generations,
-                RuntimeStateStore runtime, OutboxStore outbox) {
-            return new GenerationRolloverStore(jdbc, generations, runtime, new SemanticEventOutbox(outbox, runtime));
-        }
-
-        @Bean
-        SnapshotStore snapshotStore(JdbcTemplate jdbc) {
-            return new SnapshotStore(jdbc);
-        }
-    }
-
-    /** In-memory recovery gate and epoch; the application reads the same port from PostgreSQL. */
-    static final class MutableRuntime implements RuntimeStateStore {
-        private volatile AsyncRuntimeState state = open();
-
-        private static AsyncRuntimeState open() {
-            return new AsyncRuntimeState(AsyncRuntimeState.GateState.OPEN, UUID.randomUUID(), "index-it");
-        }
-
-        void reset() {
-            state = open();
-        }
-
-        void fence() {
-            state = new AsyncRuntimeState(AsyncRuntimeState.GateState.FENCED, state.recoveryEpoch(), "index-it");
-        }
-
-        void rotate() {
-            state = open();
-        }
-
-        UUID epoch() {
-            return state.recoveryEpoch();
-        }
-
-        @Override
-        public Optional<AsyncRuntimeState> current() {
-            return Optional.of(state);
-        }
-
-        @Override
-        public Optional<AsyncRuntimeState> lockCurrent() {
-            // In-memory runtime has no row to lock; the IT drives the port directly.
-            return current();
-        }
-    }
-
-    static final class MutableClock extends Clock {
-        private Instant now;
-
-        private MutableClock(Instant now) {
-            this.now = now;
-        }
-
-        void advance(Duration duration) {
-            now = now.plus(duration);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return now;
-        }
     }
 }

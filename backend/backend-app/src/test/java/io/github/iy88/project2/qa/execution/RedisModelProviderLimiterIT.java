@@ -81,8 +81,8 @@ class RedisModelProviderLimiterIT {
     private RedisModelProviderLimiter limiter(StatefulRedisConnection<String, String> redis,
             String group, int requests, long tokens, int inFlight, long timeoutMillis) {
         return new RedisModelProviderLimiter(redis.sync(), namespace, group, "dashscope",
-                new RedisModelProviderLimiter.Generation("qwen", tokens, inFlight),
-                new RedisModelProviderLimiter.Rerank("rerank", requests, tokens, inFlight), timeoutMillis);
+                new RedisModelProviderLimiter.Generation("qwen", tokens, inFlight, 1000),
+                new RedisModelProviderLimiter.Rerank("rerank", requests, tokens, inFlight, 1000), timeoutMillis);
     }
 
     private RedisModelProviderLimiter recovered(StatefulRedisConnection<String, String> redis,
@@ -561,6 +561,8 @@ class RedisModelProviderLimiterIT {
                 .withProperty("MODEL_MAX_INFLIGHT", "16")
                 .withProperty("RERANK_REQUESTS_PER_MINUTE", "2400")
                 .withProperty("RERANK_TOKENS_PER_MINUTE", "7200000")
+                .withProperty("MODEL_SEND_WINDOW_MS", "5000")
+                .withProperty("RERANK_SEND_WINDOW_MS", "3100")
                 .withProperty("RERANK_MAX_INFLIGHT", "8");
         var config = new ModelExecutionConfiguration();
         var one = config.modelProviderLimiter(firstConnection, env, provider, (kind, prepare) -> prepare.accept(true));
@@ -573,6 +575,9 @@ class RedisModelProviderLimiterIT {
                 held.add((Permit) worker.acquire(rerank(1)));
             }
         }
+        assertThat(held.get(0).sendBefore()).isEqualTo(held.get(0).grantedAt().plusMillis(5000));
+        assertThat(held.get(1).sendBefore()).isEqualTo(held.get(1).grantedAt().plusMillis(3100));
+        assertThat(held).allSatisfy(p -> assertThat(p.expiresAt()).isEqualTo(p.sendBefore().plusSeconds(60)));
         expectDenied(one.acquire(turn(ModelUsagePort.Purpose.QA_TITLE)), DenialReason.IN_FLIGHT);
         expectDenied(two.acquire(rerank(1)), DenialReason.IN_FLIGHT);
         held.forEach(two::release);
@@ -613,8 +618,8 @@ class RedisModelProviderLimiterIT {
 
     private RedisModelProviderLimiter distinct(StatefulRedisConnection<String, String> connection) {
         return new RedisModelProviderLimiter(connection.sync(), namespace, "qa", "dashscope",
-                new RedisModelProviderLimiter.Generation("qwen", 500, 2),
-                new RedisModelProviderLimiter.Rerank("rerank", 2400, 80, 1), 30_000);
+                new RedisModelProviderLimiter.Generation("qwen", 500, 2, 1000),
+                new RedisModelProviderLimiter.Rerank("rerank", 2400, 80, 1, 1000), 30_000);
     }
 
     @Test
