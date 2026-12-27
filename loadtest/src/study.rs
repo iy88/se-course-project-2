@@ -191,9 +191,18 @@ fn verify_receipts(report: &Value, audit: &Value) -> Result<()> {
   let receipts = audit["sse"].as_array().context("missing SSE receipts")?;
   let mut matched = 0;
   for phase in report["phases"].as_array().context("missing phases")? {
-    let n = phase["stage"]["metrics"]["qa_terminal"]["succeeded"]
+    let metrics = &phase["stage"]["metrics"];
+    ensure!(metrics.is_object(), "missing stage metrics");
+    if phase["id"] == "P-01" {
+      ensure!(
+        metrics.get("qa_terminal").is_none(),
+        "unexpected QA in P-01"
+      );
+      continue;
+    }
+    let n = metrics["qa_terminal"]["succeeded"]
       .as_u64()
-      .unwrap_or_default();
+      .context("missing QA terminal count")?;
     if n > 0 {
       let row = receipts
         .iter()
@@ -225,12 +234,18 @@ mod tests {
 
   #[test]
   fn delivery_counts_must_match_observed_successful_terminals_by_phase() {
-    let report = json!({"phases":[{"id":"P-01","stage":{}},{"id":"P-02","stage":{"metrics":{
-      "qa_terminal":{"succeeded":4}}}},{"id":"P-06","skipped":true}]});
+    let report = json!({"phases":[{"id":"P-01","stage":{"metrics":{}}},{"id":"P-02","stage":{"metrics":{
+      "qa_terminal":{"succeeded":4}}}}]});
     let row = json!({"phase":"P-02","receipts":4,"answers":4,"first_matched":4,"terminal_matched":4,
                        "first_min_us":4,"terminal_min_us":10});
     let audit = json!({"sse":[row]});
     verify_receipts(&report, &audit).unwrap();
+    let mut incomplete = report.clone();
+    incomplete["phases"][0]["stage"] = Value::Null;
+    assert!(verify_receipts(&incomplete, &audit).is_err());
+    let mut missing = report.clone();
+    missing["phases"][1]["stage"]["metrics"] = json!({});
+    assert!(verify_receipts(&missing, &audit).is_err());
     for (key, bad) in [
       ("answers", json!(3)),
       ("first_matched", json!(3)),
