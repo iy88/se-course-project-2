@@ -223,13 +223,7 @@
             "in": "query",
             "name": "type",
             "schema": {
-              "type": "string",
-              "enum": [
-                "FIRST_PUBLISH",
-                "UPDATE_PUBLISH",
-                "REPUBLISH",
-                "OFFLINE"
-              ]
+              "$ref": "#/components/schemas/CourseReviewType"
             },
             "required": false
           },
@@ -11764,6 +11758,7 @@
       "delete": {
         "operationId": "removeMistake",
         "summary": "Remove own saved mistake",
+        "description": "Deletes only the caller's entry. A valid ID with no matching entry for the caller also returns 200 and the requested ID. The original attempt is preserved.",
         "security": [
           {
             "session": []
@@ -11812,17 +11807,8 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
           "503": {
             "$ref": "#/components/responses/Unavailable"
-          },
-          "422": {
-            "$ref": "#/components/responses/InvalidInput"
           }
         },
         "x-feature": "practice"
@@ -15606,6 +15592,7 @@
             ]
           },
           "publishedContentId": {
+            "description": "Approval identifies the candidate here before activation. Check publicationProgress for the publication result.",
             "type": "string",
             "format": "uuid"
           },

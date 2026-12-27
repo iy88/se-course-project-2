@@ -2560,7 +2560,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Remove own saved mistake */
+        /**
+         * Remove own saved mistake
+         * @description Deletes only the caller's entry. A valid ID with no matching entry for the caller also returns 200 and the requested ID. The original attempt is preserved.
+         */
         delete: operations["removeMistake"];
         options?: never;
         head?: never;
@@ -3408,7 +3411,10 @@ export interface components {
             /** Format: date-time */
             submittedAt: string;
             decidedAt?: string | null;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Approval identifies the candidate here before activation. Check publicationProgress for the publication result.
+             */
             publishedContentId?: string;
             /** Format: uuid */
             snapshotId?: string;
@@ -5778,7 +5784,7 @@ export interface operations {
                 page?: components["parameters"]["Page"];
                 /** @description Defaults to the smaller of 20 and the configured PAGINATION_MAX_ITEMS (100 by default). */
                 size?: components["parameters"]["PageSize"];
-                type?: "FIRST_PUBLISH" | "UPDATE_PUBLISH" | "REPUBLISH" | "OFFLINE";
+                type?: components["schemas"]["CourseReviewType"];
                 status?: "OPEN" | "APPROVED" | "REJECTED" | "WITHDRAWN";
             };
             header?: never;
@@ -11257,9 +11263,6 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            422: components["responses"]["InvalidInput"];
             503: components["responses"]["Unavailable"];
         };
     };
