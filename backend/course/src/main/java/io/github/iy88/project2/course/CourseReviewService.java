@@ -212,8 +212,6 @@ public class CourseReviewService extends CourseSupport {
             CourseContentEntity content = requireFrozenCandidate(request);
             candidate = new CourseViews.FrozenCandidate(frozenContent(content), snapshotBindingViews(content.id, null));
             taxonomy = taxonomy(content.id);
-            prechecks.add(new CourseViews.Precheck("BINDING_MATERIAL_CHECK_DEFERRED",
-                    "Material eligibility is rechecked during publication."));
         }
         CourseViews.SnapshotDetails previous = request.previousSnapshotId == null ? null
                 : repo.snapshot(request.previousSnapshotId)

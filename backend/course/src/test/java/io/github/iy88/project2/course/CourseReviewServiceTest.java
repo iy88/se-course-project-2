@@ -476,6 +476,27 @@ class CourseReviewServiceTest {
     }
 
     @Test
+    void firstPublishWithoutBindingsHasNoReviewWarnings() {
+        CourseReviewRequestEntity request = new CourseReviewRequestEntity();
+        request.id = UUID.randomUUID();
+        request.courseId = UUID.randomUUID();
+        request.type = "FIRST_PUBLISH";
+        request.status = "OPEN";
+        request.targetRevision = 1;
+        request.applicantId = teacher.accountId();
+        CourseContentEntity candidate = new CourseContentEntity();
+        candidate.id = UUID.randomUUID();
+        candidate.courseId = request.courseId;
+        candidate.revision = 1;
+        request.candidateContentId = candidate.id;
+        when(repo.request(request.id, false)).thenReturn(Optional.of(request));
+        when(repo.content(candidate.id)).thenReturn(Optional.of(candidate));
+        when(repo.bindings(candidate.id)).thenReturn(List.of());
+
+        assertThat(service.detail(request.id).request().precheck()).isEmpty();
+    }
+
+    @Test
     void detailReportsCurrentPublicationPrecheckState() {
         UUID requestId = UUID.randomUUID();
         UUID candidateId = UUID.randomUUID();
@@ -502,16 +523,10 @@ class CourseReviewServiceTest {
         when(repo.publication(candidateId)).thenReturn(Optional.of(publication));
         when(repo.latestSnapshot(request.courseId)).thenReturn(Optional.empty());
         List<CourseViews.Precheck> failedPrechecks = service.detail(requestId).request().precheck();
-        assertThat(failedPrechecks)
-                .extracting(CourseViews.Precheck::code)
-                .contains("PUBLICATION_FAILED", "BINDING_MATERIAL_CHECK_DEFERRED");
-        assertThat(failedPrechecks).allSatisfy(precheck -> {
+        assertThat(failedPrechecks).singleElement().satisfies(precheck -> {
+            assertThat(precheck.code()).isEqualTo("PUBLICATION_FAILED");
             assertThat(precheck.message()).isNotBlank().doesNotContain("INDEX_FAILED");
-            if ("PUBLICATION_FAILED".equals(precheck.code())) {
-                assertThat(precheck.failureCode()).isEqualTo("INDEX_FAILED");
-            } else {
-                assertThat(precheck.failureCode()).isNull();
-            }
+            assertThat(precheck.failureCode()).isEqualTo("INDEX_FAILED");
         });
         for (String status : List.of("PENDING", "INVALIDATED", "SUPERSEDED", "FAILED")) {
             publication.status = status;
