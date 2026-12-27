@@ -214,6 +214,20 @@ class QaPersistenceIT {
                 "SELECT stream_seq FROM qa_session WHERE id = ?", Long.class, sessionId))
                 .isEqualTo(2L);
 
+        var statistics = fixture.context.getBean(jakarta.persistence.EntityManagerFactory.class)
+                .unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        tx.executeWithoutResult(status -> {
+            assertThat(ports.lockStagePath(sessionId, OWNER, accepted.questionVersionId(),
+                    accepted.answerVersionId())).isTrue();
+            assertThatThrownBy(() -> sessionRowLockableBySecondConnection(sessionId))
+                    .isInstanceOfSatisfying(java.sql.SQLException.class,
+                            failure -> assertThat(failure.getSQLState()).isEqualTo("55P03"));
+        });
+        assertThat(statistics.getPrepareStatementCount()).isEqualTo(2L);
+        assertThat(sessionRowLockableBySecondConnection(sessionId)).isTrue();
+
         QaPorts.LockedQa locked = tx.execute(status -> ports.lockForGeneration(sessionId,
                 UUID.randomUUID(), accepted.answerVersionId()));
         assertThat(locked.historyRevision()).isEqualTo(2);

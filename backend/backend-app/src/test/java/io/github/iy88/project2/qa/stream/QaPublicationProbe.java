@@ -74,6 +74,8 @@ public final class QaPublicationProbe implements AutoCloseable {
         context.registerBean(PGSimpleDataSource.class, () -> source);
         context.registerBean(Clock.class, Clock::systemUTC);
         context.registerBean(MaterialSourcePorts.class, () -> files);
+        when(intake.admissionInTx(any(), any())).thenReturn(
+                new QaPorts.GenerationAdmission(java.util.Optional.empty(), false));
         context.registerBean(QaPorts.GenerationIntake.class, () -> intake);
         context.registerBean(QaPorts.GenerationOptionsReader.class, () -> options);
         context.registerBean(QaGenerationOptions.Policy.class, QaGenerationOptions.Policy::dashScopeVerified);
@@ -178,8 +180,11 @@ public final class QaPublicationProbe implements AutoCloseable {
         jdbc.update("INSERT INTO course_binding(id,content_id,target_type,material_id,created_by) VALUES (?,?,'COURSE',?,?)",
                 UUID.randomUUID(), active, material, actor);
         var coursePort = context.getBean(CoursePorts.class);
-        when(files.isOpenable(any())).thenAnswer(call -> new MaterialSourcePorts.Openable(
-                coursePort.publiclyBoundMaterials(Set.of(material)).contains(material), "MATERIAL_NOT_PUBLIC"));
+        when(files.openability(any())).thenAnswer(call -> {
+            List<UUID> versions = call.getArgument(0);
+            return Map.of(versions.getFirst(), new MaterialSourcePorts.Openable(
+                    coursePort.publiclyBoundMaterials(Set.of(material)).contains(material), "MATERIAL_NOT_PUBLIC"));
+        });
         var path = new QaPorts.DependencySet(actor, file.session(), List.of(QaPorts.MessageRef.assistant(file.answer())), Set.of());
         var stamp = access.probe(path);
         var before = tx.execute(status -> access.validateLockedDependenciesInTx(path, stamp));

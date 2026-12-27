@@ -2,7 +2,10 @@ package io.github.iy88.project2.search.evidence;
 
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -16,8 +19,10 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public class JdbcEvidenceSnapshotStore implements EvidenceSnapshotStore {
     private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final int BATCH_SIZE = 256;
     private static final String QUERY = """
-            SELECT s.title, s.text_content, s.locator::text AS locator_json,
+            SELECT s.subject_id, s.candidate_id, s.publication_epoch, s.model_generation, s.chunk_key,
+                   s.title, s.text_content, s.locator::text AS locator_json,
                    s.projection_document::text AS document_json,
                    COALESCE(i.source_revision, 0) AS source_revision
             FROM search_vector_snapshot s
@@ -29,8 +34,8 @@ public class JdbcEvidenceSnapshotStore implements EvidenceSnapshotStore {
               ON i.kind = s.kind AND i.subject_id = s.subject_id
              AND i.candidate_id = s.candidate_id AND i.publication_epoch = s.publication_epoch
              AND i.attempt = a.attempt
-            WHERE s.kind = ? AND s.subject_id = ? AND s.candidate_id = ?
-              AND s.publication_epoch = ? AND s.model_generation = ? AND s.chunk_key = ?
+            WHERE s.kind = ? AND (s.subject_id, s.candidate_id, s.publication_epoch,
+                  s.model_generation, s.chunk_key) IN (%s)
             """;
     private final JdbcTemplate jdbc;
 
@@ -42,17 +47,39 @@ public class JdbcEvidenceSnapshotStore implements EvidenceSnapshotStore {
     @Transactional(readOnly = true)
     public Optional<Row> findMaterialSnapshot(UUID materialId, UUID materialVersionId,
             long publicationEpoch, String modelGeneration, String chunkKey) {
-        return raw("MATERIAL", materialId, materialVersionId, publicationEpoch, modelGeneration, chunkKey)
-                .map(row -> parseRow(row.title(), row.text(), row.locatorJson(), row.documentJson(),
-                        row.sourceRevision(), materialId, materialVersionId, chunkKey));
+        Key key = new Key(materialId, materialVersionId, publicationEpoch, modelGeneration, chunkKey);
+        return Optional.ofNullable(materialSnapshots(List.of(key)).get(key));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<Key, Row> materialSnapshots(List<Key> keys) {
+        Map<Key, Row> result = new HashMap<>();
+        raw("MATERIAL", keys).forEach((key, row) -> result.put(key, parseRow(row.title(), row.text(),
+                row.locatorJson(), row.documentJson(), row.sourceRevision(), key.subjectId(),
+                key.candidateId(), key.chunkKey())));
+        return result;
     }
 
     @Override
     @Transactional(readOnly = true)
     public Optional<EvidenceSearchPort.SectionPassage> findSectionSnapshot(EvidenceSearchPort.SectionRef ref) {
-        return raw("COURSE", ref.courseId(), ref.contentId(), ref.publicationEpoch(),
-                ref.modelGeneration(), ref.chunkKey()).map(row ->
-                        sectionPassage(ref, row.documentJson(), row.text()));
+        return Optional.ofNullable(sectionSnapshots(List.of(ref)).get(ref));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<EvidenceSearchPort.SectionRef, EvidenceSearchPort.SectionPassage> sectionSnapshots(
+            List<EvidenceSearchPort.SectionRef> refs) {
+        var rows = raw("COURSE", refs.stream().map(Key::section).toList());
+        Map<EvidenceSearchPort.SectionRef, EvidenceSearchPort.SectionPassage> result = new HashMap<>();
+        for (var ref : refs) {
+            RawRow row = rows.get(Key.section(ref));
+            if (row != null) {
+                result.put(ref, sectionPassage(ref, row.documentJson(), row.text()));
+            }
+        }
+        return result;
     }
 
     static EvidenceSearchPort.SectionPassage sectionPassage(EvidenceSearchPort.SectionRef ref,
@@ -68,20 +95,31 @@ public class JdbcEvidenceSnapshotStore implements EvidenceSnapshotStore {
         return new EvidenceSearchPort.SectionPassage(ref, title, text);
     }
 
-    private Optional<RawRow> raw(String kind, UUID subject, UUID candidate, long epoch,
-            String generation, String chunkKey) {
-        List<RawRow> rows = jdbc.query(QUERY,
-                (result, index) -> new RawRow(result.getString("title"), result.getString("text_content"),
+    private Map<Key, RawRow> raw(String kind, List<Key> requested) {
+        List<Key> keys = requested.stream().distinct().toList();
+        Map<Key, RawRow> rows = new HashMap<>();
+        for (int start = 0; start < keys.size(); start += BATCH_SIZE) {
+            List<Key> batch = keys.subList(start, Math.min(start + BATCH_SIZE, keys.size()));
+            List<Object> args = new ArrayList<>();
+            args.add(kind);
+            for (Key key : batch) {
+                Collections.addAll(args, key.subjectId(), key.candidateId(), key.publicationEpoch(),
+                        key.modelGeneration(), key.chunkKey());
+            }
+            String tuples = String.join(",", Collections.nCopies(batch.size(), "(?,?,?,?,?)"));
+            jdbc.query(QUERY.formatted(tuples), result -> {
+                var key = new Key(result.getObject("subject_id", UUID.class), result.getObject("candidate_id", UUID.class),
+                        result.getLong("publication_epoch"), result.getString("model_generation"),
+                        result.getString("chunk_key"));
+                var row = new RawRow(result.getString("title"), result.getString("text_content"),
                         result.getString("locator_json"), result.getString("document_json"),
-                        result.getLong("source_revision")),
-                kind, subject, candidate, epoch, generation, chunkKey);
-        if (rows.isEmpty()) {
-            return Optional.empty();
+                        result.getLong("source_revision"));
+                if (rows.put(key, row) != null) {
+                    throw new IllegalStateException("Snapshot identity is not unique in the active scope");
+                }
+            }, args.toArray());
         }
-        if (rows.size() != 1) {
-            throw new IllegalStateException("Snapshot identity is not unique in the active scope");
-        }
-        return Optional.of(rows.getFirst());
+        return rows;
     }
 
     static Row parseRow(String title, String text, String locatorJson, String documentJson,

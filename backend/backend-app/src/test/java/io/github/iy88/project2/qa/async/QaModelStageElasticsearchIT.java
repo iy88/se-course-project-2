@@ -156,13 +156,14 @@ public class QaModelStageElasticsearchIT {
                 withSettings().extraInterfaces(MaterialPorts.CourseActivation.class));
         MaterialPorts.CourseActivation activations = (MaterialPorts.CourseActivation) materials;
         GenerationReader generations = mock(GenerationReader.class);
-        EvidenceSnapshotStore snapshots = mock(EvidenceSnapshotStore.class);
+        EvidenceSnapshotStore snapshots = mock(EvidenceSnapshotStore.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         CoursePorts.ActiveCourse activeCourse = new CoursePorts.ActiveCourse(COURSE, CONTENT, 1L,
                 Instant.parse("2026-12-01T00:00:00Z"), null, List.of());
         MaterialPorts.ActiveMaterial activeMaterial = new MaterialPorts.ActiveMaterial(MATERIAL,
                 VERSION, SOURCE_REVISION, PUBLICATION_EPOCH, "fingerprint", "Material title");
         IndexExecutionStore.ActiveScope activeScope = new IndexExecutionStore.ActiveScope(
                 VERSION, PUBLICATION_EPOCH, 1L, GENERATION, 2, SCOPE);
+        when(courses.publishedBindings(org.mockito.ArgumentMatchers.anyInt())).thenCallRealMethod();
         when(courses.browse(any(CoursePorts.BrowseFilter.class))).thenReturn(
                 new CoursePorts.BrowsePage(
                         List.of(new CoursePorts.BrowseCourse(activeCourse, "Course", "Intro", null)),
@@ -173,7 +174,7 @@ public class QaModelStageElasticsearchIT {
                                 new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL)),
                         List.of(), List.of()));
         when(materials.activeProjection(List.of(MATERIAL))).thenReturn(List.of(activeMaterial));
-        when(activations.lockAndValidate(any())).thenReturn(Optional.of(List.of(
+        when(activations.lockForEvidence(any())).thenReturn(Optional.of(List.of(
                 new MaterialPorts.ActivationEvidence(
                         new MaterialPorts.ActivationTarget(MATERIAL, null, null), activeMaterial,
                         FILE))));

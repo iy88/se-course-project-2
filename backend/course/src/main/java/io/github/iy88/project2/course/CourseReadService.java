@@ -2,19 +2,25 @@ package io.github.iy88.project2.course;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
+import io.github.iy88.project2.core.cache.ProjectionCache;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** C-03, online TOC and C-04 reads. No access facts are written here. */
 @Service
 public class CourseReadService extends CourseSupport {
+
+    @Autowired(required = false)
+    private ProjectionCache cache = ProjectionCache.DIRECT;
 
     public CourseReadService(CourseRepository repo, CourseAccountNames accountNames, MaterialPorts materials) {
         super(repo, accountNames, materials);
@@ -99,8 +105,7 @@ public class CourseReadService extends CourseSupport {
         }
         CourseContentEntity content = repo.content(course.currentPublishedContentId).orElseThrow(() ->
                 CourseFailure.notFound("COURSE_CONTENT_NOT_FOUND", "Course content not found."));
-        FlatSection target = flatSections(content.id).stream()
-                .filter(value -> value.section.sectionId.equals(sectionId)).findFirst()
+        var section = repo.section(content.id, sectionId)
                 .orElseThrow(() -> CourseFailure.notFound("SECTION_NOT_FOUND", "Section not found."));
         if (validateOnly) {
             return null;
@@ -117,17 +122,14 @@ public class CourseReadService extends CourseSupport {
                             material == null ? null : material.materialVersionId());
                 })
                 .toList();
-        long required = prefetchBytes(target.section.bodyMarkdown, references);
+        long required = prefetchBytes(section.bodyMarkdown, references);
         if (maxBytes != null && required > maxBytes) {
             return new CourseViews.PrefetchTooLarge("TOO_LARGE", Math.max(1, required), content.id);
         }
-        CourseViews.Neighbor prev = target.previous == null ? null
-                : new CourseViews.Neighbor(target.previous.section.sectionId, target.previous.section.title);
-        CourseViews.Neighbor next = target.next == null ? null
-                : new CourseViews.Neighbor(target.next.section.sectionId, target.next.section.title);
-        return new CourseViews.SectionBody(course.id, content.id, sectionId, target.section.title,
-                target.chapter.title, target.section.bodyMarkdown, references, required, prev, next,
-                repo.hasPractice(content.id, sectionId));
+        var navigation = navigation(chapterViews(content.id), section);
+        return new CourseViews.SectionBody(course.id, content.id, sectionId, section.title,
+                navigation.chapterTitle(), section.bodyMarkdown, references, required, navigation.previous(),
+                navigation.next(), repo.hasPractice(content.id, sectionId));
     }
 
     static long prefetchBytes(String body, List<CourseViews.SectionReferenceView> references) {
@@ -142,50 +144,45 @@ public class CourseReadService extends CourseSupport {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    List<CourseViews.CourseChapter> chapterViews(UUID contentId) {
-        List<CourseViews.CourseChapter> chapters = new ArrayList<>();
-        List<CourseSectionEntity> sections = repo.sections(contentId);
-        for (CourseChapterEntity chapter : repo.chapters(contentId)) {
-            List<CourseViews.CourseSectionRef> refs = sections.stream()
-                    .filter(section -> section.chapterId.equals(chapter.chapterId))
-                    .map(section -> new CourseViews.CourseSectionRef(section.sectionId, section.title, section.seq))
-                    .toList();
-            chapters.add(new CourseViews.CourseChapter(chapter.chapterId, chapter.title, chapter.seq, refs));
-        }
-        return chapters;
+    private List<CourseViews.CourseChapter> chapterViews(UUID contentId) {
+        return cache.list("course-outline", contentId, CourseViews.CourseChapter.class,
+                () -> readChapters(contentId));
     }
 
-    List<FlatSection> flatSections(UUID contentId) {
-        List<CourseChapterEntity> chapters = repo.chapters(contentId);
-        List<CourseSectionEntity> sections = repo.sections(contentId);
-        Map<UUID, List<CourseSectionEntity>> byChapter = new HashMap<>();
-        for (CourseSectionEntity section : sections) {
-            byChapter.computeIfAbsent(section.chapterId, key -> new ArrayList<>()).add(section);
-        }
-        List<FlatSection> flat = new ArrayList<>();
-        for (CourseChapterEntity chapter : chapters) {
-            for (CourseSectionEntity section : byChapter.getOrDefault(chapter.chapterId, List.of())) {
-                flat.add(new FlatSection(chapter, section));
+    private List<CourseViews.CourseChapter> readChapters(UUID contentId) {
+        Map<UUID, CourseViews.CourseChapter> chapters = new LinkedHashMap<>();
+        for (var row : repo.outline(contentId)) {
+            var chapter = chapters.computeIfAbsent(row.chapterId(), id ->
+                    new CourseViews.CourseChapter(id, row.chapterTitle(), row.chapterSeq(), new ArrayList<>()));
+            if (row.sectionId() != null) {
+                chapter.sections().add(new CourseViews.CourseSectionRef(row.sectionId(), row.sectionTitle(),
+                        row.sectionSeq()));
             }
         }
-        for (int index = 0; index < flat.size(); index++) {
-            if (index > 0) {
-                flat.get(index).previous = flat.get(index - 1);
-                flat.get(index - 1).next = flat.get(index);
-            }
-        }
-        return flat;
+        return List.copyOf(chapters.values());
     }
 
-    static final class FlatSection {
-        final CourseChapterEntity chapter;
-        final CourseSectionEntity section;
-        FlatSection previous;
-        FlatSection next;
+    private record Navigation(String chapterTitle, CourseViews.Neighbor previous, CourseViews.Neighbor next) { }
 
-        FlatSection(CourseChapterEntity chapter, CourseSectionEntity section) {
-            this.chapter = chapter;
-            this.section = section;
+    private static Navigation navigation(List<CourseViews.CourseChapter> chapters, CourseSectionEntity target) {
+        CourseViews.Neighbor previous = null;
+        String chapterTitle = null;
+        for (var chapter : chapters) {
+            for (var section : chapter.sections()) {
+                if (chapterTitle != null) {
+                    return new Navigation(chapterTitle, previous, new CourseViews.Neighbor(section.sectionId(),
+                            section.title()));
+                }
+                if (target.sectionId.equals(section.sectionId()) && target.chapterId.equals(chapter.chapterId())) {
+                    chapterTitle = chapter.title();
+                } else {
+                    previous = new CourseViews.Neighbor(section.sectionId(), section.title());
+                }
+            }
         }
+        if (chapterTitle == null) {
+            throw CourseFailure.notFound("SECTION_NOT_FOUND", "Section not found.");
+        }
+        return new Navigation(chapterTitle, previous, null);
     }
 }

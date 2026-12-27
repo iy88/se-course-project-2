@@ -56,6 +56,22 @@ public interface CoursePorts {
 
     ActiveProjection activeProjection(List<UUID> courseIds, List<UUID> materialIds);
 
+    /** All bindings for currently published content, without taxonomy or presentation metadata. */
+    default List<Binding> publishedBindings(int courseLimit) {
+        var page = browse(new BrowseFilter(null, List.of(), null, courseLimit));
+        if (page.nextCursor() != null || page.items().size() > courseLimit) {
+            throw new IllegalStateException("Published course scan limit exceeded");
+        }
+        var contents = page.items().stream().map(BrowseCourse::active)
+                .collect(Collectors.toMap(ActiveCourse::courseId, ActiveCourse::contentId));
+        if (contents.isEmpty()) {
+            return List.of();
+        }
+        return activeProjection(List.copyOf(contents.keySet()), List.of()).bindings().stream()
+                .filter(binding -> binding.section().contentId().equals(contents.get(binding.section().courseId())))
+                .toList();
+    }
+
     /** Material IDs bound to sections of current published course content. */
     default Set<UUID> publiclyBoundMaterials(Collection<UUID> materialIds) {
         if (materialIds.isEmpty()) {

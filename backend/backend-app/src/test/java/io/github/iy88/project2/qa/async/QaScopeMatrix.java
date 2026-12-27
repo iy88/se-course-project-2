@@ -153,7 +153,7 @@ final class QaScopeMatrix {
             List<UUID> ids = call.getArgument(0);
             return ids.stream().map(active::get).toList();
         });
-        when(((MaterialPorts.CourseActivation) materials).lockAndValidate(any())).thenAnswer(call -> {
+        when(((MaterialPorts.CourseActivation) materials).lockForEvidence(any())).thenAnswer(call -> {
             java.util.Collection<MaterialPorts.ActivationTarget> targets = call.getArgument(0);
             return Optional.of(targets.stream().map(target -> new MaterialPorts.ActivationEvidence(target,
                     active.get(target.materialId()), fileIds.get(target.materialId()))).toList());

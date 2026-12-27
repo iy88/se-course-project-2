@@ -105,8 +105,8 @@ class QaStageGuardTest {
                 "Material text", List.of(), 1, "Material title");
         evidenceRevalidation = new EvidenceSearchPort.Revalidation(
                 EvidenceSearchPort.Scope.all(), List.of(evidence));
-        when(mutations.lockForGeneration(sessionId, generation.id(), answerId))
-                .thenReturn(new QaPorts.LockedQa(1L, 0L, null));
+        when(mutations.lockStagePath(sessionId, actorId, questionId, answerId))
+                .thenReturn(true);
         when(generations.findLocked(generation.id(), sessionId))
                 .thenReturn(Optional.of(generation));
         when(stageStore.findLockedByTaskId(taskId)).thenReturn(Optional.of(stage));
@@ -160,11 +160,10 @@ class QaStageGuardTest {
         guard.lockAndValidate(claim, dependencySet, stamp);
 
         InOrder order = inOrder(dependencies, mutations, generations, stageStore);
-        order.verify(dependencies).lockSourcesInTx(dependencySet, List.of());
-        order.verify(mutations).lockForGeneration(sessionId, generation.id(), answerId);
+        order.verify(dependencies).lockSourcesInTx(stamp, List.of());
+        order.verify(mutations).lockStagePath(sessionId, actorId, questionId, answerId);
         order.verify(generations).findLocked(generation.id(), sessionId);
         order.verify(stageStore).findLockedByTaskId(taskId);
-        order.verify(mutations).validateOwnerAndPath(sessionId, generation.id(), answerId);
         order.verify(dependencies).validateLockedDependenciesInTx(dependencySet, stamp);
         verify(ragPipeline, never()).lockEvidenceInTx(any());
         verify(ragPipeline, never()).validateLockedEvidenceInTx(any());
@@ -180,10 +179,10 @@ class QaStageGuardTest {
         guard.lockAndValidate(claim, dependencySet, stamp, evidenceRevalidation);
 
         InOrder order = inOrder(dependencies, mutations, ragPipeline);
-        order.verify(dependencies).lockSourcesInTx(dependencySet,
+        order.verify(dependencies).lockSourcesInTx(stamp,
                 List.of(evidenceRevalidation.evidence().getFirst().materialId()));
         order.verify(ragPipeline).lockEvidenceInTx(evidenceRevalidation);
-        order.verify(mutations).lockForGeneration(sessionId, generation.id(), answerId);
+        order.verify(mutations).lockStagePath(sessionId, actorId, questionId, answerId);
         order.verify(dependencies).validateLockedDependenciesInTx(dependencySet, stamp);
         order.verify(ragPipeline).validateLockedEvidenceInTx(evidenceRevalidation);
     }
@@ -205,7 +204,7 @@ class QaStageGuardTest {
                         "forged attachment"));
         assertFailure(() -> guard.lockAndValidate(claim, dependencySet, stamp),
                 "QA_DEPENDENCY_INVALID", false);
-        verify(dependencies).lockSourcesInTx(dependencySet, List.of());
+        verify(dependencies).lockSourcesInTx(stamp, List.of());
 
         when(dependencies.validateLockedDependenciesInTx(dependencySet, stamp))
                 .thenReturn(new QaPorts.DependencyResult(null, "unknown dependency state"));
@@ -226,14 +225,14 @@ class QaStageGuardTest {
     @Test
     void mapsDependencySourceLockFailureToRetryableUnavailable() {
         IllegalStateException lockFailure = new IllegalStateException("lock failed");
-        doThrow(lockFailure).when(dependencies).lockSourcesInTx(dependencySet, List.of());
+        doThrow(lockFailure).when(dependencies).lockSourcesInTx(stamp, List.of());
 
         GenerationWorkFailure failure = assertFailure(
                 () -> guard.lockAndValidate(claim, dependencySet, stamp),
                 "QA_DEPENDENCY_UNAVAILABLE", true);
 
         assertThat(failure.getCause()).isSameAs(lockFailure);
-        verify(mutations, never()).lockForGeneration(any(), any(), any());
+        verify(mutations, never()).lockStagePath(any(), any(), any(), any());
     }
 
     @Test
@@ -261,7 +260,7 @@ class QaStageGuardTest {
         assertFailure(() -> guard.lockAndValidate(claim, dependencySet, stamp,
                 evidenceRevalidation), "QA_DEPENDENCY_INVALID", false);
 
-        verify(mutations, never()).lockForGeneration(sessionId, generation.id(), answerId);
+        verify(mutations, never()).lockStagePath(sessionId, actorId, questionId, answerId);
         verify(ragPipeline, never()).validateLockedEvidenceInTx(any());
     }
 
@@ -325,12 +324,12 @@ class QaStageGuardTest {
 
     @Test
     void rejectsMissingLockGenerationOrStageAsStaleGeneration() {
-        when(mutations.lockForGeneration(sessionId, generation.id(), answerId)).thenReturn(null);
+        when(mutations.lockStagePath(sessionId, actorId, questionId, answerId)).thenReturn(false);
         assertFailure(() -> guard.lockAndValidate(claim, dependencySet, stamp),
                 QaModelStageWorker.STALE_GENERATION, false);
 
-        when(mutations.lockForGeneration(sessionId, generation.id(), answerId))
-                .thenReturn(new QaPorts.LockedQa(1L, 0L, null));
+        when(mutations.lockStagePath(sessionId, actorId, questionId, answerId))
+                .thenReturn(true);
         when(generations.findLocked(generation.id(), sessionId)).thenReturn(Optional.empty());
         assertFailure(() -> guard.lockAndValidate(claim, dependencySet, stamp),
                 QaModelStageWorker.STALE_GENERATION, false);
@@ -380,15 +379,14 @@ class QaStageGuardTest {
         when(stageStore.findLockedByTaskId(taskId)).thenReturn(Optional.of(stage));
         IllegalStateException ownerFailure = new IllegalStateException("owner changed");
         doThrow(ownerFailure).when(mutations)
-                .validateOwnerAndPath(sessionId, generation.id(), answerId);
+                .lockStagePath(sessionId, actorId, questionId, answerId);
         GenerationWorkFailure failure = assertFailure(
                 () -> guard.lockAndValidate(claim, dependencySet, stamp),
                 QaModelStageWorker.STALE_GENERATION, false);
         assertThat(failure.getCause()).isSameAs(ownerFailure);
 
         IllegalStateException lockFailure = new IllegalStateException("lock failed");
-        when(mutations.lockForGeneration(sessionId, generation.id(), answerId))
-                .thenThrow(lockFailure);
+        doThrow(lockFailure).when(mutations).lockStagePath(sessionId, actorId, questionId, answerId);
         failure = assertFailure(() -> guard.lockAndValidate(claim, dependencySet, stamp),
                 QaModelStageWorker.STALE_GENERATION, false);
         assertThat(failure.getCause()).isSameAs(lockFailure);

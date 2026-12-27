@@ -156,10 +156,11 @@ public class QaModelStageWorkerTest {
         assertThat(generation.advanceStage(first, taskId, 0, null)).isTrue();
         stage = QaGenerationModelStageEntity.queued(taskId, itemId, generation.id(), 1, first, route, 1, NOW);
         stageRows.put(taskId, stage);
-        when(generations.findById(generation.id())).thenReturn(Optional.of(generation));
         when(generations.findLocked(generation.id(), sessionId)).thenReturn(Optional.of(generation));
-        when(stageStore.findById(any())).thenAnswer(invocation ->
-                Optional.ofNullable(stageRows.get(invocation.getArgument(0))));
+        when(stageStore.findStagePath(any())).thenAnswer(invocation ->
+                Optional.ofNullable(stageRows.get(invocation.getArgument(0)))
+                        .map(row -> new QaGenerationModelStageRepository.StagePath(
+                                row.generationId(), sessionId, actorId, questionId, answerId)));
         when(stageStore.findLockedByTaskId(any())).thenAnswer(invocation ->
                 Optional.ofNullable(stageRows.get(invocation.getArgument(0))));
         when(stageStore.saveAndFlush(any())).thenAnswer(invocation -> {
@@ -180,8 +181,7 @@ public class QaModelStageWorkerTest {
                                     QaGenerationModelStageEntity::stageRevision));
                 });
         when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(generation.id())).thenReturn(List.of());
-        when(mutations.lockForGeneration(sessionId, generation.id(), answerId))
-                .thenReturn(new QaPorts.LockedQa(1, 0, null));
+        when(mutations.lockStagePath(sessionId, actorId, questionId, answerId)).thenReturn(true);
         QaPorts.FrozenPath path = new QaPorts.FrozenPath(actorId,
                 new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, null), 1L,
                 List.of(new QaPorts.FrozenMessage("USER", questionId, "Explain X", List.of())),
@@ -395,11 +395,67 @@ public class QaModelStageWorkerTest {
     }
 
     @Test
-    void invalidEvidenceStopsBeforeGenerationProviderOrStreamWrites() {
-        when(search.lockEvidenceInTx(any())).thenReturn(EvidenceSearchPort.ValidationResult.valid(),
-                EvidenceSearchPort.ValidationResult.valid(),
-                EvidenceSearchPort.ValidationResult.invalid("material version replaced"));
+    void staleRoutingKeysCannotClaimAnUnrelatedGeneration() {
+        var path = new QaGenerationModelStageRepository.StagePath(generation.id(), sessionId, actorId,
+                questionId, UUID.randomUUID());
+        when(stageStore.findStagePath(taskId)).thenReturn(Optional.of(path));
+        when(mutations.lockStagePath(sessionId, actorId, questionId, path.answerId())).thenReturn(true);
+        worker.processModel(stage.route(), modelTask(stage));
+        verify(stageStore, never()).findLockedByTaskId(any());
+        verify(reads, never()).readFrozenPath(any(), any(), any());
+        assertThat(embeddedQueries).isEmpty();
+    }
 
+    @Test
+    void attachmentOnlyEmbeddingRejectsInvalidDependenciesEvenWithNoVectorToSend() {
+        var path = new QaPorts.FrozenPath(actorId,
+                new QaPorts.OriginSnapshot(QaPorts.OriginType.DIRECT, null, null, null, null), 1L,
+                List.of(new QaPorts.FrozenMessage("USER", questionId, "", List.of())),
+                Set.of(UUID.randomUUID()), List.of(QaPorts.MessageRef.user(questionId)), false, false);
+        when(reads.readFrozenPath(eq(generation.id()), eq(sessionId), any())).thenReturn(path);
+        when(dependencies.validateLockedDependenciesInTx(any(), any())).thenReturn(
+                new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "ATTACHMENT_UNAVAILABLE"));
+        worker.processModel(stage.route(), modelTask(stage));
+        assertThat(stage.failureCode()).isEqualTo("QA_DEPENDENCY_INVALID");
+        verify(dependencies).validateLockedDependenciesInTx(any(), any());
+        assertThat(embeddedQueries).isEmpty();
+    }
+
+    @Test
+    void directQuestionChecksOnceForEmbeddingTwiceForRetrievalAndThreeTimesForGeneration() {
+        worker.processModel(stage.route(), modelTask(stage));
+        verify(dependencies).validateLockedDependenciesInTx(any(), any());
+        worker.processCompleted(completedReceipt(stage));
+        var rerank = activeStage();
+        worker.processModel(rerank.route(), modelTask(rerank));
+        verify(dependencies, times(3)).validateLockedDependenciesInTx(any(), any());
+        verify(search).validateLockedEvidenceInTx(any());
+        worker.processCompleted(completedReceipt(rerank));
+        var generate = activeStage();
+        worker.processModel(generate.route(), modelTask(generate));
+        assertThat(generate.taskState()).isEqualTo(TaskState.SUCCEEDED);
+        verify(dependencies, times(6)).validateLockedDependenciesInTx(any(), any());
+        verify(search, times(3)).validateLockedEvidenceInTx(any());
+        verify(stageStore, never()).findById(any());
+        verify(generations, never()).findById(any());
+    }
+
+    @Test
+    void withdrawalDuringRerankAdmissionPreventsSendingDocuments() {
+        worker.processModel(stage.route(), modelTask(stage));
+        worker.processCompleted(completedReceipt(stage));
+        var rerank = activeStage();
+        when(search.validateLockedEvidenceInTx(any())).thenReturn(
+                EvidenceSearchPort.ValidationResult.invalid("withdrawn while waiting"));
+        worker.processModel(rerank.route(), modelTask(rerank));
+        assertThat(rerank.failureCode()).isEqualTo("QA_DEPENDENCY_INVALID");
+        verify(gateway).rerank(any(), any(), any(), any(), any());
+        assertThat(ranked).isNullOrEmpty();
+        verify(streams, never()).sources(any(), any());
+    }
+
+    @Test
+    void invalidEvidenceStopsBeforeGenerationProviderOrStreamWrites() {
         worker.processModel(stage.route(), modelTask(stage));
         assertThat(stage.taskState()).isEqualTo(TaskState.SUCCEEDED);
         worker.processCompleted(completedReceipt(stage));
@@ -409,6 +465,8 @@ public class QaModelStageWorkerTest {
         worker.processCompleted(completedReceipt(rerankStage));
         QaGenerationModelStageEntity generateStage = activeStage();
         assertThat(generateStage.stage()).isEqualTo(GenerationStage.GENERATE);
+        when(search.lockEvidenceInTx(any())).thenReturn(
+                EvidenceSearchPort.ValidationResult.invalid("material version replaced"));
         worker.processModel(generateStage.route(), modelTask(generateStage));
         assertThat(generateStage.taskState()).isEqualTo(TaskState.FAILED);
         assertThat(generateStage.failureCode()).isEqualTo("QA_DEPENDENCY_INVALID");

@@ -1,10 +1,13 @@
 package io.github.iy88.project2.course;
 
+import io.github.iy88.project2.core.cache.ProjectionCache;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /** Read queries for the published course catalog and its snapshot metadata. */
 abstract class CourseCatalogRepository {
@@ -81,6 +84,19 @@ abstract class CourseCatalogRepository {
         return query.getResultList();
     }
 
+    record OutlineRow(UUID chapterId, String chapterTitle, int chapterSeq, UUID sectionId,
+            String sectionTitle, Integer sectionSeq) { }
+
+    List<OutlineRow> outline(UUID contentId) {
+        // Keep empty chapters and the original chapter/section tie-breaks without loading any bodies.
+        return em.createQuery("""
+                SELECT c.chapterId, c.title, c.seq, s.sectionId, s.title, s.seq
+                FROM CourseChapterEntity c LEFT JOIN CourseSectionEntity s
+                  ON s.contentId = c.contentId AND s.chapterId = c.chapterId
+                WHERE c.contentId = :contentId ORDER BY c.seq, c.chapterId, s.seq, s.sectionId
+                """, OutlineRow.class).setParameter("contentId", contentId).getResultList();
+    }
+
     List<SemanticCourseCatalog.SectionRow> sectionTitlesForContents(Collection<UUID> contentIds) {
         return em.createQuery("""
                 SELECT new io.github.iy88.project2.course.SemanticCourseCatalog$SectionRow(
@@ -138,6 +154,17 @@ abstract class CourseCatalogRepository {
                 """, CoursePublicRow.class).setParameter("materialIds", materialIds).getResultList();
     }
 
+    List<Object[]> publishedBindingRows() {
+        // Include unbound courses for the same all-or-nothing scope limit as directory discovery.
+        return em.createQuery("""
+                SELECT c.id, p.id, b.id, b.targetId, b.materialId
+                FROM CourseEntity c JOIN CourseContentEntity p ON p.id = c.currentPublishedContentId
+                JOIN CoursePublicationEntity pub ON pub.contentId = p.id AND pub.courseId = c.id
+                LEFT JOIN CourseBindingEntity b ON b.contentId = p.id
+                ORDER BY p.id, b.createdAt, b.id
+                """, Object[].class).getResultList();
+    }
+
     List<UUID> publiclyBoundMaterials(Collection<UUID> materialIds) {
         return em.createQuery("""
                 SELECT DISTINCT b.materialId
@@ -173,6 +200,14 @@ abstract class CourseCatalogRepository {
         return em.createQuery("""
                 FROM CourseBindingEntity b WHERE b.contentId IN :contentIds ORDER BY b.contentId, b.createdAt, b.id
                 """, CourseBindingEntity.class).setParameter("contentIds", contentIds).getResultList();
+    }
+
+    static Map<UUID, List<UUID>> publishedTags(CourseRepository repo, ProjectionCache cache,
+            List<CoursePublicRow> rows) {
+        List<UUID> contents = rows.stream().map(CoursePublicRow::contentId).distinct().toList();
+        return cache.load("course-tags", contents, UUID.class, ids -> repo.contentTagsForContents(ids).stream()
+                .collect(Collectors.groupingBy(tag -> tag.contentId, Collectors.mapping(tag -> tag.tagId,
+                        Collectors.toList()))));
     }
 
     List<CourseContentTagEntity> contentTagsForContents(Collection<UUID> contentIds) {

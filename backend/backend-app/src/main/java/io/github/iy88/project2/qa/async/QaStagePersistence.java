@@ -66,23 +66,13 @@ final class QaStagePersistence {
     }
 
     private QaStageClaim beginInTx(String route, GenerationPayloads.ModelTask task) {
-        QaGenerationModelStageEntity probe = stageStore.findById(task.taskId()).orElse(null);
-        if (probe == null) {
+        var path = stageStore.findStagePath(task.taskId()).orElse(null);
+        QaGenerationEntity generation = QaStageSupport.lockGeneration(path, mutations, generations);
+        if (generation == null) {
             return null;
         }
-        QaGenerationEntity generationProbe = generations.findById(probe.generationId()).orElse(null);
-        if (generationProbe == null) {
-            return null;
-        }
-        QaPorts.LockedQa locked = mutations.lockForGeneration(generationProbe.sessionId(),
-                generationProbe.id(), generationProbe.answerVersionId());
-        if (locked == null) {
-            return null;
-        }
-        QaGenerationEntity generation = generations.findLocked(generationProbe.id(),
-                generationProbe.sessionId()).orElse(null);
         QaGenerationModelStageEntity stage = stageStore.findLockedByTaskId(task.taskId()).orElse(null);
-        if (generation == null || stage == null || !QaStageSupport.generationMatches(generation, stage)) {
+        if (stage == null || !QaStageSupport.generationMatches(generation, stage)) {
             return null;
         }
         if (!stage.route().equals(route) || !stage.itemId().equals(task.itemId())
@@ -131,19 +121,10 @@ final class QaStagePersistence {
     }
 
     private void finishInTx(QaStageClaim claim, QaStageOutcome outcome) {
-        QaGenerationEntity probe = generations.findById(claim.generationId()).orElse(null);
-        if (probe == null) {
-            return;
-        }
-        QaPorts.LockedQa locked = mutations.lockForGeneration(probe.sessionId(), probe.id(),
-                probe.answerVersionId());
-        if (locked == null) {
-            return;
-        }
-        QaGenerationEntity generation = generations.findLocked(probe.id(), probe.sessionId()).orElse(null);
-        QaGenerationModelStageEntity stage = stageStore.findLockedByTaskId(claim.taskId()).orElse(null);
-        if (generation == null || stage == null || !QaStageSupport.generationMatches(generation, stage)
-                || stage.taskState() != TaskState.RUNNING || !claim.stage().equals(stage.stage())) {
+        QaGenerationEntity generation = QaStageSupport.lockGeneration(claim.path(), mutations, generations);
+        QaGenerationModelStageEntity stage = generation == null ? null
+                : stageStore.findLockedByTaskId(claim.taskId()).orElse(null);
+        if (!QaStageSupport.runningClaim(claim, generation, stage)) {
             return;
         }
         Instant now = clock.instant();
@@ -225,21 +206,14 @@ final class QaStagePersistence {
 
     private void applyCompletionInTx(GenerationPayloads.ModelCompleted completed,
             GenerationTerminalTransaction attempt) {
-        QaGenerationModelStageEntity probe = stageStore.findById(completed.taskId()).orElse(null);
-        if (probe == null || !probe.generationId().equals(completed.businessRef())) {
+        var path = stageStore.findStagePath(completed.taskId()).orElse(null);
+        if (path == null || !path.generationId().equals(completed.businessRef())) {
             return;
         }
-        QaGenerationEntity generationProbe = generations.findById(probe.generationId()).orElse(null);
-        if (generationProbe == null) {
+        QaGenerationEntity generation = QaStageSupport.lockGeneration(path, mutations, generations);
+        if (generation == null) {
             return;
         }
-        QaPorts.LockedQa locked = mutations.lockForGeneration(generationProbe.sessionId(),
-                generationProbe.id(), generationProbe.answerVersionId());
-        if (locked == null) {
-            return;
-        }
-        QaGenerationEntity generation = generations.findLocked(generationProbe.id(),
-                generationProbe.sessionId()).orElse(null);
         QaGenerationModelStageEntity stage = stageStore.findLockedByTaskId(completed.taskId()).orElse(null);
         if (!completionMatches(generation, stage, completed)) {
             return;

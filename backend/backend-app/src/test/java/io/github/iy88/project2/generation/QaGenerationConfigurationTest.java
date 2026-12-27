@@ -126,6 +126,7 @@ class QaGenerationConfigurationTest {
     void roleSpecificBeansStayOnTheirRoles() {
         Clock clock = Clock.fixed(Instant.parse("2026-12-08T00:00:00Z"), ZoneOffset.UTC);
         var runner = new ApplicationContextRunner()
+                .withBean(jakarta.persistence.EntityManager.class, () -> mock(jakarta.persistence.EntityManager.class))
                 .withUserConfiguration(QaGenerationConfiguration.class)
                 .withBean(OutboxStore.class, () -> mock(OutboxStore.class))
                 .withBean(RuntimeStateStore.class, () -> mock(RuntimeStateStore.class))

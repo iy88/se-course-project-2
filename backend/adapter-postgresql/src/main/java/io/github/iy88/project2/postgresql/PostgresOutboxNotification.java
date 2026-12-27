@@ -4,6 +4,8 @@ import java.sql.PreparedStatement;
 
 import jakarta.persistence.EntityManager;
 import org.hibernate.Session;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Dedicated database-notification boundary. PostgreSQL LISTEN/NOTIFY has no JPQL equivalent;
@@ -17,6 +19,14 @@ public final class PostgresOutboxNotification {
     }
 
     public void outboxChanged() {
+        // PostgreSQL folds identical notifications within a commit. Keep the first one on
+        // the writing connection and skip repeats only in this Spring transaction.
+        boolean scoped = TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive();
+        if (scoped && TransactionSynchronizationManager.getSynchronizations().stream()
+                .anyMatch(sync -> sync instanceof Sent sent && sent.sender == this)) {
+            return;
+        }
         entities.unwrap(Session.class).doWork(connection -> {
             try (PreparedStatement statement = connection.prepareStatement(
                     "SELECT pg_notify(?, '')")) {
@@ -24,5 +34,22 @@ public final class PostgresOutboxNotification {
                 statement.execute();
             }
         });
+        if (scoped) {
+            TransactionSynchronizationManager.registerSynchronization(new Sent(this));
+        }
+    }
+
+    private static final class Sent implements TransactionSynchronization {
+        private PostgresOutboxNotification sender;
+
+        Sent(PostgresOutboxNotification sender) {
+            this.sender = sender;
+        }
+
+        @Override
+        public void savepointRollback(Object savepoint) {
+            // The first NOTIFY may have been rolled back. Another is harmless if it survived.
+            sender = null;
+        }
     }
 }

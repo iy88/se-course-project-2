@@ -26,6 +26,24 @@ class NetworkPlanTest {
             "xy", new float[] {.8f, .6f, 0});
 
     @Test
+    void firstNetworkPageUsesTheDecodedEmptyCursorAndProjectionVersion() {
+        var jdbc = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        var cache = mock(io.github.iy88.project2.core.cache.ProjectionCache.class);
+        var rows = new NetworkRows(jdbc, java.util.Optional.of(cache));
+        var scope = new SemanticViews.Scope(null, null, false, null);
+        var head = new Corpus();
+        head.networkRevision = 9L;
+        head.networkProjectionId = UUID.randomUUID();
+        var cursors = new NetworkCursor("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+        String first = cursors.decode(null, "scope", head.networkProjectionId);
+        rows.page(head, scope, first, 100);
+        org.mockito.Mockito.verify(cache).list(org.mockito.ArgumentMatchers.startsWith("network-first:9:"),
+                org.mockito.ArgumentMatchers.eq(head.networkProjectionId), org.mockito.ArgumentMatchers.eq(VectorNode.class),
+                org.mockito.ArgumentMatchers.any());
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void mergesLateHitsAndEqualScoresAcrossCandidatePages() {
         var settings = new SemanticSettings(new MockEnvironment()
                 .withProperty("SEMANTIC_NETWORK_BLOCK_SIZE", "2")

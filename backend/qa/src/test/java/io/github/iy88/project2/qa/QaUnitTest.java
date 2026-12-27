@@ -89,19 +89,23 @@ class QaUnitTest {
         var policy = QaGenerationOptions.Policy.dashScopeVerified();
         var frozen = QaGenerationOptions.view(QaGenerationOptions.resolve(null, policy));
         when(options.capabilities()).thenReturn(QaGenerationOptions.capabilities(policy));
+        Map<UUID, QaPorts.AnswerContent> contents = new java.util.HashMap<>();
+        when(content.contentByAnswer(any())).thenReturn(contents);
         Map<UUID, QaViews.GenerationOptionsView> views = new java.util.HashMap<>();
+        List<QaSnapshotAssembler.QaPathEntry> chain = new java.util.ArrayList<>();
         for (int turn = 1; turn <= 43; turn++) {
             UUID q = UUID.randomUUID();
             UUID a = UUID.randomUUID();
             var question = QaQuestionVersionEntity.create(q, id, q, 1, session.activeAnswerId, "Q" + turn, now);
             var answer = QaAnswerVersionEntity.create(a, id, q, 1, now);
             answer.state = "COMPLETED";
-            when(repo.findQuestionIncludingDeleted(id, q)).thenReturn(Optional.of(question));
-            when(repo.findAnswerIncludingDeleted(id, a)).thenReturn(Optional.of(answer));
-            when(content.readAnswerContent(a)).thenReturn(new QaPorts.AnswerContent(a, null, "A" + turn));
+            chain.addFirst(new QaSnapshotAssembler.QaPathEntry(question, answer));
+            when(repo.branch(id, a, 20)).thenReturn(chain.stream().limit(20).toList());
+            contents.put(a, new QaPorts.AnswerContent(a, null, "A" + turn));
             views.put(a, frozen);
             session.activeAnswerId = a;
         }
+        when(repo.branch(id, session.activeAnswerId, Integer.MAX_VALUE)).thenReturn(chain);
         when(options.readByAnswers(any())).thenReturn(views);
         var assembler = new QaSnapshotAssembler(repo, content, new QaTestDoubles.FakeUsageProjection(),
                 new QaTestDoubles.FakeContextMeter(), new QaTestDoubles.FakeAttachments(), options);
@@ -114,8 +118,15 @@ class QaUnitTest {
             assertThat(page.tailAnswerVersionId()).isEqualTo(cursor == null ? session.activeAnswerId : cursor);
             cursor = question.parentMessageId();
             if (first == 24) {
-                verify(repo, org.mockito.Mockito.never()).findAnswerIncludingDeleted(id, cursor);
-                verify(content, org.mockito.Mockito.times(20)).readAnswerContent(any());
+                verify(repo).branch(id, session.activeAnswerId, 20);
+                verify(content).contentByAnswer(org.mockito.ArgumentMatchers.argThat(ids -> ids.size() == 20));
+                verify(content, org.mockito.Mockito.never()).readAnswerContent(any());
+                var previous = chain.subList(1, chain.size()).reversed();
+                var appended = assembler.afterAsk(session, session.ownerId, previous,
+                        List.of(), chain.getFirst(), List.of());
+                assertThat(appended).isEqualTo(page);
+                verify(repo).branch(id, session.activeAnswerId, 20);
+                verify(repo).attachments(any());
             }
         }
         assertThat(cursor).isNull();
@@ -138,13 +149,14 @@ class QaUnitTest {
                 questionId, 1, null, "Question", now);
         QaAnswerVersionEntity answer = QaAnswerVersionEntity.create(answerId, sessionId, questionId, 1, now);
         QaRepository repo = mock(QaRepository.class);
-        when(repo.findQuestionIncludingDeleted(sessionId, questionId)).thenReturn(Optional.of(question));
-        when(repo.findAnswerIncludingDeleted(sessionId, answerId)).thenReturn(Optional.of(answer));
+        when(repo.branch(sessionId, answerId, 20))
+                .thenReturn(List.of(new QaSnapshotAssembler.QaPathEntry(question, answer)));
         QaPorts.ContentReader content = mock(QaPorts.ContentReader.class);
         QaPorts.GenerationOptionsReader options = mock(QaPorts.GenerationOptionsReader.class);
         var policy = QaGenerationOptions.Policy.dashScopeVerified();
         var frozen = QaGenerationOptions.view(QaGenerationOptions.resolve(null, policy));
-        when(content.readAnswerContent(answerId)).thenReturn(new QaPorts.AnswerContent(answerId, null, ""));
+        when(content.contentByAnswer(List.of(answerId)))
+                .thenReturn(Map.of(answerId, new QaPorts.AnswerContent(answerId, null, "")));
         when(options.readByAnswers(List.of(answerId))).thenReturn(Map.of(answerId, frozen));
         when(options.capabilities()).thenReturn(QaGenerationOptions.capabilities(policy));
         var assembler = new QaSnapshotAssembler(repo, content, new QaTestDoubles.FakeUsageProjection(),
@@ -163,7 +175,7 @@ class QaUnitTest {
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));
         when(options.readByAnswers(List.of(answerId))).thenReturn(Map.of(answerId, frozen));
-        when(content.readAnswerContent(answerId)).thenReturn(null);
+        when(content.contentByAnswer(List.of(answerId))).thenReturn(Map.of());
         assertThatThrownBy(() -> assembler.snapshot(session, null, ownerId))
                 .isInstanceOfSatisfying(QaFailure.class,
                         failure -> assertThat(failure.code()).isEqualTo("DEPENDENCY_UNAVAILABLE"));

@@ -3,6 +3,7 @@ package io.github.iy88.project2.material.version;
 import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -73,6 +74,26 @@ public class MaterialRepository {
 
     /** Locks every requested material in stable id order. */
     public List<MaterialEntity> lockByIds(List<UUID> ids) {
+        return lockByIds(ids, LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    /** Resolve history parents and lock their union with current evidence in database UUID order. */
+    public void lockSourceParents(Collection<UUID> history, List<UUID> current) {
+        em.createQuery("""
+                FROM MaterialEntity m
+                WHERE m.id IN :current OR m.id IN (
+                    SELECT v.materialId FROM MaterialVersionEntity v WHERE v.id IN :history)
+                ORDER BY m.id
+                """, MaterialEntity.class)
+                .setParameter("current", current).setParameter("history", history)
+                .setLockMode(LockModeType.PESSIMISTIC_READ).getResultList();
+    }
+
+    public List<MaterialEntity> lockForRead(List<UUID> ids) {
+        return lockByIds(ids, LockModeType.PESSIMISTIC_READ);
+    }
+
+    private List<MaterialEntity> lockByIds(List<UUID> ids, LockModeType mode) {
         if (ids.isEmpty()) {
             return List.of();
         }
@@ -82,7 +103,7 @@ public class MaterialRepository {
                 ORDER BY m.id
                 """, MaterialEntity.class)
                 .setParameter("ids", ids)
-                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .setLockMode(mode)
                 .getResultList();
     }
 

@@ -6,7 +6,6 @@ import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import io.github.iy88.project2.qa.generation.QaGenerationEntity;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity;
-import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity.TaskState;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository;
 import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.rag.RagPipeline;
@@ -94,7 +93,7 @@ final class QaStageGuard {
 
     private void lockAndValidateInTx(QaStageClaim claim, QaPorts.DependencySet dependencySet,
             QaPorts.ProbeStamp stamp, EvidenceSearchPort.Revalidation evidence) {
-        lockSources(dependencySet, evidence);
+        lockSources(stamp, evidence);
         boolean hasEvidence = evidence != null && (!evidence.evidence().isEmpty() || !evidence.sections().isEmpty());
         if (hasEvidence) {
             checkEvidence(lockEvidence(evidence));
@@ -108,9 +107,9 @@ final class QaStageGuard {
         }
     }
 
-    private void lockSources(QaPorts.DependencySet dependencySet, EvidenceSearchPort.Revalidation evidence) {
+    private void lockSources(QaPorts.ProbeStamp stamp, EvidenceSearchPort.Revalidation evidence) {
         try {
-            dependencies.lockSourcesInTx(dependencySet, evidence == null ? List.of()
+            dependencies.lockSourcesInTx(stamp, evidence == null ? List.of()
                     : evidence.evidence().stream().map(EvidenceSearchPort.Evidence::materialId).distinct().toList());
         } catch (GenerationWorkFailure failure) {
             throw failure;
@@ -121,18 +120,12 @@ final class QaStageGuard {
 
     private void lockAndValidateGeneration(QaStageClaim claim) {
         try {
-            QaPorts.LockedQa locked = mutations.lockForGeneration(claim.sessionId(),
-                    claim.generationId(), claim.answerVersionId());
-            QaGenerationEntity generation = generations.findLocked(claim.generationId(),
-                    claim.sessionId()).orElse(null);
-            QaGenerationModelStageEntity stage = stageStore.findLockedByTaskId(claim.taskId()).orElse(null);
-            if (locked == null || generation == null || stage == null
-                    || !QaStageSupport.generationMatches(generation, stage)
-                    || stage.taskState() != TaskState.RUNNING) {
+            QaGenerationEntity generation = QaStageSupport.lockGeneration(claim.path(), mutations, generations);
+            QaGenerationModelStageEntity stage = generation == null ? null
+                    : stageStore.findLockedByTaskId(claim.taskId()).orElse(null);
+            if (!QaStageSupport.runningClaim(claim, generation, stage)) {
                 throw new GenerationWorkFailure(QaModelStageWorker.STALE_GENERATION, false);
             }
-            mutations.validateOwnerAndPath(claim.sessionId(), claim.generationId(),
-                    claim.answerVersionId());
         } catch (GenerationWorkFailure failure) {
             throw failure;
         } catch (RuntimeException failure) {

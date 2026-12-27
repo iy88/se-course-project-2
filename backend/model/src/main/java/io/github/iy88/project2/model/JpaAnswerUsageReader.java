@@ -1,6 +1,9 @@
 package io.github.iy88.project2.model;
 
 import jakarta.persistence.EntityManager;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,10 +27,10 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
     private static final int COLUMN_COUNT = 14;
     private static final String AGGREGATE_SQL = """
             WITH answer_attempts AS (
-                SELECT outcome, ended_at, tokens_in, tokens_out, cache_hit_input_tokens,
+                SELECT answer_version_id, outcome, ended_at, tokens_in, tokens_out, cache_hit_input_tokens,
                        %s AS generation_attempt, %s AS sent
                 FROM public.model_attempt
-                WHERE answer_version_id = :answerVersionId AND purpose <> 'QA_TITLE'
+                WHERE answer_version_id IN (:ids) AND purpose <> 'QA_TITLE'
             )
             SELECT
                 count(*) FILTER (WHERE outcome = 'PREPARED' AND ended_at IS NULL) AS inflight_all,
@@ -55,8 +58,8 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
                 count(*) FILTER (WHERE generation_attempt AND outcome = 'PREPARED'
                     AND ended_at IS NOT NULL AND NOT sent) AS generation_no_send_terminal,
                 count(*) FILTER (WHERE generation_attempt AND outcome <> 'PREPARED' AND NOT sent)
-                    AS generation_uncertain_unsent
-            FROM answer_attempts
+                    AS generation_uncertain_unsent, answer_version_id
+            FROM answer_attempts GROUP BY answer_version_id
             """.formatted(GENERATION_ATTEMPT, SENT);
 
     private final EntityManager entities;
@@ -71,13 +74,27 @@ public class JpaAnswerUsageReader implements AnswerUsageReader {
         if (answerVersionId == null) {
             return AnswerUsage.unknown();
         }
-        Object raw = entities.createNativeQuery(AGGREGATE_SQL)
-                .setParameter("answerVersionId", answerVersionId)
-                .getSingleResult();
-        if (!(raw instanceof Object[] columns) || columns.length < COLUMN_COUNT) {
-            throw new IllegalStateException("Answer usage aggregation returned an unexpected row");
+        return readByAnswers(List.of(answerVersionId)).get(answerVersionId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Map<UUID, AnswerUsage> readByAnswers(List<UUID> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
         }
-        return aggregate(columns);
+        Map<UUID, AnswerUsage> result = new HashMap<>();
+        // The single-answer aggregate returned all zero counts for an answer with no attempts.
+        ids.forEach(id -> result.put(id, AnswerUsage.pending()));
+        List<?> rows = entities.createNativeQuery(AGGREGATE_SQL).setParameter("ids", ids).getResultList();
+        for (Object raw : rows) {
+            if (!(raw instanceof Object[] columns) || columns.length != COLUMN_COUNT + 1
+                    || !(columns[COLUMN_COUNT] instanceof UUID id) || !result.containsKey(id)) {
+                throw new IllegalStateException("Answer usage aggregation returned an unexpected row");
+            }
+            result.put(id, aggregate(columns));
+        }
+        return result;
     }
 
     @Override

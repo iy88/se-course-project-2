@@ -59,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -547,6 +548,8 @@ class MaterialOpenPersistenceIT {
             independentTransaction().executeWithoutResult(other -> jdbc.update(
                     "UPDATE public.material_file SET upload_status = 'REPLACED' WHERE id = ?", FILE));
             assertTrue(activation().lockAndValidate(targets()).isEmpty());
+            assertTrue(activation().lockForEvidence(targets()).isEmpty());
+            assertTrue(context.getBean(MaterialPortsImpl.class).activeProjection(List.of(MATERIAL)).isEmpty());
         });
     }
 
@@ -592,6 +595,78 @@ class MaterialOpenPersistenceIT {
         });
         independentTransaction().executeWithoutResult(other -> withdraw());
         transactions.executeWithoutResult(status -> assertTrue(activation().lockAndValidate(targets()).isEmpty()));
+    }
+
+    @Test
+    void qaReadersShareHistoryAndCurrentEvidenceButExcludeWritersUntilCommit() {
+        var sources = context.getBean(MaterialSourcePortsAdapter.class);
+        when(ports.publiclyBoundMaterials(Set.of(MATERIAL))).thenReturn(Set.of(MATERIAL));
+        transactions.executeWithoutResult(status -> {
+            sources.lockSources(List.of(VERSION), List.of(MATERIAL));
+            assertTrue(activation().lockForEvidence(targets()).isPresent());
+            independentTransaction().executeWithoutResult(other -> {
+                jdbc.execute("SET LOCAL lock_timeout = '1s'");
+                sources.lockSources(List.of(VERSION), List.of(MATERIAL));
+                assertTrue(activation().lockForEvidence(targets()).isPresent());
+                assertTrue(sources.isOpenable(VERSION).openable());
+            });
+            assertLocked("SELECT id FROM public.material WHERE id = ? FOR UPDATE NOWAIT", MATERIAL);
+            assertLocked("SELECT id FROM public.material_version WHERE id = ? FOR UPDATE NOWAIT", VERSION);
+        });
+        independentTransaction().executeWithoutResult(other -> withdraw());
+        transactions.executeWithoutResult(status -> {
+            sources.lockSources(List.of(VERSION), List.of(MATERIAL));
+            assertEquals("MATERIAL_OFF_SHELF", sources.isOpenable(VERSION).reasonCode());
+            assertTrue(activation().lockForEvidence(targets()).isEmpty());
+        });
+    }
+
+    @Test
+    void qaRechecksVersionAfterReplacementEvenWithAnOldManagedEntity() {
+        var sources = context.getBean(MaterialSourcePortsAdapter.class);
+        UUID replacement = UUID.randomUUID();
+        when(ports.publiclyBoundMaterials(Set.of(MATERIAL))).thenReturn(Set.of(MATERIAL));
+        transactions.executeWithoutResult(status -> {
+            context.getBean(MaterialVersionRepository.class).require(VERSION, false);
+            independentTransaction().executeWithoutResult(other ->
+                    replaceAvailableWith(replacement, UUID.randomUUID(), "replacement.pdf"));
+            sources.lockSources(List.of(VERSION), List.of(MATERIAL));
+            var current = sources.openability(List.of(VERSION, replacement));
+            assertEquals("MATERIAL_VERSION_SUPERSEDED", current.get(VERSION).reasonCode());
+            assertTrue(current.get(replacement).openable());
+            var fresh = activation().lockForEvidence(targets()).orElseThrow().getFirst();
+            assertEquals(replacement, fresh.material().materialVersionId());
+        });
+    }
+
+    @Test
+    void qaBatchesProjectionAndHistoryChecksRegardlessOfMaterialCount() {
+        List<UUID> materialIds = new ArrayList<>(List.of(MATERIAL));
+        List<UUID> versions = new ArrayList<>(List.of(VERSION));
+        for (int index = 1; index < 8; index++) {
+            UUID parent = UUID.randomUUID();
+            UUID version = UUID.randomUUID();
+            seedMaterial(parent, version, UUID.randomUUID());
+            materialIds.add(parent);
+            versions.add(version);
+        }
+        var sources = context.getBean(MaterialSourcePortsAdapter.class);
+        var projections = context.getBean(MaterialPortsImpl.class);
+        when(ports.publiclyBoundMaterials(any())).thenReturn(Set.copyOf(materialIds));
+        var statistics = context.getBean(EntityManagerFactory.class).unwrap(SessionFactory.class).getStatistics();
+        statistics.setStatisticsEnabled(true);
+        for (int size : List.of(1, 8)) {
+            var ids = materialIds.subList(0, size);
+            var history = versions.subList(0, size);
+            statistics.clear();
+            transactions.executeWithoutResult(status -> {
+                sources.lockSources(history, ids);
+                assertTrue(sources.openability(history).values().stream().allMatch(item -> item.openable()));
+                assertEquals(ids, projections.activeProjection(ids).stream()
+                        .map(MaterialPorts.ActiveMaterial::materialId).toList());
+            });
+            assertEquals(4L, statistics.getPrepareStatementCount());
+        }
     }
 
     @Test

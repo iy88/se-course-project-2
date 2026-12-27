@@ -40,6 +40,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -82,6 +83,9 @@ class MaterialSourcePortsAdapterTest {
         when(materials.find(MATERIAL, false))
                 .thenReturn(Optional.of(new MaterialEntity(MATERIAL, "Notes", ACTOR, NOW)));
         when(versions.find(VERSION, false)).thenReturn(Optional.of(availableVersion()));
+        when(versions.sourceStates(List.of(VERSION))).thenReturn(List.of(
+                new MaterialVersionRepository.SourceState(VERSION, MATERIAL, MaterialVersionStatus.AVAILABLE, OBJECT)));
+        when(courses.publiclyBoundMaterials(Set.of(MATERIAL))).thenReturn(Set.of(MATERIAL));
         when(files.active(VERSION, false)).thenReturn(Optional.of(file()));
         when(files.find(FILE, false)).thenReturn(Optional.of(file()));
         when(courses.activeProjection(any(), any())).thenReturn(new CoursePorts.ActiveProjection(List.of(),
@@ -96,9 +100,9 @@ class MaterialSourcePortsAdapterTest {
         adapter.lockSources(List.of(VERSION, VERSION), List.of(current, MATERIAL));
 
         var order = inOrder(materials, versions);
-        order.verify(materials).lockByIds(org.mockito.ArgumentMatchers.argThat(ids ->
-                ids.size() == 2 && ids.containsAll(List.of(current, MATERIAL))));
-        order.verify(versions).find(VERSION, true);
+        order.verify(materials).lockSourceParents(Set.of(VERSION), List.of(current, MATERIAL));
+        order.verify(versions).lockHistoryForRead(Set.of(VERSION));
+        verify(materials, never()).lockByIds(any());
         verify(materials, never()).find(any(), org.mockito.ArgumentMatchers.eq(true));
     }
 
@@ -106,17 +110,25 @@ class MaterialSourcePortsAdapterTest {
     void openabilityDistinguishesKnownIneligibleStatesAndPropagatesUnknownStoreFailures() {
         assertThat(adapter.isOpenable(VERSION)).isEqualTo(new MaterialSourcePorts.Openable(true, null));
 
-        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.OFF_SHELF)));
-        assertThat(adapter.isOpenable(VERSION).reasonCode()).isEqualTo("MATERIAL_OFF_SHELF");
-        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.SUPERSEDED)));
-        assertThat(adapter.isOpenable(VERSION).reasonCode()).isEqualTo("MATERIAL_VERSION_SUPERSEDED");
-        when(versions.find(VERSION, false)).thenReturn(Optional.of(version(MaterialVersionStatus.PENDING_REVIEW)));
+        var old = UUID.randomUUID();
+        var draft = UUID.randomUUID();
+        var missing = UUID.randomUUID();
+        var noObject = UUID.randomUUID();
+        var ids = List.of(VERSION, old, draft, missing, noObject);
+        when(versions.sourceStates(ids)).thenReturn(List.of(
+                new MaterialVersionRepository.SourceState(VERSION, MATERIAL, MaterialVersionStatus.OFF_SHELF, OBJECT),
+                new MaterialVersionRepository.SourceState(old, MATERIAL, MaterialVersionStatus.SUPERSEDED, OBJECT),
+                new MaterialVersionRepository.SourceState(draft, MATERIAL, MaterialVersionStatus.PENDING_REVIEW, OBJECT),
+                new MaterialVersionRepository.SourceState(noObject, MATERIAL, MaterialVersionStatus.AVAILABLE, null)));
+        var result = adapter.openability(ids);
+        assertThat(result.get(VERSION).reasonCode()).isEqualTo("MATERIAL_OFF_SHELF");
+        assertThat(result.get(old).reasonCode()).isEqualTo("MATERIAL_VERSION_SUPERSEDED");
+        assertThat(result.get(draft).reasonCode()).isEqualTo("MATERIAL_NOT_PUBLIC");
+        assertThat(result.get(missing).reasonCode()).isEqualTo("MATERIAL_NOT_FOUND");
+        assertThat(result.get(noObject).reasonCode()).isEqualTo("MATERIAL_NOT_PUBLIC");
+        when(courses.publiclyBoundMaterials(Set.of(MATERIAL))).thenReturn(Set.of());
         assertThat(adapter.isOpenable(VERSION).reasonCode()).isEqualTo("MATERIAL_NOT_PUBLIC");
-        when(versions.find(VERSION, false)).thenReturn(Optional.of(availableVersion()));
-        when(courses.activeProjection(any(), any())).thenReturn(
-                new CoursePorts.ActiveProjection(List.of(), List.of(), List.of(), List.of()));
-        assertThat(adapter.isOpenable(VERSION).reasonCode()).isEqualTo("MATERIAL_NOT_PUBLIC");
-        when(courses.activeProjection(any(), any())).thenThrow(new IllegalStateException("course store down"));
+        when(courses.publiclyBoundMaterials(Set.of(MATERIAL))).thenThrow(new IllegalStateException("course store down"));
         assertThatThrownBy(() -> adapter.isOpenable(VERSION)).isInstanceOf(IllegalStateException.class);
     }
 

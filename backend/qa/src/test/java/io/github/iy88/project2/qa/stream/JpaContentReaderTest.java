@@ -29,6 +29,26 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class JpaContentReaderTest {
     @Test
+    void batchedMessagesPreserveBothChannelsAndRejectMissingOrUnsealedAnswers() {
+        UUID complete = UUID.randomUUID();
+        UUID pending = UUID.randomUUID();
+        var statements = new ArrayList<String>();
+        var rows = new ArrayList<Object[]>();
+        rows.add(new Object[] {null, null, "QUEUED", null, null, null, pending});
+        rows.add(new Object[] {"正文", "思考", "COMPLETED", "COMPLETED", java.time.Instant.now(), complete, complete});
+        var entities = em(statements, rows, List.of(), List.of(), List.of(), List.of());
+        var reader = new JpaContentReader(entities, mock(JpaAnswerBasisRepository.class), mock(MaterialSourcePorts.class));
+        var ids = List.of(complete, pending);
+        assertThat(reader.contentByAnswer(ids)).containsEntry(complete, new QaPorts.AnswerContent(complete, "思考", "正文"))
+                .containsEntry(pending, new QaPorts.AnswerContent(pending, null, ""));
+        assertThat(statements).hasSize(1);
+        rows.getLast()[4] = null;
+        assertThatThrownBy(() -> reader.contentByAnswer(ids)).isInstanceOf(io.github.iy88.project2.qa.QaFailure.class);
+        rows.removeLast();
+        assertThatThrownBy(() -> reader.contentByAnswer(ids)).isInstanceOf(io.github.iy88.project2.qa.QaFailure.class);
+    }
+
+    @Test
     void sourceSummariesResolveOneBatchAcrossAnswersAndKeepUnknownOnDependencyFailure() {
         UUID firstAnswer = UUID.randomUUID();
         UUID secondAnswer = UUID.randomUUID();
@@ -52,6 +72,12 @@ class JpaContentReaderTest {
                 .thenReturn(Map.of(current, CitationAvailability.AVAILABLE, replaced, CitationAvailability.UNAVAILABLE));
         var reader = new JpaContentReader(em, new JpaAnswerBasisRepository(em, new StreamPayloadCodec()), materials);
 
+        assertThat(reader.sentSourcesForAnswers(List.of(firstAnswer, secondAnswer)))
+                .extracting(QaPorts.CitationRecord::citationId)
+                .containsExactlyInAnyOrder(firstCitation, oldCitation, secondCitation);
+        assertThat(statements).hasSize(1);
+        assertThat(statements.getFirst()).contains("WHERE answer_version_id IN (?, ?)");
+        statements.clear();
         var summaries = reader.sourceSummaries(List.of(firstAnswer, secondAnswer));
 
         assertThat(summaries).extracting(QaViews.CitationView::citationId)
@@ -201,6 +227,7 @@ class JpaContentReaderTest {
             String sql = invocation.getArgument(0);
             statements.add(sql);
             Query query = mock(Query.class);
+            when(query.setParameter(anyString(), any())).thenReturn(query);
             Object[] params = new Object[8];
             when(query.setParameter(anyInt(), any())).thenAnswer(parameter -> {
                 params[parameter.getArgument(0, Integer.class)] = parameter.getArgument(1);

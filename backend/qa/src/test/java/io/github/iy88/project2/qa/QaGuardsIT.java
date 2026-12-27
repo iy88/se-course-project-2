@@ -347,6 +347,12 @@ class QaGuardsIT {
         QaViews.GenerationAccepted ask5 = ask(id5, "正常问题", null, "0");
         UUID answer5 = ask5.answerVersionId();
         var tx5 = new TransactionTemplate(fixture.context.getBean(PlatformTransactionManager.class));
+        tx5.executeWithoutResult(status -> {
+            assertThat(ports.lockStagePath(id5, OWNER, ask5.questionVersionId(), answer5)).isTrue();
+            assertThat(ports.lockStagePath(id5, OTHER, ask5.questionVersionId(), answer5)).isFalse();
+            assertThat(ports.lockStagePath(id5, OWNER, UUID.randomUUID(), answer5)).isFalse();
+            assertThat(ports.lockStagePath(id5, OWNER, ask5.questionVersionId(), UUID.randomUUID())).isFalse();
+        });
         tx5.executeWithoutResult(status -> ports.validateOwnerAndPath(id5, UUID.randomUUID(),
                 answer5));
         assertThatThrownBy(() -> tx5.executeWithoutResult(status -> ports.validateOwnerAndPath(
