@@ -149,11 +149,11 @@ class JpaAnswerUsageReaderTest {
         Query query = mock(Query.class);
         when(entities.createNativeQuery(anyString())).thenReturn(query);
         when(query.setParameter(anyString(), any())).thenReturn(query);
-        when(query.getSingleResult()).thenReturn(row(0, 0, 1, 1, 5, 1, 1, 2, 1, 1, 0));
+        when(query.getResultList()).thenReturn(java.util.List.<Object[]>of(row(0, 0, 1, 1, 5, 1, 1, 2, 1, 1, 0)));
 
         AnswerUsage usage = new JpaAnswerUsageReader(entities).read(ANSWER);
         assertThat(usage.inputTokens()).isEqualTo(5L);
-        verify(query).setParameter("answerVersionId", ANSWER);
+        verify(query).setParameter("ids", java.util.List.of(ANSWER));
 
         EntityManager unused = mock(EntityManager.class);
         assertThat(new JpaAnswerUsageReader(unused).read(null))
@@ -189,11 +189,16 @@ class JpaAnswerUsageReaderTest {
         ArgumentCaptor<String> sql = ArgumentCaptor.forClass(String.class);
         when(entities.createNativeQuery(sql.capture())).thenReturn(query);
         when(query.setParameter(anyString(), any())).thenReturn(query);
-        when(query.getSingleResult()).thenReturn(row(0, 0, 1, 1, 5, 1, 1, 2, 1, 1, 0));
+        when(query.getResultList()).thenReturn(java.util.List.<Object[]>of(row(0, 0, 1, 1, 5, 1, 1, 2, 1, 1, 0)));
 
-        new JpaAnswerUsageReader(entities).read(ANSWER);
+        UUID queued = UUID.randomUUID();
+        var usages = new JpaAnswerUsageReader(entities).readByAnswers(java.util.List.of(queued, ANSWER));
+        assertThat(usages.get(queued)).isEqualTo(AnswerUsage.pending());
+        assertThat(usages.get(ANSWER).inputTokens()).isEqualTo(5);
+        verify(query).getResultList();
 
         assertThat(sql.getValue())
+                .contains("GROUP BY answer_version_id", "answer_version_id IN (:ids)")
                 .contains("sent_at IS NOT NULL")
                 .contains("EMBEDDING_RECOVERY_UNKNOWN")
                 .contains("MODEL_RECOVERY_UNCONFIRMED")
@@ -210,7 +215,7 @@ class JpaAnswerUsageReaderTest {
         Query query = mock(Query.class);
         when(entities.createNativeQuery(anyString())).thenReturn(query);
         when(query.setParameter(anyString(), any())).thenReturn(query);
-        when(query.getSingleResult()).thenReturn(row);
+        when(query.getResultList()).thenReturn(java.util.List.<Object[]>of(row));
         return new JpaAnswerUsageReader(entities).read(ANSWER);
     }
 
@@ -227,6 +232,6 @@ class JpaAnswerUsageReaderTest {
             long generationNoSendTerminal, long generationUncertainUnsent) {
         return new Object[] {inflightAll, inflightGeneration, measuredAll, inputKnown, inputSum,
                 measuredGeneration, outputKnown, outputSum, cacheKnown, cacheSum, noSendTerminal, uncertainUnsent,
-                generationNoSendTerminal, generationUncertainUnsent};
+                generationNoSendTerminal, generationUncertainUnsent, ANSWER};
     }
 }

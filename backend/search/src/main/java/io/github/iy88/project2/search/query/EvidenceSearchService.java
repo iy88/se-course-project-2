@@ -6,13 +6,13 @@ import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.evidence.EvidenceSnapshotStore;
+import io.github.iy88.project2.search.evidence.EvidenceSnapshotStore.Key;
 import io.github.iy88.project2.search.index.ActiveScopeReader;
 import io.github.iy88.project2.search.index.GenerationReader;
 import io.github.iy88.project2.search.index.IndexExecutionStore;
 import io.github.iy88.project2.search.index.IndexGeneration;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +34,6 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
     private final GenerationReader generations;
     private final ActiveScopeReader scopes;
     private final EvidenceSnapshotStore snapshots;
-    private final CourseEligibility eligibility;
     private final CoursePassageSearch passages;
 
     public EvidenceSearchService(CoursePorts courses, MaterialPorts materials, SearchProjection projection,
@@ -45,7 +44,6 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         this.generations = Objects.requireNonNull(generations, "generations");
         this.scopes = Objects.requireNonNull(scopes, "scopes");
         this.snapshots = Objects.requireNonNull(snapshots, "snapshots");
-        this.eligibility = new CourseEligibility(courses, materials);
         this.passages = new CoursePassageSearch(courses, projection, scopes, snapshots);
     }
 
@@ -73,24 +71,24 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         if (generation.rejected()) {
             throw new Unavailable("EVIDENCE_RESTORE_UNAVAILABLE", generation.failure().reason());
         }
-        List<Evidence> restored = new ArrayList<>(refs.size());
+        List<Key> keys = new ArrayList<>();
         for (CandidateRef ref : refs) {
-            if (ref == null) {
+            if (ref == null || !generation.value().generation().equals(ref.modelGeneration())) {
                 throw new Unavailable("EVIDENCE_SNAPSHOT_MISMATCH",
-                        "A candidate reference is missing");
+                        "A candidate reference is missing or belongs to a retired generation");
             }
-            if (!generation.value().generation().equals(ref.modelGeneration())) {
-                throw new Unavailable("EVIDENCE_SNAPSHOT_MISMATCH",
-                        "Evidence snapshot model generation is no longer active");
-            }
-            Optional<EvidenceSnapshotStore.Row> found = snapshots.findMaterialSnapshot(
-                    ref.materialId(), ref.materialVersionId(), ref.publicationEpoch(),
-                    ref.modelGeneration(), ref.chunkKey());
-            if (found == null || found.isEmpty()) {
+            keys.add(new Key(ref.materialId(), ref.materialVersionId(), ref.publicationEpoch(),
+                    ref.modelGeneration(), ref.chunkKey()));
+        }
+        Map<Key, EvidenceSnapshotStore.Row> rows = snapshots.materialSnapshots(keys);
+        List<Evidence> restored = new ArrayList<>(refs.size());
+        for (int i = 0; i < refs.size(); i++) {
+            CandidateRef ref = refs.get(i);
+            var row = rows.get(keys.get(i));
+            if (row == null) {
                 throw new Unavailable("EVIDENCE_SNAPSHOT_MISSING",
                         "A candidate reference has no PostgreSQL snapshot evidence");
             }
-            EvidenceSnapshotStore.Row row = found.get();
             if (!matchesRestoredSnapshot(row, ref)) {
                 throw new Unavailable("EVIDENCE_SNAPSHOT_MISMATCH",
                         "PostgreSQL snapshot identity does not match the candidate reference");
@@ -138,12 +136,13 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
             if (setup == null) {
                 return new ChannelResults(emptyChannels().channels(), sections);
             }
-            List<ChannelHit> keyword = resolveChannel(
-                    projection.bm25(setup.generation().indexName(), setup.esQuery()), setup, query.limit());
-            List<ChannelHit> semantic = resolveChannel(
-                    projection.knn(setup.generation().indexName(), setup.esQuery()), setup, query.limit());
-            return new ChannelResults(List.of(new RankedChannel(Channel.BM25, keyword),
-                    new RankedChannel(Channel.KNN, semantic)), sections);
+            var keyword = channelKeys(projection.bm25(generation.indexName(), setup.esQuery()), setup, query.limit());
+            var semantic = channelKeys(projection.knn(generation.indexName(), setup.esQuery()), setup, query.limit());
+            var keys = java.util.stream.Stream.concat(keyword.stream(), semantic.stream()).distinct().toList();
+            var rows = snapshots.materialSnapshots(keys);
+            return new ChannelResults(List.of(
+                    new RankedChannel(Channel.BM25, resolveChannel(keyword, setup, rows)),
+                    new RankedChannel(Channel.KNN, resolveChannel(semantic, setup, rows))), sections);
         } catch (Unavailable unavailable) {
             throw unavailable;
         } catch (RuntimeException failure) {
@@ -194,28 +193,24 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         return new SearchSetup(generation, byMaterial, esQuery);
     }
 
-    private List<ChannelHit> resolveChannel(List<SearchProjection.Hit> hits, SearchSetup setup,
-            int limit) {
+    private static List<Key> channelKeys(List<SearchProjection.Hit> hits, SearchSetup setup, int limit) {
         if (hits == null) {
             throw new Unavailable("EVIDENCE_SEARCH_UNAVAILABLE",
                     "Evidence projection returned no result");
         }
-        List<ChannelHit> resolved = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
+        Map<String, Key> keys = new LinkedHashMap<>();
         for (SearchProjection.Hit hit : hits) {
-            if (resolved.size() >= limit) {
+            if (keys.size() >= limit) {
                 break;
             }
-            int rank = resolved.size() + 1;
-            Evidence evidence = resolveHit(hit, setup, rank);
-            if (seen.add(evidence.evidenceId())) {
-                resolved.add(new ChannelHit(evidence, rank));
-            }
+            Key key = hitKey(hit, setup);
+            String scope = setup.byMaterial().get(key.subjectId()).scopeKey();
+            keys.putIfAbsent(scope + ":" + key.chunkKey(), key);
         }
-        return List.copyOf(resolved);
+        return List.copyOf(keys.values());
     }
 
-    private Evidence resolveHit(SearchProjection.Hit hit, SearchSetup setup, int requestedRank) {
+    private static Key hitKey(SearchProjection.Hit hit, SearchSetup setup) {
         if (hit == null) {
             throw new Unavailable("EVIDENCE_SCOPE_MISMATCH", "A projection hit is missing");
         }
@@ -229,22 +224,32 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         if (hit.chunkId() == null || hit.chunkId().isBlank()) {
             throw new Unavailable("EVIDENCE_SCOPE_MISMATCH", "A projection hit has no chunk key");
         }
-        EvidenceSnapshotStore.Row row = snapshots.findMaterialSnapshot(scope.materialId(),
-                scope.materialVersionId(), scope.publicationEpoch(), setup.generation().generation(),
-                hit.chunkId()).orElseThrow(() -> new Unavailable("EVIDENCE_SNAPSHOT_MISSING",
-                        "A verified projection hit has no PostgreSQL snapshot evidence"));
-        if (!row.materialId().equals(materialId)
-                || !row.materialVersionId().equals(materialVersionId)
-                || !row.chunkKey().equals(hit.chunkId())) {
-            throw new Unavailable("EVIDENCE_SNAPSHOT_MISMATCH",
-                    "PostgreSQL snapshot identity does not match the verified projection hit");
+        return new Key(materialId, materialVersionId, scope.publicationEpoch(),
+                setup.generation().generation(), hit.chunkId());
+    }
+
+    private static List<ChannelHit> resolveChannel(List<Key> keys, SearchSetup setup,
+            Map<Key, EvidenceSnapshotStore.Row> rows) {
+        List<ChannelHit> resolved = new ArrayList<>();
+        for (Key key : keys) {
+            var row = rows.get(key);
+            if (row == null) {
+                throw new Unavailable("EVIDENCE_SNAPSHOT_MISSING",
+                        "A verified projection hit has no PostgreSQL snapshot evidence");
+            }
+            if (!row.materialId().equals(key.subjectId()) || !row.materialVersionId().equals(key.candidateId())
+                    || !row.chunkKey().equals(key.chunkKey())) {
+                throw new Unavailable("EVIDENCE_SNAPSHOT_MISMATCH",
+                        "PostgreSQL snapshot identity does not match the verified projection hit");
+            }
+            String scope = setup.byMaterial().get(key.subjectId()).scopeKey();
+            int rank = resolved.size() + 1;
+            var evidence = new Evidence(scope + ":" + row.chunkKey(), row.materialId(), row.materialVersionId(),
+                    row.materialFileId(), row.chunkKey(), scope, key.modelGeneration(), key.publicationEpoch(),
+                    row.sourceRevision(), row.locator(), row.text(), row.mediaRefs(), rank, row.title());
+            resolved.add(new ChannelHit(evidence, rank));
         }
-        String evidenceId = scope.scopeKey() + ":" + row.chunkKey();
-        Locator locator = new Locator(row.locator().unitRef(), row.locator().start(), row.locator().end());
-        return new Evidence(evidenceId, row.materialId(), row.materialVersionId(), row.materialFileId(),
-                row.chunkKey(), scope.scopeKey(), setup.generation().generation(), scope.publicationEpoch(),
-                row.sourceRevision(), locator, row.text(), row.mediaRefs(), Math.max(1, requestedRank),
-                row.title());
+        return List.copyOf(resolved);
     }
 
     @Override
@@ -291,7 +296,7 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
             List<MaterialPorts.ActivationTarget> targets) {
         Optional<List<MaterialPorts.ActivationEvidence>> locked;
         try {
-            locked = activation.lockAndValidate(targets);
+            locked = activation.lockForEvidence(targets);
         } catch (RuntimeException failure) {
             return Checked.failed(ValidationResult.unavailable("Evidence material lock failed"));
         }
@@ -378,12 +383,7 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         if (!allInGeneration(evidence, generation.value())) {
             return ValidationResult.invalid("Evidence belongs to a retired model generation");
         }
-        Checked<Map<UUID, CoursePorts.BrowseCourse>> openCourses = openCourses();
-        if (openCourses.rejected()) {
-            return openCourses.failure();
-        }
-        Checked<List<CoursePorts.Binding>> bindings = eligibleBindings(request,
-                openCourses.value());
+        Checked<List<CoursePorts.Binding>> bindings = eligibleBindings(request);
         if (bindings.rejected()) {
             return bindings.failure();
         }
@@ -398,7 +398,7 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
             return verified.failure();
         }
         return validateEvidenceSnapshots(evidence,
-                new ScopeContext(generation.value(), selected.value(), verified.value()));
+                new ScopeContext(selected.value(), verified.value()));
     }
 
     private Checked<IndexGeneration> activeGeneration() {
@@ -423,40 +423,12 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         return true;
     }
 
-    private Checked<Map<UUID, CoursePorts.BrowseCourse>> openCourses() {
-        Map<UUID, CoursePorts.BrowseCourse> openCourses;
+    private Checked<List<CoursePorts.Binding>> eligibleBindings(Revalidation request) {
+        List<CoursePorts.Binding> bindings;
         try {
-            openCourses = eligibility.eligible(null, List.of());
+            bindings = activeBindings(request.scope());
         } catch (RuntimeException failure) {
-            return Checked.failed(ValidationResult.unavailable(
-                    "Evidence scope eligibility is unavailable"));
-        }
-        if (openCourses.isEmpty()) {
-            return Checked.failed(ValidationResult.invalid(
-                    "The evidence scope is no longer eligible"));
-        }
-        return Checked.ok(openCourses);
-    }
-
-    private Checked<List<CoursePorts.Binding>> eligibleBindings(Revalidation request,
-            Map<UUID, CoursePorts.BrowseCourse> openCourses) {
-        CoursePorts.ActiveProjection active;
-        try {
-            active = courses.activeProjection(List.copyOf(openCourses.keySet()), List.of());
-        } catch (RuntimeException failure) {
-            return Checked.failed(ValidationResult.unavailable(
-                    "Evidence course bindings are unavailable"));
-        }
-        if (active == null) {
-            return Checked.failed(ValidationResult.unavailable(
-                    "Evidence course bindings returned no result"));
-        }
-        List<CoursePorts.Binding> bindings = new ArrayList<>();
-        for (CoursePorts.Binding binding : active.bindings()) {
-            if (matchesOpenCourse(binding, openCourses)
-                    && matchesRequestedSection(request.scope(), binding)) {
-                bindings.add(binding);
-            }
+            return Checked.failed(ValidationResult.unavailable("Evidence course bindings are unavailable"));
         }
         if (bindings.isEmpty()) {
             return Checked.failed(ValidationResult.invalid(
@@ -530,11 +502,19 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
                 return ValidationResult.invalid(
                         "Evidence material version, file or scope generation changed");
             }
-            Checked<EvidenceSnapshotStore.Row> snapshot = snapshotFor(item, context.generation());
-            if (snapshot.rejected()) {
-                return snapshot.failure();
+        }
+        Map<Key, EvidenceSnapshotStore.Row> rows;
+        try {
+            rows = snapshots.materialSnapshots(evidence.stream().map(EvidenceSearchService::key).toList());
+        } catch (RuntimeException failure) {
+            return ValidationResult.unavailable("Evidence snapshot is unavailable");
+        }
+        for (Evidence item : evidence) {
+            var row = rows.get(key(item));
+            if (row == null) {
+                return ValidationResult.invalid("Evidence snapshot is no longer active");
             }
-            if (!matchesSnapshot(snapshot.value(), item)) {
+            if (!matchesSnapshot(row, item)) {
                 return ValidationResult.invalid("Evidence snapshot identity no longer matches");
             }
         }
@@ -552,20 +532,9 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
                 && activeScope.publicationEpoch() == item.publicationEpoch();
     }
 
-    private Checked<EvidenceSnapshotStore.Row> snapshotFor(Evidence item,
-            IndexGeneration generation) {
-        Optional<EvidenceSnapshotStore.Row> snapshot;
-        try {
-            snapshot = snapshots.findMaterialSnapshot(item.materialId(), item.materialVersionId(),
-                    item.publicationEpoch(), generation.generation(), item.chunkKey());
-        } catch (RuntimeException failure) {
-            return Checked.failed(ValidationResult.unavailable("Evidence snapshot is unavailable"));
-        }
-        if (snapshot == null || snapshot.isEmpty()) {
-            return Checked.failed(ValidationResult.invalid(
-                    "Evidence snapshot is no longer active"));
-        }
-        return Checked.ok(snapshot.get());
+    private static Key key(Evidence item) {
+        return new Key(item.materialId(), item.materialVersionId(), item.publicationEpoch(),
+                item.modelGeneration(), item.chunkKey());
     }
 
     private static boolean matchesSnapshot(EvidenceSnapshotStore.Row row, Evidence item) {
@@ -607,11 +576,7 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
     }
 
     private List<MaterialScope> eligibleScopes(Scope requested, IndexGeneration generation) {
-        Map<UUID, CoursePorts.BrowseCourse> openCourses = eligibility.eligible(null, List.of());
-        if (openCourses.isEmpty()) {
-            return emptyOrReject(requested);
-        }
-        List<CoursePorts.Binding> bindings = activeBindings(requested, openCourses);
+        List<CoursePorts.Binding> bindings = activeBindings(requested);
         if (bindings.isEmpty()) {
             return emptyOrReject(requested);
         }
@@ -629,24 +594,9 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
         return List.of();
     }
 
-    private List<CoursePorts.Binding> activeBindings(Scope requested,
-            Map<UUID, CoursePorts.BrowseCourse> openCourses) {
-        CoursePorts.ActiveProjection active = courses.activeProjection(List.copyOf(openCourses.keySet()),
-                List.of());
-        List<CoursePorts.Binding> bindings = new ArrayList<>();
-        for (CoursePorts.Binding binding : active.bindings()) {
-            if (matchesOpenCourse(binding, openCourses) && matchesRequestedSection(requested, binding)) {
-                bindings.add(binding);
-            }
-        }
-        return List.copyOf(bindings);
-    }
-
-    private static boolean matchesOpenCourse(CoursePorts.Binding binding,
-            Map<UUID, CoursePorts.BrowseCourse> openCourses) {
-        CoursePorts.BrowseCourse course = openCourses.get(binding.section().courseId());
-        return course != null
-                && course.active().contentId().equals(binding.section().contentId());
+    private List<CoursePorts.Binding> activeBindings(Scope requested) {
+        return courses.publishedBindings(CourseEligibility.ELIGIBLE_SCAN_LIMIT).stream()
+                .filter(binding -> matchesRequestedSection(requested, binding)).toList();
     }
 
     private static boolean matchesRequestedSection(Scope requested, CoursePorts.Binding binding) {
@@ -739,7 +689,7 @@ public final class EvidenceSearchService implements EvidenceSearchPort {
     private record SearchSetup(IndexGeneration generation, Map<UUID, MaterialScope> byMaterial,
             SearchProjection.Query esQuery) { }
 
-    private record ScopeContext(IndexGeneration generation,
+    private record ScopeContext(
             Map<UUID, MaterialPorts.ActiveMaterial> selected,
             Map<UUID, IndexExecutionStore.ActiveScope> verified) { }
 

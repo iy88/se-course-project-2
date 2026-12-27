@@ -1,9 +1,11 @@
 package io.github.iy88.project2.material.version;
 
 import io.github.iy88.project2.material.kernel.MaterialFailure;
+import io.github.iy88.project2.material.kernel.MaterialUploadState;
 import io.github.iy88.project2.material.kernel.MaterialVersionStatus;
 import io.github.iy88.project2.material.kernel.PageQuery;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -43,6 +45,28 @@ public class MaterialVersionRepository {
                 .getResultList().stream().findFirst()
                 .orElseThrow(() -> MaterialFailure.notFound(
                         "MATERIAL_VERSION_NOT_FOUND", "Material version not found."));
+    }
+
+    public record SourceState(UUID versionId, UUID materialId, MaterialVersionStatus versionStatus, UUID objectId) { }
+
+    /** Read fresh fields even if the persistence context was populated before the shared locks. */
+    public List<SourceState> sourceStates(Collection<UUID> versionIds) {
+        return em.createQuery("""
+                SELECT v.id, m.id, v.versionStatus, f.objectId
+                FROM MaterialVersionEntity v JOIN MaterialEntity m ON m.id = v.materialId
+                LEFT JOIN MaterialFileEntity f ON f.versionId = v.id AND f.uploadState = :confirmed
+                WHERE v.id IN :ids
+                """, SourceState.class)
+                .setParameter("confirmed", MaterialUploadState.CONFIRMED)
+                .setParameter("ids", versionIds).getResultList();
+    }
+
+    /** The caller holds all parent locks. Recheck mutable state through scalar projections after locking. */
+    public void lockHistoryForRead(Collection<UUID> versionIds) {
+        em.createQuery("""
+                FROM MaterialVersionEntity v WHERE v.id IN :ids ORDER BY v.materialId, v.id
+                """, MaterialVersionEntity.class).setParameter("ids", versionIds)
+                .setLockMode(LockModeType.PESSIMISTIC_READ).getResultList();
     }
 
     /** Pending approved candidate keys only, so receipt recovery locks fresh managed entities. */
@@ -143,6 +167,14 @@ public class MaterialVersionRepository {
 
     /** Locks current available versions in version id order. */
     public List<MaterialVersionEntity> lockAvailableByMaterialIds(List<UUID> materialIds) {
+        return lockAvailableByMaterialIds(materialIds, LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    public List<MaterialVersionEntity> lockAvailableForRead(List<UUID> materialIds) {
+        return lockAvailableByMaterialIds(materialIds, LockModeType.PESSIMISTIC_READ);
+    }
+
+    private List<MaterialVersionEntity> lockAvailableByMaterialIds(List<UUID> materialIds, LockModeType mode) {
         if (materialIds.isEmpty()) {
             return List.of();
         }
@@ -153,7 +185,7 @@ public class MaterialVersionRepository {
                 """, MaterialVersionEntity.class)
                 .setParameter("materialIds", materialIds)
                 .setParameter("status", MaterialVersionStatus.AVAILABLE)
-                .setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .setLockMode(mode)
                 .getResultList();
     }
 

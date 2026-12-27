@@ -83,6 +83,41 @@ class QaPathAndAcceptanceIT {
     }
 
     @Test
+    void snapshotReadsStayConstantAsTheBranchGrowsAndListReadsDoNotFollowPageSize() {
+        var stats = fixture.context.getBean(jakarta.persistence.EntityManagerFactory.class)
+                .unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        stats.setStatisticsEnabled(true);
+        var service = fixture.service;
+        var start = new CreateSessionCommand("DIRECT", null, null, null);
+        UUID session = service.createSession(OWNER, start).sessionId();
+        UUID tail = null;
+        String revision = "0";
+        long firstCount = 0;
+        for (int turn = 1; turn <= 6; turn++) {
+            var accepted = ask(service, session, "问题" + turn, tail, revision, UUID.randomUUID(), null);
+            tail = accepted.answerVersionId();
+            fixture.complete(session, tail, "COMPLETED", null);
+            fixture.content.put(tail, null, "答案" + turn, List.of());
+            stats.clear();
+            var snapshot = service.getSession(OWNER, session, null);
+            assertThat(snapshot.messages()).hasSize(2 * turn);
+            revision = snapshot.historyRevision();
+            if (turn == 1) {
+                firstCount = stats.getPrepareStatementCount();
+                assertThat(firstCount).isPositive();
+            } else {
+                assertThat(stats.getPrepareStatementCount()).isEqualTo(firstCount);
+            }
+        }
+        var second = service.createSession(OWNER, start).sessionId();
+        ask(service, second, "正在处理", null, "0", UUID.randomUUID(), null);
+        stats.clear();
+        var page = service.listSessions(OWNER, 1, 10);
+        assertThat(page.items()).hasSize(2);
+        assertThat(stats.getPrepareStatementCount()).isEqualTo(2);
+    }
+
+    @Test
     void frozenPathMatchesRealGenerationAndCurrentPathValidatesBranch() {
         QaSessionService service = fixture.service;
         QaSessionPorts ports = fixture.ports;

@@ -22,6 +22,17 @@ class QaRepository {
         return Optional.ofNullable(em.find(QaSessionEntity.class, sessionId));
     }
 
+    Optional<QaSessionEntity> preflightSession(UUID sessionId, UUID actorId) {
+        // Preload the active answer only in the read transaction. The write transaction
+        // must read its state after acquiring the session lock.
+        return em.createQuery("""
+                SELECT s, a FROM QaSessionEntity s
+                LEFT JOIN QaAnswerVersionEntity a ON a.id = s.activeAnswerId AND a.sessionId = s.id
+                WHERE s.id = :id AND s.ownerId = :owner AND s.deletedAt IS NULL AND s.archivedAt IS NULL
+                """, Object[].class).setParameter("id", sessionId).setParameter("owner", actorId)
+                .getResultList().stream().map(row -> (QaSessionEntity) row[0]).findFirst();
+    }
+
     Optional<QaSessionEntity> findSessionForUpdate(UUID sessionId) {
         QaSessionEntity session = em.find(QaSessionEntity.class, sessionId);
         if (session != null && em.getLockMode(session) != LockModeType.PESSIMISTIC_WRITE) {
@@ -29,6 +40,25 @@ class QaRepository {
             em.refresh(session, LockModeType.PESSIMISTIC_WRITE);
         }
         return Optional.ofNullable(session);
+    }
+
+    boolean lockStagePath(UUID sessionId, UUID ownerId, UUID questionId, UUID answerId) {
+        // Take the session lock first. A join in this statement could observe child rows
+        // from before the lock wait. Never trust values from a previously managed session.
+        if (em.createQuery("FROM QaSessionEntity s WHERE s.id = :session", QaSessionEntity.class)
+                .setParameter("session", sessionId).setLockMode(LockModeType.PESSIMISTIC_WRITE)
+                .getResultList().isEmpty()) {
+            return false;
+        }
+        return !em.createQuery("""
+                SELECT s.id FROM QaSessionEntity s
+                JOIN QaAnswerVersionEntity a ON a.id = s.activeAnswerId AND a.sessionId = s.id
+                JOIN QaQuestionVersionEntity q ON q.id = a.questionVersionId AND q.sessionId = s.id
+                WHERE s.id = :session AND s.ownerId = :owner AND a.id = :answer AND q.id = :question
+                  AND s.deletedAt IS NULL AND s.archivedAt IS NULL
+                  AND a.deletedAt IS NULL AND q.deletedAt IS NULL
+                """, UUID.class).setParameter("session", sessionId).setParameter("owner", ownerId)
+                .setParameter("answer", answerId).setParameter("question", questionId).getResultList().isEmpty();
     }
 
     Optional<QaSessionEntity> findSessionShared(UUID sessionId) {
@@ -41,11 +71,22 @@ class QaRepository {
         em.flush();
     }
 
-    List<QaSessionEntity> ownedSessions(UUID ownerId, long offset, int size) {
-        return em.createQuery("SELECT s FROM QaSessionEntity s WHERE s.ownerId = :ownerId"
-                        + " AND s.deletedAt IS NULL AND EXISTS (SELECT q.id FROM QaQuestionVersionEntity q"
-                        + " WHERE q.sessionId = s.id AND q.deletedAt IS NULL)"
-                        + " ORDER BY s.lastActivityAt DESC, s.id DESC", QaSessionEntity.class)
+    record SessionRow(QaSessionEntity session, QaQuestionVersionEntity first, QaAnswerVersionEntity active) { }
+
+    List<SessionRow> ownedSessions(UUID ownerId, long offset, int size) {
+        // The first live question determines the title even after edits or deletion. Keep the
+        // same time/id tie-break as firstQuestion and restrict both joins to the owned session.
+        return em.createQuery("""
+                SELECT s, q, a FROM QaSessionEntity s
+                JOIN QaQuestionVersionEntity q ON q.sessionId = s.id
+                LEFT JOIN QaAnswerVersionEntity a ON a.sessionId = s.id AND a.id = s.activeAnswerId
+                WHERE s.ownerId = :ownerId AND s.deletedAt IS NULL AND q.id = (
+                    SELECT firstQ.id FROM QaQuestionVersionEntity firstQ
+                    WHERE firstQ.sessionId = s.id AND firstQ.deletedAt IS NULL
+                    ORDER BY firstQ.createdAt, firstQ.id LIMIT 1
+                )
+                ORDER BY s.lastActivityAt DESC, s.id DESC
+                """, SessionRow.class)
                 .setParameter("ownerId", ownerId)
                 .setFirstResult(Math.toIntExact(offset))
                 .setMaxResults(size)
@@ -78,6 +119,30 @@ class QaRepository {
         QaQuestionVersionEntity question = em.find(QaQuestionVersionEntity.class, questionVersionId);
         return question != null && question.sessionId.equals(sessionId)
                 ? Optional.of(question) : Optional.empty();
+    }
+
+    // Fetch just the ancestors of this answer, even for heavily branched sessions. Both entities
+    // become managed, so later checks in this transaction see the same question/answer pair.
+    List<QaSnapshotAssembler.QaPathEntry> branch(UUID sessionId, UUID tail, int turns) {
+        return em.createQuery("""
+                WITH ancestors AS (
+                    SELECT a.id AS aid, q.id AS qid, q.parentAnswerId AS parentId, 1 AS depth
+                    FROM QaAnswerVersionEntity a JOIN QaQuestionVersionEntity q ON q.id = a.questionVersionId
+                    WHERE a.id = :tail AND a.sessionId = :sessionId AND q.sessionId = :sessionId
+                      AND a.deletedAt IS NULL AND q.deletedAt IS NULL
+                    UNION ALL
+                    SELECT a.id, q.id, q.parentAnswerId, b.depth + 1
+                    FROM ancestors b JOIN QaAnswerVersionEntity a ON a.id = b.parentId
+                    JOIN QaQuestionVersionEntity q ON q.id = a.questionVersionId
+                    WHERE b.depth < :turns AND a.sessionId = :sessionId AND q.sessionId = :sessionId
+                      AND a.deletedAt IS NULL AND q.deletedAt IS NULL
+                ) CYCLE aid SET cycleDetected
+                SELECT q, a FROM ancestors b JOIN QaAnswerVersionEntity a ON a.id = b.aid
+                JOIN QaQuestionVersionEntity q ON q.id = b.qid ORDER BY b.depth
+                """, Object[].class).setParameter("sessionId", sessionId).setParameter("tail", tail)
+                .setParameter("turns", turns).getResultList().stream()
+                .map(row -> new QaSnapshotAssembler.QaPathEntry((QaQuestionVersionEntity) row[0],
+                        (QaAnswerVersionEntity) row[1])).toList();
     }
 
     List<QaQuestionVersionEntity> questionsByIds(Collection<UUID> questionVersionIds) {

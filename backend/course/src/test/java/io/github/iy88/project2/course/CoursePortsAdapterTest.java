@@ -156,8 +156,6 @@ class CoursePortsAdapterTest {
         when(repo.publishedCourses(List.of(courseOne, courseTwo)))
                 .thenReturn(List.of(row(courseOne, contentOne, null, "课程一", null),
                         row(courseTwo, contentTwo, null, "课程二", null)));
-        when(repo.contentTags(contentOne)).thenReturn(List.of());
-        when(repo.contentTags(contentTwo)).thenReturn(List.of());
     }
 
     private static CoursePublicRow row(UUID courseId, UUID contentId, UUID categoryId, String name, String intro) {
@@ -304,7 +302,6 @@ class CoursePortsAdapterTest {
         UUID materialTwo = id(32);
         when(repo.publishedCoursesByMaterials(Set.of(materialOne)))
                 .thenReturn(List.of(row(courseOne, contentOne, null, "课程一", null)));
-        when(repo.contentTags(contentOne)).thenReturn(List.of());
         when(repo.bindingsForContents(Set.of(contentOne))).thenReturn(List.of(
                 binding(contentOne, "SECTION", sectionOne, materialOne),
                 binding(contentOne, "SECTION", id(42), materialTwo)));
@@ -335,9 +332,8 @@ class CoursePortsAdapterTest {
         when(repo.publishedCourses(List.of(courseOne, courseTwo)))
                 .thenReturn(List.of(row(courseOne, contentOne, id(60), "课程一", "介绍一"),
                         row(courseTwo, contentTwo, id(61), "课程二", "介绍二")));
-        when(repo.contentTags(contentOne)).thenReturn(List.of(contentTag(contentOne, tagOne),
+        when(repo.contentTagsForContents(List.of(contentOne, contentTwo))).thenReturn(List.of(contentTag(contentOne, tagOne),
                 contentTag(contentOne, tagTwo)));
-        when(repo.contentTags(contentTwo)).thenReturn(List.of());
         CourseBindingEntity sectionBinding = binding(contentOne, "SECTION", section, material);
         when(repo.bindingsForContents(any())).thenReturn(List.of(sectionBinding,
                 binding(contentOne, "COURSE", null, id(32)), binding(contentTwo, "SECTION", id(42), id(33))));
@@ -401,11 +397,16 @@ class CoursePortsAdapterTest {
                 row(courseOne, contentOne, categoryOne, "课程一", "介绍一", "test/covers/one.jpg"),
                 row(courseTwo, contentTwo, categoryOne, "课程二", "介绍二"),
                 row(courseThree, contentThree, categoryTwo, "课程三", "介绍三")));
-        when(repo.contentTags(contentOne)).thenReturn(List.of(contentTag(contentOne, tagOne)));
-        when(repo.contentTags(contentTwo)).thenReturn(List.of(contentTag(contentTwo, tagTwo)));
-        when(repo.contentTags(contentThree)).thenReturn(List.of(contentTag(contentThree, tagOne)));
+        var tags = List.of(contentTag(contentOne, tagOne), contentTag(contentTwo, tagTwo),
+                contentTag(contentThree, tagOne));
+        when(repo.contentTagsForContents(any())).thenAnswer(call -> {
+            List<UUID> ids = call.getArgument(0);
+            return tags.stream().filter(tag -> ids.contains(tag.contentId)).toList();
+        });
 
         BrowsePage filtered = adapter().browse(new BrowseFilter(categoryOne, List.of(tagOne), null, 1));
+        verify(repo).contentTagsForContents(List.of(contentOne, contentTwo));
+        verify(repo, never()).contentTags(any());
         assertThat(filtered.items()).singleElement().satisfies(item -> {
             assertThat(item.name()).isEqualTo("课程一");
             assertThat(item.intro()).isEqualTo("介绍一");
@@ -774,9 +775,8 @@ class CoursePortsAdapterTest {
         when(repo.publishedCourses()).thenReturn(List.of(
                 row(id(100), contentOne, categoryId, "课程一", null),
                 row(id(101), contentTwo, otherCategory, "课程二", null)));
-        when(repo.contentTags(contentOne)).thenReturn(List.of(contentTag(contentOne, tagThree),
+        when(repo.contentTagsForContents(List.of(contentOne))).thenReturn(List.of(contentTag(contentOne, tagThree),
                 contentTag(contentOne, tagOne)));
-        when(repo.contentTags(contentTwo)).thenReturn(List.of(contentTag(contentTwo, tagTwo)));
         when(repo.activeTags()).thenReturn(List.of(tag(tagThree, "标签三", "ACTIVE"),
                 tag(unused, "未用", "ACTIVE"), tag(tagOne, "标签一", "ACTIVE"),
                 tag(tagTwo, "标签二", "ACTIVE")));
@@ -802,7 +802,7 @@ class CoursePortsAdapterTest {
         UUID unused = id(4);
         when(repo.publishedCourses())
                 .thenReturn(List.of(row(id(100), contentOne, null, "课程一", null)));
-        when(repo.contentTags(contentOne)).thenReturn(List.of(contentTag(contentOne, tagTwo),
+        when(repo.contentTagsForContents(List.of(contentOne))).thenReturn(List.of(contentTag(contentOne, tagTwo),
                 contentTag(contentOne, tagOne)));
         when(repo.activeTags()).thenReturn(List.of(tag(unused, "未用", "ACTIVE"),
                 tag(tagTwo, "标签二", "ACTIVE"), tag(tagOne, "标签一", "ACTIVE")));

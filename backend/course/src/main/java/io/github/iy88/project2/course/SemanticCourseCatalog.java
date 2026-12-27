@@ -2,6 +2,7 @@ package io.github.iy88.project2.course;
 
 import io.github.iy88.project2.contracts.semantic.SemanticAccountPort;
 import io.github.iy88.project2.contracts.semantic.SemanticCourseCatalogPort;
+import io.github.iy88.project2.core.cache.ProjectionCache;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -11,12 +12,16 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Published-course metadata and viewer checks for semantic readers. */
 @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class SemanticCourseCatalog implements SemanticCourseCatalogPort {
+    @Autowired(required = false)
+    private ProjectionCache cache = ProjectionCache.DIRECT;
+
     private static final int MAX_PAGE_SIZE = 1000;
     private final CourseRepository repo;
     private final SemanticAccountPort accounts;
@@ -97,21 +102,24 @@ public class SemanticCourseCatalog implements SemanticCourseCatalogPort {
             return List.of();
         }
         List<UUID> ids = rows.stream().map(CoursePublicRow::contentId).toList();
+        Map<UUID, List<Section>> sections = cache.load("course-section-titles", ids, Section.class,
+                this::sectionTitles);
+        Map<UUID, String> names = repo.activeCategories().stream()
+                .collect(Collectors.toMap(category -> category.id, category -> category.name));
+        var tags = CourseCatalogRepository.publishedTags(repo, cache, rows);
+        return rows.stream().map(row -> new CourseEntry(row.courseId(), row.contentId(), row.publicationEpoch(),
+                row.name(), row.intro(), CourseCoverUrls.publicUrl(row.courseId(), row.coverObjectKey()),
+                row.categoryId(), names.get(row.categoryId()), List.copyOf(tags.getOrDefault(row.contentId(), List.of())),
+                row.firstPublishedAt(), List.copyOf(sections.getOrDefault(row.contentId(), List.of())))).toList();
+    }
+
+    private Map<UUID, List<Section>> sectionTitles(List<UUID> ids) {
         Map<UUID, List<Section>> sections = new HashMap<>();
         for (SectionRow row : repo.sectionTitlesForContents(ids)) {
             sections.computeIfAbsent(row.contentId(), ignored -> new ArrayList<>())
                     .add(new Section(row.chapterId(), row.chapterTitle(), row.sectionId(), row.title()));
         }
-        Map<UUID, String> names = repo.activeCategories().stream()
-                .collect(Collectors.toMap(category -> category.id, category -> category.name));
-        Map<UUID, List<UUID>> tags = new HashMap<>();
-        for (CourseContentTagEntity tag : repo.contentTagsForContents(ids)) {
-            tags.computeIfAbsent(tag.contentId, ignored -> new ArrayList<>()).add(tag.tagId);
-        }
-        return rows.stream().map(row -> new CourseEntry(row.courseId(), row.contentId(), row.publicationEpoch(),
-                row.name(), row.intro(), CourseCoverUrls.publicUrl(row.courseId(), row.coverObjectKey()),
-                row.categoryId(), names.get(row.categoryId()), List.copyOf(tags.getOrDefault(row.contentId(), List.of())),
-                row.firstPublishedAt(), List.copyOf(sections.getOrDefault(row.contentId(), List.of())))).toList();
+        return sections;
     }
 
     public record SectionRow(UUID contentId, UUID chapterId, String chapterTitle, UUID sectionId, String title) { }

@@ -3,7 +3,17 @@ package io.github.iy88.project2.search.evidence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
+import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.junit.jupiter.api.Test;
 
 class JdbcEvidenceSnapshotStoreTest {
@@ -11,6 +21,29 @@ class JdbcEvidenceSnapshotStoreTest {
     private static final UUID VERSION = UUID.fromString("10000000-0000-4000-8000-000000000002");
     private static final UUID FILE = UUID.fromString("10000000-0000-4000-8000-000000000003");
     private static final UUID IMAGE = UUID.fromString("10000000-0000-4000-8000-000000000004");
+
+    @Test
+    void fortyChunksUseOneBoundQueryAndOnlyIdenticalKeysAreDeduplicated() {
+        var jdbc = mock(JdbcTemplate.class);
+        var store = new JdbcEvidenceSnapshotStore(jdbc);
+        var keys = new ArrayList<EvidenceSnapshotStore.Key>();
+        for (int i = 0; i < 40; i++) {
+            keys.add(new EvidenceSnapshotStore.Key(MATERIAL, VERSION, 7, "model", "chunk-" + i));
+        }
+        keys.add(keys.getFirst());
+        keys.add(new EvidenceSnapshotStore.Key(MATERIAL, VERSION, 8, "model", "chunk-0"));
+        assertThat(store.materialSnapshots(List.of())).isEmpty();
+        assertThat(store.materialSnapshots(keys)).isEmpty();
+        var query = ArgumentCaptor.forClass(String.class);
+        var params = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbc).query(query.capture(), any(RowCallbackHandler.class), params.capture());
+        assertThat(params.getValue()).hasSize(1 + 5 * 41)
+                .startsWith("MATERIAL", MATERIAL, VERSION, 7L, "model", "chunk-0")
+                .endsWith(MATERIAL, VERSION, 8L, "model", "chunk-0");
+        assertThat(query.getValue()).contains("JOIN search_active_scope", "JOIN search_index_attempt",
+                "i.attempt = a.attempt").doesNotContain("chunk-0");
+        verifyNoMoreInteractions(jdbc);
+    }
 
     @Test
     void courseSnapshotMustMatchItsSectionAndContent() {

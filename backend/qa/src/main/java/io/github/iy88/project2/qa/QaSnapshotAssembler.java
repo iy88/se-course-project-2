@@ -50,8 +50,33 @@ class QaSnapshotAssembler {
             UUID recoveryOperationId, String recoveryConfirmation) {
         UUID tail = answerVersionId == null ? session.activeAnswerId : answerVersionId;
         QaPath path = pathFor(session, tail, answerVersionId != null, PAGE_TURNS);
+        return assemble(session, actorId, path, repo.attachments(path.questionIds()),
+                recoveryOperationId, recoveryConfirmation);
+    }
+
+    /** The locked ASK plan and the new pair are the branch just persisted in this transaction. */
+    QaViews.SessionSnapshot afterAsk(QaSessionEntity session, UUID actorId, List<QaPathEntry> previous,
+            List<QaQuestionAttachmentEntity> historyBindings, QaPathEntry appended,
+            List<QaQuestionAttachmentEntity> newBindings) {
+        var entries = new ArrayList<>(previous.subList(Math.max(0, previous.size() - PAGE_TURNS + 1),
+                previous.size()));
+        entries.add(appended);
+        QaPath path = new QaPath(entries);
+        Set<UUID> visible = Set.copyOf(path.questionIds());
+        List<QaQuestionAttachmentEntity> bindings = new ArrayList<>();
+        for (var binding : historyBindings) {
+            if (visible.contains(binding.questionVersionId)) {
+                bindings.add(binding);
+            }
+        }
+        bindings.addAll(newBindings);
+        return assemble(session, actorId, path, bindings, null, null);
+    }
+
+    private QaViews.SessionSnapshot assemble(QaSessionEntity session, UUID actorId, QaPath path,
+            List<QaQuestionAttachmentEntity> rows, UUID recoveryOperationId, String recoveryConfirmation) {
         Map<UUID, List<QaQuestionAttachmentEntity>> bindings = new HashMap<>();
-        for (QaQuestionAttachmentEntity binding : repo.attachments(path.questionIds())) {
+        for (QaQuestionAttachmentEntity binding : rows) {
             bindings.computeIfAbsent(binding.questionVersionId, key -> new ArrayList<>()).add(binding);
         }
         Map<UUID, QaPorts.AttachmentRef> attachmentViews = readAttachments(actorId, session.id,
@@ -60,6 +85,8 @@ class QaSnapshotAssembler {
         Instant now = Instant.now();
         Map<UUID, QaViews.GenerationOptionsView> optionsByAnswer = requireProjection(
                 generationOptionsReader.readByAnswers(path.answerIds()));
+        var contents = requireProjection(contentReader.contentByAnswer(path.answerIds()));
+        var usages = requireProjection(usageProjection.usageByAnswer(path.answerIds()));
         List<QaViews.MessageView> messages = new ArrayList<>();
         List<QaPorts.MessageRef> meterPath = new ArrayList<>();
         for (QaPathEntry entry : path.entries()) {
@@ -70,10 +97,8 @@ class QaSnapshotAssembler {
             messages.add(new QaViews.UserMessageView(question.id, question.parentAnswerId, "USER",
                     question.promptMarkdown, questionAttachments, question.createdAt));
             meterPath.add(QaPorts.MessageRef.user(question.id));
-            QaPorts.AnswerContent content = requireProjection(
-                    contentReader.readAnswerContent(answer.id));
-            QaViews.QueryTokenUsage usage = requireProjection(
-                    usageProjection.readAnswerUsage(answer.id));
+            QaPorts.AnswerContent content = requireProjection(contents.get(answer.id));
+            QaViews.QueryTokenUsage usage = requireProjection(usages.get(answer.id));
             if ("COMPLETED".equals(answer.state) || "FAILED".equals(answer.state)) {
                 usage = usage.terminal();
             }
@@ -98,10 +123,12 @@ class QaSnapshotAssembler {
                 recoveryOperationId, recoveryConfirmation, generatedTitle(session));
     }
 
-    QaViews.SessionListItem listItem(QaSessionEntity session) {
-        String title = title(session);
-        return new QaViews.SessionListItem(session.id, title, QaOriginCodec.decode(session),
-                session.lastActivityAt, activeGeneration(session), session.archivedAt);
+    QaViews.SessionListItem listItem(QaRepository.SessionRow row) {
+        QaSessionEntity session = row.session();
+        var active = row.active() != null && row.active().processing()
+                ? new QaViews.ActiveGenerationView(row.active().id, row.active().state) : null;
+        return new QaViews.SessionListItem(session.id, title(session, row.first()), QaOriginCodec.decode(session),
+                session.lastActivityAt, active, session.archivedAt);
     }
 
     QaViews.ActiveGenerationView activeGeneration(QaSessionEntity session) {
@@ -124,30 +151,25 @@ class QaSnapshotAssembler {
     }
 
     private QaPath pathFor(QaSessionEntity session, UUID tailAnswerId, boolean strict, int maxTurns) {
-        List<QaPathEntry> reversed = new ArrayList<>();
+        if (tailAnswerId == null) {
+            return new QaPath(List.of());
+        }
+        List<QaPathEntry> reversed = new ArrayList<>(repo.branch(session.id, tailAnswerId, maxTurns));
         Set<UUID> seen = new HashSet<>();
         UUID cursor = tailAnswerId;
-        while (cursor != null && reversed.size() < maxTurns) {
-            if (!seen.add(cursor)) {
+        for (QaPathEntry pair : reversed) {
+            if (!pair.answer().id.equals(cursor) || !seen.add(cursor)) {
+                throw new IllegalStateException("QA answer parent cycle or broken branch detected");
+            }
+            cursor = pair.question().parentAnswerId;
+        }
+        if (cursor != null && reversed.size() < maxTurns) {
+            if (seen.contains(cursor)) {
                 throw new IllegalStateException("QA answer parent cycle detected");
             }
-            QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(session.id, cursor).orElse(null);
-            if (answer == null || answer.deleted()) {
-                if (strict) {
-                    throw QaFailure.notFound();
-                }
-                break;
+            if (strict) {
+                throw QaFailure.notFound();
             }
-            QaQuestionVersionEntity question = repo.findQuestionIncludingDeleted(session.id,
-                    answer.questionVersionId).orElse(null);
-            if (question == null || question.deleted()) {
-                if (strict) {
-                    throw QaFailure.notFound();
-                }
-                break;
-            }
-            reversed.add(new QaPathEntry(question, answer));
-            cursor = question.parentAnswerId;
         }
         Collections.reverse(reversed);
         return new QaPath(reversed);
@@ -181,8 +203,13 @@ class QaSnapshotAssembler {
         }
         Map<UUID, List<QaQuestionVersionEntity>> questions =
                 questionsByLogical(sessionId, logicalIds);
+        for (var group : questions.values()) {
+            group.forEach(question -> questionVersionIds.add(question.id));
+        }
+        // Both navigators use the same live versions, ordered by (versionNo, id).
         Map<UUID, List<QaAnswerVersionEntity>> answers = liveAnswersByQuestion(questionVersionIds);
-        Map<UUID, UUID> latestAnswers = latestAnswerByQuestion(questions.values());
+        Map<UUID, UUID> latestAnswers = new HashMap<>();
+        answers.forEach((questionId, versions) -> latestAnswers.put(questionId, versions.getLast().id));
         List<QaViews.SiblingNavigation> result = new ArrayList<>();
         for (QaPathEntry entry : entries) {
             addQuestionNavigation(result, entry, questions, latestAnswers);
@@ -207,23 +234,6 @@ class QaSnapshotAssembler {
             if (!answer.deleted()) {
                 result.computeIfAbsent(answer.questionVersionId, key -> new ArrayList<>())
                         .add(answer);
-            }
-        }
-        return result;
-    }
-
-    private Map<UUID, UUID> latestAnswerByQuestion(
-            Collection<List<QaQuestionVersionEntity>> questionGroups) {
-        Set<UUID> ids = new LinkedHashSet<>();
-        for (List<QaQuestionVersionEntity> group : questionGroups) {
-            for (QaQuestionVersionEntity question : group) {
-                ids.add(question.id);
-            }
-        }
-        Map<UUID, UUID> result = new HashMap<>();
-        for (QaAnswerVersionEntity answer : repo.answersByQuestionVersions(ids)) {
-            if (!answer.deleted()) {
-                result.put(answer.questionVersionId, answer.id);
             }
         }
         return result;
@@ -261,11 +271,7 @@ class QaSnapshotAssembler {
                 ? session.generatedTitle : null;
     }
 
-    private String title(QaSessionEntity session) {
-        QaQuestionVersionEntity first = repo.firstQuestion(session.id).orElse(null);
-        if (first == null) {
-            return "新会话";
-        }
+    private String title(QaSessionEntity session, QaQuestionVersionEntity first) {
         if (first.id.equals(session.titleQuestionId) && session.generatedTitle != null) {
             return session.generatedTitle;
         }

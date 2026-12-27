@@ -338,8 +338,10 @@ class RetryTest {
         stageRows.put(taskId, stageEntity);
         when(generations.findById(generation.id())).thenReturn(Optional.of(generation));
         when(generations.findLocked(generation.id(), sessionId)).thenReturn(Optional.of(generation));
-        when(stageStore.findById(any())).thenAnswer(invocation ->
-                Optional.ofNullable(stageRows.get(invocation.getArgument(0))));
+        when(stageStore.findStagePath(any())).thenAnswer(invocation ->
+                Optional.ofNullable(stageRows.get(invocation.getArgument(0)))
+                        .map(row -> new QaGenerationModelStageRepository.StagePath(
+                                row.generationId(), sessionId, actorId, questionId, answerId)));
         when(stageStore.findLockedByTaskId(any())).thenAnswer(invocation ->
                 Optional.ofNullable(stageRows.get(invocation.getArgument(0))));
         org.mockito.Mockito.doAnswer(invocation -> {
@@ -348,8 +350,7 @@ class RetryTest {
             return saved;
         }).when(stageStore).saveAndFlush(any());
         when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(generation.id())).thenReturn(List.of());
-        when(mutations.lockForGeneration(sessionId, generation.id(), answerId))
-                .thenReturn(new QaPorts.LockedQa(1, 0, null));
+        when(mutations.lockStagePath(sessionId, actorId, questionId, answerId)).thenReturn(true);
         QaStagePersistence persistence = persistence(maxAttempts, retryDelay);
         QaStageClaim claim = persistence.begin(route,
                 new GenerationPayloads.ModelTask(taskId, itemId, 1, generation.generationOptions().frozen()));

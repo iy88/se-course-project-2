@@ -210,27 +210,28 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
 
     @Override
     public List<ActiveMaterial> activeProjection(List<UUID> materialIds) {
-        List<ActiveMaterial> result = new ArrayList<>();
-        for (UUID materialId : materialIds) {
-            MaterialEntity material = materials.find(materialId, false).orElse(null);
-            if (material == null) {
-                continue;
+        Map<UUID, ActiveMaterial> byMaterial = new HashMap<>();
+        for (MaterialActivationFact fact : files.activeByMaterial(materialIds)) {
+            if (fact.fileSetFingerprint() == null) {
+                throw MaterialFailure.conflict("MATERIAL_VERSION_UNFROZEN",
+                        "The material version has no frozen source fingerprint.");
             }
-            MaterialVersionEntity version = versions.available(materialId, false).orElse(null);
-            if (version == null) {
-                continue;
-            }
-            MaterialFileEntity file = files.active(version.id(), false).orElse(null);
-            if (file == null || file.uploadState() != MaterialUploadState.CONFIRMED) {
-                continue;
-            }
-            result.add(active(material, version, file));
+            byMaterial.put(fact.materialId(), active(fact));
         }
-        return result;
+        return materialIds.stream().filter(byMaterial::containsKey).map(byMaterial::get).toList();
     }
 
     @Override
     public Optional<List<ActivationEvidence>> lockAndValidate(List<ActivationTarget> targets) {
+        return validateTargets(targets, false);
+    }
+
+    @Override
+    public Optional<List<ActivationEvidence>> lockForEvidence(List<ActivationTarget> targets) {
+        return validateTargets(targets, true);
+    }
+
+    private Optional<List<ActivationEvidence>> validateTargets(List<ActivationTarget> targets, boolean readOnly) {
         if (targets.isEmpty()) {
             return Optional.of(List.of());
         }
@@ -240,7 +241,7 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
         List<ActivationTarget> ordered = new ArrayList<>(targets);
         ordered.sort((left, right) -> left.materialId().compareTo(right.materialId()));
         List<UUID> materialIds = ordered.stream().map(ActivationTarget::materialId).distinct().toList();
-        Map<UUID, MaterialActivationFact> facts = lockForActivation(materialIds);
+        Map<UUID, MaterialActivationFact> facts = lockCurrentMaterials(materialIds, readOnly);
         if (facts.size() != materialIds.size()) {
             return Optional.empty();
         }
@@ -265,13 +266,16 @@ public class MaterialPortsImpl implements MaterialPorts, MaterialPorts.CourseAct
         return target.logicalFileId() == null || target.logicalFileId().equals(target.materialId());
     }
 
-    private Map<UUID, MaterialActivationFact> lockForActivation(List<UUID> materialIds) {
-        if (materials.lockByIds(materialIds).size() != materialIds.size()) {
+    private Map<UUID, MaterialActivationFact> lockCurrentMaterials(List<UUID> materialIds, boolean readOnly) {
+        var parents = readOnly ? materials.lockForRead(materialIds) : materials.lockByIds(materialIds);
+        if (parents.size() != materialIds.size()) {
             return Map.of();
         }
         // Managed entities may predate the locks. Only use their immutable keys here.
         Map<UUID, UUID> versionsByMaterial = new HashMap<>();
-        for (MaterialVersionEntity version : versions.lockAvailableByMaterialIds(materialIds)) {
+        var available = readOnly ? versions.lockAvailableForRead(materialIds)
+                : versions.lockAvailableByMaterialIds(materialIds);
+        for (MaterialVersionEntity version : available) {
             if (versionsByMaterial.put(version.materialId(), version.id()) != null) {
                 return Map.of();
             }

@@ -154,8 +154,10 @@ final class GenerationWorkerChainFixture {
         when(generations.findLockedById(generation.id())).thenReturn(Optional.of(generation));
         when(generations.findByAnswerVersionId(answerId)).thenReturn(Optional.of(generation));
         when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(generation.id())).thenReturn(List.of());
-        when(stageStore.findById(any())).thenAnswer(invocation ->
-                Optional.ofNullable(stageRows.get(invocation.getArgument(0))));
+        when(stageStore.findStagePath(any())).thenAnswer(invocation ->
+                Optional.ofNullable(stageRows.get(invocation.getArgument(0)))
+                        .map(row -> new QaGenerationModelStageRepository.StagePath(
+                                row.generationId(), sessionId, actorId, questionId, answerId)));
         when(stageStore.findLockedByTaskId(any())).thenAnswer(invocation ->
                 Optional.ofNullable(stageRows.get(invocation.getArgument(0))));
         when(stageStore.saveAndFlush(any())).thenAnswer(invocation -> {
@@ -180,6 +182,8 @@ final class GenerationWorkerChainFixture {
     private void configurePorts() {
         when(mutations.nextStreamSeqInTx(any(UUID.class)))
                 .thenAnswer(ignored -> streamSequence.incrementAndGet());
+        when(mutations.lockStagePath(sessionId, actorId, questionId, answerId))
+                .thenAnswer(ignored -> mutations.lockForGeneration(sessionId, generation.id(), answerId) != null);
         when(mutations.lockForGeneration(any(), any(), any())).thenAnswer(ignored -> {
             if (database != null) {
                 database.queryForObject("SELECT id FROM public.qa_session WHERE id = ? FOR UPDATE",

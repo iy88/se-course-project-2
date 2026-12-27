@@ -205,37 +205,40 @@ class MaterialPortsImplTest {
 
     @Test
     void activeProjectionSkipsMissingOrUnconfirmedMaterials() {
-        MaterialEntity missing = material(false);
-        MaterialEntity noVersion = new MaterialEntity(UUID.randomUUID(), "No version", ACTOR, NOW);
-        MaterialEntity noFile = new MaterialEntity(UUID.randomUUID(), "No file", ACTOR, NOW);
-        MaterialEntity unconfirmed = new MaterialEntity(UUID.randomUUID(), "Issued", ACTOR, NOW);
-        MaterialEntity valid = new MaterialEntity(UUID.randomUUID(), "Valid", ACTOR, NOW);
-        when(materials.find(missing.id(), false)).thenReturn(Optional.empty());
-        when(materials.find(noVersion.id(), false)).thenReturn(Optional.of(noVersion));
-        when(materials.find(noFile.id(), false)).thenReturn(Optional.of(noFile));
-        when(materials.find(unconfirmed.id(), false)).thenReturn(Optional.of(unconfirmed));
-        when(materials.find(valid.id(), false)).thenReturn(Optional.of(valid));
-        when(versions.available(noVersion.id(), false)).thenReturn(Optional.empty());
-        MaterialVersionEntity noFileVersion = new MaterialVersionEntity(UUID.randomUUID(), noFile.id(), 1, "v1", ACTOR,
-                NOW);
-        when(versions.available(noFile.id(), false)).thenReturn(Optional.of(noFileVersion));
-        when(files.active(noFileVersion.id(), false)).thenReturn(Optional.empty());
-        MaterialVersionEntity unconfirmedVersion = new MaterialVersionEntity(UUID.randomUUID(), unconfirmed.id(), 1,
-                "v1", ACTOR, NOW);
-        when(versions.available(unconfirmed.id(), false)).thenReturn(Optional.of(unconfirmedVersion));
-        MaterialFileEntity issued = new MaterialFileEntity(FILE, unconfirmedVersion.id(), UUID.randomUUID(), "a.pdf",
-                "application/pdf", 10, NOW);
-        when(files.active(unconfirmedVersion.id(), false)).thenReturn(Optional.of(issued));
-        MaterialVersionEntity validVersion = new MaterialVersionEntity(UUID.randomUUID(), valid.id(), 1, "v1", ACTOR,
-                NOW);
-        when(versions.available(valid.id(), false)).thenReturn(Optional.of(validVersion));
-        MaterialFileEntity validFile = confirmed(validVersion.id());
-        when(files.active(validVersion.id(), false)).thenReturn(Optional.of(validFile));
+        UUID missing = UUID.randomUUID();
+        UUID unconfirmed = UUID.randomUUID();
+        var ids = List.of(missing, MATERIAL, unconfirmed, MATERIAL);
+        when(files.activeByMaterial(ids)).thenReturn(List.of(
+                new MaterialActivationFact(MATERIAL, "Published", 4, false, ACTOR,
+                        VERSION, "fingerprint", FILE, OBJECT, "application/pdf")));
 
-        List<MaterialPorts.ActiveMaterial> active = ports.activeProjection(List.of(missing.id(), noVersion.id(),
-                noFile.id(), unconfirmed.id(), valid.id()));
-        assertEquals(1, active.size());
-        assertEquals(valid.id(), active.getFirst().materialId());
+        var active = ports.activeProjection(ids);
+        assertEquals(List.of(MATERIAL, MATERIAL), active.stream().map(MaterialPorts.ActiveMaterial::materialId).toList());
+        assertEquals("Published", active.getFirst().name());
+        verify(files).activeByMaterial(ids);
+        verify(versions, never()).availableByMaterialIds(ids);
+    }
+
+    @Test
+    void evidenceUsesSharedParentAndVersionLocksAndChecksFreshFacts() {
+        var id = List.of(MATERIAL);
+        var target = new MaterialPorts.ActivationTarget(MATERIAL, null, null);
+        when(materials.lockForRead(id)).thenReturn(List.of(material(false)));
+        when(versions.lockAvailableForRead(id)).thenReturn(List.of(version(MaterialVersionStatus.AVAILABLE)));
+        when(files.activationFacts(List.of(VERSION))).thenReturn(List.of(new MaterialActivationFact(
+                MATERIAL, "Fresh", 5, false, ACTOR, VERSION, MaterialExtractions.fingerprint(FILE, OBJECT),
+                FILE, OBJECT, "application/pdf")));
+
+        var found = ports.lockForEvidence(List.of(target)).orElseThrow();
+        assertEquals("Fresh", found.getFirst().material().name());
+        var order = inOrder(materials, versions, files);
+        order.verify(materials).lockForRead(id);
+        order.verify(versions).lockAvailableForRead(id);
+        order.verify(files).activationFacts(List.of(VERSION));
+        verify(materials, never()).lockByIds(anyList());
+        verify(versions, never()).lockAvailableByMaterialIds(anyList());
+        when(files.activationFacts(List.of(VERSION))).thenReturn(List.of());
+        assertTrue(ports.lockForEvidence(List.of(target)).isEmpty());
     }
 
     @Test

@@ -165,6 +165,11 @@ class ApiStreamWakeIT {
             }
 
             @Override
+            public boolean lockStagePath(UUID sessionId, UUID ownerId, UUID questionId, UUID answerId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
             public void validateOwnerAndPath(UUID sessionId, UUID generationId, UUID answerVersionId) {
             }
 

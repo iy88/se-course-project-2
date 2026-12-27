@@ -160,7 +160,7 @@ final class QaTestDoubles {
         volatile CountDownLatch validateEntered;
         volatile CountDownLatch validateRelease;
         final List<QaPorts.DependencySet> probed = Collections.synchronizedList(new ArrayList<>());
-        final List<QaPorts.DependencySet> locked = Collections.synchronizedList(new ArrayList<>());
+        final List<QaPorts.ProbeStamp> locked = Collections.synchronizedList(new ArrayList<>());
         final List<QaPorts.ProbeStamp> validatedStamps =
                 Collections.synchronizedList(new ArrayList<>());
         volatile Boolean probeInTransaction;
@@ -178,9 +178,9 @@ final class QaTestDoubles {
         }
 
         @Override
-        public void lockSourcesInTx(QaPorts.DependencySet dependencies, List<UUID> currentMaterialIds) {
+        public void lockSourcesInTx(QaPorts.ProbeStamp stamp, List<UUID> currentMaterialIds) {
             lockInTransaction = TransactionSynchronizationManager.isActualTransactionActive();
-            locked.add(dependencies);
+            locked.add(stamp);
             await(lockEntered, lockRelease);
         }
 
@@ -295,6 +295,11 @@ final class QaTestDoubles {
         @Override
         public QaViews.GenerationCapabilitiesView capabilities() {
             return QaGenerationOptions.capabilities(optionsPolicy);
+        }
+
+        @Override
+        public QaPorts.GenerationAdmission admissionInTx(UUID sessionId, UUID requestId) {
+            return new QaPorts.GenerationAdmission(findByRequest(sessionId, requestId), hasActiveInTx(sessionId));
         }
 
         @Override

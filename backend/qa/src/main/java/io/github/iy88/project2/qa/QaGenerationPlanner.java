@@ -3,7 +3,6 @@ package io.github.iy88.project2.qa;
 import io.github.iy88.project2.qa.QaSessionService.GenerationCommand;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -26,7 +25,8 @@ final class QaGenerationPlanner {
     }
 
     record AskPlan(String sync, String prompt, List<UUID> attachmentIds,
-            List<QaPorts.MessageRef> historyRefs, QaPorts.DependencySet dependencySet) {
+            List<QaPorts.MessageRef> historyRefs, QaPorts.DependencySet dependencySet,
+            List<QaSnapshotAssembler.QaPathEntry> activePath, List<QaQuestionAttachmentEntity> historyBindings) {
         List<UUID> lockedAttachmentIds() {
             return attachmentIds;
         }
@@ -68,11 +68,12 @@ final class QaGenerationPlanner {
                 session.activeAnswerId, false);
         List<QaPorts.MessageRef> historyRefs = contextRefs(activePath);
         List<QaPorts.MessageRef> dependencyRefs = allRefs(activePath);
-        Set<UUID> dependencyAttachments = new LinkedHashSet<>(
-                boundAttachmentIds(session, activePath));
+        var historyBindings = repo.attachments(activePath.stream().map(entry -> entry.question().id).toList());
+        Set<UUID> dependencyAttachments = new LinkedHashSet<>();
+        historyBindings.forEach(binding -> dependencyAttachments.add(binding.attachmentId));
         QaPorts.DependencySet dependencySet = dependenciesWithSelection(actorId, session.id,
                 dependencyRefs, dependencyAttachments, attachmentIds);
-        return new AskPlan(sync, prompt, attachmentIds, historyRefs, dependencySet);
+        return new AskPlan(sync, prompt, attachmentIds, historyRefs, dependencySet, activePath, historyBindings);
     }
 
     EditPlan planEdit(QaSessionEntity session, UUID actorId, GenerationCommand command) {
@@ -177,24 +178,7 @@ final class QaGenerationPlanner {
 
     private List<QaSnapshotAssembler.QaPathEntry> ancestorsBefore(QaSessionEntity session,
             QaQuestionVersionEntity question) {
-        List<QaSnapshotAssembler.QaPathEntry> reversed = new ArrayList<>();
-        Set<UUID> seen = new HashSet<>();
-        UUID cursor = question.parentAnswerId;
-        while (cursor != null) {
-            if (!seen.add(cursor)) {
-                throw new IllegalStateException("QA question parent cycle detected");
-            }
-            QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(session.id, cursor)
-                    .filter(item -> !item.deleted()).orElseThrow(QaFailure::notFound);
-            QaQuestionVersionEntity parent = repo.findQuestionIncludingDeleted(session.id,
-                    answer.questionVersionId).filter(item -> !item.deleted())
-                    .orElseThrow(QaFailure::notFound);
-            reversed.add(new QaSnapshotAssembler.QaPathEntry(parent, answer));
-            cursor = parent.parentAnswerId;
-        }
-        List<QaSnapshotAssembler.QaPathEntry> result = new ArrayList<>(reversed);
-        Collections.reverse(result);
-        return result;
+        return snapshots.pathEntries(session, question.parentAnswerId, true);
     }
 
     private List<QaPorts.MessageRef> contextRefs(List<QaSnapshotAssembler.QaPathEntry> path) {

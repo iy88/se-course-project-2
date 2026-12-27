@@ -183,9 +183,7 @@ class QaAttachmentPersistenceIT {
         storage.put("text/plain", content);
         UUID id = service.confirmUpload(ACTOR, SESSION, ticket.uploadId()).attachmentId();
         storage.delete(storage.lastKey);
-        var access = new QaDependencyAccess(mock(QaPorts.ContentReader.class), mock(MaterialSourcePorts.class),
-                context.getBean(QaAttachmentRepository.class), context.getBean(QaAttachmentObjectRepository.class),
-                context.getBean(QaAttachmentLifecycle.class), clock, mock(CoursePorts.HistoryAccess.class));
+        var access = attachmentDependencyAccess();
         var tx = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
         var set = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of(id), Set.of(id));
         tx.executeWithoutResult(status -> {
@@ -258,9 +256,7 @@ class QaAttachmentPersistenceIT {
         var budget = new QaMediaPort.MediaBudget(4, 1024, 4096);
         assertThat(extraction.prepareMedia(ACTOR, SESSION, List.of(ref), budget).textSegments()).hasSize(1);
 
-        var access = new QaDependencyAccess(mock(QaPorts.ContentReader.class), mock(MaterialSourcePorts.class),
-                context.getBean(QaAttachmentRepository.class), context.getBean(QaAttachmentObjectRepository.class),
-                context.getBean(QaAttachmentLifecycle.class), clock, mock(CoursePorts.HistoryAccess.class));
+        var access = attachmentDependencyAccess();
         var historical = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of(attachmentId));
         var selection = new QaPorts.DependencySet(ACTOR, SESSION, List.of(), Set.of(attachmentId),
                 Set.of(attachmentId));
@@ -615,6 +611,15 @@ class QaAttachmentPersistenceIT {
         assertThat(objectState(derived)).isEqualTo("DELETED");
         assertThat(storage.size()).isZero();
         assertThat(recovery.candidates(retry, 10)).isEmpty();
+    }
+
+    private QaDependencyAccess attachmentDependencyAccess() {
+        var content = mock(QaPorts.ContentReader.class);
+        when(content.sentVersionIds(List.of())).thenCallRealMethod();
+        when(content.historySources(SESSION, List.of())).thenCallRealMethod();
+        return new QaDependencyAccess(content, mock(MaterialSourcePorts.class),
+                context.getBean(QaAttachmentRepository.class), context.getBean(QaAttachmentObjectRepository.class),
+                context.getBean(QaAttachmentLifecycle.class), clock, mock(CoursePorts.HistoryAccess.class));
     }
 
     private QaPorts.AttachmentRef prepareDocumentWithImage() throws Exception {

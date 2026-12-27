@@ -277,6 +277,7 @@ class MaterialDerivedImagePersistenceIT {
                         new CoursePorts.SectionContext(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()),
                         materialId)), List.of(), List.of()));
 
+        when(courses.publiclyBoundMaterials(Set.of(materialId))).thenReturn(Set.of(materialId));
         var frozen = adapter.readActiveBlocks(versionId);
 
         assertThat(frozen.extractionAttempt()).isEqualTo(0);

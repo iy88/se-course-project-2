@@ -66,6 +66,9 @@ public interface MaterialSourcePorts {
 
     Openable isOpenable(UUID materialVersionId);
 
+    /** One result per requested version, including missing or no longer published sources. */
+    Map<UUID, Openable> openability(Collection<UUID> versionIds);
+
     /** Projects current exact-file availability without signing a URL or recording a visit. */
     Map<CitationSource, CitationAvailability> citationAvailability(Collection<CitationSource> sources);
 
@@ -77,7 +80,7 @@ public interface MaterialSourcePorts {
     Optional<byte[]> readImage(UUID materialVersionId, UUID materialFileId, UUID objectId, long sizeBytes)
             throws IOException;
 
-    /** When history exists, lock all its parent materials and current evidence together, then historical versions. */
+    /** Hold shared locks on historical and current parents together, then historical versions, until commit. */
     void lockSources(List<UUID> materialVersionIds, List<UUID> currentMaterialIds);
 
     /** Authorizes an exact historical citation and records one MATERIAL visit fact on success. */

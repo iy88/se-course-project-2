@@ -149,7 +149,16 @@ public interface QaPorts {
         }
     }
 
-    record ProbeStamp(String fingerprint, boolean newAttachmentStorageMissing) {
+    /** Version ids select the lock set only. Re-read the full history under the session lock. */
+    record ProbeStamp(String fingerprint, boolean newAttachmentStorageMissing, Set<UUID> historyVersionIds) {
+        public ProbeStamp {
+            historyVersionIds = Set.copyOf(historyVersionIds);
+        }
+
+        public ProbeStamp(String fingerprint, boolean newAttachmentStorageMissing) {
+            this(fingerprint, newAttachmentStorageMissing, Set.of());
+        }
+
         public ProbeStamp(String fingerprint) {
             this(fingerprint, false);
         }
@@ -160,7 +169,7 @@ public interface QaPorts {
         ProbeStamp probe(DependencySet dependencies);
 
         /** Locks historical sources together with current evidence before locking the session. */
-        void lockSourcesInTx(DependencySet dependencies, List<UUID> currentMaterialIds);
+        void lockSourcesInTx(ProbeStamp stamp, List<UUID> currentMaterialIds);
 
         /** Locks temporary attachments and revalidates all dependencies after the session is locked. */
         DependencyResult validateLockedDependenciesInTx(DependencySet dependencies,
@@ -189,10 +198,14 @@ public interface QaPorts {
     }
 
 
+    record GenerationAdmission(Optional<GenerationHandle> receipt, boolean active) { }
+
     interface GenerationIntake {
         GenerationHandle createInTx(NewGeneration generation);
 
         Optional<GenerationHandle> findByRequest(UUID sessionId, UUID requestId);
+
+        GenerationAdmission admissionInTx(UUID sessionId, UUID requestId);
 
         boolean hasActiveInTx(UUID sessionId);
 
@@ -231,6 +244,12 @@ public interface QaPorts {
 
     interface UsageProjection {
         QaViews.QueryTokenUsage readAnswerUsage(UUID answerVersionId);
+
+        default Map<UUID, QaViews.QueryTokenUsage> usageByAnswer(List<UUID> ids) {
+            Map<UUID, QaViews.QueryTokenUsage> result = new java.util.HashMap<>();
+            ids.forEach(id -> result.put(id, readAnswerUsage(id)));
+            return result;
+        }
     }
 
     /** Read-only frozen generation option projection for snapshots, stages and API wiring. */
@@ -398,6 +417,13 @@ public interface QaPorts {
         }
     }
 
+    record HistorySources(Set<UUID> versions, Set<ActiveCourseIdentity> publications) {
+        public HistorySources {
+            versions = Set.copyOf(versions);
+            publications = Set.copyOf(publications);
+        }
+    }
+
     interface ContentReader {
         default Optional<ActiveCourseIdentity> practicePublication(UUID sessionId) {
             return Optional.empty();
@@ -408,7 +434,31 @@ public interface QaPorts {
         /** All sent sources, including sources not cited by the answer. */
         List<CitationRecord> sentSources(UUID answerVersionId);
 
+        /** Includes uncited evidence across all answers. No ordering is required for dependency checks. */
+        default List<CitationRecord> sentSourcesForAnswers(List<UUID> answerVersionIds) {
+            return answerVersionIds.stream().flatMap(id -> sentSources(id).stream()).toList();
+        }
+
         List<SectionRef> sentCourseSources(List<UUID> answerVersionIds);
+
+        default Set<UUID> sentVersionIds(List<UUID> ids) {
+            Set<UUID> versions = new java.util.LinkedHashSet<>();
+            for (var source : sentSourcesForAnswers(ids)) {
+                if (source != null && source.materialVersionId() != null) {
+                    versions.add(source.materialVersionId());
+                }
+            }
+            return versions;
+        }
+
+        default HistorySources historySources(UUID sessionId, List<UUID> ids) {
+            Set<ActiveCourseIdentity> publications = new java.util.HashSet<>();
+            for (SectionRef ref : sentCourseSources(ids)) {
+                publications.add(new ActiveCourseIdentity(ref.courseId(), ref.contentId(), ref.publicationEpoch()));
+            }
+            practicePublication(sessionId).ifPresent(publications::add);
+            return new HistorySources(sentVersionIds(ids), publications);
+        }
 
         /** Projects the source summaries for one snapshot in answer and source order. */
         default List<QaViews.CitationView> sourceSummaries(List<UUID> answerVersionIds) {
@@ -422,6 +472,12 @@ public interface QaPorts {
 
         /** Authoritative original-channel read; implementations must explicitly supply both channels. */
         AnswerContent readAnswerContent(UUID answerVersionId);
+
+        default Map<UUID, AnswerContent> contentByAnswer(List<UUID> ids) {
+            Map<UUID, AnswerContent> result = new java.util.HashMap<>();
+            ids.forEach(id -> result.put(id, readAnswerContent(id)));
+            return result;
+        }
 
     }
 
@@ -503,6 +559,9 @@ public interface QaPorts {
         long nextStreamSeqInTx(UUID sessionId);
 
         LockedQa lockForGeneration(UUID sessionId, UUID generationId, UUID answerVersionId);
+
+        /** Locks the session, then checks the live owner, question and active answer of a model stage. */
+        boolean lockStagePath(UUID sessionId, UUID ownerId, UUID questionId, UUID answerId);
 
         void validateOwnerAndPath(UUID sessionId, UUID generationId, UUID answerVersionId);
 

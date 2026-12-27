@@ -15,6 +15,7 @@ import io.github.iy88.project2.contracts.course.PublicCourseTagPort;
 import io.github.iy88.project2.contracts.course.PublicationPort;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import io.github.iy88.project2.core.cache.ProjectionCache;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
@@ -26,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,6 +36,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class CoursePortsAdapter extends CourseSupport
         implements CoursePorts, CoursePorts.HistoryAccess, PublicCourseTagPort, LearningPorts.CourseRecordTitles, LearningPorts.PublishedSections,
         FeedbackPorts.TargetEvidence {
+    @Autowired(required = false)
+    private ProjectionCache cache = ProjectionCache.DIRECT;
+
     private final PublicationPort publications;
     private final CourseIndexOutbox indexOutbox;
 
@@ -56,8 +61,9 @@ public class CoursePortsAdapter extends CourseSupport
                 CourseFailure.notFound("PUBLICATION_NOT_FOUND", "Publication candidate not found."));
         UUID expected = publication.expectedPublishedContentId;
         List<IndexSection> sections = new ArrayList<>();
+        List<CourseSectionEntity> contentSections = repo.sections(content.id);
         for (CourseChapterEntity chapter : repo.chapters(content.id)) {
-            for (CourseSectionEntity section : repo.sections(content.id)) {
+            for (CourseSectionEntity section : contentSections) {
                 if (section.chapterId.equals(chapter.chapterId)) {
                     sections.add(new IndexSection(chapter.chapterId, chapter.title, section.sectionId,
                             section.title, section.bodyMarkdown));
@@ -95,35 +101,56 @@ public class CoursePortsAdapter extends CourseSupport
         List<CoursePublicRow> rows = requestedCourses.isEmpty()
                 ? repo.publishedCoursesByMaterials(requestedMaterials)
                 : repo.publishedCourses(requestedCourses);
+        List<Binding> bindings = projectedBindings(rows, requestedMaterials);
         if (!requestedCourses.isEmpty() && !requestedMaterials.isEmpty()) {
-            rows = rows.stream().filter(row -> repo.bindings(row.contentId()).stream()
-                    .anyMatch(binding -> requestedMaterials.contains(binding.materialId))).toList();
-        }
-        List<ActiveCourse> active = new ArrayList<>();
-        List<Binding> bindings = new ArrayList<>();
-        Map<UUID, UUID> contentToCourse = new HashMap<>();
-        Map<UUID, List<UUID>> tagsByContent = new HashMap<>();
-        for (CoursePublicRow row : rows) {
-            contentToCourse.put(row.contentId(), row.courseId());
-            List<UUID> tagIds = repo.contentTags(row.contentId()).stream().map(value -> value.tagId).toList();
-            tagsByContent.put(row.contentId(), tagIds);
-            active.add(new ActiveCourse(row.courseId(), row.contentId(), row.publicationEpoch(),
-                    row.firstPublishedAt(), row.categoryId(), tagIds));
+            Set<UUID> matched = new HashSet<>();
+            bindings.forEach(binding -> matched.add(binding.section().contentId()));
+            rows = rows.stream().filter(row -> matched.contains(row.contentId())).toList();
         }
         if (rows.isEmpty()) {
             return new ActiveProjection(List.of(), List.of(), List.of(), List.of());
         }
+        var tagsByContent = CourseCatalogRepository.publishedTags(repo, cache, rows);
+        List<ActiveCourse> active = rows.stream().map(row -> new ActiveCourse(row.courseId(), row.contentId(),
+                row.publicationEpoch(), row.firstPublishedAt(), row.categoryId(),
+                tagsByContent.getOrDefault(row.contentId(), List.of()))).toList();
+        List<DirectoryEntry> categories = repo.activeCategories().stream()
+                .map(value -> new DirectoryEntry(value.id, value.name)).toList();
+        List<DirectoryEntry> tags = repo.activeTags().stream()
+                .map(value -> new DirectoryEntry(value.id, value.name)).toList();
+        return new ActiveProjection(active, bindings, categories, tags);
+    }
+
+    private List<Binding> projectedBindings(List<CoursePublicRow> rows, Set<UUID> requestedMaterials) {
+        Map<UUID, UUID> contentToCourse = new HashMap<>();
+        rows.forEach(row -> contentToCourse.put(row.contentId(), row.courseId()));
+        List<Binding> bindings = new ArrayList<>();
         for (CourseBindingEntity binding : repo.bindingsForContents(contentToCourse.keySet())) {
             if (requestedMaterials.isEmpty() || requestedMaterials.contains(binding.materialId)) {
                 bindings.add(new Binding(binding.id, new SectionContext(contentToCourse.get(binding.contentId),
                         binding.contentId, binding.targetId), binding.materialId));
             }
         }
-        List<DirectoryEntry> categories = repo.activeCategories().stream()
-                .map(value -> new DirectoryEntry(value.id, value.name)).toList();
-        List<DirectoryEntry> tags = repo.activeTags().stream()
-                .map(value -> new DirectoryEntry(value.id, value.name)).toList();
-        return new ActiveProjection(active, bindings, categories, tags);
+        return bindings;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<Binding> publishedBindings(int courseLimit) {
+        Set<UUID> courses = new HashSet<>();
+        List<Binding> result = new ArrayList<>();
+        for (Object[] row : repo.publishedBindingRows()) {
+            UUID course = (UUID) row[0];
+            courses.add(course);
+            if (courses.size() > courseLimit) {
+                throw new IllegalStateException("Published course scan limit exceeded");
+            }
+            if (row[2] != null) {
+                result.add(new Binding((UUID) row[2], new SectionContext(course, (UUID) row[1], (UUID) row[3]),
+                        (UUID) row[4]));
+            }
+        }
+        return List.copyOf(result);
     }
 
     @Override
@@ -149,13 +176,12 @@ public class CoursePortsAdapter extends CourseSupport
         if (offset < 0) {
             throw new CourseDirectoryRequestException("Invalid cursor.");
         }
-        List<CoursePublicRow> rows = repo.publishedCourses();
+        List<CoursePublicRow> rows = repo.publishedCourses().stream()
+                .filter(row -> filter.categoryId() == null || filter.categoryId().equals(row.categoryId())).toList();
+        var tagsByContent = CourseCatalogRepository.publishedTags(repo, cache, rows);
         List<BrowseCourse> all = new ArrayList<>();
         for (CoursePublicRow row : rows) {
-            if (filter.categoryId() != null && !filter.categoryId().equals(row.categoryId())) {
-                continue;
-            }
-            List<UUID> tagIds = repo.contentTags(row.contentId()).stream().map(value -> value.tagId).toList();
+            List<UUID> tagIds = tagsByContent.getOrDefault(row.contentId(), List.of());
             if (filter.tagIds() != null && !filter.tagIds().isEmpty()
                     && tagIds.stream().noneMatch(filter.tagIds()::contains)) {
                 continue;
@@ -304,11 +330,7 @@ public class CoursePortsAdapter extends CourseSupport
                 .filter(row -> filter.categoryId() == null || filter.categoryId().equals(row.categoryId()))
                 .toList();
         Set<UUID> used = new HashSet<>();
-        for (CoursePublicRow row : rows) {
-            for (CourseContentTagEntity tag : repo.contentTags(row.contentId())) {
-                used.add(tag.tagId);
-            }
-        }
+        CourseCatalogRepository.publishedTags(repo, cache, rows).values().forEach(used::addAll);
         String scope = filter.categoryId() == null ? "-" : filter.categoryId().toString();
         UUID after = null;
         if (filter.cursor() != null && !filter.cursor().isBlank()) {

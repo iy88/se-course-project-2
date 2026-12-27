@@ -120,8 +120,10 @@ class QaPlanStageWorkerTest {
         questionId = UUID.randomUUID();
         answerId = UUID.randomUUID();
         when(contexts.findByIdGenerationIdOrderByIdOrdinalAsc(any())).thenReturn(List.of());
-        when(stageStore.findById(any())).thenAnswer(invocation ->
-                Optional.ofNullable(stageRows.get(invocation.getArgument(0))));
+        when(stageStore.findStagePath(any())).thenAnswer(invocation ->
+                Optional.ofNullable(stageRows.get(invocation.getArgument(0)))
+                        .map(row -> new QaGenerationModelStageRepository.StagePath(
+                                row.generationId(), sessionId, actorId, questionId, answerId)));
         when(stageStore.findLockedByTaskId(any())).thenAnswer(invocation ->
                 Optional.ofNullable(stageRows.get(invocation.getArgument(0))));
         when(stageStore.saveAndFlush(any())).thenAnswer(invocation -> {
@@ -171,10 +173,8 @@ class QaPlanStageWorkerTest {
     }
 
     private void wireGeneration() {
-        when(generations.findById(generation.id())).thenReturn(Optional.of(generation));
         when(generations.findLocked(generation.id(), sessionId)).thenReturn(Optional.of(generation));
-        when(mutations.lockForGeneration(sessionId, generation.id(), answerId))
-                .thenReturn(new QaPorts.LockedQa(1, 0, null));
+        when(mutations.lockStagePath(sessionId, actorId, questionId, answerId)).thenReturn(true);
     }
 
     private QaGenerationModelStageEntity planStageRow() {
@@ -408,8 +408,9 @@ class QaPlanStageWorkerTest {
         verify(basisReader, times("first".equals(previous) ? 0 : 1)).readAnswerBasis(prior);
         assertThat(search.restoreCalls).isEqualTo(1);
         assertThat(search.searchCalls).isEqualTo(2);
-        assertThat(search.lockCalls).isEqualTo(4);
-        assertThat(search.validateCalls).isEqualTo(4);
+        // Rerank admits documents at send. Generation also protects the recorded prompt.
+        assertThat(search.lockCalls).isEqualTo(3);
+        assertThat(search.validateCalls).isEqualTo(3);
         verify(outbox, times(4)).completeModelInTx(any(), eq(NOW));
         verify(outbox, times(3)).dispatchModelInTx(any(), any(), eq(NOW));
     }

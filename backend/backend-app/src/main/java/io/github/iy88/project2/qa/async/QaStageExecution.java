@@ -13,6 +13,7 @@ import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.bridge.QaGenerationStreamPublisher;
 import io.github.iy88.project2.qa.bridge.QaModelCallGateway;
 import io.github.iy88.project2.qa.bridge.QaQueryEmbedding;
+import io.github.iy88.project2.qa.generation.GenerationStage;
 import io.github.iy88.project2.qa.generation.GenerationStageFingerprints;
 import io.github.iy88.project2.qa.generation.GenerationStageResultCodec;
 import io.github.iy88.project2.qa.generation.GenerationWorkContext;
@@ -86,14 +87,17 @@ final class QaStageExecution {
             throw new GenerationWorkFailure("QA_PATH_INVALID", false);
         }
         QaPorts.DependencySet dependencySet = QaStageSupport.dependencies(claim, path);
-        QaPorts.ProbeStamp stamp = guard.probe(dependencySet);
-        guard.lockAndValidate(claim, dependencySet, stamp);
-        guard.checkDeadline(deadline);
+        // A direct embedding does only local string work before its send guard. Rewritten
+        // queries still need an entry check before loading the plan and resolving the target.
+        if (claim.stage() != GenerationStage.QUERY_EMBEDDING || path.effectiveQueryRewriteEnabled()) {
+            guard.refreshAndValidate(claim, dependencySet, null);
+            guard.checkDeadline(deadline);
+        }
         GenerationWorkContext context = context(claim, deadline);
         return switch (claim.stage()) {
             case PLAN -> planStage.execute(claim, path, context, deadline, dependencySet);
             case QUERY_EMBEDDING -> embed(claim, path, deadline, dependencySet);
-            case RERANK -> rerank(claim, path, context, deadline, dependencySet, stamp);
+            case RERANK -> rerank(claim, path, context, deadline, dependencySet);
             case GENERATE -> generate(claim, path, context, deadline);
             default -> throw new GenerationWorkFailure(QaModelStageWorker.STALE_GENERATION, false);
         };
@@ -122,6 +126,11 @@ final class QaStageExecution {
             Instant deadline, QaPorts.DependencySet dependencySet) {
         String fingerprint = GenerationStageFingerprints.embedding(question, claim.actorId(),
                 claim.answerVersionId());
+        // Attachment-only questions have no outbound call but still require validation.
+        if (question.isBlank()) {
+            guard.refreshAndValidate(claim, dependencySet, null);
+            guard.checkDeadline(deadline);
+        }
         float[] vector = question.isBlank() ? new float[0] : embedOne(claim, question, deadline, dependencySet);
         QaStageSupport.validateVector(vector);
         String payload = resultCodec.encodeEmbedding(
@@ -157,8 +166,7 @@ final class QaStageExecution {
     }
 
     private QaStageOutcome rerank(QaStageClaim claim, QaPorts.FrozenPath path,
-            GenerationWorkContext context, Instant deadline, QaPorts.DependencySet dependencySet,
-            QaPorts.ProbeStamp stamp) {
+            GenerationWorkContext context, Instant deadline, QaPorts.DependencySet dependencySet) {
         String question = RagPipeline.currentQuestion(path);
         PersistedEmbedding embedding = results.loadEmbedding(claim);
         boolean rewrite = path.effectiveQueryRewriteEnabled();
@@ -176,8 +184,8 @@ final class QaStageExecution {
         List<GenerationStageResultCodec.Score> scores = new ArrayList<>();
         if (!candidates.isEmpty()) {
             guard.checkDeadline(deadline);
-            guard.lockAndValidate(claim, dependencySet, stamp, evidence);
-            guard.checkDeadline(deadline);
+            // The local rerank gateway records no input documents. Admit the complete
+            // candidate set once per actual send, after the quota / provider wait.
             for (RagPipeline.RerankScore score : modelGateway.rerank(context, rerankQuery, candidates,
                     deadline, () -> {
                         guard.refreshAndValidate(claim, dependencySet, evidence);

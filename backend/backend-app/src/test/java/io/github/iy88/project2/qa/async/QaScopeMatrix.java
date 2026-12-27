@@ -139,6 +139,7 @@ final class QaScopeMatrix {
         bindings.add(new CoursePorts.Binding(UUID.randomUUID(), new CoursePorts.SectionContext(other, otherContent, null), material));
         when(courses.browse(any())).thenReturn(new CoursePorts.BrowsePage(List.of(
                 new CoursePorts.BrowseCourse(a, "A", "", null), new CoursePorts.BrowseCourse(b, "B", "", null)), null));
+        when(courses.publishedBindings(org.mockito.ArgumentMatchers.anyInt())).thenCallRealMethod();
         when(courses.activeProjection(any(), any())).thenAnswer(call -> {
             List<UUID> ids = call.getArgument(0);
             return new CoursePorts.ActiveProjection(List.of(a, b).stream().filter(c -> ids.contains(c.courseId())).toList(),
@@ -153,7 +154,7 @@ final class QaScopeMatrix {
             List<UUID> ids = call.getArgument(0);
             return ids.stream().map(active::get).toList();
         });
-        when(((MaterialPorts.CourseActivation) materials).lockAndValidate(any())).thenAnswer(call -> {
+        when(((MaterialPorts.CourseActivation) materials).lockForEvidence(any())).thenAnswer(call -> {
             java.util.Collection<MaterialPorts.ActivationTarget> targets = call.getArgument(0);
             return Optional.of(targets.stream().map(target -> new MaterialPorts.ActivationEvidence(target,
                     active.get(target.materialId()), fileIds.get(target.materialId()))).toList());

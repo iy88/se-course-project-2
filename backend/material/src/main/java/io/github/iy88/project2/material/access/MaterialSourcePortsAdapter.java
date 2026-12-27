@@ -24,6 +24,7 @@ import io.github.iy88.project2.material.version.MaterialFileRepository;
 import io.github.iy88.project2.material.version.MaterialRepository;
 import io.github.iy88.project2.material.version.MaterialVersionEntity;
 import io.github.iy88.project2.material.version.MaterialVersionRepository;
+import io.github.iy88.project2.material.version.MaterialVersionRepository.SourceState;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -196,27 +197,36 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
 
     @Override
     public Openable isOpenable(UUID materialVersionId) {
-        VersionSnapshot snapshot = findVersionSnapshot(materialVersionId).orElse(null);
-        if (snapshot == null) {
-            return new Openable(false, "MATERIAL_NOT_FOUND");
+        return openability(List.of(materialVersionId)).get(materialVersionId);
+    }
+
+    @Override
+    public Map<UUID, Openable> openability(Collection<UUID> versionIds) {
+        if (versionIds.isEmpty()) {
+            return Map.of();
         }
-        if ("SUPERSEDED".equals(snapshot.versionStatus())) {
-            return new Openable(false, "MATERIAL_VERSION_SUPERSEDED");
+        List<SourceState> states = versions.sourceStates(versionIds);
+        Set<UUID> parents = new HashSet<>();
+        states.forEach(state -> parents.add(state.materialId()));
+        Set<UUID> bound = parents.isEmpty() ? Set.of() : courses.publiclyBoundMaterials(parents);
+        Map<UUID, Openable> result = new HashMap<>();
+        for (SourceState state : states) {
+            result.put(state.versionId(), checkSource(state, bound));
         }
-        if ("OFF_SHELF".equals(snapshot.versionStatus())) {
-            return new Openable(false, "MATERIAL_OFF_SHELF");
+        for (UUID versionId : versionIds) {
+            result.putIfAbsent(versionId, new Openable(false, "MATERIAL_NOT_FOUND"));
         }
-        if (!"AVAILABLE".equals(snapshot.versionStatus())) {
-            return new Openable(false, "MATERIAL_NOT_PUBLIC");
-        }
-        if (!snapshot.publiclyBound()) {
-            return new Openable(false, "MATERIAL_NOT_PUBLIC");
-        }
-        MaterialFileEntity file = files.active(materialVersionId, false).orElse(null);
-        if (file == null || file.objectId() == null || file.uploadState() != MaterialUploadState.CONFIRMED) {
-            return new Openable(false, "MATERIAL_NOT_PUBLIC");
-        }
-        return new Openable(true, null);
+        return Map.copyOf(result);
+    }
+
+    private static Openable checkSource(SourceState state, Set<UUID> bound) {
+        return switch (state.versionStatus()) {
+            case SUPERSEDED -> new Openable(false, "MATERIAL_VERSION_SUPERSEDED");
+            case OFF_SHELF -> new Openable(false, "MATERIAL_OFF_SHELF");
+            case AVAILABLE -> state.objectId() != null && bound.contains(state.materialId())
+                    ? new Openable(true, null) : new Openable(false, "MATERIAL_NOT_PUBLIC");
+            default -> new Openable(false, "MATERIAL_NOT_PUBLIC");
+        };
     }
 
     @Override
@@ -396,27 +406,10 @@ public class MaterialSourcePortsAdapter implements MaterialSourcePorts {
         if (materialVersionIds == null || materialVersionIds.isEmpty()) {
             return;
         }
-        Map<UUID, UUID> materialByVersion = new HashMap<>();
-        for (UUID versionId : new HashSet<>(materialVersionIds)) {
-            if (versionId == null) {
-                continue;
-            }
-            versions.find(versionId, false).ifPresent(version -> materialByVersion.put(versionId, version.materialId()));
-        }
-        // Use the same database UUID order as evidence activation, including across the sign bit.
-        // Taking history and current evidence in separate batches could invert the parent locks.
-        Set<UUID> materialIds = new HashSet<>(materialByVersion.values());
-        materialIds.addAll(currentMaterialIds);
-        var locked = materials.lockByIds(List.copyOf(materialIds));
-        materials.refreshLocked(locked);
-        List<UUID> versionIds = new ArrayList<>(materialByVersion.keySet());
-        versionIds.sort((left, right) -> {
-            int compared = materialByVersion.get(left).compareTo(materialByVersion.get(right));
-            return compared == 0 ? left.compareTo(right) : compared;
-        });
-        for (UUID versionId : versionIds) {
-            versions.find(versionId, true);
-        }
+        // Lock all parents in one PostgreSQL UUID order before locking any version.
+        Set<UUID> history = new HashSet<>(materialVersionIds);
+        materials.lockSourceParents(history, currentMaterialIds);
+        versions.lockHistoryForRead(history);
     }
 
     @Override

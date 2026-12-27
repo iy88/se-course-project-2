@@ -2,9 +2,9 @@ package io.github.iy88.project2.qa.generation;
 
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.QaGenerationOptions;
+import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,14 +19,17 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
     private static final List<GenerationState> ACTIVE_STATES =
             List.of(GenerationState.QUEUED, GenerationState.RUNNING);
 
+    private final EntityManager entities;
     private final QaGenerationRepository generations;
     private final QaGenerationContextRepository contexts;
     private final GenerationOutbox outbox;
     private final Clock clock;
     private final QaGenerationOptions.Policy optionsPolicy;
 
-    public GenerationIntake(QaGenerationRepository generations, QaGenerationContextRepository contexts,
+    public GenerationIntake(EntityManager entities, QaGenerationRepository generations,
+            QaGenerationContextRepository contexts,
             GenerationOutbox outbox, Clock clock, QaGenerationOptions.Policy optionsPolicy) {
+        this.entities = Objects.requireNonNull(entities);
         this.generations = Objects.requireNonNull(generations);
         this.contexts = Objects.requireNonNull(contexts);
         this.outbox = Objects.requireNonNull(outbox);
@@ -55,13 +58,10 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
                 request.sessionId(), request.questionVersionId(), request.answerVersionId(),
                 request.actorId(), request.accessLevel(), request.requestId(), request.payloadHash(),
                 request.deadline(), acceptedAt, resolved);
-        generations.saveAndFlush(generation);
-        List<QaGenerationContextEntity> rows = new ArrayList<>(request.orderedContext().size());
-        int ordinal = 0;
-        for (QaPorts.MessageRef reference : request.orderedContext()) {
-            rows.add(toContext(generation, ordinal++, reference));
-        }
-        contexts.saveAllAndFlush(rows);
+        // The UUID is assigned in the caller. Insert directly, then flush before the context FK.
+        entities.persist(generation);
+        entities.flush();
+        insertContext(generation, request.orderedContext());
         outbox.dispatchGenerationInTx(generation.id(), 0, 1, acceptedAt, resolved.frozen());
         outbox.scheduleDeadlineInTx(generation.id(), generation.generationDeadline());
         return handle(generation);
@@ -72,6 +72,16 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
         Objects.requireNonNull(sessionId, "sessionId");
         Objects.requireNonNull(requestId, "requestId");
         return generations.findBySessionIdAndRequestId(sessionId, requestId).map(GenerationIntake::handle);
+    }
+
+    @Override
+    public QaPorts.GenerationAdmission admissionInTx(UUID sessionId, UUID requestId) {
+        // The requested receipt and the session's active slot may belong to different generations.
+        var rows = generations.admissionRows(Objects.requireNonNull(sessionId),
+                Objects.requireNonNull(requestId), ACTIVE_STATES);
+        var receipt = rows.stream().filter(row -> requestId.equals(row.requestId()))
+                .findFirst().map(GenerationIntake::handle);
+        return new QaPorts.GenerationAdmission(receipt, rows.stream().anyMatch(row -> !row.terminal()));
     }
 
     @Override
@@ -108,17 +118,24 @@ public class GenerationIntake implements QaPorts.GenerationIntake {
         }
     }
 
-    private static QaGenerationContextEntity toContext(QaGenerationEntity generation, int ordinal,
-            QaPorts.MessageRef reference) {
-        Objects.requireNonNull(reference.role(), "context role");
-        Objects.requireNonNull(reference.versionId(), "context versionId");
-        return switch (reference.role()) {
-            case "USER" -> new QaGenerationContextEntity(generation.id(), generation.sessionId(), ordinal,
-                    reference.versionId(), null);
-            case "ASSISTANT" -> new QaGenerationContextEntity(generation.id(), generation.sessionId(), ordinal,
-                    null, reference.versionId());
-            default -> throw new IllegalArgumentException("unknown context role " + reference.role());
-        };
+    private void insertContext(QaGenerationEntity generation, List<QaPorts.MessageRef> refs) {
+        if (refs.isEmpty()) {
+            return;
+        }
+        UUID[] questions = new UUID[refs.size()];
+        UUID[] answers = new UUID[refs.size()];
+        for (int index = 0; index < refs.size(); index++) {
+            QaPorts.MessageRef reference = refs.get(index);
+            UUID id = Objects.requireNonNull(reference.versionId(), "context versionId");
+            switch (reference.role()) {
+                case "USER" -> questions[index] = id;
+                case "ASSISTANT" -> answers[index] = id;
+                default -> throw new IllegalArgumentException("unknown context role " + reference.role());
+            }
+        }
+        if (contexts.insertContext(generation.id(), generation.sessionId(), questions, answers) != refs.size()) {
+            throw new IllegalStateException("Incomplete generation context");
+        }
     }
 
     private boolean sameStoredContext(UUID generationId, List<QaPorts.MessageRef> requested) {

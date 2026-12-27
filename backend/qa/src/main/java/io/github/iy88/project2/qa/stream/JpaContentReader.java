@@ -52,7 +52,35 @@ public final class JpaContentReader implements QaPorts.ContentReader {
         if (rows.isEmpty()) {
             throw QaFailure.unavailable();
         }
-        Object[] row = (Object[]) rows.getFirst();
+        return content(answerVersionId, (Object[]) rows.getFirst());
+    }
+
+    @Override
+    public Map<UUID, QaPorts.AnswerContent> contentByAnswer(List<UUID> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        List<?> rows = em.createNativeQuery("""
+                SELECT m.content, m.thinking, a.state, m.message_status, m.sealed_at, m.message_id, a.id
+                FROM public.qa_answer_version a
+                LEFT JOIN public.qa_llm_message m ON m.answer_version_id = a.id
+                WHERE a.id IN (:ids)
+                """).setParameter("ids", ids).getResultList();
+        Map<UUID, QaPorts.AnswerContent> result = new LinkedHashMap<>();
+        for (Object value : rows) {
+            Object[] row = (Object[]) value;
+            UUID id = (UUID) row[6];
+            if (result.put(id, content(id, row)) != null) {
+                throw QaFailure.unavailable();
+            }
+        }
+        if (!result.keySet().containsAll(ids)) {
+            throw QaFailure.unavailable();
+        }
+        return result;
+    }
+
+    private static QaPorts.AnswerContent content(UUID answerVersionId, Object[] row) {
         if ("COMPLETED".equals(row[2]) && (row[0] == null || row[0].toString().isBlank()
                 || !"COMPLETED".equals(row[3]) || row[4] == null || !answerVersionId.equals(row[5]))) {
             throw QaFailure.unavailable();
@@ -61,6 +89,52 @@ public final class JpaContentReader implements QaPorts.ContentReader {
             return new QaPorts.AnswerContent(answerVersionId, null, "");
         }
         return new QaPorts.AnswerContent(answerVersionId, (String) row[1], (String) row[0]);
+    }
+
+    @Override
+    public Set<UUID> sentVersionIds(List<UUID> ids) {
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        return Set.copyOf(em.createQuery("""
+                SELECT DISTINCT c.materialVersionId FROM CitationEntity c
+                WHERE c.answerVersionId IN :ids AND c.materialVersionId IS NOT NULL
+                """, UUID.class).setParameter("ids", ids).getResultList());
+    }
+
+    @Override
+    public QaPorts.HistorySources historySources(UUID sessionId, List<UUID> ids) {
+        if (ids.isEmpty()) {
+            return new QaPorts.HistorySources(Set.of(), practicePublication(sessionId).stream()
+                    .collect(java.util.stream.Collectors.toSet()));
+        }
+        // Re-read after the session lock. Select only dependency identities, never citation text or locators.
+        var rows = em.createQuery("""
+                SELECT a.id, a.courseEvidence, c.materialVersionId, s.originType, s.originSnapshot
+                FROM QaSessionEntity s JOIN QaAnswerVersionEntity a ON a.sessionId = s.id
+                LEFT JOIN CitationEntity c ON c.answerVersionId = a.id
+                WHERE s.id = :session AND a.id IN :ids
+                """, Object[].class).setParameter("session", sessionId).setParameter("ids", ids).getResultList();
+        Set<ActiveCourseIdentity> publications = new LinkedHashSet<>();
+        Set<UUID> seen = new LinkedHashSet<>();
+        Set<UUID> versions = new LinkedHashSet<>();
+        for (Object[] row : rows) {
+            if (seen.add((UUID) row[0]) && row[1] != null) {
+                for (SectionRef ref : CODEC.read((String) row[1], SectionRef[].class)) {
+                    publications.add(new ActiveCourseIdentity(ref.courseId(), ref.contentId(), ref.publicationEpoch()));
+                }
+            }
+            if (row[2] != null) {
+                versions.add((UUID) row[2]);
+            }
+        }
+        if (!seen.containsAll(ids)) {
+            throw QaFailure.unavailable();
+        }
+        if ("PRACTICE".equals(rows.getFirst()[3])) {
+            publications.add(CODEC.read((String) rows.getFirst()[4], PracticeOrigin.class).practice().publication());
+        }
+        return new QaPorts.HistorySources(versions, publications);
     }
 
     @Override
@@ -91,6 +165,11 @@ public final class JpaContentReader implements QaPorts.ContentReader {
     @Override
     public List<QaPorts.CitationRecord> sentSources(UUID answerVersionId) {
         return basis.sentSources(answerVersionId);
+    }
+
+    @Override
+    public List<QaPorts.CitationRecord> sentSourcesForAnswers(List<UUID> answerVersionIds) {
+        return basis.sentSourcesForAnswers(answerVersionIds);
     }
 
     @Override

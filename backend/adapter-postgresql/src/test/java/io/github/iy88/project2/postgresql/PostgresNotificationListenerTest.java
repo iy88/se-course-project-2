@@ -2,7 +2,9 @@ package io.github.iy88.project2.postgresql;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -17,11 +19,39 @@ import java.util.concurrent.TimeUnit;
 
 import javax.sql.DataSource;
 
+import jakarta.persistence.EntityManager;
+import org.hibernate.Session;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.postgresql.PGConnection;
 import org.postgresql.PGNotification;
 
 class PostgresNotificationListenerTest {
+
+    @Test
+    void coalescesOutboxWakesOnlyUntilCommitOrSavepointRollback() {
+        var entities = mock(EntityManager.class);
+        var session = mock(Session.class);
+        when(entities.unwrap(Session.class)).thenReturn(session);
+        var notifications = new PostgresOutboxNotification(entities);
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            TransactionSynchronizationManager.initSynchronization();
+            notifications.outboxChanged();
+            notifications.outboxChanged();
+            verify(session).doWork(any());
+            TransactionSynchronizationManager.getSynchronizations().forEach(s -> s.savepointRollback(new Object()));
+            notifications.outboxChanged();
+            notifications.outboxChanged();
+            verify(session, times(2)).doWork(any());
+            TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.initSynchronization();
+            notifications.outboxChanged();
+            verify(session, times(3)).doWork(any());
+        } finally {
+            TransactionSynchronizationManager.clear();
+        }
+    }
 
     @Test
     void listensOnDedicatedConnectionAndDispatchesNamedChannels() throws Exception {

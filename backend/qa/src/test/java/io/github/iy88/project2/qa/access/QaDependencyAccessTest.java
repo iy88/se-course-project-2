@@ -26,6 +26,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -68,8 +69,11 @@ class QaDependencyAccessTest {
                 .thenReturn(new SimpleTransactionStatus());
         lifecycle = new QaAttachmentLifecycle(attachments, storage, tasks, transactionManager, objects);
         access = new QaDependencyAccess(content, materials, attachments, objects, lifecycle, clock, courses);
-        when(content.sentSources(ANSWER)).thenReturn(List.of(new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=1", null, null)), "AVAILABLE", null)));
-        when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
+        when(content.historySources(any(), any())).thenCallRealMethod();
+        when(content.sentVersionIds(any())).thenCallRealMethod();
+        when(content.sentSourcesForAnswers(List.of(ANSWER))).thenReturn(List.of(source(ANSWER, VERSION)));
+        when(materials.openability(List.of(VERSION))).thenReturn(
+                Map.of(VERSION, new MaterialSourcePorts.Openable(true, null)));
         when(attachments.findOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment));
         when(attachments.lockOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(attachment));
         when(attachments.findLocked(ATTACHMENT, SESSION)).thenReturn(Optional.of(attachment));
@@ -84,7 +88,7 @@ class QaDependencyAccessTest {
 
         var stamp = access.probe(dependencies);
         assertThat(stamp.fingerprint()).isNotBlank();
-        access.lockSourcesInTx(dependencies, List.of());
+        access.lockSourcesInTx(stamp, List.of());
         verify(attachments, never()).lockOwned(any(), anyCollection());
         assertThat(access.validateLockedDependenciesInTx(dependencies, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.VALID);
@@ -103,7 +107,7 @@ class QaDependencyAccessTest {
         assertThat(access.validateLockedDependenciesInTx(path, stamp).state()).isEqualTo(QaPorts.DependencyState.VALID);
         verify(courses, never()).lockAndCheckPublications(any());
 
-        when(content.sentSources(ANSWER)).thenReturn(List.of());
+        when(content.sentSourcesForAnswers(List.of(ANSWER))).thenReturn(List.of());
         when(content.sentCourseSources(List.of(ANSWER))).thenReturn(List.of(ref));
         when(courses.lockAndCheckPublications(Set.of(identity))).thenReturn(true, false);
         var courseStamp = access.probe(path);
@@ -135,12 +139,13 @@ class QaDependencyAccessTest {
         var dependencies = dependencies();
         var stamp = access.probe(dependencies);
 
-        when(materials.isOpenable(VERSION)).thenReturn(
-                new MaterialSourcePorts.Openable(false, "MATERIAL_VERSION_SUPERSEDED"));
+        when(materials.openability(List.of(VERSION))).thenReturn(
+                Map.of(VERSION, new MaterialSourcePorts.Openable(false, "MATERIAL_VERSION_SUPERSEDED")));
         assertThat(access.validateLockedDependenciesInTx(dependencies, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.INVALID);
 
-        when(materials.isOpenable(VERSION)).thenReturn(new MaterialSourcePorts.Openable(true, null));
+        when(materials.openability(List.of(VERSION))).thenReturn(
+                Map.of(VERSION, new MaterialSourcePorts.Openable(true, null)));
         when(attachments.lockOwned(SESSION, Set.of(ATTACHMENT))).thenReturn(List.of(new QaAttachmentEntity(ATTACHMENT, SESSION, OBJECT, "notes.pdf", "application/pdf", 12, NOW.minusSeconds(100), NOW.minusSeconds(1))));
         assertThat(access.validateLockedDependenciesInTx(dependencies, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.INVALID);
@@ -254,32 +259,51 @@ class QaDependencyAccessTest {
     @Test
     void sentButUncitedBasisVersionsAreProbedLockedAndValidated() {
         UUID uncitedVersion = UUID.fromString("00000000-0000-4000-8000-00000000005a");
-        when(content.citationsByAnswer(ANSWER)).thenReturn(List.of());
-        when(content.sentSources(ANSWER)).thenReturn(List.of(
-                new QaPorts.CitationRecord(CITATION, ANSWER, MATERIAL, VERSION, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=1", null, null)), "AVAILABLE", null),
-                new QaPorts.CitationRecord(UUID.randomUUID(), ANSWER, MATERIAL, uncitedVersion, FILE, "notes", "notes.pdf", null, List.of(new QaPorts.Locator("p=2", null, null)), "AVAILABLE", null)));
-        when(materials.isOpenable(uncitedVersion)).thenReturn(new MaterialSourcePorts.Openable(true, null));
+        UUID previous = UUID.randomUUID();
+        var answers = List.of(previous, ANSWER);
+        when(content.sentSourcesForAnswers(answers)).thenReturn(List.of(
+                source(previous, VERSION), source(ANSWER, VERSION), source(ANSWER, uncitedVersion)));
+        var available = new MaterialSourcePorts.Openable(true, null);
+        when(materials.openability(List.of(VERSION, uncitedVersion))).thenReturn(
+                Map.of(VERSION, available, uncitedVersion, available));
 
-        var dependencies = dependencies();
+        var dependencies = new QaPorts.DependencySet(ACTOR, SESSION,
+                List.of(QaPorts.MessageRef.assistant(previous), QaPorts.MessageRef.user(UUID.randomUUID()),
+                        QaPorts.MessageRef.assistant(ANSWER)), Set.of());
         var stamp = access.probe(dependencies);
         var current = List.of(UUID.randomUUID(), MATERIAL);
-        access.lockSourcesInTx(dependencies, current);
+        access.lockSourcesInTx(stamp, current);
         assertThat(access.validateLockedDependenciesInTx(dependencies, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.VALID);
 
-        verify(materials, org.mockito.Mockito.atLeastOnce()).isOpenable(VERSION);
-        verify(materials, org.mockito.Mockito.atLeastOnce()).isOpenable(uncitedVersion);
-        verify(materials).lockSources(List.of(VERSION, uncitedVersion), current);
+        verify(materials, org.mockito.Mockito.times(2)).openability(List.of(VERSION, uncitedVersion));
+        verify(content, org.mockito.Mockito.times(2)).sentSourcesForAnswers(answers);
+        verify(content, never()).sentSources(any());
+        verify(content, never()).citationsByAnswer(any());
+        verify(materials).lockSources(List.copyOf(stamp.historyVersionIds()), current);
+    }
+
+    @Test
+    void refusesHistoryThatChangedBetweenProbingAndLocking() {
+        var path = dependencies();
+        var stamp = access.probe(path);
+        when(content.sentSourcesForAnswers(List.of(ANSWER))).thenReturn(List.of(source(ANSWER, UUID.randomUUID())));
+        access.lockSourcesInTx(stamp, List.of());
+        verify(materials).lockSources(List.of(VERSION), List.of());
+        var result = access.validateLockedDependenciesInTx(path, stamp);
+        assertThat(result.state()).isEqualTo(QaPorts.DependencyState.INVALID);
+        assertThat(result.reason()).isEqualTo("DEPENDENCY_CHANGED");
+        verify(materials).openability(any());
     }
 
     @Test
     void materialDependencyFailuresAreUnavailableInsteadOfInvalid() {
-        when(materials.isOpenable(VERSION)).thenThrow(new IllegalStateException("material store down"));
+        when(materials.openability(List.of(VERSION))).thenThrow(new IllegalStateException("material store down"));
         assertThatThrownBy(() -> access.probe(dependencies()))
                 .isInstanceOfSatisfying(QaAttachmentFailure.class,
                         failure -> assertThat(failure.statusCode()).isEqualTo(503));
 
-        var stamp = new QaPorts.ProbeStamp("c9ac1c76da7b7667a6b1f0b6bf2c13e20d4c8f9159d1cb1bbd7f1b9e6b4f4d0d");
+        var stamp = new QaPorts.ProbeStamp("placeholder", false, Set.of(VERSION));
         assertThat(access.validateLockedDependenciesInTx(dependencies(), stamp).state())
                 .isEqualTo(QaPorts.DependencyState.UNAVAILABLE);
     }
@@ -288,10 +312,15 @@ class QaDependencyAccessTest {
     void attachmentsWithoutMaterialCachedCopyAreStillLockedAndValidated() {
         var withoutAttachments = new QaPorts.DependencySet(ACTOR, SESSION, List.of(QaPorts.MessageRef.user(UUID.randomUUID())), Set.of());
         var stamp = access.probe(withoutAttachments);
-        access.lockSourcesInTx(withoutAttachments, List.of());
+        access.lockSourcesInTx(stamp, List.of());
         assertThat(access.validateLockedDependenciesInTx(withoutAttachments, stamp).state())
                 .isEqualTo(QaPorts.DependencyState.VALID);
         verify(attachments, never()).findOwned(any(), anyCollection());
+    }
+
+    private static QaPorts.CitationRecord source(UUID answer, UUID version) {
+        return new QaPorts.CitationRecord(CITATION, answer, MATERIAL, version, FILE, "notes", "notes.pdf", null,
+                List.of(new QaPorts.Locator("p=1", null, null)), "AVAILABLE", null);
     }
 
     private static QaPorts.DependencySet dependencies() {

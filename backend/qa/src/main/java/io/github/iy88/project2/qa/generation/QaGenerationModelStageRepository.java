@@ -13,6 +13,18 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface QaGenerationModelStageRepository
         extends JpaRepository<QaGenerationModelStageEntity, UUID> {
+    record StagePath(UUID generationId, UUID sessionId, UUID actorId, UUID questionId, UUID answerId) { }
+
+    // Routing keys only. Loading managed entities before the session lock would allow
+    // the first-level cache to mask a concurrent task transition during the lock wait.
+    @Query("""
+            SELECT new io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository$StagePath(
+                g.id, g.sessionId, g.actorId, g.questionVersionId, g.answerVersionId)
+            FROM QaGenerationModelStageEntity s JOIN QaGenerationEntity g ON g.id = s.generationId
+            WHERE s.taskId = :taskId
+            """)
+    Optional<StagePath> findStagePath(@Param("taskId") UUID taskId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select s from QaGenerationModelStageEntity s where s.taskId = :taskId")
     Optional<QaGenerationModelStageEntity> findLockedByTaskId(@Param("taskId") UUID taskId);

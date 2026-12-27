@@ -123,11 +123,12 @@ class QaGenerationService {
 
     private Preflight planPreflight(UUID actorId, UUID sessionId, GenerationCommand command,
             Operation operation) {
-        QaSessionEntity session = repo.findSession(sessionId).orElse(null);
-        if (session == null || !session.ownedBy(actorId) || session.deletedAt != null
-                || session.archivedAt != null || generationIntake == null
-                || generationIntake.findByRequest(sessionId, command.requestId()).isPresent()
-                || busy(session)) {
+        QaSessionEntity session = repo.preflightSession(sessionId, actorId).orElse(null);
+        if (session == null || generationIntake == null) {
+            return Preflight.NONE;
+        }
+        var admission = generationIntake.admissionInTx(sessionId, command.requestId());
+        if (admission.receipt().isPresent() || admission.active() || processingAnswerId(session) != null) {
             return Preflight.NONE;
         }
         return switch (operation) {
@@ -177,11 +178,11 @@ class QaGenerationService {
                     requestedOptions, actorId));
         }
         if (preflight.dependencySet() != null) {
-            dependencies.lockSourcesInTx(preflight.dependencySet(), List.of());
+            dependencies.lockSourcesInTx(stamp, List.of());
         }
         QaSessionEntity session = lockOwned(actorId, sessionId);
-        Optional<QaPorts.GenerationHandle> existing = intake.findByRequest(sessionId,
-                command.requestId());
+        var admission = intake.admissionInTx(sessionId, command.requestId());
+        Optional<QaPorts.GenerationHandle> existing = admission.receipt();
         if (existing.isPresent()) {
             return Outcome.accepted(verifyAndReplay(session, existing.get(), command, operation,
                     requestedOptions, actorId));
@@ -189,8 +190,9 @@ class QaGenerationService {
         if (session.archivedAt != null) {
             throw QaFailure.sessionArchived(snapshots.snapshot(session, null, actorId));
         }
-        if (busy(session)) {
-            throw QaFailure.generationInProgress(processingAnswerId(session));
+        UUID processing = processingAnswerId(session);
+        if (admission.active() || processing != null) {
+            throw QaFailure.generationInProgress(processing);
         }
         PlannedOperation planned = currentPlan(actorId, session, command, operation, preflight,
                 stamp);
@@ -314,7 +316,7 @@ class QaGenerationService {
         QaQuestionVersionEntity question = QaQuestionVersionEntity.create(questionVersionId,
                 session.id, questionId, 1, session.activeAnswerId, plan.prompt(), now);
         repo.addQuestion(question);
-        bindAttachments(session.id, questionVersionId, confirmed);
+        var newBindings = bindAttachments(session.id, questionVersionId, confirmed);
         QaAnswerVersionEntity answer = QaAnswerVersionEntity.create(answerVersionId, session.id,
                 questionVersionId, 1, now);
         repo.addAnswer(answer);
@@ -333,7 +335,8 @@ class QaGenerationService {
                 session.materialVersionId, now);
         repo.addActivity(activity);
         publishActivity(activity);
-        QaViews.SessionSnapshot snapshot = snapshots.snapshot(session, null, actorId);
+        QaViews.SessionSnapshot snapshot = snapshots.afterAsk(session, actorId, plan.activePath(),
+                plan.historyBindings(), new QaSnapshotAssembler.QaPathEntry(question, answer), newBindings);
         appendEvent(session, answerVersionId, "path_changed", snapshot);
         return new QaViews.GenerationAccepted(questionVersionId, answerVersionId,
                 Long.toString(revision), command.requestId(), plan.sync(), streamUrl(session.id),
@@ -442,12 +445,16 @@ class QaGenerationService {
         return ordered;
     }
 
-    private void bindAttachments(UUID sessionId, UUID questionVersionId,
+    private List<QaQuestionAttachmentEntity> bindAttachments(UUID sessionId, UUID questionVersionId,
             List<QaPorts.AttachmentRef> refs) {
+        List<QaQuestionAttachmentEntity> bindings = new ArrayList<>(refs.size());
         for (int index = 0; index < refs.size(); index++) {
-            repo.addAttachment(QaQuestionAttachmentEntity.create(sessionId, questionVersionId,
-                    refs.get(index).attachmentId(), index));
+            var binding = QaQuestionAttachmentEntity.create(sessionId, questionVersionId,
+                    refs.get(index).attachmentId(), index);
+            repo.addAttachment(binding);
+            bindings.add(binding);
         }
+        return bindings;
     }
 
     private void bindAttachmentIds(UUID sessionId, UUID questionVersionId, List<UUID> ids) {
@@ -533,13 +540,6 @@ class QaGenerationService {
 
     private String streamUrl(UUID sessionId) {
         return "/api/v1/qa/sessions/" + sessionId + "/events";
-    }
-
-    private boolean busy(QaSessionEntity session) {
-        if (generationIntake != null && generationIntake.hasActiveInTx(session.id)) {
-            return true;
-        }
-        return processingAnswerId(session) != null;
     }
 
     private UUID processingAnswerId(QaSessionEntity session) {

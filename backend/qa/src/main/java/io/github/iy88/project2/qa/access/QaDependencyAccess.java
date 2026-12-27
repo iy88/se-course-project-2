@@ -62,12 +62,13 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
             throw QaAttachmentFailure.unavailable();
         }
         try {
-            Resolution resolution = inspect(dependencies, true);
+            Set<UUID> versions = contentReader.sentVersionIds(answerIds(dependencies));
+            Resolution resolution = inspect(dependencies, true, versions);
             String fingerprint = fingerprint(resolution.digest());
             if (resolution.historicalStorageMissing()) {
                 fingerprint = "missing:" + fingerprint + ":" + fingerprint(resolution.bindingDigest());
             }
-            return new QaPorts.ProbeStamp(fingerprint, resolution.newAttachmentStorageMissing());
+            return new QaPorts.ProbeStamp(fingerprint, resolution.newAttachmentStorageMissing(), versions);
         } catch (RuntimeException unavailable) {
             if (unavailable instanceof QaAttachmentFailure failure) {
                 throw failure;
@@ -78,12 +79,8 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public void lockSourcesInTx(QaPorts.DependencySet dependencies, List<UUID> currentMaterialIds) {
-        if (dependencies == null) {
-            return;
-        }
-        Set<UUID> materialVersions = materialVersions(dependencies);
-        materials.lockSources(new ArrayList<>(materialVersions), currentMaterialIds);
+    public void lockSourcesInTx(QaPorts.ProbeStamp stamp, List<UUID> currentMaterialIds) {
+        materials.lockSources(List.copyOf(stamp.historyVersionIds()), currentMaterialIds);
     }
 
     @Override
@@ -94,63 +91,51 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
             return new QaPorts.DependencyResult(QaPorts.DependencyState.UNAVAILABLE,
                     "DEPENDENCY_STAMP_MISSING");
         }
-        boolean missingStamp = stamp.fingerprint().startsWith("missing:");
-        String expected = missingStamp ? stamp.fingerprint().substring("missing:".length())
-                : stamp.fingerprint();
-        String expectedNormal = expected;
-        String expectedBinding = null;
-        if (missingStamp) {
-            int separator = expected.indexOf(':');
-            if (separator > 0 && separator < expected.length() - 1) {
-                expectedNormal = expected.substring(0, separator);
-                expectedBinding = expected.substring(separator + 1);
-            } else {
-                expectedNormal = null;
-            }
-        }
         try {
-            Resolution resolution = inspect(dependencies, false);
+            var history = contentReader.historySources(dependencies.sessionId(), answerIds(dependencies));
+            // A different set cannot be authorized by the locks taken from this probe.
+            if (!stamp.historyVersionIds().equals(history.versions())) {
+                return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "DEPENDENCY_CHANGED");
+            }
+            Resolution resolution = inspect(dependencies, false, history.versions());
             if (resolution.invalid()) {
                 return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, resolution.reason());
             }
-            if (!currentPublications(dependencies)) {
+            if (!currentPublications(dependencies, history)) {
                 return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "COURSE_CONTENT_UNAVAILABLE");
             }
-            if (missingStamp) {
-                if (expectedBinding == null
-                        || !fingerprint(resolution.bindingDigest()).equals(expectedBinding)) {
-                    return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
-                            "DEPENDENCY_CHANGED");
-                }
-                return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID,
-                        "DEPENDENCY_MISSING");
-            }
-            if (!fingerprint(resolution.digest()).equals(expectedNormal)) {
-                return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "DEPENDENCY_CHANGED");
-            }
-            return QaPorts.DependencyResult.valid();
+            return verifyStamp(stamp.fingerprint(), resolution);
         } catch (RuntimeException unavailable) {
             return new QaPorts.DependencyResult(QaPorts.DependencyState.UNAVAILABLE, "DEPENDENCY_UNAVAILABLE");
         }
     }
 
-    private boolean currentPublications(QaPorts.DependencySet dependencies) {
-        List<UUID> answers = dependencies.path().stream().filter(ref -> "ASSISTANT".equals(ref.role()))
-                .map(QaPorts.MessageRef::versionId).distinct().toList();
-        Set<CoursePorts.ActiveCourseIdentity> expected = new HashSet<>();
-        var sections = new ArrayList<>(dependencies.currentSections());
-        sections.addAll(contentReader.sentCourseSources(answers));
-        for (var ref : sections) {
+    private static QaPorts.DependencyResult verifyStamp(String expected, Resolution resolution) {
+        if (expected.startsWith("missing:")) {
+            int separator = expected.indexOf(':', "missing:".length());
+            if (separator > "missing:".length()
+                    && fingerprint(resolution.bindingDigest()).equals(expected.substring(separator + 1))) {
+                return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "DEPENDENCY_MISSING");
+            }
+        } else if (fingerprint(resolution.digest()).equals(expected)) {
+            return QaPorts.DependencyResult.valid();
+        }
+        return new QaPorts.DependencyResult(QaPorts.DependencyState.INVALID, "DEPENDENCY_CHANGED");
+    }
+
+    private boolean currentPublications(QaPorts.DependencySet dependencies, QaPorts.HistorySources history) {
+        Set<CoursePorts.ActiveCourseIdentity> expected = new HashSet<>(history.publications());
+        for (var ref : dependencies.currentSections()) {
             expected.add(new CoursePorts.ActiveCourseIdentity(ref.courseId(), ref.contentId(), ref.publicationEpoch()));
         }
-        contentReader.practicePublication(dependencies.sessionId()).ifPresent(expected::add);
         return expected.isEmpty() || courses.lockAndCheckPublications(expected);
     }
 
-    private Resolution inspect(QaPorts.DependencySet dependencies, boolean probeStorage) {
+    private Resolution inspect(QaPorts.DependencySet dependencies, boolean probeStorage,
+            Set<UUID> versions) {
         StringBuilder digest = new StringBuilder();
         StringBuilder bindingDigest = new StringBuilder();
-        List<UUID> sortedMaterials = new ArrayList<>(materialVersions(dependencies));
+        List<UUID> sortedMaterials = new ArrayList<>(versions);
         sortedMaterials.sort(UUID::compareTo);
         MaterialScan materialScan = scanMaterials(sortedMaterials, digest, bindingDigest);
         String reason = materialScan.reason();
@@ -195,8 +180,12 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
             StringBuilder bindingDigest) {
         String reason = null;
         boolean invalid = false;
+        if (sortedMaterials.isEmpty()) {
+            return new MaterialScan(null, false);
+        }
+        var availability = materials.openability(sortedMaterials);
         for (UUID versionId : sortedMaterials) {
-            MaterialSourcePorts.Openable openable = materials.isOpenable(versionId);
+            MaterialSourcePorts.Openable openable = availability.get(versionId);
             if (!openable.openable()) {
                 invalid = true;
                 if (reason == null) {
@@ -250,23 +239,9 @@ public class QaDependencyAccess implements QaPorts.DependencyAccess {
 
     private record AttachmentProbe(boolean available, boolean storageMissing, String checksum, String binding) { }
 
-    private Set<UUID> materialVersions(QaPorts.DependencySet dependencies) {
-        Set<UUID> versions = new LinkedHashSet<>();
-        for (QaPorts.MessageRef ref : dependencies.path()) {
-            if (ref == null || !"ASSISTANT".equals(ref.role())) {
-                continue;
-            }
-            List<QaPorts.CitationRecord> sources = contentReader.sentSources(ref.versionId());
-            if (sources == null) {
-                continue;
-            }
-            for (QaPorts.CitationRecord citation : sources) {
-                if (citation != null && citation.materialVersionId() != null) {
-                    versions.add(citation.materialVersionId());
-                }
-            }
-        }
-        return versions;
+    private static List<UUID> answerIds(QaPorts.DependencySet dependencies) {
+        return dependencies.path().stream().filter(ref -> ref != null && "ASSISTANT".equals(ref.role()))
+                .map(QaPorts.MessageRef::versionId).distinct().toList();
     }
 
     private static String fingerprint(String digest) {

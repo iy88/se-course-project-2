@@ -80,22 +80,24 @@ record CoursePassageSearch(CoursePorts courses, SearchProjection projection,
 
     private EvidenceSearchPort.SectionChannel channel(Target target, EvidenceSearchPort.Channel channel,
             List<SearchProjection.Hit> hits, Map<SectionRef, SectionPassage> resolved) {
-        var passages = hits.stream().map(hit -> {
+        var refs = hits.stream().map(hit -> {
             if (!target.active().courseId().toString().equals(hit.courseId())
                     || !target.active().contentId().toString().equals(hit.contentId())) {
                 throw mismatch();
             }
             UUID section = hit.sectionId() == null ? null : UUID.fromString(hit.sectionId());
             return target.ref(section, hit.documentKind(), hit.chunkId());
-        }).distinct().map(ref -> resolved.computeIfAbsent(ref, this::snapshot)).toList();
-        return new EvidenceSearchPort.SectionChannel(channel, passages);
+        }).distinct().toList();
+        var missing = refs.stream().filter(ref -> !resolved.containsKey(ref)).toList();
+        resolved.putAll(snapshots.sectionSnapshots(missing));
+        return new EvidenceSearchPort.SectionChannel(channel, ordered(refs, resolved));
     }
 
     List<SectionPassage> restore(EvidenceSearchPort.Scope scope, List<SectionRef> refs, IndexGeneration generation) {
         if (!current(scope, refs, generation)) {
             throw mismatch();
         }
-        return refs.stream().map(this::snapshot).toList();
+        return ordered(refs, snapshots.sectionSnapshots(refs));
     }
 
     boolean current(EvidenceSearchPort.Scope scope, List<SectionRef> refs, IndexGeneration generation) {
@@ -103,9 +105,14 @@ record CoursePassageSearch(CoursePorts courses, SearchProjection projection,
         return target != null && refs.stream().allMatch(target::matches);
     }
 
-    private SectionPassage snapshot(SectionRef ref) {
-        return snapshots.findSectionSnapshot(ref).filter(row -> row.ref().equals(ref))
-                .orElseThrow(CoursePassageSearch::mismatch);
+    private static List<SectionPassage> ordered(List<SectionRef> refs, Map<SectionRef, SectionPassage> rows) {
+        return refs.stream().map(ref -> {
+            var row = rows.get(ref);
+            if (row == null || !ref.equals(row.ref())) {
+                throw mismatch();
+            }
+            return row;
+        }).toList();
     }
 
     private static EvidenceSearchPort.Unavailable mismatch() {

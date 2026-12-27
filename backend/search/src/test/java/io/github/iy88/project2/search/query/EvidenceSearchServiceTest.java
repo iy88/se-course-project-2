@@ -64,7 +64,8 @@ class EvidenceSearchServiceTest {
         activations = (MaterialPorts.CourseActivation) materials;
         projection = mock(SearchProjection.class);
         generations = mock(GenerationReader.class);
-        snapshots = mock(EvidenceSnapshotStore.class);
+        snapshots = mock(EvidenceSnapshotStore.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        when(courses.publishedBindings(org.mockito.ArgumentMatchers.anyInt())).thenCallRealMethod();
         when(courses.browse(any(CoursePorts.BrowseFilter.class))).thenReturn(new CoursePorts.BrowsePage(
                 List.of(new CoursePorts.BrowseCourse(activeCourse, "课程", "简介", null)), null));
         when(courses.activeProjection(List.of(COURSE), List.of())).thenReturn(
@@ -73,7 +74,7 @@ class EvidenceSearchServiceTest {
                                 new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL)),
                         List.of(), List.of()));
         when(materials.activeProjection(List.of(MATERIAL))).thenReturn(List.of(activeMaterial));
-        when(activations.lockAndValidate(any())).thenReturn(Optional.of(List.of(
+        when(activations.lockForEvidence(any())).thenReturn(Optional.of(List.of(
                 new MaterialPorts.ActivationEvidence(
                         new MaterialPorts.ActivationTarget(MATERIAL, null, null), activeMaterial, FILE))));
         when(generations.active()).thenReturn(Optional.of(new IndexGeneration(GENERATION, "embed-model", 3,
@@ -162,6 +163,9 @@ class EvidenceSearchServiceTest {
         List<EvidenceSearchPort.Evidence> evidence = result.channels().stream()
                 .flatMap(channel -> channel.hits().stream())
                 .map(EvidenceSearchPort.ChannelHit::evidence).distinct().toList();
+        verify(snapshots).materialSnapshots(List.of(
+                new EvidenceSnapshotStore.Key(MATERIAL, VERSION, 2L, GENERATION, "chunk-1"),
+                new EvidenceSnapshotStore.Key(MATERIAL, VERSION, 2L, GENERATION, "chunk-2")));
         assertThat(evidence).hasSize(2);
         assertThat(evidence).allSatisfy(item -> {
             assertThat(item.modelGeneration()).isEqualTo(GENERATION);
@@ -323,7 +327,7 @@ class EvidenceSearchServiceTest {
     void rejectsEvidenceWhenMaterialVersionIsReplacedDuringOutboundRevalidation() {
         UUID replacementVersion = UUID.randomUUID();
         UUID replacementFile = UUID.randomUUID();
-        when(activations.lockAndValidate(any())).thenReturn(Optional.of(List.of(
+        when(activations.lockForEvidence(any())).thenReturn(Optional.of(List.of(
                 new MaterialPorts.ActivationEvidence(
                         new MaterialPorts.ActivationTarget(MATERIAL, null, null),
                         new MaterialPorts.ActiveMaterial(MATERIAL, replacementVersion, 3L, 2L,
@@ -363,7 +367,7 @@ class EvidenceSearchServiceTest {
                 new EvidenceSearchPort.Locator("p=3", 0, 8), "chunk-1", "PG 正文一");
         EvidenceSearchPort.Revalidation request = new EvidenceSearchPort.Revalidation(
                 EvidenceSearchPort.Scope.all(), List.of(evidence));
-        when(activations.lockAndValidate(any())).thenThrow(new IllegalStateException("material db down"));
+        when(activations.lockForEvidence(any())).thenThrow(new IllegalStateException("material db down"));
         assertThat(service.lockEvidenceInTx(request).state())
                 .isEqualTo(EvidenceSearchPort.ValidationState.UNAVAILABLE);
 
@@ -376,7 +380,7 @@ class EvidenceSearchServiceTest {
     @Test
     void rejectsEvidenceWhenFileOrSentMediaRelationChanged() {
         UUID replacementFile = UUID.randomUUID();
-        when(activations.lockAndValidate(any())).thenReturn(Optional.of(List.of(
+        when(activations.lockForEvidence(any())).thenReturn(Optional.of(List.of(
                 new MaterialPorts.ActivationEvidence(
                         new MaterialPorts.ActivationTarget(MATERIAL, null, null), activeMaterial,
                         replacementFile))));
@@ -386,7 +390,7 @@ class EvidenceSearchServiceTest {
                 EvidenceSearchPort.Scope.all(), List.of(evidence))).state())
                 .isEqualTo(EvidenceSearchPort.ValidationState.INVALID);
 
-        when(activations.lockAndValidate(any())).thenReturn(Optional.of(List.of(
+        when(activations.lockForEvidence(any())).thenReturn(Optional.of(List.of(
                 new MaterialPorts.ActivationEvidence(
                         new MaterialPorts.ActivationTarget(MATERIAL, null, null), activeMaterial, FILE))));
         UUID imageId = UUID.randomUUID();

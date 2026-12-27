@@ -5,6 +5,8 @@ import io.github.iy88.project2.qa.generation.GenerationStageFingerprints;
 import io.github.iy88.project2.qa.generation.GenerationWorkFailure;
 import io.github.iy88.project2.qa.generation.QaGenerationEntity;
 import io.github.iy88.project2.qa.generation.QaGenerationModelStageEntity;
+import io.github.iy88.project2.qa.generation.QaGenerationModelStageRepository.StagePath;
+import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.QaPorts;
 import io.github.iy88.project2.qa.bridge.QaGenerationBridgeSettings;
 import io.github.iy88.project2.qa.rag.RagException;
@@ -17,9 +19,32 @@ final class QaStageSupport {
     private QaStageSupport() {
     }
 
+    static QaGenerationEntity lockGeneration(StagePath path, QaPorts.QaMutationPort mutations,
+            QaGenerationRepository generations) {
+        if (path == null || !mutations.lockStagePath(path.sessionId(), path.actorId(),
+                path.questionId(), path.answerId())) {
+            return null;
+        }
+        return generations.findLocked(path.generationId(), path.sessionId())
+                .filter(row -> row.actorId().equals(path.actorId())
+                        && row.questionVersionId().equals(path.questionId())
+                        && row.answerVersionId().equals(path.answerId()))
+                .orElse(null);
+    }
+
+    static boolean runningClaim(QaStageClaim claim, QaGenerationEntity generation,
+            QaGenerationModelStageEntity stage) {
+        return generation != null && stage != null && generationMatches(generation, stage)
+                && stage.taskState() == QaGenerationModelStageEntity.TaskState.RUNNING
+                && stage.stage() == claim.stage() && stage.stageRevision() == claim.stageRevision()
+                && stage.executionEpoch() == claim.executionEpoch()
+                && stage.itemId().equals(claim.itemId());
+    }
+
     static boolean generationMatches(QaGenerationEntity generation,
             QaGenerationModelStageEntity stage) {
         return !generation.terminal() && generation.state() == GenerationState.RUNNING
+                && stage.generationId().equals(generation.id())
                 && stage.taskId().equals(generation.activeModelTaskId())
                 && stage.stageRevision() == generation.stageRevision()
                 && stage.stage() == generation.stage()

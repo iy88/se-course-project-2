@@ -2,10 +2,13 @@ package io.github.iy88.project2.semantic;
 
 import io.github.iy88.project2.semantic.SemanticViews.Edge;
 import io.github.iy88.project2.semantic.SemanticViews.Scope;
+import io.github.iy88.project2.core.cache.ProjectionCache;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -13,9 +16,16 @@ import org.springframework.stereotype.Repository;
 /** Only identities, persisted edges and their ranks. No access to embedding values. */
 @Repository
 class NetworkRows {
+    private final ProjectionCache cache;
     private final NamedParameterJdbcTemplate sql;
 
     NetworkRows(JdbcTemplate jdbc) {
+        this(jdbc, Optional.empty());
+    }
+
+    @Autowired
+    NetworkRows(JdbcTemplate jdbc, Optional<ProjectionCache> cache) {
+        this.cache = cache.orElse(ProjectionCache.DIRECT);
         sql = new NamedParameterJdbcTemplate(jdbc);
     }
 
@@ -31,6 +41,18 @@ class NetworkRows {
     // Rank the fixed snapshot before doing the live entitlement check. The cursor
     // references only a previously visible key, never an offset or hidden count.
     List<VectorNode> page(Corpus head, Scope scope, String after, int size) {
+        if (after != null && !after.isEmpty()) {
+            return readPage(head, scope, after, size);
+        }
+        // Only the fixed first ranking page is shared. NetworkReader still resolves each node
+        // against this viewer's currently visible course version before emitting nodes or edges.
+        String family = "network-first:" + head.networkRevision + ":" + scope.course() + ":" + scope.section()
+                + ":" + scope.cross() + ":" + scope.focusCourse() + ":" + size;
+        return cache.list(family, head.networkProjectionId, VectorNode.class,
+                () -> readPage(head, scope, "", size));
+    }
+
+    private List<VectorNode> readPage(Corpus head, Scope scope, String after, int size) {
         boolean global = scope.course() == null;
         UUID root = global ? scope.focusCourse() : scope.course();
         String focus = root == null ? "" : VectorNode.key(root, scope.section());

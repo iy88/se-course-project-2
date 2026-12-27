@@ -16,6 +16,13 @@ import jakarta.persistence.LockModeType;
 public interface QaGenerationRepository extends JpaRepository<QaGenerationEntity, UUID> {
     Optional<QaGenerationEntity> findBySessionIdAndRequestId(UUID sessionId, UUID requestId);
 
+    @Query("""
+            SELECT g FROM QaGenerationEntity g
+            WHERE g.sessionId = :session AND (g.requestId = :request OR g.state IN :active)
+            """)
+    List<QaGenerationEntity> admissionRows(@Param("session") UUID session, @Param("request") UUID request,
+            @Param("active") Collection<GenerationState> active);
+
     Optional<QaGenerationEntity> findByAnswerVersionId(UUID answerVersionId);
 
     List<QaGenerationEntity> findByAnswerVersionIdIn(Collection<UUID> answerVersionIds);

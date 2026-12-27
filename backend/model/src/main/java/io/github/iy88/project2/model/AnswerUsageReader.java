@@ -1,11 +1,20 @@
 package io.github.iy88.project2.model;
 
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** Reads aggregated provider-reported token usage for one answer version. */
 @FunctionalInterface
 public interface AnswerUsageReader {
     AnswerUsage read(UUID answerVersionId);
+
+    default Map<UUID, AnswerUsage> readByAnswers(List<UUID> ids) {
+        Map<UUID, AnswerUsage> result = new HashMap<>();
+        ids.forEach(id -> result.put(id, read(id)));
+        return result;
+    }
 
     record GenerationReceipt(UUID callId, Long totalTokens, Long reasoningTokens) {
         public Long contextTokens(String thinkingLevel) {

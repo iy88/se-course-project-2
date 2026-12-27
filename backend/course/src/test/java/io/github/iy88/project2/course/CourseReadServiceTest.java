@@ -82,12 +82,6 @@ class CourseReadServiceTest {
         CourseContentEntity content = new CourseContentEntity();
         content.id = contentId;
         content.courseId = courseId;
-        CourseChapterEntity chapter = new CourseChapterEntity();
-        chapter.id = UUID.randomUUID();
-        chapter.chapterId = chapterId;
-        chapter.contentId = contentId;
-        chapter.seq = 0;
-        chapter.title = "章";
         CourseSectionEntity section = new CourseSectionEntity();
         section.id = UUID.randomUUID();
         section.sectionId = sectionId;
@@ -106,14 +100,24 @@ class CourseReadServiceTest {
         reference.displayMode = "PDF";
         when(repo.course(courseId, false)).thenReturn(Optional.of(course));
         when(repo.content(contentId)).thenReturn(Optional.of(content));
-        when(repo.chapters(contentId)).thenReturn(List.of(chapter));
-        when(repo.sections(contentId)).thenReturn(List.of(section));
+        when(repo.section(contentId, sectionId)).thenReturn(Optional.of(section));
+        UUID previous = UUID.randomUUID();
+        UUID next = UUID.randomUUID();
+        when(repo.outline(contentId)).thenReturn(List.of(
+                new CourseCatalogRepository.OutlineRow(UUID.randomUUID(), "上一章", 0, previous, "上节", 0),
+                new CourseCatalogRepository.OutlineRow(chapterId, "章", 1, sectionId, "一节", 0),
+                new CourseCatalogRepository.OutlineRow(UUID.randomUUID(), "空章", 2, null, null, null),
+                new CourseCatalogRepository.OutlineRow(UUID.randomUUID(), "下一章", 3, next, "下节", 0)));
         when(repo.references(contentId, sectionId)).thenReturn(List.of(reference));
         when(materials.activeProjection(List.of(reference.materialId))).thenReturn(List.of(
                 new MaterialPorts.ActiveMaterial(reference.materialId, materialVersionId, 1, 1, "fp", "观察数据表")));
 
         Object body = service.getSection(courseId, sectionId, null, 1000, false);
         assertThat(body).isInstanceOf(CourseViews.SectionBody.class);
+        assertThat(service.getToc(courseId).chapters().get(2).sections()).isEmpty();
+        assertThat(((CourseViews.SectionBody) body).chapterTitle()).isEqualTo("章");
+        assertThat(((CourseViews.SectionBody) body).prev()).isEqualTo(new CourseViews.Neighbor(previous, "上节"));
+        assertThat(((CourseViews.SectionBody) body).next()).isEqualTo(new CourseViews.Neighbor(next, "下节"));
         assertThat(((CourseViews.SectionBody) body).references())
                 .extracting(CourseViews.SectionReferenceView::materialName)
                 .containsExactly("观察数据表");

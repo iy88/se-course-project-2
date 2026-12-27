@@ -19,6 +19,7 @@ import io.github.iy88.project2.qa.generation.GenerationCompletionReceipt;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
 import io.github.iy88.project2.qa.stream.StreamWriter;
 import io.github.iy88.project2.runtime.outbox.SchedulerOutboxRouteContributor;
+import jakarta.persistence.EntityManager;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.beans.factory.ObjectProvider;
@@ -58,10 +59,10 @@ public class QaGenerationConfiguration {
 
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "api")
-    GenerationIntake generationIntake(QaGenerationRepository generations,
+    GenerationIntake generationIntake(EntityManager entities, QaGenerationRepository generations,
             QaGenerationContextRepository contexts, GenerationOutbox outbox,
             QaGenerationOptions.Policy optionsPolicy) {
-        return new GenerationIntake(generations, contexts, outbox, Clock.systemUTC(), optionsPolicy);
+        return new GenerationIntake(entities, generations, contexts, outbox, Clock.systemUTC(), optionsPolicy);
     }
 
     @Bean

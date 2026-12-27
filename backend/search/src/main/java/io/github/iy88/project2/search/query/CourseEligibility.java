@@ -17,7 +17,7 @@ import java.util.UUID;
  * eligibility; a failed or oversized read makes search unavailable instead of returning a part of it.
  */
 final class CourseEligibility {
-    private static final int ELIGIBLE_SCAN_LIMIT = 10_000;
+    static final int ELIGIBLE_SCAN_LIMIT = 10_000;
     private final CoursePorts courses;
     private final MaterialPorts materials;
 
