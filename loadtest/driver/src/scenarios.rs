@@ -129,10 +129,6 @@ impl User {
     config: &Workload,
     metrics: &Metrics,
   ) -> Outcome<()> {
-    let operation = match operation {
-      Operation::Ordinary => ORDINARY[(index % ORDINARY.len() as u64) as usize],
-      operation => operation,
-    };
     let start = Instant::now();
     let result = match operation {
       Operation::Ordinary => unreachable!("ordinary operation already resolved"),

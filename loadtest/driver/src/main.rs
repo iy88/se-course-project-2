@@ -175,6 +175,9 @@ impl Plan {
       Suite::Acceptance | Suite::Exploration => self.operation,
       Suite::Smoke => Operation::Qa,
       Suite::Sse => Operation::SseIdle,
+      Suite::Steady | Suite::Capacity if matches!(self.operation, Operation::Ordinary) => {
+        ORDINARY[(sequence % ORDINARY.len() as u64) as usize]
+      }
       Suite::Steady | Suite::Capacity => self.operation,
       Suite::Mixed if sequence.is_multiple_of(2) => Operation::Qa,
       Suite::Mixed => ORDINARY[((sequence / 2) % ORDINARY.len() as u64) as usize],
@@ -192,10 +195,12 @@ impl Plan {
       }
       return ops;
     }
-    match self.operation(0) {
-      Operation::Ordinary => ORDINARY.to_vec(),
-      operation => vec![operation],
+    if matches!(self.suite, Suite::Steady | Suite::Capacity)
+      && matches!(self.operation, Operation::Ordinary)
+    {
+      return ORDINARY.to_vec();
     }
+    vec![self.operation(0)]
   }
 
   async fn run(
@@ -204,7 +209,7 @@ impl Plan {
     sequence: u64,
     config: &Workload,
     metrics: &Metrics,
-  ) -> metrics::Outcome<()> {
+  ) -> metrics::Outcome<&'static str> {
     let operation = self.operation(sequence);
     user.run(operation, sequence, config, metrics).await?;
     if matches!(self.suite, Suite::Smoke) {
@@ -212,9 +217,9 @@ impl Plan {
       for operation in ORDINARY.into_iter().chain(SEMANTIC) {
         result = result.and(user.run(operation, sequence, config, metrics).await);
       }
-      return result;
+      return result.map(|()| "smoke");
     }
-    Ok(())
+    Ok(operation.name())
   }
 }
 
@@ -384,6 +389,30 @@ fn rate_limit_delay(error: Option<&str>, previous: Duration) -> Duration {
   (previous * 2).clamp(Duration::from_secs(minimum), Duration::from_secs(16))
 }
 
+#[derive(Default)]
+struct Successes {
+  total: u64,
+  in_window: BTreeMap<&'static str, u64>,
+}
+
+impl Successes {
+  fn record(&mut self, outcome: Option<(&'static str, Instant)>, deadline: Option<Instant>) {
+    if let Some((name, finished)) = outcome {
+      self.total += 1;
+      if let Some(limit) = deadline {
+        *self.in_window.entry(name).or_default() += u64::from(finished <= limit);
+      }
+    }
+  }
+
+  fn merge(&mut self, other: Self) {
+    self.total += other.total;
+    for (name, count) in other.in_window {
+      *self.in_window.entry(name).or_default() += count;
+    }
+  }
+}
+
 async fn closed_loop(
   assignment: impl Fn(usize) -> Plan,
   config: Arc<Workload>,
@@ -403,8 +432,7 @@ async fn closed_loop(
     workers.spawn(async move {
       let mut attempts = 0u64;
       let mut cooldown = Duration::ZERO;
-      let mut succeeded = 0u64;
-      let mut in_window = 0u64;
+      let mut successes = Successes::default();
       while if let Some(limit) = iterations {
         attempts < u64::from(limit)
       } else {
@@ -412,8 +440,10 @@ async fn closed_loop(
       } {
         let sequence = attempts * user_count + index as u64;
         let result = plan.run(&user, sequence, &config, &metrics).await;
-        succeeded += u64::from(result.is_ok());
-        in_window += u64::from(result.is_ok() && Instant::now() <= deadline);
+        successes.record(
+          result.as_ref().ok().map(|name| (*name, Instant::now())),
+          iterations.is_none().then_some(deadline),
+        );
         attempts += 1;
         cooldown = rate_limit_delay(result.err().as_deref(), cooldown);
         if !cooldown.is_zero() && iterations.is_none_or(|limit| attempts < u64::from(limit)) {
@@ -427,17 +457,15 @@ async fn closed_loop(
         }
         tokio::task::yield_now().await;
       }
-      (attempts, succeeded, plan.operation, in_window)
+      (attempts, successes)
     });
   }
   let mut admitted = 0;
-  let mut succeeded = 0;
-  let mut window_successes = BTreeMap::new();
+  let mut successes = Successes::default();
   while let Some(result) = workers.join_next().await {
-    let (attempts, successes, op, in_window) = result.context("closed-loop worker failed")?;
-    *window_successes.entry(op.name()).or_default() += in_window;
+    let (attempts, worker) = result.context("closed-loop worker failed")?;
     admitted += attempts;
-    succeeded += successes;
+    successes.merge(worker);
   }
   let elapsed = started.elapsed();
   let admission = if iterations.is_some() {
@@ -445,11 +473,7 @@ async fn closed_loop(
   } else {
     window
   };
-  let mut result = stage(elapsed, admission, admitted, 0, succeeded, &metrics);
-  if matches!(assignment(0).suite, Suite::Acceptance | Suite::Exploration) {
-    result.window_successes = window_successes;
-  }
-  Ok(result)
+  Ok(stage(elapsed, admission, admitted, 0, successes, &metrics))
 }
 
 fn arrival_offset(sequence: u64, rate: f64) -> Duration {
@@ -471,7 +495,7 @@ async fn fixed_arrival(
     .collect::<std::collections::VecDeque<_>>();
   let mut scheduled = 0;
   let mut dropped = 0;
-  let mut succeeded = 0;
+  let mut successes = Successes::default();
   let started = Instant::now();
   let deadline = started + window;
   let offered = (window.as_secs_f64() * rate).ceil() as u64;
@@ -488,8 +512,8 @@ async fn fixed_arrival(
       tokio::select! {
           biased;
           done = tasks.join_next() => {
-              let (user, ok) = done.expect("active worker").context("capacity worker failed")?;
-              succeeded += u64::from(ok);
+              let (user, outcome) = done.expect("active worker").context("capacity worker failed")?;
+              successes.record(outcome, Some(deadline));
               available.push_back(user);
               continue;
           }
@@ -499,8 +523,8 @@ async fn fixed_arrival(
       tokio::time::sleep_until(next).await;
     }
     while let Some(done) = tasks.try_join_next() {
-      let (user, ok) = done.context("capacity worker failed")?;
-      succeeded += u64::from(ok);
+      let (user, outcome) = done.context("capacity worker failed")?;
+      successes.record(outcome, Some(deadline));
       available.push_back(user);
     }
     if Instant::now() >= deadline {
@@ -520,13 +544,18 @@ async fn fixed_arrival(
     let config = config.clone();
     let metrics = metrics.clone();
     tasks.spawn(async move {
-      let ok = plan.run(&user, sequence, &config, &metrics).await.is_ok();
-      (user, ok)
+      // Count at scenario completion, even if the scheduler collects the task after drain.
+      let outcome = plan
+        .run(&user, sequence, &config, &metrics)
+        .await
+        .ok()
+        .map(|name| (name, Instant::now()));
+      (user, outcome)
     });
   }
   while let Some(done) = tasks.join_next().await {
-    let (_, ok) = done.context("capacity worker failed")?;
-    succeeded += u64::from(ok);
+    let (_, outcome) = done.context("capacity worker failed")?;
+    successes.record(outcome, Some(deadline));
   }
   tokio::time::sleep_until(deadline).await;
   Ok(stage(
@@ -534,7 +563,7 @@ async fn fixed_arrival(
     window,
     scheduled - dropped,
     dropped,
-    succeeded,
+    successes,
     &metrics,
   ))
 }
@@ -544,9 +573,10 @@ fn stage(
   admission: Duration,
   admitted: u64,
   dropped: u64,
-  succeeded: u64,
+  successes: Successes,
   metrics: &Metrics,
 ) -> Stage {
+  let succeeded = successes.total;
   let elapsed_secs = elapsed.as_secs_f64();
   let admission_window_secs = admission.as_secs_f64();
   Stage {
@@ -561,7 +591,7 @@ fn stage(
     failed: admitted - succeeded,
     achieved_rps: admitted as f64 / admission_window_secs,
     completed_rps: admitted as f64 / elapsed_secs,
-    window_successes: BTreeMap::new(),
+    window_successes: successes.in_window,
     metrics: metrics.summarize(),
   }
 }
@@ -832,6 +862,35 @@ mod tests {
           .iter()
           .any(|s| s.name() == op.name())
       );
+    }
+  }
+
+  #[test]
+  fn completed_during_drain_is_a_success_but_not_window_throughput() {
+    let end = Instant::now();
+    let mut counts = Successes::default();
+    counts.record(Some(("qa", end)), Some(end));
+    counts.record(None, Some(end));
+    let mut worker = Successes::default();
+    worker.record(Some(("qa", end + Duration::from_nanos(1))), Some(end));
+    worker.record(Some(("search", end)), Some(end));
+    counts.merge(worker);
+    assert_eq!(counts.total, 3);
+    assert_eq!(counts.in_window, BTreeMap::from([("qa", 1), ("search", 1)]));
+  }
+
+  #[test]
+  fn timed_suites_count_the_actual_ordinary_operation() {
+    for suite in [Suite::Steady, Suite::Capacity] {
+      let plan = Plan {
+        suite,
+        operation: Operation::Ordinary,
+        expected_failure: false,
+      };
+      assert_eq!(plan.measured_operations().len(), ORDINARY.len());
+      for (i, op) in ORDINARY.iter().cycle().take(10).enumerate() {
+        assert_eq!(plan.operation(i as u64).name(), op.name());
+      }
     }
   }
 
