@@ -339,7 +339,9 @@ class EmbeddingServiceTest {
 
         @Override
         public void confirmSent(java.util.UUID callId, java.time.Clock clock) {
-            if (prepared.stream().noneMatch(c -> c.callId().equals(callId))) throw new AssertionError("unprepared model call");
+            if (prepared.stream().noneMatch(c -> c.callId().equals(callId))) {
+                throw new AssertionError("unprepared model call");
+            }
         }
 
         @Override

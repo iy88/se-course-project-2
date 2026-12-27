@@ -14,7 +14,6 @@ import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.model.ModelAttemptFixtures.MutableClock;
-import io.github.iy88.project2.model.ModelAttemptFixtures.RecordingBudget;
 import io.github.iy88.project2.search.embedding.JpaModelCallRepository;
 import io.github.iy88.project2.search.embedding.ModelCall;
 import jakarta.persistence.EntityManager;
@@ -104,14 +103,7 @@ record DispatchDeadlineChecks(PGSimpleDataSource source, AnnotationConfigApplica
                 assertThat(limiter.released).hasSize(1);
                 assertThat(attemptRow(id)).containsEntry("sent_at", null)
                         .containsEntry("error_code", "MODEL_SEND_WINDOW_EXPIRED");
-                assertThat(count("""
-                        SELECT count(*) FROM public.account_llm_budget_reservation WHERE attempt_id = ?
-                          AND reservation_status='RELEASED' AND reserved_cost=0 AND settled_cost=0
-                        """, id)).isOne();
-                assertThat(count("""
-                        SELECT count(*) FROM public.account_llm_quota_window WHERE account_id = ?
-                          AND reserved_cost=0 AND settled_cost=0
-                        """, stage.actorId())).isEqualTo(2);
+                assertReleased(id, stage.actorId());
             }
         }
     }
@@ -123,15 +115,34 @@ record DispatchDeadlineChecks(PGSimpleDataSource source, AnnotationConfigApplica
         var call = new ModelCall(id, "vendor", "model", ModelUsagePort.Operation.EMBEDDING,
                 ModelUsagePort.Purpose.SEARCH_QUERY, BASE, ModelUsagePort.Outcome.PREPARED, null, 1,
                 null, null, null, null, null, null, null, null, null, null, null, null);
-        var request = new ModelBudgetPort.AuthorizationRequest(id, ModelBudgetPort.Actor.account(UUID.randomUUID()),
+        var budget = new AccountQuotaService(jdbc, context.getBean(PlatformTransactionManager.class),
+                request -> ModelCosting.INPUT_ONLY, "pricing-v1", clock);
+        budget.bootstrapPolicy(new QuotaPolicySettings(BigDecimal.TEN, BigDecimal.ONE, "pricing-v1"));
+        var student = studentStage().actorId();
+        var request = new ModelBudgetPort.AuthorizationRequest(id, ModelBudgetPort.Actor.account(student),
                 call.provider(), call.model(), call.operation(), call.purpose(), "pricing-v1", 100L,
-                BigDecimal.ONE, BASE.plusSeconds(45), "permit-" + id, BASE.plusSeconds(60), BASE.plusSeconds(5));
-        tx.executeWithoutResult(s -> repo.prepareAuthorized(call, request, context.getBean(RecordingBudget.class)));
+                ModelCosting.INPUT_ONLY.estimate(100L), BASE.plusSeconds(45), "permit-" + id, BASE.plusSeconds(60), BASE.plusSeconds(5));
+        tx.executeWithoutResult(s -> repo.prepareAuthorized(call, request, budget));
         assertThatThrownBy(() -> expireWhileBlocked(id, () ->
                 tx.executeWithoutResult(s -> repo.confirmSent(id, clock))))
                 .isInstanceOf(ExecutionException.class).hasRootCauseMessage("Model call dispatch was not confirmed");
         assertThat(attemptRow(id)).containsEntry("sent_at", null);
-        tx.executeWithoutResult(s -> repo.notSent(id, clock.instant(), 5000L, "EMBEDDING_SEND_WINDOW_EXPIRED"));
+        var proof = new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
+                "SEND_WINDOW_EXPIRED", "PRE_SEND_CANCELLED");
+        tx.executeWithoutResult(s -> repo.notSentWithRelease(id, clock.instant(), 5000L,
+                "EMBEDDING_SEND_WINDOW_EXPIRED", budget, proof));
+        assertReleased(id, student);
+    }
+
+    private static void assertReleased(UUID id, UUID student) {
+        assertThat(count("""
+                SELECT count(*) FROM public.account_llm_budget_reservation WHERE attempt_id = ?
+                  AND reservation_status='RELEASED' AND reserved_cost=0 AND settled_cost=0
+                """, id)).isOne();
+        assertThat(count("""
+                SELECT count(*) FROM public.account_llm_quota_window WHERE account_id = ?
+                  AND reserved_cost=0 AND settled_cost=0
+                """, student)).isEqualTo(2);
     }
 
     private void expireWhileBlocked(UUID id, Runnable confirm) throws Exception {
