@@ -29,6 +29,7 @@ use crate::scenarios::{ORDINARY, Operation, SEMANTIC, User, Workload};
 #[serde(rename_all = "kebab-case")]
 enum Suite {
   Acceptance,
+  Exploration,
   Smoke,
   Steady,
   Capacity,
@@ -163,7 +164,7 @@ struct Plan {
 impl Plan {
   fn needs_course(self) -> bool {
     match self.suite {
-      Suite::Acceptance | Suite::Smoke | Suite::Mixed => true,
+      Suite::Acceptance | Suite::Exploration | Suite::Smoke | Suite::Mixed => true,
       Suite::Steady | Suite::Capacity => self.operation.needs_course(),
       _ => false,
     }
@@ -171,7 +172,7 @@ impl Plan {
 
   fn operation(self, sequence: u64) -> Operation {
     match self.suite {
-      Suite::Acceptance => self.operation,
+      Suite::Acceptance | Suite::Exploration => self.operation,
       Suite::Smoke => Operation::Qa,
       Suite::Sse => Operation::SseIdle,
       Suite::Steady | Suite::Capacity => self.operation,
@@ -445,7 +446,7 @@ async fn closed_loop(
     window
   };
   let mut result = stage(elapsed, admission, admitted, 0, succeeded, &metrics);
-  if matches!(assignment(0).suite, Suite::Acceptance) {
+  if matches!(assignment(0).suite, Suite::Acceptance | Suite::Exploration) {
     result.window_successes = window_successes;
   }
   Ok(result)
@@ -656,7 +657,10 @@ async fn main() -> Result<()> {
     .context("invalid account range")?;
   let manifest = read_manifest(&manifest_path, end, plan.needs_course())?;
   let config = Arc::new(Workload {
-    qa_turns: if matches!(args.suite, Suite::Mixed | Suite::Steady | Suite::Acceptance) {
+    qa_turns: if matches!(
+      args.suite,
+      Suite::Mixed | Suite::Steady | Suite::Acceptance | Suite::Exploration
+    ) {
       args.qa_turns
     } else {
       1
@@ -682,7 +686,7 @@ async fn main() -> Result<()> {
     &preparation,
   )
   .await;
-  if matches!(args.suite, Suite::Acceptance) {
+  if matches!(args.suite, Suite::Acceptance | Suite::Exploration) {
     return acceptance::run(&args, config, &users, preparation).await;
   }
   let mut warmup = None;

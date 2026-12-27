@@ -77,7 +77,12 @@ impl Operation {
   pub fn needs_course(self) -> bool {
     matches!(
       self,
-      Self::Ordinary | Self::Search | Self::Browse | Self::Stats | Self::SectionNetwork
+      Self::Ordinary
+        | Self::Search
+        | Self::Browse
+        | Self::Stats
+        | Self::SectionNetwork
+        | Self::NodeSearch
     )
   }
 }
@@ -152,13 +157,14 @@ impl User {
       }
       Operation::SectionNetwork => self.section_network(metrics).await,
       Operation::NodeSearch => {
+        let keyword = config.keyword(index);
         let request = self
           .session
           .request(Method::GET, "/api/v1/semantic-network/nodes")
-          .query(&[("q", "选课")]);
+          .query(&[("q", keyword)]);
         self
           .checked("network_nodes", request, 200, metrics, |body| {
-            crate::semantic::search(items(&body)?)
+            crate::semantic::search(items(&body)?, keyword)
           })
           .await
       }
@@ -506,7 +512,9 @@ impl User {
     if answer != right? {
       return Err("QA_RACE_DIFFERENT_ANSWERS".into());
     }
-    body["text"] = include_str!("../../resources/prompts/conflict.txt").trim().into();
+    body["text"] = include_str!("../../resources/prompts/conflict.txt")
+      .trim()
+      .into();
     let request = self.session.request(Method::POST, path).json(body);
     self
       .checked("qa_request_id_conflict", request, 409, metrics, |data| {

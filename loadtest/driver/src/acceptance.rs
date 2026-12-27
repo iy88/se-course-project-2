@@ -31,6 +31,19 @@ const PHASES: [Phase; 8] = [
   phase("P-07", 40, 120, 20, true),
 ];
 
+// A fresh run keeps the ramp-up and recovery without changing the acceptance budget.
+fn phases(suite: Suite) -> Vec<Phase> {
+  if matches!(suite, Suite::Exploration) {
+    return [0, 3, 5, 6, 7]
+      .map(|i| Phase {
+        required: i != 0,
+        ..PHASES[i]
+      })
+      .to_vec();
+  }
+  PHASES.to_vec()
+}
+
 // Contiguous groups distribute each role across both round-robin API clients.
 fn assignment(phase: Phase, index: usize) -> Operation {
   if index < phase.qa {
@@ -137,9 +150,10 @@ pub(super) async fn run(
   users: &[Arc<User>],
   preparation: Metrics,
 ) -> Result<()> {
+  let phases = phases(args.suite);
   let mut report = json!({
-    "version":1, "suite":"acceptance", "ready_users":users.len(), "api_nodes":args.base_url.len(),
-    "preparation":preparation.summarize(), "passed":false, "phases":[], "plan":PHASES,
+    "version":1, "suite":args.suite, "ready_users":users.len(), "api_nodes":args.base_url.len(),
+    "preparation":preparation.summarize(), "passed":false, "phases":[], "plan":phases,
   });
   write_report(&args.output, &report)?;
   ensure!(
@@ -151,18 +165,22 @@ pub(super) async fn run(
   let deadline = started + Duration::from_secs(DRIVER_SECONDS);
   let mut passed = true;
   let mut overloaded = false;
-  for phase in PHASES {
+  for phase in phases {
     let remaining = deadline.saturating_duration_since(Instant::now()).as_secs();
     let exploration = matches!(phase.id, "P-05" | "P-06");
     if exploration && (overloaded || remaining < phase.seconds + 100) {
+      if phase.required {
+        passed = false;
+      }
       println!("[{}] skipped: overload or recovery reserve", phase.id);
       report["phases"].as_array_mut().unwrap().push(
         json!({"id":phase.id,"skipped":true,"remaining_secs":remaining,"overload":overloaded}),
       );
+      write_report(&args.output, &report)?;
       continue;
     }
     let plan = |index| Plan {
-      suite: Suite::Acceptance,
+      suite: args.suite,
       operation: assignment(phase, index),
       expected_failure: false,
     };
@@ -216,7 +234,7 @@ pub(super) async fn run(
   }
   report["passed"] = json!(passed);
   write_report(&args.output, &report)?;
-  ensure!(passed, "single-host acceptance gates failed");
+  ensure!(passed, "single-host {:?} gates failed", args.suite);
   Ok(())
 }
 
@@ -226,6 +244,15 @@ mod tests {
 
   #[test]
   fn plan_keeps_recovery_and_both_apis() {
+    let exploration = phases(Suite::Exploration);
+    assert_eq!(
+      exploration
+        .iter()
+        .filter(|p| p.required)
+        .map(|p| p.id)
+        .collect::<Vec<_>>(),
+      ["P-03", "P-05", "P-06", "P-07"]
+    );
     assert_eq!(PHASES.iter().map(|p| p.seconds).sum::<u64>(), 480);
     assert_eq!(
       PHASES

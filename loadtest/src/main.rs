@@ -42,19 +42,22 @@ enum Task {
 }
 #[derive(Args, Clone)]
 struct Options {
-  #[arg(long, default_value="smoke",value_parser=["smoke","steady","mixed","capacity","race","sse","resilience","materials","verify","acceptance"])]
+  #[arg(long, default_value="smoke",value_parser=["smoke","steady","mixed","capacity","race","sse","resilience","materials","verify","acceptance","exploration"])]
   suite: String,
   /// Compare the single-host acceptance profile with adjusted pool and consumer limits.
   #[arg(long)]
   tuned: bool,
   #[arg(long, default_value_t=10, value_parser=clap::value_parser!(u32).range(1..=10000))]
   #[arg(default_value_if("suite", "acceptance", "500"))]
+  #[arg(default_value_if("suite", "exploration", "500"))]
   users: u32,
   #[arg(long,default_value_t=1,value_parser=clap::value_parser!(u16).range(1..=16))]
   #[arg(default_value_if("suite", "acceptance", "2"))]
+  #[arg(default_value_if("suite", "exploration", "2"))]
   apis: u16,
   #[arg(long,default_value_t=1,value_parser=clap::value_parser!(u16).range(1..=16))]
   #[arg(default_value_if("suite", "acceptance", "2"))]
+  #[arg(default_value_if("suite", "exploration", "2"))]
   workers: u16,
   #[arg(long,default_value_t=240,value_parser=clap::value_parser!(u32).range(1..=3600))]
   ready_secs: u32,
@@ -137,9 +140,16 @@ impl Options {
     Ok(throttle.then_some(if self.retry_rate_limit { 2 } else { 1 }))
   }
 
+  fn single_host(&self) -> bool {
+    matches!(self.suite.as_str(), "acceptance" | "exploration")
+  }
+
   fn validate_acceptance(&self) -> Result<()> {
-    if self.suite != "acceptance" {
-      ensure!(!self.tuned, "--tuned requires --suite acceptance");
+    if !self.single_host() {
+      ensure!(
+        !self.tuned,
+        "--tuned requires --suite acceptance or exploration"
+      );
       return Ok(());
     }
     ensure!(
@@ -166,7 +176,7 @@ impl Options {
         ]
         .iter()
         .all(Option::is_none),
-      "fixed single-host profile: use run --suite acceptance [--tuned]"
+      "fixed single-host profile: use run --suite acceptance|exploration [--tuned]"
     );
     Ok(())
   }
@@ -326,7 +336,7 @@ impl Inputs {
           ensure!(settled.success(), "publication failed");
         } else {
           cluster.observe(&mut publish, "publication")?;
-          if opts.suite == "acceptance" {
+          if opts.single_host() {
             sampler = Some(
               fixture("sample", &dir, 5)
                 .stdin(std::process::Stdio::piped())
@@ -361,13 +371,13 @@ impl Inputs {
       })();
       drop(cluster);
       let audit = audit_run(&dir, opts);
-      let qa = if opts.suite == "acceptance" || opts.retry_rate_limit {
+      let qa = if opts.single_host() || opts.retry_rate_limit {
         qa_audit::verify(&dir, opts.workers as usize)
       } else {
         Ok(())
       };
       let budget = check_budget(&dir, opts);
-      if opts.suite == "acceptance" {
+      if opts.single_host() {
         let checks = [
           ("driver", result),
           ("sampler", sampled),
@@ -381,7 +391,7 @@ impl Inputs {
           .filter_map(|(key, r)| r.is_err().then_some(*key))
           .collect();
         fs::write(
-          dir.join("acceptance.json"),
+          dir.join(format!("{}.json", opts.suite)),
           serde_json::to_vec_pretty(&json!({"failed_checks":failed}))?,
         )?;
         for (key, r) in &checks {
@@ -391,7 +401,8 @@ impl Inputs {
         }
         ensure!(
           failed.is_empty(),
-          "single-host acceptance failed: {}",
+          "single-host {} failed: {}",
+          opts.suite,
           failed.join(", ")
         );
         return Ok(());
@@ -425,7 +436,7 @@ impl Inputs {
 }
 
 fn check_budget(dir: &Path, opts: &Options) -> Result<()> {
-  if opts.suite == "acceptance" {
+  if opts.single_host() {
     let elapsed = dir
       .join("measurement.start")
       .metadata()?
@@ -474,7 +485,7 @@ fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
   let accounted = prepared == 0 && !reserved;
   let throttling = opts.rate_limit_attempts()?.is_some();
   let timeouts = matches!(opts.fault, Fault::MidStream | Fault::GenerationTimeout);
-  let checked = (accounted && (opts.suite == "acceptance" || timeouts || throttling))
+  let checked = (accounted && (opts.single_host() || timeouts || throttling))
     .then(|| quota::verify(dir, opts.fault, opts.retry_rate_limit))
     .transpose();
   let verified = checked.as_ref().ok().copied().flatten();
@@ -643,6 +654,8 @@ mod tests {
     for flags in [
       &["--suite", "acceptance"][..],
       &["--suite", "acceptance", "--tuned"],
+      &["--suite", "exploration"],
+      &["--suite", "exploration", "--tuned"],
     ] {
       let opts = run_options(flags);
       assert!(opts.validate_acceptance().is_ok());
@@ -663,6 +676,11 @@ mod tests {
       );
     }
     assert!(run_options(&["--tuned"]).validate_acceptance().is_err());
+    assert!(
+      run_options(&["--suite", "exploration", "--replay-speed", "0"])
+        .validate_acceptance()
+        .is_err()
+    );
   }
 
   #[test]

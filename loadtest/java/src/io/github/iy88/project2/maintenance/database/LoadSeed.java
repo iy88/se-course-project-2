@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
@@ -71,10 +70,12 @@ public final class LoadSeed {
             UUID id = jdbc.queryForObject("SELECT id FROM public.account WHERE email_normalized = ?", UUID.class, email);
             students.add(Map.of("id", id.toString(), "email", email, "password", credentials.getFirst().password()));
         }
+        var catalog = DemoCourseCatalog.read();
+        var titles = DemoCourseCatalog.KEYS.stream().map(key -> catalog.get(key).course().name()).toList();
         var path = Files.createFile(directory.resolve("accounts.json"),
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
         Files.writeString(path, JSON.writeValueAsString(Map.of("version", 1, "accounts", students,
-                "search_terms", List.of("概率论基础", "计算机视觉", "软件工程", "随机过程", "机器学习"))));
+                "search_terms", titles)));
     }
 
     private void observe(boolean drain, int seconds) throws Exception {

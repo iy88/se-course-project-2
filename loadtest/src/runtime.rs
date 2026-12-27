@@ -43,7 +43,7 @@ pub fn java(class: &str) -> Command {
 }
 
 pub fn profile(opts: &Options) -> Option<std::collections::BTreeMap<&'static str, u32>> {
-  if opts.suite != "acceptance" {
+  if !opts.single_host() {
     return None;
   }
   let (api, worker, consumers, reads) = if opts.tuned {
@@ -457,7 +457,7 @@ fn run_stage(
       return Ok(());
     }
     let health = interrupt_point().and_then(|_| {
-      if opts.suite == "acceptance" {
+      if opts.single_host() {
         cluster.track_budget(dir)?;
       }
       cluster.healthy()
