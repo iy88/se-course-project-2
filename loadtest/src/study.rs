@@ -27,6 +27,10 @@ pub fn verify(dir: &Path, opts: &crate::Options) -> Result<()> {
     for key in [
       "MODEL_TOKENS_PER_MINUTE",
       "MODEL_MAX_INFLIGHT",
+      "MODEL_CONNECT_TIMEOUT_MS",
+      "MODEL_FIRST_RESPONSE_TIMEOUT_MS",
+      "MODEL_STREAM_IDLE_TIMEOUT_MS",
+      "MODEL_EXECUTION_LEASE_MS",
       "RERANK_REQUESTS_PER_MINUTE",
       "RERANK_TOKENS_PER_MINUTE",
       "RERANK_MAX_INFLIGHT",
