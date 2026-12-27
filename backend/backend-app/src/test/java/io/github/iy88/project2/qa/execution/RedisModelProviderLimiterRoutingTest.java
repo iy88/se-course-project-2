@@ -60,12 +60,13 @@ class RedisModelProviderLimiterRoutingTest {
         limiter.acquire(modelB);
         redis.keys.clear();
 
-        limiter.release(permitA.permitRef());
+        limiter.release(permitA);
         assertThat(redis.keys).hasSize(1);
         assertThat(redis.keys.getFirst()).containsExactly(keysA[1], keysA[2], keysA[0],
                 keysA[0] + ":estimates");
         int afterRelease = redis.keys.size();
-        limiter.release(UUID.randomUUID().toString());
+        limiter.release(ModelProviderLimiter.Permit.of(permitA.permitId(), "unknown", NOW,
+                NOW.plusSeconds(1), NOW.plusSeconds(2)));
         assertThat(redis.keys).hasSize(afterRelease);
     }
 

@@ -34,17 +34,6 @@ public final class QaModelCallService implements QaModelCalls {
     private final Duration progressLimit;
 
     public QaModelCallService(ModelAttemptStore attempts, ModelBudgetPort budget, ModelProviderLimiter limiter,
-            String quotaGroup, Clock clock) {
-        this(attempts, budget, limiter, quotaGroup, clock, Duration.ofSeconds(60));
-    }
-
-    public QaModelCallService(ModelAttemptStore attempts, ModelBudgetPort budget, ModelProviderLimiter limiter,
-            String quotaGroup, Clock clock, Duration recoveryGrace) {
-        this(attempts, budget, limiter, quotaGroup, clock, recoveryGrace, Duration.ofSeconds(60),
-                Duration.ofMinutes(3));
-    }
-
-    public QaModelCallService(ModelAttemptStore attempts, ModelBudgetPort budget, ModelProviderLimiter limiter,
             String quotaGroup, Clock clock, Duration recoveryGrace, Duration executionLease, Duration progressLimit) {
         this.executionLease = Objects.requireNonNull(executionLease);
         this.progressLimit = Objects.requireNonNull(progressLimit);
@@ -157,7 +146,7 @@ public final class QaModelCallService implements QaModelCalls {
             Instant sendBefore, boolean streamingTask, ModelDispatchTiming timing) {
         var authorizationRequest = new ModelBudgetPort.AuthorizationRequest(call.callId(), call.actor(),
                 call.provider(), call.model(), call.operation(), call.purpose(), call.pricingVersion(),
-                call.estimatedTokens(), call.rates().estimate(Math.max(1L, call.estimatedTokens())),
+                call.estimatedTokens(), call.rates().estimate(call.estimatedTokens()),
                 call.deadline(), permit.permitRef(), permit.expiresAt(), sendBefore);
         var prepared = new ModelAttemptStore.PreparedCall(call.callId(), call.taskId(), call.itemId(),
                 call.answerVersionId(), call.executionEpoch(), call.provider(), call.model(), call.operation(),

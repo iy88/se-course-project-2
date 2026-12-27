@@ -13,6 +13,7 @@ import io.github.iy88.project2.contracts.course.EvidenceSearchPort.Channel;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelHit;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.ChannelResults;
 import io.github.iy88.project2.contracts.course.EvidenceSearchPort.RankedChannel;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts;
 import io.github.iy88.project2.contracts.course.MaterialSourcePorts.CitationSource;
@@ -402,9 +403,11 @@ final class GenerationWorkerChainFixture {
             callCount.incrementAndGet();
             ProviderReply reply;
             try {
+                Instant sentAt = Instant.now();
                 ProviderInvocation invocation = new ProviderInvocation(call.callId(), call.taskId(),
                         call.itemId(), call.answerVersionId(), call.provider(), call.model(),
-                        call.operation(), call.purpose(), Instant.now(), call.deadline(), () -> { });
+                        call.operation(), call.purpose(), sentAt, call.deadline(), () -> { }, () -> { },
+                        new ModelDispatchTiming(call.purpose(), sentAt, sentAt));
                 reply = callback.invoke(invocation);
             } catch (Exception failure) {
                 reply = ProviderReply.unknown("MODEL_PROVIDER_RESULT_UNKNOWN");

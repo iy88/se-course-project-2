@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.security.access.AccessLevel;
 import io.github.iy88.project2.course.contracts.model.GenerationProvider;
@@ -469,7 +470,8 @@ class QaModelCallGatewayTest {
             try {
                 ProviderInvocation invocation = new ProviderInvocation(call.callId(), call.taskId(),
                         call.itemId(), call.answerVersionId(), call.provider(), call.model(), call.operation(),
-                        call.purpose(), NOW, call.deadline(), () -> { });
+                        call.purpose(), NOW, call.deadline(), () -> { }, () -> { },
+                        new ModelDispatchTiming(call.purpose(), NOW, NOW));
                 invocations.add(invocation);
                 reply = callback.invoke(invocation);
             } catch (Exception failure) {

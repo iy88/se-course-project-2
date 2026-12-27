@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.contracts.course.ModelDispatchTiming;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.core.async.transaction.TransactionRunner;
 import io.github.iy88.project2.core.security.access.AccessLevel;
@@ -1019,7 +1020,8 @@ class QaModelCallGatewayTraceTest {
                             if (sendGuardFailure != null) {
                                 throw sendGuardFailure;
                             }
-                        });
+                        }, () -> { },
+                        new ModelDispatchTiming(call.purpose(), NOW, NOW));
                 invocations.add(invocation);
                 reply = callback.invoke(invocation);
             } catch (Exception failure) {

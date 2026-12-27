@@ -26,6 +26,7 @@ import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -270,7 +271,8 @@ class RedisModelProviderLimiterIT {
         var actor = ModelBudgetPort.Actor.account(accountId);
         var one = recovered(firstConnection, "qa", 60_000, 100, 4, 30_000);
         var two = limiter(secondConnection, "qa", 60_000, 100, 4, 30_000);
-        var service = new QaModelCallService(store, budget, one, "qa", Clock.systemUTC());
+        var service = new QaModelCallService(store, budget, one, "qa", Clock.systemUTC(),
+                Duration.ofSeconds(60), Duration.ofSeconds(60), Duration.ofMinutes(3));
         when(store.prepareAuthorized(any(), any(), eq(budget))).thenAnswer(invocation -> {
             ModelBudgetPort.AuthorizationRequest request = invocation.getArgument(1);
             return new ModelBudgetPort.Authorization(id, ModelBudgetPort.BudgetMode.STUDENT_OR_TEACHER,
@@ -496,8 +498,8 @@ class RedisModelProviderLimiterIT {
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("20");
         assertThat(firstConnection.sync().zcard(first.inflightKey("dashscope", "qwen"))).isEqualTo(1L);
 
-        first.release(winner.permitRef());
-        first.release(winner.permitRef());
+        first.release(winner);
+        first.release(winner);
         assertThat(firstConnection.sync().zcard(first.inflightKey("dashscope", "qwen"))).isZero();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("20");
@@ -513,7 +515,7 @@ class RedisModelProviderLimiterIT {
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("50");
         assertThat(firstConnection.sync().zcard(first.inflightKey("dashscope", "qwen"))).isEqualTo(1L);
-        first.release(next.permitRef());
+        first.release(next);
     }
 
     @Test
@@ -718,7 +720,8 @@ class RedisModelProviderLimiterIT {
                 ModelUsagePort.Purpose.QA_GENERATION, 1)), DenialReason.UNAVAILABLE);
         assertThat(unavailable.verify(Permit.of(UUID.randomUUID(), "it-closed", Instant.now(),
                 Instant.now().plusSeconds(1), Instant.now().plusSeconds(2)), Instant.now())).isFalse();
-        unavailable.release(UUID.randomUUID().toString());
+        unavailable.release(Permit.of(UUID.randomUUID(), "it-closed", Instant.now(),
+                Instant.now().plusSeconds(1), Instant.now().plusSeconds(2)));
     }
 
     @Test
@@ -728,7 +731,7 @@ class RedisModelProviderLimiterIT {
         var limiter = recovered(firstConnection, group, 1, 100, 5, 1000);
         var first = (Permit) limiter.acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
                 ModelUsagePort.Purpose.QA_GENERATION, 5));
-        limiter.release(first.permitRef());
+        limiter.release(first);
         long currentMinute = redisNowMillis(firstConnection) / 60_000;
         firstConnection.sync().hset(limiter.budgetKey("dashscope", "qwen"), "minute", Long.toString(currentMinute - 1));
         var next = (Permit) limiter(secondConnection, group, 1, 100, 5, 1000).acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
@@ -770,8 +773,8 @@ class RedisModelProviderLimiterIT {
         var permitB2 = (ModelProviderLimiter.Permit) second.acquire(request(group, UUID.randomUUID(), "dashscope",
                 "rerank", ModelUsagePort.Purpose.QA_RERANK, 30));
         assertThat(permitB2.permitId()).isNotNull();
-        first.release(permitA.permitRef());
-        second.release(permitB.permitRef());
-        second.release(permitB2.permitRef());
+        first.release(permitA);
+        second.release(permitB);
+        second.release(permitB2);
     }
 }

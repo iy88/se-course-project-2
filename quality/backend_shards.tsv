@@ -165,6 +165,7 @@ course	surefire	io.github.iy88.project2.course.CourseTaxonomyMaintainerTest	unit
 course-contracts	surefire	io.github.iy88.project2.contracts.course.IndexMessageCodecTest	unit	-	0.659	10	0
 course-contracts	surefire	io.github.iy88.project2.contracts.course.MaterialIndexMessageCodecTest	unit	-	1.778	3	0
 course-contracts	surefire	io.github.iy88.project2.contracts.course.ModelCostingTest	unit	-	0.227	5	0
+course-contracts	surefire	io.github.iy88.project2.contracts.course.ModelDispatchTimingTest	unit	-	0.019	2	0
 course-contracts	surefire	io.github.iy88.project2.contracts.model.ModelTaskStatusContractTest	unit	-	0.039	1	0
 course-contracts	surefire	io.github.iy88.project2.course.contracts.model.GenerationProviderContractFreezeTest	unit	-	0.026	2	0
 feedback	surefire	io.github.iy88.project2.feedback.FeedbackDomainTest	unit	-	0.145	4	0
@@ -211,7 +212,7 @@ model	surefire	io.github.iy88.project2.model.JpaAnswerUsageReaderTest	unit	-	4.2
 model	surefire	io.github.iy88.project2.model.ModelTaskFenceAndStatusTest	unit	-	0.023	3	0
 model	surefire	io.github.iy88.project2.model.ModelTaskServiceTest	unit	-	0.518	3	0
 model	surefire	io.github.iy88.project2.model.QaModelCallServiceTest	unit	-	0.339	17	0
-model	surefire	io.github.iy88.project2.model.SlidingWindowModelProviderLimiterTest	unit	-	0.085	2	0
+model	surefire	io.github.iy88.project2.model.SlidingWindowModelProviderLimiterTest	unit	-	0.004	3	0
 model	surefire	io.github.iy88.project2.model.TaskModelCallsTest	unit	-	0.173	4	0
 notification	surefire	io.github.iy88.project2.notification.NotificationEventCatalogTest	unit	-	0.019	3	0
 notification	surefire	io.github.iy88.project2.notification.NotificationInboxServiceTest	unit	-	0.146	7	0

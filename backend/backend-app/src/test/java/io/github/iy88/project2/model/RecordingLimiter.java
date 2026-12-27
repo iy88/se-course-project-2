@@ -46,12 +46,17 @@ final class RecordingLimiter implements ModelProviderLimiter {
     }
 
     @Override
-    public void release(Permit permit) {
-        release(permit.permitRef());
+    public Decision acquireWhenReady(PermitRequest request) {
+        return acquire(request);
     }
 
     @Override
-    public void release(String permitRef) {
-        released.add(permitRef);
+    public boolean renew(Permit permit) {
+        return clock.instant().isBefore(permit.expiresAt());
+    }
+
+    @Override
+    public void release(Permit permit, Long actualTokens, boolean throttled) {
+        released.add(permit.permitRef());
     }
 }

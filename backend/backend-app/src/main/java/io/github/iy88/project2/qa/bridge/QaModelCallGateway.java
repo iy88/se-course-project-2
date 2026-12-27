@@ -333,7 +333,7 @@ public final class QaModelCallGateway {
                 context.executionEpoch(), context.answerVersionId(), context.requestId(), CALLER,
                 context.generationId().toString(), stage, provider.provider(), model, operation,
                 purpose, ModelBudgetPort.Actor.account(context.actorId()),
-                settings.pricingVersion(), rates, Math.max(1L, estimatedTokens), deadline,
+                settings.pricingVersion(), rates, estimatedTokens, deadline,
                 requestKey, inputCount, null);
     }
 

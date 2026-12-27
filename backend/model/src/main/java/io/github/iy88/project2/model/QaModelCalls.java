@@ -37,8 +37,8 @@ public interface QaModelCalls {
                     || operation == null || purpose == null || actor == null || rates == null || deadline == null) {
                 throw new IllegalArgumentException("QA model call fields are invalid");
             }
-            if (estimatedTokens < -1) {
-                throw new IllegalArgumentException("Estimated tokens must not be negative");
+            if (estimatedTokens < 1) {
+                throw new IllegalArgumentException("Estimated tokens must be positive");
             }
             if (taskId != null && executionEpoch < 0) {
                 throw new IllegalArgumentException("Execution epoch must not be negative");
@@ -66,11 +66,10 @@ public interface QaModelCalls {
     record ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
             String model, ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, Instant sentAt,
             Instant sendBefore, Runnable sendGuard, Runnable progressGuard, ModelDispatchTiming timing) {
-        public ProviderInvocation(UUID callId, UUID taskId, UUID itemId, UUID answerVersionId, String provider,
-                String model, ModelUsagePort.Operation operation, ModelUsagePort.Purpose purpose, Instant sentAt,
-                Instant sendBefore, Runnable sendGuard) {
-            this(callId, taskId, itemId, answerVersionId, provider, model, operation, purpose, sentAt, sendBefore,
-                    sendGuard, () -> { }, new ModelDispatchTiming(purpose, sentAt, sentAt));
+        public ProviderInvocation {
+            java.util.Objects.requireNonNull(sendGuard);
+            java.util.Objects.requireNonNull(progressGuard);
+            java.util.Objects.requireNonNull(timing);
         }
 
         public void progress() {

@@ -155,7 +155,7 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
                 if (decision instanceof Permit) {
                     granted = true;
                     count(purpose + ".granted", 1);
-                    count(purpose + ".estimated_tokens", Math.max(1L, request.estimatedTokens()));
+                    count(purpose + ".estimated_tokens", request.estimatedTokens());
                     return decision;
                 }
                 Denied denied = (Denied) decision;
@@ -237,7 +237,7 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
             return new Denied(DenialReason.UNAVAILABLE, null);
         }
         Keys keys = keysForGroup(effectiveGroup);
-        long tokens = Math.max(1L, request.estimatedTokens());
+        long tokens = request.estimatedTokens();
         try {
             String[] args = {callIdRef, Long.toString(tokens), queued ? request.purpose().name() : "",
                     Long.toString(limits.tokensPerMinute()), Integer.toString(limits.maxInFlight()),
@@ -304,24 +304,6 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
     }
 
     @Override
-    public void release(String permitRef) {
-        if (permitRef == null) {
-            return;
-        }
-        String effectiveGroup = permitGroups.remove(permitRef);
-        if (effectiveGroup == null) {
-            releaseFromKnownGroup(permitRef);
-            return;
-        }
-        releaseInGroup(effectiveGroup, permitRef);
-    }
-
-    @Override
-    public void release(Permit permit) {
-        release(permit, null, false);
-    }
-
-    @Override
     public void release(Permit permit, Long actualTokens, boolean throttled) {
         if (permit == null) {
             return;
@@ -329,27 +311,8 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         if (!groupLimits.containsKey(permit.quotaGroup())) {
             return;
         }
-        permitGroups.remove(permit.permitRef());
+        permitGroups.remove(permit.permitRef(), permit.quotaGroup());
         releaseInGroup(permit.quotaGroup(), permit.permitRef(), actualTokens, throttled);
-    }
-
-    private void releaseFromKnownGroup(String permitRef) {
-        for (String effectiveGroup : groupLimits.keySet()) {
-            Keys keys = keysForGroup(effectiveGroup);
-            try {
-                if (redis.zscore(keys.inflightKey(), permitRef) != null) {
-                    releaseInGroup(effectiveGroup, permitRef);
-                    return;
-                }
-            } catch (RuntimeException unavailable) {
-                LOG.debug("Model provider permit release was not confirmed; the permit expires by TTL");
-                return;
-            }
-        }
-    }
-
-    private void releaseInGroup(String effectiveGroup, String permitRef) {
-        releaseInGroup(effectiveGroup, permitRef, null, false);
     }
 
     private void releaseInGroup(String effectiveGroup, String permitRef, Long actualTokens, boolean throttled) {

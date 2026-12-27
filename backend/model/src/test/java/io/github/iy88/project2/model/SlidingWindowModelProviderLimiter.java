@@ -15,12 +15,11 @@ import java.util.Objects;
  * Each provider/model pair has its own bucket so draining one model never consumes another model.
  * Deployments use the shared Redis limiter with the same routing key convention.
  */
-public final class SlidingWindowModelProviderLimiter implements ModelProviderLimiter {
+final class SlidingWindowModelProviderLimiter implements ModelProviderLimiter {
     private static final Duration WINDOW = Duration.ofMinutes(1);
 
     private final Clock clock;
     private final String quotaGroup;
-    private final int requestsPerMinute;
     private final long tokensPerMinute;
     private final int maxInFlight;
     private final Duration callTimeout;
@@ -28,13 +27,13 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
     private final Map<String, GroupState> groups = new HashMap<>();
     private final Map<String, String> permitGroups = new HashMap<>();
 
-    public SlidingWindowModelProviderLimiter(Clock clock, String quotaGroup, int requestsPerMinute,
+    public SlidingWindowModelProviderLimiter(Clock clock, String quotaGroup,
             long tokensPerMinute, int maxInFlight, Duration callTimeout, Duration sendWindow) {
         this.clock = Objects.requireNonNull(clock);
         if (quotaGroup == null || quotaGroup.isBlank()) {
             throw new IllegalArgumentException("Quota group is required");
         }
-        if (requestsPerMinute < 1 || tokensPerMinute < 1 || maxInFlight < 1) {
+        if (tokensPerMinute < 1 || maxInFlight < 1) {
             throw new IllegalArgumentException("Provider limits must be positive");
         }
         if (callTimeout == null || callTimeout.isNegative() || callTimeout.isZero()
@@ -42,11 +41,15 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
             throw new IllegalArgumentException("Provider permit durations must be positive");
         }
         this.quotaGroup = quotaGroup;
-        this.requestsPerMinute = requestsPerMinute;
         this.tokensPerMinute = tokensPerMinute;
         this.maxInFlight = maxInFlight;
         this.callTimeout = callTimeout;
         this.sendWindow = sendWindow;
+    }
+
+    @Override
+    public Decision acquireWhenReady(PermitRequest request) {
+        return acquire(request);
     }
 
     @Override
@@ -74,12 +77,9 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
             return new Denied(DenialReason.IN_FLIGHT, retryAt);
         }
         long usedTokens = group.window.stream().mapToLong(Entry::tokens).sum();
-        long requested = Math.max(1L, request.estimatedTokens());
+        long requested = request.estimatedTokens();
         Instant windowEnd = group.window.isEmpty() ? now.plus(WINDOW)
                 : group.window.peekFirst().at().plus(WINDOW);
-        if (group.window.size() >= requestsPerMinute) {
-            return new Denied(DenialReason.REQUEST_LIMIT, windowEnd);
-        }
         if (usedTokens + requested > tokensPerMinute) {
             return new Denied(DenialReason.TOKEN_LIMIT, windowEnd);
         }
@@ -127,34 +127,14 @@ public final class SlidingWindowModelProviderLimiter implements ModelProviderLim
     }
 
     @Override
-    public synchronized void release(String permitRef) {
-        if (permitRef == null) {
-            return;
-        }
-        String groupKey = permitGroups.remove(permitRef);
-        if (groupKey == null) {
-            return;
-        }
-        GroupState group = groups.get(groupKey);
-        if (group != null) {
-            group.active.remove(permitRef);
-        }
-    }
-
-    @Override
-    public synchronized void release(Permit permit) {
-        if (permit == null) {
-            return;
-        }
+    public synchronized void release(Permit permit, Long actualTokens, boolean throttled) {
         if (isOwnedGroup(permit.quotaGroup())) {
             permitGroups.remove(permit.permitRef(), permit.quotaGroup());
             GroupState group = groups.get(permit.quotaGroup());
             if (group != null) {
                 group.active.remove(permit.permitRef());
             }
-            return;
         }
-        release(permit.permitRef());
     }
 
     public synchronized int activeCount() {

@@ -367,7 +367,8 @@ class ModelAttemptPersistenceIT {
                 request -> ModelCosting.GENERATION, "pricing-v1", clock);
         budget.bootstrapPolicy(new QuotaPolicySettings(BigDecimal.TEN, BigDecimal.ONE, "pricing-v1"));
         var calls = new QaModelCallService(context.getBean(ModelAttemptStore.class), budget,
-                context.getBean(RecordingLimiter.class), "qa-test", clock);
+                context.getBean(RecordingLimiter.class), "qa-test", clock,
+                Duration.ofSeconds(60), Duration.ofSeconds(60), Duration.ofMinutes(3));
         var partial = new ModelBudgetPort.Usage(99L, 1L, 100L, null, null, null);
         verifyTimeout(calls, budget, ModelBudgetPort.Usage.EMPTY, null, "RELEASED", "UNKNOWN", "0");
         verifyTimeout(calls, budget, partial, null, "SETTLED", "ACTUAL", "0.000100");
@@ -384,7 +385,8 @@ class ModelAttemptPersistenceIT {
                 request -> ModelCosting.GENERATION, "pricing-v1", clock);
         budget.bootstrapPolicy(new QuotaPolicySettings(BigDecimal.TEN, BigDecimal.ONE, "pricing-v1"));
         var calls = new QaModelCallService(context.getBean(ModelAttemptStore.class), budget,
-                context.getBean(RecordingLimiter.class), "qa-test", clock);
+                context.getBean(RecordingLimiter.class), "qa-test", clock,
+                Duration.ofSeconds(60), Duration.ofSeconds(60), Duration.ofMinutes(3));
         for (boolean expired : List.of(false, true)) {
             clock.reset(BASE);
             var stage = studentStage();
@@ -1055,7 +1057,8 @@ class ModelAttemptPersistenceIT {
         @Bean
         QaModelCallService qaModelCallService(ModelAttemptStore attempts, RecordingBudget budget,
                 RecordingLimiter limiter, Clock clock) {
-            return new QaModelCallService(attempts, budget, limiter, "qa-test", clock, Duration.ofSeconds(60));
+            return new QaModelCallService(attempts, budget, limiter, "qa-test", clock,
+                    Duration.ofSeconds(60), Duration.ofSeconds(60), Duration.ofMinutes(3));
         }
 
         @Bean
