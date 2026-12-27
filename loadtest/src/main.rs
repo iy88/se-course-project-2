@@ -47,6 +47,9 @@ struct Options {
   /// Compare the single-host acceptance profile with adjusted pool and consumer limits.
   #[arg(long)]
   tuned: bool,
+  /// Diagnostic replay only: raise provider and embedding admission limits.
+  #[arg(long)]
+  relax_model_limits: bool,
   #[arg(long, default_value_t=10, value_parser=clap::value_parser!(u32).range(1..=10000))]
   #[arg(default_value_if("suite", "acceptance", "500"))]
   #[arg(default_value_if("suite", "exploration", "500"))]
@@ -181,7 +184,7 @@ impl Options {
         ]
         .iter()
         .all(Option::is_none),
-      "fixed single-host profile: use run --suite acceptance|exploration [--tuned]"
+      "fixed single-host profile: use run --suite acceptance|exploration [--tuned] [--relax-model-limits]"
     );
     Ok(())
   }
@@ -316,6 +319,9 @@ impl Inputs {
     let _lease = lease(&dir)?;
     let id = dir.file_name().unwrap().to_string_lossy();
     println!("Run {id} — reports in {}", dir.display());
+    if opts.relax_model_limits {
+      println!("[diagnostic] relaxed offline model limits, excluded from baseline acceptance");
+    }
     let start = Instant::now();
     let result = (|| {
       interrupt_point()?;
@@ -329,6 +335,7 @@ impl Inputs {
         serde_json::to_vec_pretty(&json!({
             "run_id":id,"suite":opts.suite,"users":opts.users,"seeded_accounts":accounts,"apis":opts.apis,
             "acceptance_profile":runtime::profile(opts),
+            "model_limit_overrides":runtime::model_limit_overrides(opts),
             "rate_limit_attempts":rate_limit_attempts,
             "workers":opts.workers,"scheduler":1,"seed_ms":seed_ms,
             "network_memory_mb":opts.network_memory_mb,
@@ -697,6 +704,61 @@ mod tests {
       run_options(&["--suite", "exploration", "--replay-speed", "0"])
         .validate_acceptance()
         .is_err()
+    );
+  }
+
+  #[test]
+  fn relaxed_replay_changes_only_the_six_provider_limits() {
+    for args in [
+      &["--suite", "acceptance"][..],
+      &["--suite", "acceptance", "--tuned"],
+      &["--suite", "exploration"],
+      &["--suite", "exploration", "--tuned"],
+      &["--suite", "mixed"],
+      &["--suite", "capacity", "--operation", "qa"],
+      &["--suite", "resilience", "--fault", "rate-limit"],
+    ] {
+      let plain = run_options(args);
+      assert!(runtime::model_limit_overrides(&plain).is_none());
+      let relaxed = run_options(&[args, &["--relax-model-limits"]].concat());
+      relaxed.validate_acceptance().unwrap();
+      let overrides = runtime::model_limit_overrides(&relaxed).unwrap();
+      assert_eq!(overrides.len(), 6);
+      assert_eq!(overrides["MODEL_REQUESTS_PER_MINUTE"], 1_000_000);
+      assert_eq!(overrides["MODEL_TOKENS_PER_MINUTE"], 1_000_000_000_000);
+      assert_eq!(overrides["MODEL_MAX_INFLIGHT"], 100_000);
+      assert_eq!(overrides["EMBEDDING_REQUESTS_PER_MINUTE"], 1_000_000);
+      assert_eq!(
+        overrides["EMBEDDING_INPUT_UNITS_PER_MINUTE"],
+        1_000_000_000_000
+      );
+      assert_eq!(overrides["EMBEDDING_MAX_IN_FLIGHT"], 100_000);
+      for role in ["api", "worker", "scheduler"] {
+        let mut expected = runtime::replay_application(&plain, role).unwrap();
+        for (key, value) in &overrides {
+          expected.env(key, value.to_string());
+        }
+        let actual = runtime::replay_application(&relaxed, role).unwrap();
+        assert!(expected.get_args().eq(actual.get_args()));
+        assert!(expected.get_envs().eq(actual.get_envs()));
+      }
+      let expected = runtime::profile(&plain).map(|mut limits| {
+        limits.extend(overrides);
+        limits
+      });
+      assert_eq!(runtime::profile(&relaxed), expected);
+    }
+    assert!(Cli::try_parse_from(["cli", "record", "--relax-model-limits"]).is_err());
+    assert!(
+      run_options(&[
+        "--suite",
+        "acceptance",
+        "--relax-model-limits",
+        "--replay-speed",
+        "0"
+      ])
+      .validate_acceptance()
+      .is_err()
     );
   }
 

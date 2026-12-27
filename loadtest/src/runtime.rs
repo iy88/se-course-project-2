@@ -42,7 +42,24 @@ pub fn java(class: &str) -> Command {
   jvm(class, None)
 }
 
-pub fn profile(opts: &Options) -> Option<std::collections::BTreeMap<&'static str, u32>> {
+type Limits = std::collections::BTreeMap<&'static str, u64>;
+
+// Only the replay application receives these overrides. Keep the real Redis
+// admission, pacing, per-account budgets and the recorded model latency.
+pub fn model_limit_overrides(opts: &Options) -> Option<Limits> {
+  opts.relax_model_limits.then(|| {
+    Limits::from([
+      ("MODEL_REQUESTS_PER_MINUTE", 1_000_000),
+      ("MODEL_TOKENS_PER_MINUTE", 1_000_000_000_000),
+      ("MODEL_MAX_INFLIGHT", 100_000),
+      ("EMBEDDING_REQUESTS_PER_MINUTE", 1_000_000),
+      ("EMBEDDING_INPUT_UNITS_PER_MINUTE", 1_000_000_000_000),
+      ("EMBEDDING_MAX_IN_FLIGHT", 100_000),
+    ])
+  })
+}
+
+pub fn profile(opts: &Options) -> Option<Limits> {
   if !opts.single_host() {
     return None;
   }
@@ -51,7 +68,7 @@ pub fn profile(opts: &Options) -> Option<std::collections::BTreeMap<&'static str
   } else {
     (16, 22, 1, 2)
   };
-  Some(std::collections::BTreeMap::from([
+  let mut limits = Limits::from([
     // A single loopback client prepares all accounts before measurement.
     ("ACCOUNT_ENTRY_IP_LIMIT", 500),
     ("ACCOUNT_LOGIN_IP_LIMIT", 500),
@@ -69,7 +86,27 @@ pub fn profile(opts: &Options) -> Option<std::collections::BTreeMap<&'static str
     ("MODEL_REQUESTS_PER_MINUTE", 60),
     ("MODEL_TOKENS_PER_MINUTE", 5000000),
     ("MODEL_MAX_INFLIGHT", 4),
-  ]))
+  ]);
+  if let Some(overrides) = model_limit_overrides(opts) {
+    limits.extend(overrides);
+  }
+  Some(limits)
+}
+
+pub fn replay_application(opts: &Options, role: &str) -> Result<Command> {
+  let mut cmd = jvm(
+    "io.github.iy88.project2.LoadTestApplication",
+    opts.single_host().then_some(role),
+  );
+  if let Some(attempts) = opts.rate_limit_attempts()? {
+    cmd.env("MODEL_MAX_ATTEMPTS", attempts.to_string());
+  }
+  if let Some(limits) = profile(opts).or_else(|| model_limit_overrides(opts)) {
+    for (key, value) in limits {
+      cmd.env(key, value.to_string());
+    }
+  }
+  Ok(cmd)
 }
 
 fn jvm(class: &str, role: Option<&str>) -> Command {
@@ -152,19 +189,7 @@ impl Cluster {
         let socket = ports.next().unwrap();
         let port = socket.local_addr()?.port();
         let name = format!("{role}-{index}");
-        let limits = profile(opts);
-        let mut cmd = jvm(
-          "io.github.iy88.project2.LoadTestApplication",
-          limits.as_ref().map(|_| role),
-        );
-        if let Some(attempts) = opts.rate_limit_attempts()? {
-          cmd.env("MODEL_MAX_ATTEMPTS", attempts.to_string());
-        }
-        if let Some(limits) = limits {
-          for (key, value) in limits {
-            cmd.env(key, value.to_string());
-          }
-        }
+        let mut cmd = replay_application(opts, role)?;
         cmd
           .env("APP_BACKEND_PORT", port.to_string())
           .env("APP_ROLE", role)
