@@ -593,6 +593,22 @@ class QaFlowIT {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"COMPLETED", "FAILED"})
+    void followUpUsingStreamTerminalRevisionIsCurrent(String state) {
+        UUID session = createDirect(fixture.service).sessionId();
+        var first = ask(session, "解释低通滤波", null, "0");
+        var events = new QaPageStreamFixture(fixture);
+        try (var stream = events.subscribe(OWNER, session)) {
+            stream.drain();
+            String revision = events.finishAndReadRevision(stream, first.answerVersionId(), state);
+            assertThat(revision).isEqualTo(fixture.service.getSession(OWNER, session, null).historyRevision());
+            var followUp = ask(session, "请举个例子", first.answerVersionId(), revision);
+            assertThat(followUp.sync()).isEqualTo("CURRENT");
+            assertThat(followUp.snapshot()).isNull();
+        }
+    }
+
     @Test
     void completesAnswerAndAppendsStalePathAskWithRefresh() {
         QaSessionService service = fixture.service;

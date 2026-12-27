@@ -113,7 +113,7 @@ class StreamWriterTerminalAdapterTest {
         assertThat(credential.getValue().taskId()).isEqualTo(task);
         assertThat(credential.getValue().finalBatchNo()).isZero();
         assertThat(terminal.getValue().state()).isEqualTo("COMPLETED");
-        assertThat(terminal.getValue().historyRevision()).isEqualTo("7");
+        assertThat(terminal.getValue().historyRevision()).isNull();
         assertThat(terminal.getValue().queryTokenUsage()).isEqualTo(QaViews.QueryTokenUsage.unknown());
     }
 

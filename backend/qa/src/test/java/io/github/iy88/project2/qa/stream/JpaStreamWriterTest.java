@@ -101,8 +101,9 @@ class JpaStreamWriterTest {
                         failure -> assertThat(failure.code()).isEqualTo(StreamException.Code.BATCH_GAP));
         assertThat(events.types).hasSize(2);
 
-        var terminal = StreamEvents.Terminal.completed(answerId, "3", List.of(),
+        var terminal = StreamEvents.Terminal.completed(answerId, List.of(),
                 QaViews.QueryTokenUsage.unknown(), QaViews.ContextUsage.unavailable());
+        when(mutation.completeInTx(generationId, answerId, "COMPLETED", null, NOW)).thenReturn(4L);
         var terminalCredential = new StreamTerminalCredential(generationId, answerId, UUID.randomUUID(), attemptId, 1, 2);
         var terminalResult = writer.terminal(credentials(3, "terminal-hash"), terminal, terminalCredential);
         assertThat(terminalResult).isEqualTo(new StreamWriter.WriteResult(3, 3, 2, false));
@@ -112,6 +113,7 @@ class JpaStreamWriterTest {
         assertThat(output.rows.get(answerId).thinking).isNull();
         assertThat(events.types).containsExactly(StreamEvents.SOURCES, StreamEvents.DELTA,
                 StreamEvents.COMPLETED);
+        assertThat(events.lastTerminal.historyRevision()).isEqualTo("4");
         verify(mutation).completeInTx(eq(generationId), eq(answerId), eq("COMPLETED"), isNull(), eq(NOW));
 
         // A repeated terminal from the committed stream is a duplicate no-op.
@@ -128,9 +130,11 @@ class JpaStreamWriterTest {
         writer.delta(credentials(1, "hash-think"), new StreamEvents.Delta(answerId, StreamEvents.CHANNEL_THINKING, "思考前缀"));
         writer.delta(credentials(2, "hash-content"), new StreamEvents.Delta(answerId, StreamEvents.CHANNEL_CONTENT, "半行正文"));
 
-        var failed = StreamEvents.Terminal.failed(answerId, "2", List.of(),
+        var failed = StreamEvents.Terminal.failed(answerId, List.of(),
                 QaViews.QueryTokenUsage.unknown(), QaViews.ContextUsage.unavailable(),
                 "QA_GENERATION_FAILED", "生成失败", false);
+        when(mutation.completeInTx(generationId, answerId, "FAILED", "QA_GENERATION_FAILED", NOW))
+                .thenReturn(3L);
         var result = writer.terminal(credentials(3, "failed-hash"), failed,
                 new StreamTerminalCredential(generationId, answerId, UUID.randomUUID(), attemptId, 1, 2));
 
@@ -139,6 +143,8 @@ class JpaStreamWriterTest {
         assertThat(output.rows.get(answerId).content).isEqualTo("半行正文");
         assertThat(output.sealed).containsExactly(answerId + ":FAILED");
         assertThat(generation.terminalState).isEqualTo("FAILED");
+        assertThat(events.lastTerminal.historyRevision()).isEqualTo("3");
+        assertThat(events.lastTerminal.code()).isEqualTo("QA_GENERATION_FAILED");
         assertThatThrownBy(() -> writer.delta(credentials(3, "late-after-failure"),
                 new StreamEvents.Delta(answerId, StreamEvents.CHANNEL_THINKING, "late")))
                 .isInstanceOfSatisfying(StreamException.class,
@@ -149,7 +155,7 @@ class JpaStreamWriterTest {
 
     @Test
     void failureWithoutCommittedOutputDoesNotCreateOrBindAnOutputMessage() {
-        var failed = StreamEvents.Terminal.failed(answerId, "0", List.of(),
+        var failed = StreamEvents.Terminal.failed(answerId, List.of(),
                 QaViews.QueryTokenUsage.unknown(), QaViews.ContextUsage.unavailable(),
                 "QA_GENERATION_FAILED", "生成失败", false);
         writer.terminal(credentials(1, "failed-empty-hash"), failed,
@@ -178,7 +184,7 @@ class JpaStreamWriterTest {
         assertThat(events.types).isEmpty();
 
         generation.deadline = NOW.plusSeconds(30);
-        StreamEvents.Terminal terminal = StreamEvents.Terminal.completed(answerId, "1", List.of(),
+        StreamEvents.Terminal terminal = StreamEvents.Terminal.completed(answerId, List.of(),
                 QaViews.QueryTokenUsage.unknown(), QaViews.ContextUsage.unavailable());
         StreamTerminalCredential wrongBatch = new StreamTerminalCredential(generationId, answerId, UUID.randomUUID(), attemptId, 1, 5);
         assertThatThrownBy(() -> writer.terminal(credentials(1, "h"), terminal, wrongBatch))
@@ -250,6 +256,7 @@ class JpaStreamWriterTest {
     private static final class FakeEvents implements QaPorts.QaEventPort {
         final List<String> types = new ArrayList<>();
         StreamEvents.Delta lastDelta;
+        StreamEvents.Terminal lastTerminal;
         long seq;
 
         @Override
@@ -257,6 +264,8 @@ class JpaStreamWriterTest {
             types.add(eventType);
             if (payload instanceof StreamEvents.Delta delta) {
                 lastDelta = delta;
+            } else if (payload instanceof StreamEvents.Terminal terminal) {
+                lastTerminal = terminal;
             }
             return ++seq;
         }

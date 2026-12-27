@@ -60,8 +60,7 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
         Objects.requireNonNull(answerVersionId, "answerVersionId");
         Objects.requireNonNull(endedAt, "endedAt");
         validateTerminalState(terminalState);
-        LockedGeneration locked = lockGeneration(sessionId, answerVersionId);
-        QaGenerationEntity generation = locked.generation();
+        QaGenerationEntity generation = lockGeneration(sessionId, answerVersionId);
         if (generation.terminal()) {
             requireMatchingTerminal(generation, terminalState);
             if ("COMPLETED".equals(terminalState)) {
@@ -70,8 +69,7 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
             return;
         }
         prepareTerminalState(generation, terminalState);
-        writeTerminal(generation, locked.lockedQa(), sessionId, answerVersionId,
-                terminalState, failureCode);
+        writeTerminal(generation, sessionId, answerVersionId, terminalState, failureCode);
     }
 
     private static void validateTerminalState(String terminalState) {
@@ -81,7 +79,7 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
         }
     }
 
-    private LockedGeneration lockGeneration(UUID sessionId, UUID answerVersionId) {
+    private QaGenerationEntity lockGeneration(UUID sessionId, UUID answerVersionId) {
         QaGenerationEntity probe = generations.findByAnswerVersionId(answerVersionId)
                 .orElseThrow(() -> stale("generation does not exist for answer"));
         if (!probe.sessionId().equals(sessionId)) {
@@ -96,7 +94,7 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
         if (!generation.answerVersionId().equals(answerVersionId)) {
             throw stale("generation answer identity does not match");
         }
-        return new LockedGeneration(lockedQa, generation);
+        return generation;
     }
 
     private static void requireMatchingTerminal(QaGenerationEntity generation, String terminalState) {
@@ -123,13 +121,13 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
         }
     }
 
-    private void writeTerminal(QaGenerationEntity generation, QaPorts.LockedQa lockedQa,
-            UUID sessionId, UUID answerVersionId, String terminalState, String failureCode) {
+    private void writeTerminal(QaGenerationEntity generation, UUID sessionId, UUID answerVersionId,
+            String terminalState, String failureCode) {
         GenerationCompletionReceipt receipt = "COMPLETED".equals(terminalState)
                 ? resolveReceipt(generation, false) : null;
         int producerExecutionEpoch = generation.streamProducerExecutionEpoch();
         UUID attemptId = generation.streamAttemptId();
-        StreamEvents.Terminal terminal = terminal(generation, lockedQa, terminalState, failureCode);
+        StreamEvents.Terminal terminal = terminal(generation, terminalState, failureCode);
         long batchNo = Math.max(1L, generation.committedBatchNo() + 1L);
         StreamBatchCredentials credentials = new StreamBatchCredentials(generation.id(), sessionId,
                 answerVersionId, attemptId, producerExecutionEpoch, batchNo,
@@ -229,16 +227,15 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
         return receipt;
     }
 
-    private StreamEvents.Terminal terminal(QaGenerationEntity generation, QaPorts.LockedQa lockedQa,
-            String terminalState, String failureCode) {
-        String historyRevision = Long.toString(lockedQa.historyRevision());
+    private StreamEvents.Terminal terminal(QaGenerationEntity generation, String terminalState,
+            String failureCode) {
         List<QaViews.CitationView> citations = content.citationsByAnswer(generation.answerVersionId())
                 .stream().map(QaPorts.CitationRecord::view).toList();
         QaViews.QueryTokenUsage tokenUsage = "QA_OUTPUT_RECORD_FAILED".equals(failureCode)
                 ? QaViews.QueryTokenUsage.unknown() : usage.readAnswerUsage(generation.answerVersionId());
         QaViews.ContextUsage contextUsage = contextUsage(generation, terminalState);
         if ("COMPLETED".equals(terminalState)) {
-            return StreamEvents.Terminal.completed(generation.answerVersionId(), historyRevision,
+            return StreamEvents.Terminal.completed(generation.answerVersionId(),
                     citations, tokenUsage.terminal(), contextUsage);
         }
         String code = failureCode == null || failureCode.isBlank() ? DEFAULT_FAILURE_CODE : failureCode;
@@ -248,7 +245,7 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
             case "QA_ANSWER_EMPTY" -> "模型未返回回答正文，请重新生成。";
             default -> "生成失败";
         };
-        return StreamEvents.Terminal.failed(generation.answerVersionId(), historyRevision,
+        return StreamEvents.Terminal.failed(generation.answerVersionId(),
                 citations, tokenUsage.terminal(), contextUsage, code, message, false);
     }
 
@@ -278,6 +275,4 @@ public final class StreamWriterTerminalAdapter implements GenerationStreamPort {
             throw new IllegalStateException("SHA-256 is unavailable", failure);
         }
     }
-
-    private record LockedGeneration(QaPorts.LockedQa lockedQa, QaGenerationEntity generation) {}
 }

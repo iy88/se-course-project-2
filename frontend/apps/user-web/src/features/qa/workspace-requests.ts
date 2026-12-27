@@ -113,6 +113,43 @@ export async function acceptAndApply(
   return accepted;
 }
 
+export function hasInterveningTurn(
+  before: QaSessionSnapshot | null,
+  request: QaGenerationRequestBody,
+  accepted: QaGenerationAccepted,
+): boolean {
+  const page = accepted.snapshot;
+  if (
+    request.operation !== "ASK" ||
+    accepted.sync !== "REFRESH_REQUIRED" ||
+    accepted.requestId !== request.requestId ||
+    !before ||
+    !page ||
+    page.sessionId !== before.sessionId ||
+    page.tailAnswerVersionId !== accepted.answerVersionId
+  )
+    return false;
+
+  // A revision change alone does not prove that the user missed a turn.
+  const question = page.messages.at(-2);
+  const answer = page.messages.at(-1);
+  if (
+    question?.role !== "USER" ||
+    question.messageId !== accepted.questionVersionId ||
+    answer?.role !== "ASSISTANT" ||
+    answer.messageId !== accepted.answerVersionId ||
+    answer.parentMessageId !== question.messageId
+  )
+    return false;
+
+  return page.messages
+    .slice(0, -2)
+    .some(
+      (message) =>
+        message.role === "USER" && message.parentMessageId === request.base.tailAnswerVersionId,
+    );
+}
+
 export function copyAnswerText(
   snapshot: QaSessionSnapshot | null,
   messageId: string,

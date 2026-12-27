@@ -8,6 +8,7 @@ import type { QaAttachmentView, QaGenerationAccepted, QaSessionSnapshot } from "
 import {
   acceptAndApply,
   buildGenerationRequest,
+  hasInterveningTurn,
   validateDraft,
   type ConversationHandle,
   type EditingDraft,
@@ -37,11 +38,10 @@ type Runtime = {
 };
 
 type GenerationResult =
-  | { accepted: QaGenerationAccepted; requestId: string }
+  | { accepted: QaGenerationAccepted; requestEpoch: number }
   | { error: unknown; requestEpoch: number };
 
 async function executeRequest(
-  requestId: string,
   request: Parameters<typeof acceptAndApply>[1],
   runtime: Runtime,
 ): Promise<GenerationResult> {
@@ -53,7 +53,7 @@ async function executeRequest(
     requestEpoch = runtime.conversation.epoch();
     const accepted = await acceptAndApply(sessionId, request, runtime.conversation);
     runtime.invalidateHistory();
-    return { accepted, requestId };
+    return { accepted, requestEpoch };
   } catch (failure) {
     return { error: failure, requestEpoch };
   }
@@ -91,7 +91,7 @@ export async function performSubmit(runtime: Runtime) {
     runtime.snapshot,
     generationOptionsRequest(runtime.options),
   );
-  const result = await executeRequest(request.requestId, request, runtime);
+  const result = await executeRequest(request, runtime);
   if ("error" in result) {
     reportFailure(runtime, result.error, result.requestEpoch);
   } else {
@@ -99,7 +99,10 @@ export async function performSubmit(runtime: Runtime) {
     runtime.setAttachments([]);
     runtime.setAttachmentsTouched(false);
     runtime.setEditing(null);
-    if (result.accepted.sync === "REFRESH_REQUIRED") {
+    if (
+      runtime.conversation.epoch() === result.requestEpoch &&
+      hasInterveningTurn(runtime.snapshot, request, result.accepted)
+    ) {
       runtime.setNotice("会话已更新，本条问题已追加到最新记录。");
     }
   }
@@ -118,7 +121,7 @@ export async function performRegenerate(runtime: Runtime, messageId: string) {
     targetMessageId: messageId,
     options: generationOptionsRequest(runtime.options),
   };
-  const result = await executeRequest(request.requestId, request, runtime);
+  const result = await executeRequest(request, runtime);
   if ("error" in result) {
     reportFailure(runtime, result.error, result.requestEpoch, messageId);
   }

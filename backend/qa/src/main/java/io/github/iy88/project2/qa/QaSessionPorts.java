@@ -76,7 +76,7 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public void completeInTx(UUID generationId, UUID answerVersionId, String terminalState,
+    public long completeInTx(UUID generationId, UUID answerVersionId, String terminalState,
             String failureCode, Instant endedAt) {
         if (generationId == null) {
             throw QaSessionPorts.stale();
@@ -92,7 +92,7 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
         QaAnswerVersionEntity answer = repo.findAnswerIncludingDeleted(session.id, answerVersionId)
                 .filter(item -> !item.deleted()).orElseThrow(QaSessionPorts::stale);
         if (answer.terminal()) {
-            return;
+            return session.historyRevision;
         }
         if (!java.util.Objects.equals(session.activeAnswerId, answerVersionId)) {
             throw QaSessionPorts.stale();
@@ -104,10 +104,11 @@ public class QaSessionPorts implements QaPorts.QaMutationPort, QaPorts.QaReadPor
         answer.state = terminalState;
         answer.failureCode = "FAILED".equals(terminalState) ? failureCode : null;
         answer.endedAt = now;
-        session.advanceHistory(now);
+        long revision = session.advanceHistory(now);
         if (needsTitle(session, answer)) {
             titleTasks.enqueue(generationId, now);
         }
+        return revision;
     }
 
     private boolean needsTitle(QaSessionEntity session, QaAnswerVersionEntity answer) {
