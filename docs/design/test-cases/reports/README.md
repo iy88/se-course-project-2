@@ -1,6 +1,6 @@
 <!--
-Version: 0.1.9
-Version-Datetime: 2026-12-27T17:28:37+08:00
+Version: 0.1.10
+Version-Datetime: 2026-12-27T20:20:06+08:00
 -->
 
 # 测试报告索引
@@ -18,7 +18,7 @@ Version-Datetime: 2026-12-27T17:28:37+08:00
 | [业务集成与发布验证](integration/测试报告.md) | 会话、资料发布、学习统计、消息重投、问答引用与额度 | [阶段记录](../../acceptance/阶段准入与合并回溯.md) · [部署验收](../../acceptance/最终部署验收记录.md) |
 | [练习与课程演示](../../implementation-plan/03-阶段准入与验收安排.md#练习与课程演示验证2026-12-26) | 练习送审、判分、收藏、错题和练习问答 | [问答入口分项记录](coverage/问答与模型.md#问答入口分项记录) · [演示数据](../../../../backend/maintenance/src/main/resources/demo/qa/README.md) |
 | [Playwright 自动化测试](frontend-playwright/测试报告.md) | 管理端、业务端与问答交互 | [运行摘要](frontend-playwright/执行摘要.txt) · [文件统计](frontend-playwright/回归统计.csv) |
-| [loadtest 性能测试](../../evidence/loadtest/测试报告.md) | 三组单机验收及[关闭附加观测的补充验收](../../evidence/loadtest/测试报告.md#附加观测对照)，共四轮，覆盖九类普通操作、流式问答和额度审计 | [性能汇总](../../evidence/本地性能验证.md) |
+| [loadtest 性能测试](../../evidence/loadtest/测试报告.md) | 三组单机验收、[关闭附加观测的补充验收](../../evidence/loadtest/测试报告.md#附加观测对照)及[查询优化后基准](../../evidence/loadtest/测试报告.md#查询优化后基准)，共五轮，覆盖九类普通操作、流式问答和额度审计 | [性能汇总](../../evidence/本地性能验证.md) |
 
 [测试策略](../../implementation-plan/02-测试策略与依据.md) · [报告模板](模板.md)
 
