@@ -165,6 +165,7 @@ pub(super) async fn run(
   let deadline = started + Duration::from_secs(DRIVER_SECONDS);
   let mut passed = true;
   let mut overloaded = false;
+  let mut deliveries = Vec::new();
   for phase in phases {
     let remaining = deadline.saturating_duration_since(Instant::now()).as_secs();
     let exploration = matches!(phase.id, "P-05" | "P-06");
@@ -205,6 +206,9 @@ pub(super) async fn run(
       bail!("driver budget exhausted during {}", phase.id);
     };
     let stage = result?;
+    if let Some(log) = &config.delivery {
+      deliveries.extend(log.take_phase(phase.id));
+    }
     for user in &users[..phase.qa] {
       user.conversation.lock().unwrap().take();
     }
@@ -234,6 +238,10 @@ pub(super) async fn run(
   }
   report["passed"] = json!(passed);
   write_report(&args.output, &report)?;
+  if config.delivery.is_some() {
+    let file = File::create_new(args.output.with_file_name("study-delivery.json"))?;
+    serde_json::to_writer(file, &deliveries)?;
+  }
   ensure!(passed, "single-host {:?} gates failed", args.suite);
   Ok(())
 }

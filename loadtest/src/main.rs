@@ -2,6 +2,7 @@
 mod qa_audit;
 mod quota;
 mod runtime;
+mod study;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use runtime::{Cluster, interrupt_point, java, launch_driver, wait};
@@ -50,6 +51,9 @@ struct Options {
   /// Diagnostic replay only: raise provider and embedding admission limits.
   #[arg(long)]
   relax_model_limits: bool,
+  /// Run an isolated model/consumer comparison on the single-host workload.
+  #[arg(long, value_enum, conflicts_with_all = ["tuned", "relax_model_limits"])]
+  model_study: Option<study::ModelStudy>,
   #[arg(long, default_value_t=10, value_parser=clap::value_parser!(u32).range(1..=10000))]
   #[arg(default_value_if("suite", "acceptance", "500"))]
   #[arg(default_value_if("suite", "exploration", "500"))]
@@ -155,6 +159,10 @@ impl Options {
   fn validate_acceptance(&self) -> Result<()> {
     if !self.single_host() {
       ensure!(
+        self.model_study.is_none(),
+        "--model-study requires --suite acceptance or exploration"
+      );
+      ensure!(
         !self.tuned,
         "--tuned requires --suite acceptance or exploration"
       );
@@ -162,7 +170,8 @@ impl Options {
     }
     ensure!(
       (self.users, self.apis, self.workers) == (500, 2, 2)
-        && self.replay_speed == 1.0
+        && (self.replay_speed == 1.0
+          || (self.model_study == Some(study::ModelStudy::E) && self.replay_speed == 0.0))
         && self.fault == Fault::None
         && self.network_memory_mb == 512
         && !self.overlap
@@ -184,7 +193,7 @@ impl Options {
         ]
         .iter()
         .all(Option::is_none),
-      "fixed single-host profile: use run --suite acceptance|exploration [--tuned] [--relax-model-limits]"
+      "fixed single-host profile: use run --suite acceptance|exploration [--tuned] [--relax-model-limits] or a separate --model-study group"
     );
     Ok(())
   }
@@ -322,6 +331,12 @@ impl Inputs {
     if opts.relax_model_limits {
       println!("[diagnostic] relaxed offline model limits, excluded from baseline acceptance");
     }
+    if let Some(group) = opts.model_study {
+      println!(
+        "[diagnostic] offline model study {}, excluded from baseline acceptance",
+        group.label()
+      );
+    }
     let start = Instant::now();
     let result = (|| {
       interrupt_point()?;
@@ -336,6 +351,7 @@ impl Inputs {
             "run_id":id,"suite":opts.suite,"users":opts.users,"seeded_accounts":accounts,"apis":opts.apis,
             "acceptance_profile":runtime::profile(opts),
             "model_limit_overrides":runtime::model_limit_overrides(opts),
+            "model_study":opts.model_study.map(study::ModelStudy::label),
             "rate_limit_attempts":rate_limit_attempts,
             "workers":opts.workers,"scheduler":1,"seed_ms":seed_ms,
             "network_memory_mb":opts.network_memory_mb,
@@ -400,6 +416,11 @@ impl Inputs {
       } else {
         Ok(())
       };
+      let study = if opts.model_study.is_some() {
+        wait(&mut fixture("study", &dir, 0), "study", true).and_then(|_| study::verify(&dir, opts))
+      } else {
+        Ok(())
+      };
       let budget = check_budget(&dir, opts);
       if opts.single_host() {
         let checks = [
@@ -408,6 +429,7 @@ impl Inputs {
           ("drain", drain),
           ("audit", audit),
           ("qa", qa),
+          ("study", study),
           ("budget", budget),
         ];
         let failed: Vec<_> = checks
@@ -760,6 +782,75 @@ mod tests {
       .validate_acceptance()
       .is_err()
     );
+  }
+
+  #[test]
+  fn model_studies_are_separate_from_default_acceptance_and_live_capture() {
+    let plain = run_options(&["--suite", "acceptance"]);
+    assert!(plain.model_study.is_none());
+    let base = runtime::profile(&plain).unwrap();
+    for (label, rpm, slots, consumers, rank_rpm, rank_slots, queues, embed) in [
+      ("a", 60, 4, 2, 60, 4, 1, false),
+      ("b", 600, 4, 2, 60, 4, 1, false),
+      ("c-rate", 600, 4, 2, 2400, 4, 1, false),
+      ("c", 600, 4, 2, 2400, 8, 1, false),
+      ("d", 600, 8, 4, 2400, 8, 1, false),
+      ("e-slots", 600, 16, 2, 2400, 8, 1, false),
+      ("e", 600, 16, 8, 2400, 8, 1, false),
+      ("f", 600, 24, 12, 2400, 8, 1, false),
+      ("g", 1200, 16, 8, 2400, 8, 1, false),
+      ("e-workers", 600, 16, 8, 2400, 8, 2, false),
+      ("e-embedding", 600, 16, 8, 2400, 8, 1, true),
+      ("e-combined", 600, 16, 8, 2400, 8, 2, true),
+    ] {
+      let opts = run_options(&["--suite", "acceptance", "--model-study", label]);
+      opts.validate_acceptance().unwrap();
+      assert_eq!(opts.model_study.unwrap().label(), label);
+      let mut expected = base.clone();
+      expected.insert("MODEL_REQUESTS_PER_MINUTE", rpm);
+      expected.insert("MODEL_MAX_INFLIGHT", slots);
+      expected.insert("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", consumers);
+      expected.insert("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", queues);
+      expected.insert("LOADTEST_RERANK_REQUESTS_PER_MINUTE", rank_rpm);
+      expected.insert(
+        "LOADTEST_RERANK_TOKENS_PER_MINUTE",
+        if rank_slots == 4 {
+          5_000_000
+        } else {
+          7_200_000
+        },
+      );
+      expected.insert("LOADTEST_RERANK_MAX_INFLIGHT", rank_slots);
+      if embed {
+        expected.insert("EMBEDDING_REQUESTS_PER_MINUTE", 6_000);
+      }
+      assert_eq!(runtime::profile(&opts).unwrap(), expected);
+      let mut zero = opts.clone();
+      zero.replay_speed = 0.;
+      assert_eq!(zero.validate_acceptance().is_ok(), label == "e");
+      zero.replay_speed = 0.5;
+      assert!(zero.validate_acceptance().is_err());
+    }
+    for flag in ["--tuned", "--relax-model-limits"] {
+      assert!(
+        Cli::try_parse_from([
+          "cli",
+          "run",
+          "--suite",
+          "acceptance",
+          "--model-study",
+          "e",
+          flag
+        ])
+        .is_err()
+      );
+    }
+    assert!(
+      run_options(&["--suite", "mixed", "--model-study", "e"])
+        .validate_acceptance()
+        .is_err()
+    );
+    assert!(Cli::try_parse_from(["cli", "record", "--model-study", "e"]).is_err());
   }
 
   #[test]

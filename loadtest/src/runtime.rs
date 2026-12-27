@@ -90,6 +90,9 @@ pub fn profile(opts: &Options) -> Option<Limits> {
   if let Some(overrides) = model_limit_overrides(opts) {
     limits.extend(overrides);
   }
+  if let Some(group) = opts.model_study {
+    limits.extend(group.overrides());
+  }
   Some(limits)
 }
 
@@ -473,6 +476,9 @@ fn run_stage(
   }
   if let Some(rps) = opts.target_rps {
     cmd.arg("--target-rps").arg(rps.to_string());
+  }
+  if opts.model_study.is_some() {
+    cmd.arg("--capture-delivery");
   }
   println!("[driver] {}", opts.suite);
   let mut child = cmd.spawn()?;

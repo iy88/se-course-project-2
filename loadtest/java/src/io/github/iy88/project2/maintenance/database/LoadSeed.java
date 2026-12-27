@@ -393,6 +393,7 @@ public final class LoadSeed {
             int n = Integer.parseInt(args[2]);
             switch (args[0]) {
                 case "sample" -> seed.sampleOutbox(n);
+                case "study" -> StudyAudit.write(seed.directory, seed.jdbc);
                 case "seed" -> seed.seed(n);
                 case "publish", "drain" -> seed.observe(args[0].equals("drain"), n);
                 default -> throw new IllegalArgumentException();

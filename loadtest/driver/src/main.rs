@@ -1,4 +1,5 @@
 mod acceptance;
+mod delivery;
 mod http;
 mod metrics;
 mod scenarios;
@@ -54,6 +55,9 @@ struct Args {
   output: PathBuf,
   #[arg(long)]
   suite: Suite,
+  /// Temporary same-host SSE receipt timestamps for the isolated model study.
+  #[arg(long)]
+  capture_delivery: bool,
   #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..))]
   users: u32,
   /// First account in this stage, zero-based.
@@ -686,7 +690,12 @@ async fn main() -> Result<()> {
     .checked_add(count)
     .context("invalid account range")?;
   let manifest = read_manifest(&manifest_path, end, plan.needs_course())?;
+  ensure!(
+    !args.capture_delivery || matches!(args.suite, Suite::Acceptance | Suite::Exploration),
+    "--capture-delivery requires a single-host suite"
+  );
   let config = Arc::new(Workload {
+    delivery: args.capture_delivery.then(Default::default),
     qa_turns: if !matches!(args.operation, Operation::PracticeQa)
       && matches!(
         args.suite,

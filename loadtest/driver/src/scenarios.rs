@@ -97,6 +97,7 @@ impl Operation {
 
 #[derive(Clone)]
 pub struct Workload {
+  pub delivery: Option<std::sync::Arc<crate::delivery::DeliveryLog>>,
   pub qa_turns: u32,
   pub keywords: Vec<String>,
   pub qa_timeout: Duration,
@@ -606,6 +607,12 @@ impl User {
       result
     };
     metrics.record("qa_terminal", terminal.duration, &result);
+    if let Some(log) = &config.delivery
+      && result.is_ok()
+      && let Some(first) = terminal.first_content
+    {
+      log.record(answer, submitted, first, terminal.duration);
+    }
     if let Some(elapsed) = terminal.first_content {
       metrics.record("qa_first_content", elapsed, &Ok(()));
     } else if result.is_ok() && !reconnect && !matches!(operation, Operation::QaFailure) {

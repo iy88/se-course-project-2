@@ -4,7 +4,6 @@ import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.smtp.MailDelivery;
 import io.github.iy88.project2.model.ModelProviderLimiter;
-import io.github.iy88.project2.qa.execution.RedisModelProviderLimiter;
 import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -12,7 +11,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.function.Supplier;
+import loadtest.replay.ReplayModelStudy;
 import loadtest.replay.ReplayProvider;
+import loadtest.replay.ReplayStudyMetrics;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.beans.factory.support.RootBeanDefinition;
 import org.springframework.boot.DefaultApplicationArguments;
@@ -50,6 +51,10 @@ public final class LoadTestApplication {
             throw new IllegalArgumentException("Use APP_ENV=dev for load tests");
         }
         var application = new SpringApplication(Project2Application.class);
+        boolean study = System.getenv("LOADTEST_RERANK_REQUESTS_PER_MINUTE") != null;
+        if (study) {
+            application.addPrimarySources(List.of(ReplayModelStudy.class, ReplayStudyMetrics.class));
+        }
         application.setAdditionalProfiles(envFile.mode());
         application.setRegisterShutdownHook(true);
         application.addInitializers(context -> {
@@ -86,13 +91,16 @@ public final class LoadTestApplication {
             });
         });
         var context = application.run(args);
-        if (context.getBeanProvider(ModelProviderLimiter.class).getIfAvailable()
-                instanceof RedisModelProviderLimiter limiter) {
+        if (study) {
+            context.getBean(ReplayStudyMetrics.class).start(context, run);
+        }
+        var limiter = context.getBeanProvider(ModelProviderLimiter.class).getIfAvailable();
+        if (limiter != null) {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 Path counts = run.resolve("admission-" + ProcessHandle.current().pid() + ".json");
                 try {
                     Files.writeString(counts, JsonMapper.builder().build().writeValueAsString(
-                            limiter.admissionCounters()), StandardOpenOption.CREATE_NEW);
+                            ReplayModelStudy.counters(limiter)), StandardOpenOption.CREATE_NEW);
                 } catch (IOException failure) {
                     System.err.println("Failed to write admission totals");
                 }
