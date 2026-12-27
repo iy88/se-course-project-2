@@ -19,6 +19,7 @@ import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.search.SearchProjection;
 import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
+import io.github.iy88.project2.search.embedding.StubEmbeddingBudget;
 import io.github.iy88.project2.search.index.GenerationReader;
 import io.github.iy88.project2.search.index.IndexExecutionStore;
 import io.github.iy88.project2.search.index.IndexGeneration;
@@ -906,7 +907,7 @@ class CourseSearchServiceTest {
         var embedding = new EmbeddingService(model, new FakeAdmission(NOW), new FakeRepository(NOW),
                 new EmbeddingSettings("dashscope", "pending-model", 4, 1000, "rag-chunks-gtest-", "pending",
                         "rag-chunks-gtest-pending"),
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                Clock.fixed(NOW, ZoneOffset.UTC), StubEmbeddingBudget.INSTANCE);
         var snapshots = new FakeSnapshotStore();
         var service = new CourseSearchService(courses, materials.port, embedding, projection, scopes,
                 (GenerationReader) () -> java.util.Optional.of(generation.get()), snapshots, revision::get);

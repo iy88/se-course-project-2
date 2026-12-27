@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import io.github.iy88.project2.account.quota.AccountQuotaService;
 import io.github.iy88.project2.account.quota.QuotaPolicySettings;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 import io.github.iy88.project2.search.embedding.JpaModelCallRepository;
 import io.github.iy88.project2.search.embedding.ModelBudgetDeniedException;
@@ -289,7 +290,8 @@ class ModelCallBudgetIT {
         @Bean
         AccountQuotaService accountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions,
                 Clock clock) {
-            return new AccountQuotaService(jdbc, transactions, clock);
+            return new AccountQuotaService(jdbc, transactions,
+                    request -> ModelCosting.INPUT_ONLY, "price-v1", clock);
         }
 
         @Bean

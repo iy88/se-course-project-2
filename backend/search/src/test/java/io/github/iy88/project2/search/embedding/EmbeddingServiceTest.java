@@ -33,7 +33,7 @@ class EmbeddingServiceTest {
         try (var transport = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             transport.shutdown();
             var service = new EmbeddingService(model, admission, repository, SETTINGS,
-                    Clock.fixed(NOW, ZoneOffset.UTC), transport);
+                    Clock.fixed(NOW, ZoneOffset.UTC), StubEmbeddingBudget.INSTANCE, transport);
             assertThatThrownBy(() -> service.embed(attempt, call, null, ModelUsagePort.Purpose.SEARCH_QUERY,
                     TextEmbeddingModel.TextType.QUERY, List.of("查询")))
                     .isInstanceOf(EmbeddingUnavailable.class).hasMessageContaining("EMBEDDING_TRANSPORT_REJECTED");
@@ -241,7 +241,8 @@ class EmbeddingServiceTest {
     }
 
     private Thread calling(CompletableFuture<Throwable> outcome, EmbeddingSettings settings) {
-        var service = new EmbeddingService(model, admission, repository, settings, Clock.fixed(NOW, ZoneOffset.UTC));
+        var service = new EmbeddingService(model, admission, repository, settings,
+                Clock.fixed(NOW, ZoneOffset.UTC), StubEmbeddingBudget.INSTANCE);
         return new Thread(() -> {
             try {
                 service.embed(attempt, call, null, ModelUsagePort.Purpose.COURSE_INDEX,
@@ -254,7 +255,7 @@ class EmbeddingServiceTest {
 
     private EmbeddingService service() {
         return new EmbeddingService(model, admission, repository, SETTINGS,
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                Clock.fixed(NOW, ZoneOffset.UTC), StubEmbeddingBudget.INSTANCE);
     }
 
     private static final class FakeAdmission implements EmbeddingAdmissionPort {

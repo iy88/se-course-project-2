@@ -188,7 +188,8 @@ class AccountPersistenceIT {
         context.registerBean(AccountAvatarStorage.class, () -> mock(AccountAvatarStorage.class));
         context.registerBean(io.github.iy88.project2.account.quota.AccountQuotaService.class,
                 () -> new io.github.iy88.project2.account.quota.AccountQuotaService(context.getBean(JdbcTemplate.class),
-                        context.getBean(PlatformTransactionManager.class)));
+                        context.getBean(PlatformTransactionManager.class),
+                        request -> io.github.iy88.project2.contracts.course.ModelCosting.INPUT_ONLY, "price-v1"));
         context.register(io.github.iy88.project2.account.quota.QuotaAdministration.class,
                 io.github.iy88.project2.account.quota.AdminQuotaDetail.class);
         context.refresh();

@@ -64,7 +64,10 @@ class AccountQuotaServiceIT {
                          public.account_llm_quota_reset_event, public.llm_quota_policy_change,
                          public.llm_quota_policy CASCADE
                 """);
-        service = new AccountQuotaService(jdbc, new DataSourceTransactionManager(source), clock);
+        service = new AccountQuotaService(jdbc, new DataSourceTransactionManager(source),
+                request -> request.operation() == ModelUsagePort.Operation.GENERATION
+                        ? ModelCosting.GENERATION : ModelCosting.INPUT_ONLY,
+                "price-v1", clock);
         service.bootstrapPolicy(new QuotaPolicySettings(new BigDecimal("0.01"), new BigDecimal("0.005"), "price-v1"));
     }
 
@@ -119,6 +122,14 @@ class AccountQuotaServiceIT {
     }
 
     @Test
+    void systemExemptionStillRequiresAReadyPricingPolicy() {
+        jdbc.execute("TRUNCATE public.llm_quota_policy_change, public.llm_quota_policy CASCADE");
+        var call = request(UUID.randomUUID(), ModelBudgetPort.Actor.system(), 1000);
+        assertThatThrownBy(() -> service.authorize(call))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("policy is not initialized");
+    }
+
+    @Test
     void concurrentBootstrapKeepsOnePolicyAndExistingPolicyIsNeverOverwritten() throws Exception {
         jdbc.execute("TRUNCATE public.llm_quota_policy_change, public.llm_quota_policy CASCADE");
         var first = new QuotaPolicySettings(new BigDecimal("0.01"), new BigDecimal("0.005"), "price-v1");
@@ -145,7 +156,9 @@ class AccountQuotaServiceIT {
         assertThat(count("SELECT count(*) FROM public.llm_quota_policy")).isOne();
         assertThat(count("SELECT count(*) FROM public.llm_quota_policy_change WHERE change_source = 'BOOTSTRAP_ENV'"))
                 .isOne();
-        QuotaPolicySettings other = stored.pricingVersion().equals("price-v1") ? second : first;
+        assertThat(stored.pricingVersion()).isEqualTo("price-v1");
+        QuotaPolicySettings other = stored.sevenDayCostLimit().compareTo(first.sevenDayCostLimit()) == 0
+                ? second : first;
         QuotaPolicy retained = service.bootstrapPolicy(other);
         assertThat(retained).isEqualTo(stored);
         assertThat(count("SELECT count(*) FROM public.llm_quota_policy_change")).isOne();
@@ -453,7 +466,8 @@ class AccountQuotaServiceIT {
         var actor = ModelBudgetPort.Actor.account(createAccount("STUDENT", "ENABLED"));
         var rate = new java.util.concurrent.atomic.AtomicReference<>(new BigDecimal("12.5"));
         var priced = new AccountQuotaService(jdbc, new DataSourceTransactionManager(source),
-                request -> new ModelCosting.Rates(new BigDecimal("100"), new BigDecimal("337.5"), rate.get()));
+                request -> new ModelCosting.Rates(new BigDecimal("100"), new BigDecimal("337.5"), rate.get()),
+                "price-v1");
         priced.updatePolicy(new QuotaLimits(BigDecimal.TEN, BigDecimal.ONE),
                 1, UUID.randomUUID(), "raise allowance");
         UUID first = generation(priced, actor);
@@ -571,6 +585,8 @@ class AccountQuotaServiceIT {
     @Test
     void sampleCreditAllowancesKeepTokenEquivalentAndExactSixDecimalScale() {
         jdbc.execute("TRUNCATE public.llm_quota_policy_change, public.llm_quota_policy CASCADE");
+        service = new AccountQuotaService(jdbc, new DataSourceTransactionManager(source),
+                request -> ModelCosting.INPUT_ONLY, "price-credit-sample", clock);
         service.bootstrapPolicy(new QuotaPolicySettings(new BigDecimal("0.03"), new BigDecimal("0.005"),
                 "price-credit-sample"));
         UUID student = createAccount("STUDENT", "ENABLED");

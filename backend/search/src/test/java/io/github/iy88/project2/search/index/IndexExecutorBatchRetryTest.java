@@ -11,9 +11,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.CoursePorts.ActiveCourseIdentity;
 import io.github.iy88.project2.contracts.course.CoursePorts.IndexSection;
+import io.github.iy88.project2.contracts.course.CoursePorts;
 import io.github.iy88.project2.contracts.course.EmbeddingAdmissionPort;
 import io.github.iy88.project2.contracts.course.MaterialPorts;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
@@ -24,6 +24,7 @@ import io.github.iy88.project2.search.embedding.EmbeddingService;
 import io.github.iy88.project2.search.embedding.EmbeddingSettings;
 import io.github.iy88.project2.search.embedding.ModelCall;
 import io.github.iy88.project2.search.embedding.ModelCallRepository;
+import io.github.iy88.project2.search.embedding.StubEmbeddingBudget;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -92,7 +93,8 @@ class IndexExecutorBatchRetryTest {
         when(admission.acquire(any(), org.mockito.ArgumentMatchers.anyLong())).thenReturn(
                 new EmbeddingAdmissionPort.Allocated(UUID.randomUUID(), NOW, NOW.plusMillis(1_000),
                         NOW.plusMillis(2_000)));
-        var embeddings = new EmbeddingService(model, admission, calls, SETTINGS, Clock.fixed(NOW, ZoneOffset.UTC));
+        var embeddings = new EmbeddingService(model, admission, calls, SETTINGS,
+                Clock.fixed(NOW, ZoneOffset.UTC), StubEmbeddingBudget.INSTANCE);
         when(generations.ensure(any())).thenReturn(new IndexGeneration("gtest", "model", 3, SETTINGS.indexName(),
                 "ACTIVE"));
         when(store.isCurrentRecovery(any())).thenReturn(true);

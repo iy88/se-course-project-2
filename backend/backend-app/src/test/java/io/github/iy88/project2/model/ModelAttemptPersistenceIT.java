@@ -363,7 +363,8 @@ class ModelAttemptPersistenceIT {
 
     @Test
     void streamingTimeoutFinalizesAttemptAndBothBudgetWindows() {
-        var budget = new AccountQuotaService(jdbc, context.getBean(PlatformTransactionManager.class), clock);
+        var budget = new AccountQuotaService(jdbc, context.getBean(PlatformTransactionManager.class),
+                request -> ModelCosting.GENERATION, "pricing-v1", clock);
         budget.bootstrapPolicy(new QuotaPolicySettings(BigDecimal.TEN, BigDecimal.ONE, "pricing-v1"));
         var calls = new QaModelCallService(context.getBean(ModelAttemptStore.class), budget,
                 context.getBean(RecordingLimiter.class), "qa-test", clock);
@@ -379,7 +380,8 @@ class ModelAttemptPersistenceIT {
 
     @Test
     void rejectedBeforeDispatchClosesAttemptAndReleasesBothWindows() {
-        var budget = new AccountQuotaService(jdbc, context.getBean(PlatformTransactionManager.class), clock);
+        var budget = new AccountQuotaService(jdbc, context.getBean(PlatformTransactionManager.class),
+                request -> ModelCosting.GENERATION, "pricing-v1", clock);
         budget.bootstrapPolicy(new QuotaPolicySettings(BigDecimal.TEN, BigDecimal.ONE, "pricing-v1"));
         var calls = new QaModelCallService(context.getBean(ModelAttemptStore.class), budget,
                 context.getBean(RecordingLimiter.class), "qa-test", clock);

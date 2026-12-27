@@ -91,6 +91,16 @@ def write_config(root, api_count=2, worker_count=2, **override):
         "LLM_THINKING_INPUT_LIMIT_TOKENS": 983616, "LLM_MAX_OUTPUT_TOKENS": 131072,
         "QA_PLAN_MAX_SUBQUERIES": 4, "QA_PLAN_MAX_INPUT_TOKENS": 2048,
         "QA_PLAN_MAX_OUTPUT_TOKENS": 256, "QA_PLAN_TIMEOUT_MS": 15000,
+        "QA_SSE_HEARTBEAT_SECONDS": 15, "QA_SSE_MAX_PENDING_BYTES": 524288, "QA_SSE_CATCHUP_LIMIT": 100,
+        "QA_STREAM_BATCH_MAX_MS": 100, "QA_STREAM_BATCH_MAX_BYTES": 8192, "QA_STREAM_BATCH_MAX_ITEMS": 32,
+        "QA_STREAM_EVENT_RETENTION_SECONDS": 86400, "QA_RERANK_MIN_SCORE": "0.60",
+        "QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED": "false", "QA_HISTORY_VECTOR_WEIGHT": "0.0",
+        "APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT": "150", "APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT": "30",
+        "APP_LLM_QUOTA_EMBEDDING_INPUT_CREDITS_PER_MILLION_TOKENS": "15.625",
+        "APP_LLM_QUOTA_RERANKER_INPUT_CREDITS_PER_MILLION_TOKENS": "62.5",
+        "APP_LLM_QUOTA_GENERAL_INPUT_CREDITS_PER_MILLION_TOKENS": "100",
+        "APP_LLM_QUOTA_GENERAL_OUTPUT_CREDITS_PER_MILLION_TOKENS": "337.5",
+        "APP_LLM_QUOTA_GENERAL_CACHE_HIT_CREDITS_PER_MILLION_TOKENS": "12.5",
     }
     settings.update(override)
     application = [f"{key}={value}" for key, value in settings.items() if value is not None]
@@ -418,6 +428,35 @@ class ReleaseTest(unittest.TestCase):
             with patch.object(release, "CONFIG", root):
                 with self.assertRaisesRegex(RuntimeError, "APP_ENV=prod"):
                     release.deployment_settings()
+
+    def test_missing_or_invalid_prices_and_qa_settings_stop_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, "CONFIG", Path(tmp)):
+            root = Path(tmp)
+            for key in (*release.CREDIT_LIMITS, *release.MODEL_RATES, *release.RETRIEVAL_RATIOS):
+                for bad in (None, "", "NaN", "Infinity", "-0.1", "0.0000001" if key not in
+                            release.RETRIEVAL_RATIOS else "1.1"):
+                    with self.subTest(key=key, bad=bad):
+                        write_config(root, **{key: bad})
+                        with self.assertRaisesRegex(RuntimeError, key):
+                            release.deployment_settings()
+            for key in release.CREDIT_LIMITS:
+                write_config(root, **{key: 0})
+                with self.assertRaisesRegex(RuntimeError, key):
+                    release.deployment_settings()
+            write_config(root, **dict.fromkeys(release.MODEL_RATES, "0"))
+            release.deployment_settings()
+            for key, bad in (("QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED", None),
+                             ("QA_PLAN_MAX_SUBQUERIES", 9), ("QA_PLAN_TIMEOUT_MS", 120001)):
+                write_config(root, **{key: bad})
+                with self.assertRaisesRegex(RuntimeError, key):
+                    release.deployment_settings()
+            for bound in (None, 2561, 2562):
+                write_config(root, DASHSCOPE_GENERAL_MODEL="qwen3.8-flash", LLM_VERIFIED_IMAGE_TOKEN_BOUND=bound)
+                if bound == 2562:
+                    release.deployment_settings()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "LLM_VERIFIED_IMAGE_TOKEN_BOUND"):
+                        release.deployment_settings()
 
     def test_missing_or_invalid_limits_stop_preflight(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(release, "CONFIG", Path(tmp)):

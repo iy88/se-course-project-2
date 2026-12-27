@@ -3,19 +3,19 @@ package io.github.iy88.project2.search;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.core.async.runtime.RecoveryRequested;
 import io.github.iy88.project2.search.embedding.ModelCallRepository;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.event.EventListener;
 
 final class EmbeddingReservationRecovery {
     private static final Logger LOG = LoggerFactory.getLogger(EmbeddingReservationRecovery.class);
     private final ModelCallRepository calls;
-    private final ObjectProvider<ModelBudgetPort> budgets;
+    private final ModelBudgetPort budget;
 
-    EmbeddingReservationRecovery(ModelCallRepository calls, ObjectProvider<ModelBudgetPort> budgets) {
+    EmbeddingReservationRecovery(ModelCallRepository calls, ModelBudgetPort budget) {
         this.calls = calls;
-        this.budgets = budgets;
+        this.budget = Objects.requireNonNull(budget);
     }
 
     @EventListener
@@ -28,6 +28,6 @@ final class EmbeddingReservationRecovery {
     }
 
     void recover() {
-        budgets.ifAvailable(calls::recoverExpiredReservations);
+        calls.recoverExpiredReservations(budget);
     }
 }

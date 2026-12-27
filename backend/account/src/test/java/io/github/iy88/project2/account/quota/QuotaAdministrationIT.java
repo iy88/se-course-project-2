@@ -13,6 +13,7 @@ import io.github.iy88.project2.account.quota.AdminQuotaViews.Reset;
 import io.github.iy88.project2.account.quota.AdminQuotaViews.ResetResult;
 import io.github.iy88.project2.account.quota.AdminQuotaViews.SelectedAccount;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
+import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
 
 import java.io.IOException;
@@ -112,7 +113,8 @@ class QuotaAdministrationIT {
     @Test
     void policyUpdateReturnsStoredTimestampForNanosecondClock() {
         Clock clock = Clock.fixed(Instant.parse("2026-12-22T12:24:25.888477769Z"), ZoneOffset.UTC);
-        AccountQuotaService service = new AccountQuotaService(jdbc, transactions, clock);
+        AccountQuotaService service = new AccountQuotaService(jdbc, transactions,
+                request -> ModelCosting.INPUT_ONLY, "price-v1", clock);
         QuotaPolicy updated = service.updatePolicy(
                 new QuotaLimits(new BigDecimal("12"), new BigDecimal("6")),
                 1L, ADMIN, "校验数据库时间精度");
@@ -794,7 +796,8 @@ class QuotaAdministrationIT {
 
         @Bean
         AccountQuotaService accountQuotaService(JdbcTemplate jdbc, PlatformTransactionManager transactions) {
-            return new AccountQuotaService(jdbc, transactions, Clock.systemUTC());
+            return new AccountQuotaService(jdbc, transactions,
+                    request -> ModelCosting.INPUT_ONLY, "price-v1", Clock.systemUTC());
         }
 
         @Bean

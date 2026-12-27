@@ -142,7 +142,7 @@ public class SearchInfrastructureConfiguration {
     @Bean
     @ConditionalOnProperty(name = "APP_ROLE", havingValue = "worker")
     EmbeddingReservationRecovery embeddingReservationRecovery(ModelCallRepository repository,
-            ObjectProvider<ModelBudgetPort> budget) {
+            ModelBudgetPort budget) {
         return new EmbeddingReservationRecovery(repository, budget);
     }
 
@@ -204,10 +204,8 @@ public class SearchInfrastructureConfiguration {
     @Bean
     EmbeddingService embeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
             ModelCallRepository calls, EmbeddingSettings settings, Clock clock,
-            ObjectProvider<ModelBudgetPort> budget) {
-        ModelBudgetPort configured = budget.getIfAvailable();
-        return configured == null ? new EmbeddingService(model, admission, calls, settings, clock)
-                : new EmbeddingService(model, admission, calls, settings, clock, configured);
+            ModelBudgetPort budget) {
+        return new EmbeddingService(model, admission, calls, settings, clock, budget);
     }
 
     private static String required(Environment environment, String key) {

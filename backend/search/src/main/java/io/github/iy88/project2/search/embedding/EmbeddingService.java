@@ -32,26 +32,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class EmbeddingService {
     private static final ExecutorService TRANSPORT = Executors.newVirtualThreadPerTaskExecutor();
-    private static final ModelBudgetPort NO_BUDGET = new ModelBudgetPort() {
-        @Override
-        public Decision authorize(AuthorizationRequest request) {
-            String pricing = request.pricingVersion() == null || request.pricingVersion().isBlank()
-                    ? "unpriced" : request.pricingVersion();
-            UUID accountId = request.actor().type() == ActorType.ACCOUNT ? request.actor().accountId() : null;
-            return new Authorized(new Authorization(request.attemptId(), BudgetMode.SYSTEM_EXEMPT, true, accountId,
-                    pricing, null, 0L, 0L, 0L, null, null, null, null, request.sendBefore()));
-        }
-
-        @Override
-        public UsageRecord settle(Settlement settlement) {
-            return null;
-        }
-
-        @Override
-        public void release(UUID attemptId, ReleaseBasis basis) {
-            // No account budget is configured for repository dispatch doubles.
-        }
-    };
 
     private final TextEmbeddingModel model;
     private final EmbeddingAdmissionPort admission;
@@ -63,18 +43,8 @@ public final class EmbeddingService {
     private final QaQueryDedup qaQueries;
 
     public EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
-            ModelCallRepository calls, EmbeddingSettings settings, Clock clock) {
-        this(model, admission, calls, settings, clock, NO_BUDGET, TRANSPORT);
-    }
-
-    public EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
             ModelCallRepository calls, EmbeddingSettings settings, Clock clock, ModelBudgetPort budget) {
         this(model, admission, calls, settings, clock, budget, TRANSPORT);
-    }
-
-    EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,
-            ModelCallRepository calls, EmbeddingSettings settings, Clock clock, ExecutorService transport) {
-        this(model, admission, calls, settings, clock, NO_BUDGET, transport);
     }
 
     EmbeddingService(TextEmbeddingModel model, EmbeddingAdmissionPort admission,

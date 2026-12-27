@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Install and activate a verified three-role release on the Linux origin."""
 from contextlib import contextmanager
+from decimal import Decimal, InvalidOperation, localcontext
 import fcntl
 import filecmp
 import grp
@@ -59,7 +60,16 @@ ADMISSION_LIMITS = (
     "LLM_CONTEXT_LIMIT_TOKENS", "LLM_INPUT_LIMIT_TOKENS", "LLM_THINKING_INPUT_LIMIT_TOKENS",
     "LLM_MAX_OUTPUT_TOKENS", "QA_PLAN_MAX_SUBQUERIES", "QA_PLAN_MAX_INPUT_TOKENS",
     "QA_PLAN_MAX_OUTPUT_TOKENS", "QA_PLAN_TIMEOUT_MS",
+    "QA_SSE_HEARTBEAT_SECONDS", "QA_SSE_MAX_PENDING_BYTES", "QA_SSE_CATCHUP_LIMIT",
+    "QA_STREAM_BATCH_MAX_MS", "QA_STREAM_BATCH_MAX_BYTES", "QA_STREAM_BATCH_MAX_ITEMS",
+    "QA_STREAM_EVENT_RETENTION_SECONDS",
 )
+CREDIT_LIMITS = ("APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT", "APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT")
+MODEL_RATES = tuple(
+    f"APP_LLM_QUOTA_{item}_CREDITS_PER_MILLION_TOKENS" for item in
+    ("GENERAL_INPUT", "GENERAL_OUTPUT", "GENERAL_CACHE_HIT", "RERANKER_INPUT", "EMBEDDING_INPUT")
+)
+RETRIEVAL_RATIOS = ("QA_RERANK_MIN_SCORE", "QA_HISTORY_VECTOR_WEIGHT")
 MODEL_IDENTIFIERS = (
     "DASHSCOPE_GENERAL_MODEL", "DASHSCOPE_RERANKER_MODEL", "DASHSCOPE_EMBEDDING_MODEL",
     "MODEL_QUOTA_GROUP", "EMBEDDING_QUOTA_GROUP", "APP_LLM_QUOTA_PRICING_VERSION",
@@ -110,9 +120,55 @@ def positive_integer(values, name, maximum=2_147_483_647):
     return int(raw)
 
 
+def decimal_setting(values, name):
+    raw = values.get(name, "")
+    try:
+        value = Decimal(raw)
+    except InvalidOperation as failure:
+        raise RuntimeError(f"{name} must be a decimal number") from failure
+    if not value.is_finite() or "_" in raw:
+        raise RuntimeError(f"{name} must be a finite decimal number")
+    return value
+
+
+def validate_pricing(values):
+    for name in (*CREDIT_LIMITS, *MODEL_RATES):
+        value = decimal_setting(values, name)
+        if name in CREDIT_LIMITS:
+            if value <= 0 or value >= 10**26:
+                raise RuntimeError(f"{name} must be a positive credit limit")
+        elif value < 0 or value >= 10**12:
+            raise RuntimeError(f"{name} must be a non-negative credit rate")
+        with localcontext() as context:
+            context.prec = 38
+            if value != value.quantize(Decimal("0.000001")):
+                raise RuntimeError(f"{name} must have at most six decimal places")
+
+
+def validate_qa_settings(values):
+    for name in RETRIEVAL_RATIOS:
+        if not 0 <= decimal_setting(values, name) <= 1:
+            raise RuntimeError(f"{name} must be between 0 and 1")
+    if values.get("QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED", "").lower() not in ("true", "false"):
+        raise RuntimeError("QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED must be true or false")
+    image_bound = "LLM_VERIFIED_IMAGE_TOKEN_BOUND"
+    if values["DASHSCOPE_GENERAL_MODEL"] == "qwen3.8-flash":
+        if positive_integer(values, image_bound) < 2562:
+            raise RuntimeError(f"{image_bound} is below the verified image token bound")
+    elif image_bound in values:
+        raise RuntimeError(f"{image_bound} requires a verified vision model")
+    positive_integer(values, "QA_PLAN_MAX_SUBQUERIES", 8)
+    positive_integer(values, "QA_PLAN_TIMEOUT_MS", 120_000)
+    if int(values["QA_PLAN_MAX_INPUT_TOKENS"]) + int(values["QA_PLAN_MAX_OUTPUT_TOKENS"]) > int(
+            values["LLM_CONTEXT_LIMIT_TOKENS"]):
+        raise RuntimeError("QA plan token limits exceed LLM_CONTEXT_LIMIT_TOKENS")
+
+
 def deployment_settings():
     keys = ("APP_ENV", "API_INSTANCE_COUNT", "WORKER_INSTANCE_COUNT", "QA_MQ_SHARD_COUNT",
-            "OUTBOX_RECOVERY_INTERVAL_MS", *ADMISSION_LIMITS, *MODEL_IDENTIFIERS)
+            "OUTBOX_RECOVERY_INTERVAL_MS", *ADMISSION_LIMITS, *MODEL_IDENTIFIERS, *CREDIT_LIMITS,
+            *MODEL_RATES, *RETRIEVAL_RATIOS, "QA_HISTORY_VECTOR_ENHANCEMENT_ENABLED",
+            "LLM_VERIFIED_IMAGE_TOKEN_BOUND")
     values = load_properties(CONFIG / "application.env", keys)
     if values.get("APP_ENV") != "prod":
         raise RuntimeError("application.env must set APP_ENV=prod")
@@ -127,6 +183,8 @@ def deployment_settings():
     for key in ADMISSION_LIMITS:
         maximum = 2**63 - 1 if key.endswith(("_TOKENS_PER_MINUTE", "_INPUT_UNITS_PER_MINUTE")) else 2**31 - 1
         positive_integer(values, key, maximum)
+    validate_pricing(values)
+    validate_qa_settings(values)
     recovery = values.get("OUTBOX_RECOVERY_INTERVAL_MS", "")
     if not re.fullmatch(r"[0-9]{1,10}", recovery) or int(recovery) > 3_600_000:
         raise RuntimeError("OUTBOX_RECOVERY_INTERVAL_MS must be between 0 and 3600000")
