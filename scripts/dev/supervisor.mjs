@@ -16,15 +16,14 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  controlPort,
   host,
   logFile,
   readSupervisorSettings,
   root,
-  spaPorts,
   stateDirectory,
   tokenFile,
 } from "./config.mjs";
+import { controlPort, spaPorts } from "./ports.mjs";
 
 const STOPPED = 3;
 const startupTimeout = 60_000;

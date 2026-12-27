@@ -16,8 +16,10 @@ function fixture(contents) {
   return { path, remove: () => rmSync(directory, { recursive: true, force: true }) };
 }
 
-test("default plan allocates two API, two worker, and one scheduler instance", () => {
-  const file = fixture("APP_BACKEND_PORT=18120\nAPP_ENV=dev\n");
+test("configured plan allocates two API, two worker, and one scheduler instance", () => {
+  const file = fixture(
+    "APP_BACKEND_PORT=18120\nAPP_ENV=dev\nAPI_INSTANCE_COUNT=2\nWORKER_INSTANCE_COUNT=2\n",
+  );
   try {
     const settings = readSupervisorSettings(file.path, {});
     assert.equal(settings.apiInstanceCount, 2);
@@ -74,13 +76,13 @@ test("invalid counts and missing or conflicting ports are rejected", () => {
   const file = fixture("APP_BACKEND_PORT=18300\n");
   try {
     assert.equal(readBackendPort(file.path), 18300);
-    for (const value of ["0", "-1", "1.5", "abc", ""]) {
+    for (const value of [undefined, "0", "-1", "1.5", "abc", ""]) {
       assert.throws(
         () => readSupervisorSettings(file.path, { API_INSTANCE_COUNT: value }),
         /API_INSTANCE_COUNT must be a positive integer/,
       );
       assert.throws(
-        () => readSupervisorSettings(file.path, { WORKER_INSTANCE_COUNT: value }),
+        () => readSupervisorSettings(file.path, { API_INSTANCE_COUNT: "2", WORKER_INSTANCE_COUNT: value }),
         /WORKER_INSTANCE_COUNT must be a positive integer/,
       );
     }

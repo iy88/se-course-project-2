@@ -66,8 +66,34 @@ def make_release(root, release_id, migrations=None, contract=DEFAULT_CONTRACT):
     return work
 
 
-def write_config(root, api_count=None, worker_count=None):
-    application = ["APP_ENV=prod"]
+def write_config(root, api_count=2, worker_count=2, **override):
+    settings = {
+        "APP_ENV": "prod",
+        "DASHSCOPE_GENERAL_MODEL": "general", "DASHSCOPE_RERANKER_MODEL": "rank",
+        "DASHSCOPE_EMBEDDING_MODEL": "embed",
+        "MODEL_TOKENS_PER_MINUTE": 5000000, "MODEL_MAX_INFLIGHT": 16,
+        "RERANK_REQUESTS_PER_MINUTE": 2400, "RERANK_TOKENS_PER_MINUTE": 7200000, "RERANK_MAX_INFLIGHT": 8,
+        "EMBEDDING_REQUESTS_PER_MINUTE": 6000, "EMBEDDING_INPUT_UNITS_PER_MINUTE": 5000000,
+        "EMBEDDING_MAX_IN_FLIGHT": 16, "QA_MQ_SHARD_COUNT": 1, "MODEL_MAX_ATTEMPTS": 2,
+        "QA_GENERATION_MQ_CONSUMER_CONCURRENCY": 2, "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY": 8,
+        "QA_GENERATION_MQ_CONSUMER_PREFETCH": 1, "QA_SSE_MAX_CONCURRENT_READS": 2,
+        "API_DATABASE_POOL_MAX_SIZE": 16, "WORKER_DATABASE_POOL_MAX_SIZE": 22,
+        "SCHEDULER_DATABASE_POOL_MAX_SIZE": 8,
+        "QUESTION_ACTIVITY_MQ_CONNECTION_TIMEOUT_MS": 3000, "QUESTION_ACTIVITY_MQ_CONSUMER_CONCURRENCY": 1,
+        "QUESTION_ACTIVITY_MQ_CONSUMER_PREFETCH": 1, "QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS": 3000,
+        "QA_GENERATION_DEADLINE_MS": 180000, "QA_GENERATION_RECOVERY_SCAN_LIMIT": 100,
+        "OUTBOX_PUBLISH_BATCH_SIZE": 40, "OUTBOX_PUBLISH_CONFIRM_TIMEOUT_MS": 3000,
+        "OUTBOX_RECOVERY_INTERVAL_MS": 3000, "MODEL_QUOTA_GROUP": "prod", "EMBEDDING_QUOTA_GROUP": "prod",
+        "APP_LLM_QUOTA_PRICING_VERSION": "test-v1", "MODEL_CONNECT_TIMEOUT_MS": 15000,
+        "MODEL_FIRST_RESPONSE_TIMEOUT_MS": 120000, "MODEL_STREAM_IDLE_TIMEOUT_MS": 90000,
+        "MODEL_EXECUTION_LEASE_MS": 60000, "MODEL_CALL_TIMEOUT_MS": 60000, "EMBEDDING_CALL_TIMEOUT_MS": 10000,
+        "LLM_CONTEXT_LIMIT_TOKENS": 1000000, "LLM_INPUT_LIMIT_TOKENS": 991808,
+        "LLM_THINKING_INPUT_LIMIT_TOKENS": 983616, "LLM_MAX_OUTPUT_TOKENS": 131072,
+        "QA_PLAN_MAX_SUBQUERIES": 4, "QA_PLAN_MAX_INPUT_TOKENS": 2048,
+        "QA_PLAN_MAX_OUTPUT_TOKENS": 256, "QA_PLAN_TIMEOUT_MS": 15000,
+    }
+    settings.update(override)
+    application = [f"{key}={value}" for key, value in settings.items() if value is not None]
     if api_count is not None:
         application.append(f"API_INSTANCE_COUNT={api_count}")
     if worker_count is not None:
@@ -75,6 +101,7 @@ def write_config(root, api_count=None, worker_count=None):
     (root / "application.env").write_text("\n".join(application) + "\n")
     (root / "maintenance.env").write_text("\n".join([
         "APP_ENV=prod",
+        "QA_MQ_SHARD_COUNT=1",
         "DATABASE_URL=jdbc:postgresql://db.internal:5432/kejian",
         "DATABASE_USERNAME=app",
         "DATABASE_PASSWORD=secret-value",
@@ -368,7 +395,7 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.parse_route("invalid\n")
 
-    def test_deployment_settings_defaults_and_adjustable_counts(self):
+    def test_deployment_settings_require_explicit_counts(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_config(root)
@@ -382,7 +409,7 @@ class ReleaseTest(unittest.TestCase):
                 settings = release.deployment_settings()
             self.assertEqual(settings["api_ports"], ("18180", "18181", "18182"))
             self.assertEqual(settings["worker_ports"], ("18280",))
-            for bad in ("0", "9", "abc"):
+            for bad in (None, "", "0", "9", "abc"):
                 write_config(root, api_count=bad)
                 with patch.object(release, "CONFIG", root):
                     with self.assertRaises(RuntimeError):
@@ -391,6 +418,41 @@ class ReleaseTest(unittest.TestCase):
             with patch.object(release, "CONFIG", root):
                 with self.assertRaisesRegex(RuntimeError, "APP_ENV=prod"):
                     release.deployment_settings()
+
+    def test_missing_or_invalid_limits_stop_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, "CONFIG", Path(tmp)):
+            for key in release.ADMISSION_LIMITS:
+                for bad in (None, "", -1, 0, "bad", 2**63):
+                    with self.subTest(key=key, bad=bad):
+                        write_config(Path(tmp), **{key: bad})
+                        with self.assertRaisesRegex(RuntimeError, key):
+                            release.deployment_settings()
+            for key in release.MODEL_IDENTIFIERS:
+                for bad in (None, "", "  "):
+                    with self.subTest(key=key, bad=bad):
+                        write_config(Path(tmp), **{key: bad})
+                        with self.assertRaisesRegex(RuntimeError, key):
+                            release.deployment_settings()
+            write_config(Path(tmp), OUTBOX_RECOVERY_INTERVAL_MS=0)
+            release.deployment_settings()
+            for key, value in (("OUTBOX_RECOVERY_INTERVAL_MS", None), ("OUTBOX_PUBLISH_BATCH_SIZE", 1001),
+                               ("LLM_THINKING_INPUT_LIMIT_TOKENS", 991809),
+                               ("QA_PLAN_MAX_OUTPUT_TOKENS", 131073)):
+                write_config(Path(tmp), **{key: value})
+                with self.assertRaisesRegex(RuntimeError, key):
+                    release.deployment_settings()
+            write_config(Path(tmp), worker_count=None)
+            with self.assertRaisesRegex(RuntimeError, "WORKER_INSTANCE_COUNT"):
+                release.deployment_settings()
+            write_config(Path(tmp), QA_SSE_MAX_CONCURRENT_READS=15)
+            with self.assertRaisesRegex(RuntimeError, "QA_SSE_MAX_CONCURRENT_READS"):
+                release.deployment_settings()
+            write_config(Path(tmp), DASHSCOPE_RERANKER_MODEL="general")
+            with self.assertRaisesRegex(RuntimeError, "distinct"):
+                release.deployment_settings()
+            write_config(Path(tmp), QA_MQ_SHARD_COUNT=2)
+            with self.assertRaisesRegex(RuntimeError, "QA_MQ_SHARD_COUNT"):
+                release.maintenance_settings()
 
     def test_probe_release_extracts_libraries_and_parses_json(self):
         with tempfile.TemporaryDirectory() as tmp:

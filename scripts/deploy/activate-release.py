@@ -34,7 +34,6 @@ API_BANKS = (("18180", "18181"), ("18182", "18183"))
 WORKER_PORT_BASE = 18280
 SCHEDULER_PORT = 18380
 MAX_INSTANCE_COUNT = 8
-DEFAULT_INSTANCE_COUNT = 2
 SMOKE_IP = "203.0.113.10"
 ROLES = ("api", "worker", "scheduler")
 ROLE_UNITS = {
@@ -44,7 +43,29 @@ ROLE_UNITS = {
 }
 RELEASE_PATTERN = r"[0-9a-f]{40}-[0-9a-f]{16}"
 QUEUE_PATTERN = r"project2\.(task|event|dead)\.[A-Za-z0-9._-]+"
+ADMISSION_LIMITS = (
+    "MODEL_TOKENS_PER_MINUTE", "MODEL_MAX_INFLIGHT",
+    "RERANK_REQUESTS_PER_MINUTE", "RERANK_TOKENS_PER_MINUTE", "RERANK_MAX_INFLIGHT",
+    "EMBEDDING_REQUESTS_PER_MINUTE", "EMBEDDING_INPUT_UNITS_PER_MINUTE", "EMBEDDING_MAX_IN_FLIGHT",
+    "QA_GENERATION_MQ_CONSUMER_CONCURRENCY", "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY",
+    "QA_GENERATION_MQ_CONSUMER_PREFETCH", "MODEL_MAX_ATTEMPTS",
+    "API_DATABASE_POOL_MAX_SIZE", "WORKER_DATABASE_POOL_MAX_SIZE", "SCHEDULER_DATABASE_POOL_MAX_SIZE",
+    "QA_SSE_MAX_CONCURRENT_READS", "QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS",
+    "QA_GENERATION_DEADLINE_MS", "QA_GENERATION_RECOVERY_SCAN_LIMIT",
+    "QUESTION_ACTIVITY_MQ_CONNECTION_TIMEOUT_MS", "QUESTION_ACTIVITY_MQ_CONSUMER_CONCURRENCY",
+    "QUESTION_ACTIVITY_MQ_CONSUMER_PREFETCH", "OUTBOX_PUBLISH_BATCH_SIZE", "OUTBOX_PUBLISH_CONFIRM_TIMEOUT_MS",
+    "MODEL_CONNECT_TIMEOUT_MS", "MODEL_FIRST_RESPONSE_TIMEOUT_MS", "MODEL_STREAM_IDLE_TIMEOUT_MS",
+    "MODEL_EXECUTION_LEASE_MS", "MODEL_CALL_TIMEOUT_MS", "EMBEDDING_CALL_TIMEOUT_MS",
+    "LLM_CONTEXT_LIMIT_TOKENS", "LLM_INPUT_LIMIT_TOKENS", "LLM_THINKING_INPUT_LIMIT_TOKENS",
+    "LLM_MAX_OUTPUT_TOKENS", "QA_PLAN_MAX_SUBQUERIES", "QA_PLAN_MAX_INPUT_TOKENS",
+    "QA_PLAN_MAX_OUTPUT_TOKENS", "QA_PLAN_TIMEOUT_MS",
+)
+MODEL_IDENTIFIERS = (
+    "DASHSCOPE_GENERAL_MODEL", "DASHSCOPE_RERANKER_MODEL", "DASHSCOPE_EMBEDDING_MODEL",
+    "MODEL_QUOTA_GROUP", "EMBEDDING_QUOTA_GROUP", "APP_LLM_QUOTA_PRICING_VERSION",
+)
 MAINTENANCE_REQUIRED = (
+    "QA_MQ_SHARD_COUNT",
     "DATABASE_URL", "DATABASE_USERNAME", "DATABASE_PASSWORD",
     "DATABASE_OWNER_USERNAME", "DATABASE_OWNER_PASSWORD",
     "RABBITMQ_HOST", "RABBITMQ_PORT", "RABBITMQ_VHOST", "RABBITMQ_TOPOLOGY_VERSION",
@@ -82,25 +103,43 @@ def load_properties(path, keys):
     return found
 
 
-def parse_instance_count(raw, name):
-    if raw is None or raw == "":
-        return DEFAULT_INSTANCE_COUNT
-    try:
-        value = int(raw)
-    except ValueError as error:
-        raise RuntimeError(f"{name} must be an integer") from error
-    if value < 1 or value > MAX_INSTANCE_COUNT:
-        raise RuntimeError(f"{name} must be between 1 and {MAX_INSTANCE_COUNT}")
-    return value
+def positive_integer(values, name, maximum=2_147_483_647):
+    raw = values.get(name, "")
+    if not re.fullmatch(r"[0-9]{1,19}", raw) or not 1 <= int(raw) <= maximum:
+        raise RuntimeError(f"{name} must be between 1 and {maximum}")
+    return int(raw)
 
 
 def deployment_settings():
-    values = load_properties(CONFIG / "application.env",
-                             ("APP_ENV", "API_INSTANCE_COUNT", "WORKER_INSTANCE_COUNT"))
+    keys = ("APP_ENV", "API_INSTANCE_COUNT", "WORKER_INSTANCE_COUNT", "QA_MQ_SHARD_COUNT",
+            "OUTBOX_RECOVERY_INTERVAL_MS", *ADMISSION_LIMITS, *MODEL_IDENTIFIERS)
+    values = load_properties(CONFIG / "application.env", keys)
     if values.get("APP_ENV") != "prod":
         raise RuntimeError("application.env must set APP_ENV=prod")
-    api_count = parse_instance_count(values.get("API_INSTANCE_COUNT"), "API_INSTANCE_COUNT")
-    worker_count = parse_instance_count(values.get("WORKER_INSTANCE_COUNT"), "WORKER_INSTANCE_COUNT")
+    api_count = positive_integer(values, "API_INSTANCE_COUNT", MAX_INSTANCE_COUNT)
+    worker_count = positive_integer(values, "WORKER_INSTANCE_COUNT", MAX_INSTANCE_COUNT)
+    positive_integer(values, "QA_MQ_SHARD_COUNT", 256)
+    for key in MODEL_IDENTIFIERS:
+        if not values.get(key):
+            raise RuntimeError(f"{key} is required in application.env")
+    if values["DASHSCOPE_GENERAL_MODEL"] == values["DASHSCOPE_RERANKER_MODEL"]:
+        raise RuntimeError("Generation and reranking require distinct provider models")
+    for key in ADMISSION_LIMITS:
+        maximum = 2**63 - 1 if key.endswith(("_TOKENS_PER_MINUTE", "_INPUT_UNITS_PER_MINUTE")) else 2**31 - 1
+        positive_integer(values, key, maximum)
+    recovery = values.get("OUTBOX_RECOVERY_INTERVAL_MS", "")
+    if not re.fullmatch(r"[0-9]{1,10}", recovery) or int(recovery) > 3_600_000:
+        raise RuntimeError("OUTBOX_RECOVERY_INTERVAL_MS must be between 0 and 3600000")
+    positive_integer(values, "QA_GENERATION_RECOVERY_SCAN_LIMIT", 1000)
+    positive_integer(values, "OUTBOX_PUBLISH_BATCH_SIZE", 1000)
+    positive_integer(values, "OUTBOX_PUBLISH_CONFIRM_TIMEOUT_MS", 60_000)
+    positive_integer(values, "LLM_THINKING_INPUT_LIMIT_TOKENS", int(values["LLM_INPUT_LIMIT_TOKENS"]))
+    positive_integer(values, "QA_PLAN_MAX_INPUT_TOKENS", int(values["LLM_INPUT_LIMIT_TOKENS"]))
+    positive_integer(values, "QA_PLAN_MAX_OUTPUT_TOKENS", int(values["LLM_MAX_OUTPUT_TOKENS"]))
+    if int(values["API_DATABASE_POOL_MAX_SIZE"]) < int(values["QA_SSE_MAX_CONCURRENT_READS"]) + 2:
+        raise RuntimeError("QA_SSE_MAX_CONCURRENT_READS must leave two API database connections free")
+    if int(values["WORKER_DATABASE_POOL_MAX_SIZE"]) < 2 or int(values["SCHEDULER_DATABASE_POOL_MAX_SIZE"]) < 4:
+        raise RuntimeError("Database pool cannot serve the configured runtime role")
     return {
         "api_ports": tuple(str(API_PORT_BASE + index) for index in range(api_count)),
         "worker_ports": tuple(str(WORKER_PORT_BASE + index) for index in range(worker_count)),
@@ -116,6 +155,9 @@ def maintenance_settings():
             raise RuntimeError(f"{key} is required in maintenance.env")
     if values.get("APP_ENV") != "prod":
         raise RuntimeError("maintenance.env must set APP_ENV=prod")
+    application = load_properties(CONFIG / "application.env", ("QA_MQ_SHARD_COUNT",))
+    if positive_integer(application, "QA_MQ_SHARD_COUNT", 256) != positive_integer(values, "QA_MQ_SHARD_COUNT", 256):
+        raise RuntimeError("QA_MQ_SHARD_COUNT must agree in application.env and maintenance.env")
 
 
 def verify_unit_files():
