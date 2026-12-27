@@ -1,6 +1,7 @@
 package io.github.iy88.project2.qa.execution;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -19,6 +20,7 @@ import java.time.Clock;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.mock.env.MockEnvironment;
 
 class QaModelAttemptRecoveryTest {
     @Test
@@ -70,7 +72,14 @@ class QaModelAttemptRecoveryTest {
                         "DASHSCOPE_API_KEY=synthetic",
                         "MODEL_CALL_TIMEOUT_MS=5000",
                         "REDIS_NAMESPACE=project2:test",
-                        "MODEL_REQUESTS_PER_MINUTE=10",
+                        "MODEL_CONNECT_TIMEOUT_MS=1000",
+                        "MODEL_FIRST_RESPONSE_TIMEOUT_MS=1000",
+                        "MODEL_STREAM_IDLE_TIMEOUT_MS=1000",
+                        "MODEL_EXECUTION_LEASE_MS=60000",
+                        "QA_GENERATION_DEADLINE_MS=180000",
+                        "RERANK_REQUESTS_PER_MINUTE=20",
+                        "RERANK_TOKENS_PER_MINUTE=2000",
+                        "RERANK_MAX_INFLIGHT=2",
                         "MODEL_TOKENS_PER_MINUTE=1000",
                         "MODEL_MAX_INFLIGHT=1");
 
@@ -94,11 +103,20 @@ class QaModelAttemptRecoveryTest {
                 .withBean(Clock.class, Clock::systemUTC)
                 .withPropertyValues(
                         "APP_ROLE=worker",
+                        "DASHSCOPE_GENERAL_MODEL=qwen3.8-flash",
+                        "DASHSCOPE_RERANKER_MODEL=qwen3.7-text-rerank",
                         "DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/api/v1",
                         "DASHSCOPE_API_KEY=synthetic",
                         "MODEL_CALL_TIMEOUT_MS=5000",
                         "REDIS_NAMESPACE=project2:test",
-                        "MODEL_REQUESTS_PER_MINUTE=10",
+                        "MODEL_CONNECT_TIMEOUT_MS=1000",
+                        "MODEL_FIRST_RESPONSE_TIMEOUT_MS=1000",
+                        "MODEL_STREAM_IDLE_TIMEOUT_MS=1000",
+                        "MODEL_EXECUTION_LEASE_MS=60000",
+                        "QA_GENERATION_DEADLINE_MS=180000",
+                        "RERANK_REQUESTS_PER_MINUTE=20",
+                        "RERANK_TOKENS_PER_MINUTE=2000",
+                        "RERANK_MAX_INFLIGHT=2",
                         "MODEL_TOKENS_PER_MINUTE=1000",
                         "MODEL_MAX_INFLIGHT=1");
 
@@ -106,6 +124,31 @@ class QaModelAttemptRecoveryTest {
             assertThat(context).hasFailed();
             assertThat(rootMessage(context.getStartupFailure())).contains("MODEL_QUOTA_GROUP");
         });
+    }
+
+    @Test
+    void everyModelRequiresItsOwnExplicitLimits() {
+        var properties = java.util.Map.of("MODEL_TOKENS_PER_MINUTE", "5000000", "MODEL_MAX_INFLIGHT", "16",
+                "RERANK_REQUESTS_PER_MINUTE", "2400", "RERANK_TOKENS_PER_MINUTE", "7200000", "RERANK_MAX_INFLIGHT", "8");
+        var config = new ModelExecutionConfiguration();
+        for (String absent : properties.keySet()) {
+            var env = new MockEnvironment().withProperty("REDIS_NAMESPACE", "test")
+                    .withProperty("DASHSCOPE_GENERAL_MODEL", "generation")
+                    .withProperty("DASHSCOPE_RERANKER_MODEL", "reranker");
+            properties.forEach((key, value) -> {
+                if (!key.equals(absent)) {
+                    env.setProperty(key, value);
+                }
+            });
+            assertThatThrownBy(() -> config.modelProviderLimiter(null, env, null, null))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining(absent);
+            env.setProperty(absent, "");
+            assertThatThrownBy(() -> config.modelProviderLimiter(null, env, null, null))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining(absent);
+            env.setProperty(absent, "-1");
+            assertThatThrownBy(() -> config.modelProviderLimiter(null, env, null, null))
+                    .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

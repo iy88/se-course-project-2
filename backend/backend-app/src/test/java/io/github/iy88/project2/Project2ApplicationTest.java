@@ -58,6 +58,13 @@ import tools.jackson.databind.json.JsonMapper;
         "DATABASE_USERNAME=unused",
         "DATABASE_PASSWORD=placeholder",
         "REDIS_URL=redis://example.invalid:6379",
+        "QA_MQ_SHARD_COUNT=1",
+        "API_DATABASE_POOL_MAX_SIZE=16",
+        "DATABASE_POOL_MIN_IDLE=2",
+        "DATABASE_POOL_CONNECTION_TIMEOUT_MS=10000",
+        "DATABASE_POOL_MAX_LIFETIME_MS=1800000",
+        "DATABASE_POOL_LEAK_DETECTION_THRESHOLD_MS=0",
+        "QA_SSE_MAX_CONCURRENT_READS=2",
         "REDIS_NAMESPACE=project2:test"
 })
 @ActiveProfiles({"prod", "sk05-gateway-test"})

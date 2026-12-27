@@ -25,10 +25,10 @@ class RedisModelProviderLimiterRoutingTest {
 
         var modelA = request("model-a", ModelUsagePort.Operation.GENERATION,
                 ModelUsagePort.Purpose.QA_GENERATION);
-        var sameModelOtherPurpose = request("model-a", ModelUsagePort.Operation.RERANK,
+        var sameModelOtherPurpose = request("model-a", ModelUsagePort.Operation.GENERATION,
+                ModelUsagePort.Purpose.QA_TITLE);
+        var modelB = request("model-b", ModelUsagePort.Operation.RERANK,
                 ModelUsagePort.Purpose.QA_RERANK);
-        var modelB = request("model-b", ModelUsagePort.Operation.GENERATION,
-                ModelUsagePort.Purpose.QA_GENERATION);
 
         var permitA = (ModelProviderLimiter.Permit) first.acquire(modelA);
         String[] keysA = redis.lastKeys();
@@ -53,8 +53,8 @@ class RedisModelProviderLimiterRoutingTest {
         var limiter = limiter(redis);
         var modelA = request("model-a", ModelUsagePort.Operation.GENERATION,
                 ModelUsagePort.Purpose.QA_GENERATION);
-        var modelB = request("model-b", ModelUsagePort.Operation.GENERATION,
-                ModelUsagePort.Purpose.QA_GENERATION);
+        var modelB = request("model-b", ModelUsagePort.Operation.RERANK,
+                ModelUsagePort.Purpose.QA_RERANK);
         var permitA = (ModelProviderLimiter.Permit) limiter.acquire(modelA);
         String[] keysA = redis.lastKeys();
         limiter.acquire(modelB);
@@ -83,8 +83,26 @@ class RedisModelProviderLimiterRoutingTest {
         assertThat(redis.keys).isEmpty();
     }
 
+    @Test
+    void cannotBypassRerankingThroughAnUnknownModelOrMismatchedOperation() {
+        RecordingRedis redis = new RecordingRedis();
+        var limiter = limiter(redis);
+        for (var invalid : List.of(
+                request("model-a", ModelUsagePort.Operation.RERANK, ModelUsagePort.Purpose.QA_RERANK),
+                request("model-a", ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_RERANK),
+                request("model-b", ModelUsagePort.Operation.RERANK, ModelUsagePort.Purpose.QA_TITLE),
+                request("model-b", ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_PLAN),
+                request("unknown", ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_TITLE))) {
+            assertThat(limiter.acquire(invalid)).isInstanceOf(ModelProviderLimiter.Denied.class);
+            assertThat(limiter.acquireWhenReady(invalid)).isInstanceOf(ModelProviderLimiter.Denied.class);
+        }
+        assertThat(redis.keys).isEmpty();
+    }
+
     private static RedisModelProviderLimiter limiter(RecordingRedis redis) {
-        return new RedisModelProviderLimiter(redis.commands(), "ns", "group", 10, 1000, 2, 1000);
+        return new RedisModelProviderLimiter(redis.commands(), "ns", "group", "dashscope",
+                new RedisModelProviderLimiter.Generation("model-a", 5000000, 16),
+                new RedisModelProviderLimiter.Rerank("model-b", 2400, 7200000, 8), 1000);
     }
 
     private static ModelProviderLimiter.PermitRequest request(String model, ModelUsagePort.Operation operation,

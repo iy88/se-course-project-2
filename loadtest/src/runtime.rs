@@ -49,7 +49,9 @@ type Limits = std::collections::BTreeMap<&'static str, u64>;
 pub fn model_limit_overrides(opts: &Options) -> Option<Limits> {
   opts.relax_model_limits.then(|| {
     Limits::from([
-      ("MODEL_REQUESTS_PER_MINUTE", 1_000_000),
+      ("RERANK_REQUESTS_PER_MINUTE", 1_000_000),
+      ("RERANK_TOKENS_PER_MINUTE", 1_000_000_000_000),
+      ("RERANK_MAX_INFLIGHT", 100_000),
       ("MODEL_TOKENS_PER_MINUTE", 1_000_000_000_000),
       ("MODEL_MAX_INFLIGHT", 100_000),
       ("EMBEDDING_REQUESTS_PER_MINUTE", 1_000_000),
@@ -63,11 +65,7 @@ pub fn profile(opts: &Options) -> Option<Limits> {
   if !opts.single_host() {
     return None;
   }
-  let (api, worker, consumers, reads) = if opts.tuned {
-    (20, 18, 2, 4)
-  } else {
-    (16, 22, 1, 2)
-  };
+  let (api, worker, reads) = if opts.tuned { (20, 18, 4) } else { (16, 22, 2) };
   let mut limits = Limits::from([
     // A single loopback client prepares all accounts before measurement.
     ("ACCOUNT_ENTRY_IP_LIMIT", 500),
@@ -75,23 +73,26 @@ pub fn profile(opts: &Options) -> Option<Limits> {
     ("API_DATABASE_POOL_MAX_SIZE", api),
     ("WORKER_DATABASE_POOL_MAX_SIZE", worker),
     ("SCHEDULER_DATABASE_POOL_MAX_SIZE", 8),
-    ("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", consumers),
-    ("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", 2),
+    ("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", 2),
+    ("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", 8),
     ("QA_GENERATION_MQ_CONSUMER_PREFETCH", 1),
     ("QA_MQ_SHARD_COUNT", 1),
     ("OUTBOX_PUBLISH_BATCH_SIZE", 40),
     ("QA_SSE_MAX_CONCURRENT_READS", reads),
     ("LLM_MAX_OUTPUT_TOKENS", 131072),
     ("MODEL_MAX_ATTEMPTS", 1),
-    ("MODEL_REQUESTS_PER_MINUTE", 60),
-    ("MODEL_TOKENS_PER_MINUTE", 5000000),
-    ("MODEL_MAX_INFLIGHT", 4),
+    ("MODEL_TOKENS_PER_MINUTE", 5_000_000),
+    ("MODEL_MAX_INFLIGHT", 16),
+    ("RERANK_REQUESTS_PER_MINUTE", 2_400),
+    ("RERANK_TOKENS_PER_MINUTE", 7_200_000),
+    ("RERANK_MAX_INFLIGHT", 8),
+    ("EMBEDDING_REQUESTS_PER_MINUTE", 6_000),
+    ("EMBEDDING_INPUT_UNITS_PER_MINUTE", 5_000_000),
+    ("EMBEDDING_MAX_IN_FLIGHT", 16),
+    ("EMBEDDING_CALL_TIMEOUT_MS", 10_000),
   ]);
   if let Some(overrides) = model_limit_overrides(opts) {
     limits.extend(overrides);
-  }
-  if let Some(group) = opts.model_study {
-    limits.extend(group.overrides());
   }
   Some(limits)
 }
@@ -101,6 +102,9 @@ pub fn replay_application(opts: &Options, role: &str) -> Result<Command> {
     "io.github.iy88.project2.LoadTestApplication",
     opts.single_host().then_some(role),
   );
+  if opts.model_study.is_some() {
+    cmd.env("LOADTEST_STUDY_METRICS", "true");
+  }
   if let Some(attempts) = opts.rate_limit_attempts()? {
     cmd.env("MODEL_MAX_ATTEMPTS", attempts.to_string());
   }

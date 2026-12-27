@@ -30,7 +30,7 @@ class StreamConfigurationTest {
     void apiOwnsWakeSubscriptionAndBothRolesPublishWakeAfterCommit() {
         var runner = context();
 
-        runner.withPropertyValues("APP_ROLE=api").run(context -> {
+        runner.withPropertyValues("APP_ROLE=api", "QA_SSE_MAX_CONCURRENT_READS=2").run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(RedisStreamWakeSubscriber.class);
             assertThat(context).hasSingleBean(SseSubscriptionService.class);

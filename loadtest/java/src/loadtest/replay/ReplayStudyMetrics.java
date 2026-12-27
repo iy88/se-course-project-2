@@ -87,17 +87,20 @@ public class ReplayStudyMetrics {
         var registry = context.getBean(MeterRegistry.class);
         Timer timer = registry.get(ACQUIRE).timer();
         Counter timeouts = registry.get("hikaricp.connections.timeout").counter();
-        if ("worker-1".equals(instance)) {
+        if (instance.startsWith("worker-")) {
             var limits = new TreeMap<String, Long>();
-            for (String key : List.of("MODEL_REQUESTS_PER_MINUTE", "MODEL_TOKENS_PER_MINUTE", "MODEL_MAX_INFLIGHT",
-                    "LOADTEST_RERANK_REQUESTS_PER_MINUTE", "LOADTEST_RERANK_TOKENS_PER_MINUTE",
-                    "LOADTEST_RERANK_MAX_INFLIGHT", "QA_GENERATION_MQ_CONSUMER_CONCURRENCY",
-                    "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", "EMBEDDING_REQUESTS_PER_MINUTE",
+            for (String key : List.of("MODEL_TOKENS_PER_MINUTE", "MODEL_MAX_INFLIGHT",
+                    "RERANK_REQUESTS_PER_MINUTE", "RERANK_TOKENS_PER_MINUTE",
+                    "RERANK_MAX_INFLIGHT", "QA_GENERATION_MQ_CONSUMER_CONCURRENCY",
+                    "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", "QA_GENERATION_MQ_CONSUMER_PREFETCH",
+                    "EMBEDDING_REQUESTS_PER_MINUTE",
                     "EMBEDDING_INPUT_UNITS_PER_MINUTE", "EMBEDDING_MAX_IN_FLIGHT", "EMBEDDING_CALL_TIMEOUT_MS")) {
                 limits.put(key, env.getRequiredProperty(key, Long.class));
             }
-            Files.writeString(directory.resolve("study-profile.json"),
+            Files.writeString(directory.resolve("study-profile-" + instance + ".json"),
                     JsonMapper.builder().build().writeValueAsString(limits), StandardOpenOption.CREATE_NEW);
+        }
+        if ("worker-1".equals(instance)) {
             var topology = context.getBean(QaGenerationTopology.class);
             Thread.ofVirtual().name("loadtest-queue-probe").start(() -> sampleQueues(env, topology, directory));
         }

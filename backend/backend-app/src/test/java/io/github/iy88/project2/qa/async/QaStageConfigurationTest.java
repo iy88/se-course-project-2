@@ -101,6 +101,7 @@ class QaStageConfigurationTest {
                 .withPropertyValues(
                         "DASHSCOPE_GENERAL_MODEL=qwen3.8-flash",
                         "DASHSCOPE_RERANKER_MODEL=rerank-test",
+                        "MODEL_MAX_ATTEMPTS=1",
                         "LLM_CONTEXT_LIMIT_TOKENS=32000",
                         "LLM_INPUT_LIMIT_TOKENS=24000",
                         "LLM_MAX_OUTPUT_TOKENS=4000",
@@ -327,6 +328,7 @@ class QaStageConfigurationTest {
         return new String[] {
                 "DASHSCOPE_GENERAL_MODEL=qwen3.8-flash",
                 "DASHSCOPE_RERANKER_MODEL=rerank-test",
+                "MODEL_MAX_ATTEMPTS=1",
                 "LLM_CONTEXT_LIMIT_TOKENS=32000",
                 "LLM_INPUT_LIMIT_TOKENS=24000",
                 "LLM_MAX_OUTPUT_TOKENS=4000",
@@ -373,6 +375,7 @@ class QaStageConfigurationTest {
         return new MockEnvironment()
                 .withProperty("DASHSCOPE_GENERAL_MODEL", "qwen3.8-flash")
                 .withProperty("DASHSCOPE_RERANKER_MODEL", "rerank-test")
+                .withProperty("MODEL_MAX_ATTEMPTS", "1")
                 .withProperty("LLM_CONTEXT_LIMIT_TOKENS", "32000")
                 .withProperty("LLM_INPUT_LIMIT_TOKENS", "24000")
                 .withProperty("LLM_MAX_OUTPUT_TOKENS", "4000")

@@ -24,8 +24,7 @@ public final class RedisEmbeddingAdmission implements EmbeddingAdmissionPort {
             local maxRequests = tonumber(ARGV[3])
             local maxUnits = tonumber(ARGV[4])
             local maxInflight = tonumber(ARGV[5])
-            local amountField = 'units'
-            """ + RedisAdmissionContinuity.CHECK + """
+            """ + RedisAdmissionContinuity.check(RedisAdmissionContinuity.Kind.EMBEDDING) + """
             if inflightType == 'zset' then
               redis.call('ZREMRANGEBYSCORE', inflight, '-inf', now)
               local prunedCard = redis.call('ZCARD', inflight)

@@ -10,23 +10,33 @@ import org.springframework.mock.env.MockEnvironment;
 
 class DatabasePoolSettingsTest {
 
+    private static MockEnvironment environment() {
+        return new MockEnvironment().withProperty("APP_ROLE", "api")
+                .withProperty("API_DATABASE_POOL_MAX_SIZE", "16")
+                .withProperty("WORKER_DATABASE_POOL_MAX_SIZE", "22")
+                .withProperty("SCHEDULER_DATABASE_POOL_MAX_SIZE", "8")
+                .withProperty("DATABASE_POOL_MIN_IDLE", "2")
+                .withProperty("DATABASE_POOL_CONNECTION_TIMEOUT_MS", "10000")
+                .withProperty("DATABASE_POOL_MAX_LIFETIME_MS", "1800000")
+                .withProperty("DATABASE_POOL_LEAK_DETECTION_THRESHOLD_MS", "0")
+                .withProperty("QA_SSE_MAX_CONCURRENT_READS", "2");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"0", "-1", "3", "4", "2147483647", "bad"})
     void apiRejectsInvalidReadBudgetsAgainstTheEffectivePoolOnly(String value) {
-        var env = new MockEnvironment().withProperty("APP_ROLE", "api")
-                .withProperty("DATABASE_POOL_MAX_SIZE", "16")
-                .withProperty("API_DATABASE_POOL_MAX_SIZE", "4")
+        var env = environment().withProperty("API_DATABASE_POOL_MAX_SIZE", "4")
                 .withProperty("QA_SSE_MAX_CONCURRENT_READS", value);
         assertThatThrownBy(() -> DatabasePoolSettings.from(env))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("QA_SSE_MAX_CONCURRENT_READS");
         env.setProperty("APP_ROLE", "worker");
-        assertThat(DatabasePoolSettings.from(env).maxSize()).isEqualTo(16);
+        assertThat(DatabasePoolSettings.from(env).maxSize()).isEqualTo(22);
     }
 
     @Test
-    void apiAllowsTheBoundaryAndValidatesTheDefaultBudgetAgainstSharedPool() {
-        var env = new MockEnvironment().withProperty("DATABASE_POOL_MAX_SIZE", "3");
+    void apiRequiresReservedConnectionsAndAllowsTheBoundary() {
+        var env = environment().withProperty("API_DATABASE_POOL_MAX_SIZE", "3");
         assertThatThrownBy(() -> DatabasePoolSettings.from(env))
                 .hasMessageContaining("QA_SSE_MAX_CONCURRENT_READS");
         env.setProperty("QA_SSE_MAX_CONCURRENT_READS", "1");
@@ -35,32 +45,28 @@ class DatabasePoolSettingsTest {
     }
 
     @Test
-    void usesDocumentedDefaults() {
-        var settings = DatabasePoolSettings.from(new MockEnvironment());
-        assertThat(settings.maxSize()).isEqualTo(16);
-        assertThat(settings.minIdle()).isEqualTo(DatabasePoolSettings.DEFAULT_MIN_IDLE);
-        assertThat(settings.connectionTimeoutMs())
-                .isEqualTo(DatabasePoolSettings.DEFAULT_CONNECTION_TIMEOUT_MS);
-        assertThat(settings.maxLifetimeMs()).isEqualTo(DatabasePoolSettings.DEFAULT_MAX_LIFETIME_MS);
-        assertThat(settings.leakDetectionThresholdMs())
-                .isEqualTo(DatabasePoolSettings.DEFAULT_LEAK_DETECTION_THRESHOLD_MS);
+    void requiresRoleSpecificPoolAndExplicitStreamConcurrency() {
+        assertThatThrownBy(() -> DatabasePoolSettings.from(new MockEnvironment())).hasMessageContaining("APP_ROLE");
+        var env = new MockEnvironment().withProperty("APP_ROLE", "worker")
+                .withProperty("DATABASE_POOL_MAX_SIZE", "12");
+        assertThatThrownBy(() -> DatabasePoolSettings.from(env)).hasMessageContaining("WORKER_DATABASE_POOL_MAX_SIZE");
+        assertThatThrownBy(() -> DatabasePoolSettings.sseConcurrentReads(env))
+                .hasMessageContaining("QA_SSE_MAX_CONCURRENT_READS");
     }
 
     @Test
-    void roleOverridesTakePrecedenceOverSharedLimitsAndPresets() {
-        var environment = new MockEnvironment().withProperty("APP_ROLE", "worker");
-        assertThat(DatabasePoolSettings.from(environment).maxSize()).isEqualTo(22);
-        environment.setProperty("APP_ROLE", "scheduler");
-        assertThat(DatabasePoolSettings.from(environment).maxSize()).isEqualTo(8);
-        environment.setProperty("DATABASE_POOL_MAX_SIZE", "12");
-        assertThat(DatabasePoolSettings.from(environment).maxSize()).isEqualTo(12);
-        environment.setProperty("SCHEDULER_DATABASE_POOL_MAX_SIZE", "10");
-        assertThat(DatabasePoolSettings.from(environment).maxSize()).isEqualTo(10);
+    void activeRoleSelectsItsOwnPool() {
+        var env = environment();
+        assertThat(DatabasePoolSettings.from(env).maxSize()).isEqualTo(16);
+        env.setProperty("APP_ROLE", "worker");
+        assertThat(DatabasePoolSettings.from(env).maxSize()).isEqualTo(22);
+        env.setProperty("APP_ROLE", "scheduler");
+        assertThat(DatabasePoolSettings.from(env).maxSize()).isEqualTo(8);
     }
 
     @Test
     void schedulerReservesCapacityForTheLockAndListener() {
-        var environment = new MockEnvironment().withProperty("APP_ROLE", "scheduler")
+        var environment = environment().withProperty("APP_ROLE", "scheduler")
                 .withProperty("SCHEDULER_DATABASE_POOL_MAX_SIZE", "8");
         assertThat(DatabasePoolSettings.from(environment).maxSize()).isEqualTo(8);
         environment.setProperty("SCHEDULER_DATABASE_POOL_MAX_SIZE", "3");
@@ -70,8 +76,8 @@ class DatabasePoolSettingsTest {
 
     @Test
     void readsExplicitPoolLimits() {
-        var environment = new MockEnvironment()
-                .withProperty(DatabasePoolSettings.MAX_SIZE_KEY, "12")
+        var environment = environment()
+                .withProperty("API_DATABASE_POOL_MAX_SIZE", "12")
                 .withProperty(DatabasePoolSettings.MIN_IDLE_KEY, "3")
                 .withProperty(DatabasePoolSettings.CONNECTION_TIMEOUT_MS_KEY, "4000")
                 .withProperty(DatabasePoolSettings.MAX_LIFETIME_MS_KEY, "600000")
@@ -81,20 +87,20 @@ class DatabasePoolSettingsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {DatabasePoolSettings.MAX_SIZE_KEY, DatabasePoolSettings.MIN_IDLE_KEY,
+    @ValueSource(strings = {"API_DATABASE_POOL_MAX_SIZE", DatabasePoolSettings.MIN_IDLE_KEY,
         DatabasePoolSettings.CONNECTION_TIMEOUT_MS_KEY, DatabasePoolSettings.MAX_LIFETIME_MS_KEY,
         DatabasePoolSettings.LEAK_DETECTION_THRESHOLD_MS_KEY})
     void rejectsNonNumericValues(String key) {
-        var environment = new MockEnvironment().withProperty(key, "not-a-number");
+        var environment = environment().withProperty(key, "not-a-number");
         assertThatThrownBy(() -> DatabasePoolSettings.from(environment))
                 .hasMessageContaining(key);
     }
 
     @Test
     void rejectsUnsafePoolCombinations() {
-        var environment = new MockEnvironment();
+        var environment = environment();
         assertThatThrownBy(() -> DatabasePoolSettings.from(
-                environment.withProperty(DatabasePoolSettings.MAX_SIZE_KEY, "0")))
+                environment.withProperty("API_DATABASE_POOL_MAX_SIZE", "0")))
                 .hasMessageContaining(DatabasePoolSettings.MAX_SIZE_KEY);
         assertThatThrownBy(() -> new DatabasePoolSettings(4, 5, 1000L, 30000L, 0L))
                 .hasMessageContaining(DatabasePoolSettings.MIN_IDLE_KEY);
@@ -105,7 +111,7 @@ class DatabasePoolSettingsTest {
         assertThatThrownBy(() -> new DatabasePoolSettings(4, 0, 1000L, 30000L, -1L))
                 .hasMessageContaining(DatabasePoolSettings.LEAK_DETECTION_THRESHOLD_MS_KEY);
         assertThatThrownBy(() -> DatabasePoolSettings.from(
-                environment.withProperty(DatabasePoolSettings.MAX_SIZE_KEY, "")))
+                environment.withProperty("API_DATABASE_POOL_MAX_SIZE", "")))
                 .hasMessageContaining(DatabasePoolSettings.MAX_SIZE_KEY);
     }
 }

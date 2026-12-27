@@ -12,6 +12,7 @@ import static org.mockito.Mockito.when;
 import io.github.iy88.project2.contracts.course.ModelBudgetPort;
 import io.github.iy88.project2.contracts.course.ModelCosting;
 import io.github.iy88.project2.contracts.course.ModelUsagePort;
+import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.model.ModelAttemptStore;
 import io.github.iy88.project2.model.ModelProviderLimiter;
 import io.github.iy88.project2.model.ModelProviderLimiter.Decision;
@@ -36,6 +37,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 class RedisModelProviderLimiterIT {
     private final List<RedisClient> clients = new ArrayList<>();
@@ -78,8 +80,9 @@ class RedisModelProviderLimiterIT {
 
     private RedisModelProviderLimiter limiter(StatefulRedisConnection<String, String> redis,
             String group, int requests, long tokens, int inFlight, long timeoutMillis) {
-        return new RedisModelProviderLimiter(redis.sync(), namespace, group, requests, tokens, inFlight,
-                timeoutMillis);
+        return new RedisModelProviderLimiter(redis.sync(), namespace, group, "dashscope",
+                new RedisModelProviderLimiter.Generation("qwen", tokens, inFlight),
+                new RedisModelProviderLimiter.Rerank("rerank", requests, tokens, inFlight), timeoutMillis);
     }
 
     private RedisModelProviderLimiter recovered(StatefulRedisConnection<String, String> redis,
@@ -104,8 +107,9 @@ class RedisModelProviderLimiterIT {
 
     private static PermitRequest request(String group, UUID callId, String provider, String model,
             ModelUsagePort.Purpose purpose, long tokens) {
-        return new PermitRequest(callId, group, provider, model, ModelUsagePort.Operation.GENERATION,
-                purpose, tokens, Instant.now().plusSeconds(60));
+        var operation = purpose == ModelUsagePort.Purpose.QA_RERANK
+                ? ModelUsagePort.Operation.RERANK : ModelUsagePort.Operation.GENERATION;
+        return new PermitRequest(callId, group, provider, model, operation, purpose, tokens, Instant.now().plusSeconds(60));
     }
 
     private static Denied expectDenied(Decision decision, DenialReason reason) {
@@ -149,8 +153,7 @@ class RedisModelProviderLimiterIT {
                 pending.add(executor.submit(() -> worker.acquireWhenReady(request)));
                 awaitWaiter(key, request);
             }
-            assertThat(redis.hmget(key, "requests", "tokens")).extracting(value -> value.getValue())
-                    .containsExactly("1", "2");
+            assertThat(redis.hgetall(key)).containsEntry("tokens", "2").doesNotContainKeys("requests", "nextAt");
             one.release(active);
             for (int i : List.of(1, 2, 3, 0, 4, 5)) {
                 var permit = (Permit) pending.get(i).get(3, TimeUnit.SECONDS);
@@ -159,8 +162,7 @@ class RedisModelProviderLimiterIT {
                 (i % 2 == 0 ? two : one).release(permit);
             }
             assertThat(redis.exists(key + ":waiters", key + ":foreground", key + ":titles")).isZero();
-            assertThat(redis.hmget(key, "requests", "tokens")).extracting(value -> value.getValue())
-                    .containsExactly("7", "14");
+            assertThat(redis.hgetall(key)).containsEntry("tokens", "14").doesNotContainKeys("requests", "nextAt");
             assertThat(two.admissionCounters()).containsEntry("QA_TITLE.waited", 1L)
                     .containsEntry("QA_TITLE.granted", 1L);
         }
@@ -202,7 +204,7 @@ class RedisModelProviderLimiterIT {
         awaitWaiter(key, waiting);
         waiter.interrupt();
         expectDenied(result.get(3, TimeUnit.SECONDS), DenialReason.UNAVAILABLE);
-        assertThat(firstConnection.sync().hget(key, "requests")).isEqualTo("1");
+        assertThat(firstConnection.sync().hget(key, "requests")).isNull();
         assertThat(firstConnection.sync().hget(key, "tokens")).isEqualTo("2");
         one.release(active);
         var next = (Permit) one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_TITLE));
@@ -227,7 +229,7 @@ class RedisModelProviderLimiterIT {
             one.release(active, 5L, false);
             var title = (Permit) pending.get(3, TimeUnit.SECONDS);
             one.release(active, 1L, false);
-            assertThat(redis.hget(key, "requests")).isEqualTo("2");
+            assertThat(redis.hget(key, "requests")).isNull();
             assertThat(redis.hget(key, "tokens")).isEqualTo("7");
             two.release(title, 4L, false);
             assertThat(redis.hget(key, "tokens")).isEqualTo("9");
@@ -251,7 +253,7 @@ class RedisModelProviderLimiterIT {
         one.release(throttled, null, true);
         var next = turn(ModelUsagePort.Purpose.QA_GENERATION);
         expectDenied(two.acquire(next), DenialReason.PROVIDER_BACKOFF);
-        assertThat(redis.hget(key, "requests")).isEqualTo("2");
+        assertThat(redis.hget(key, "requests")).isNull();
         assertThat(redis.hget(key, "tokens")).isEqualTo("4");
         var resumed = (Permit) two.acquireWhenReady(next);
         assertThat(two.admissionCounters()).containsEntry("QA_GENERATION.wait.PROVIDER_BACKOFF", 1L);
@@ -292,8 +294,8 @@ class RedisModelProviderLimiterIT {
         })).isInstanceOf(IllegalStateException.class).hasMessage("settlement failed");
         expectDenied(two.acquire(next), DenialReason.PROVIDER_BACKOFF);
         var key = one.budgetKey("dashscope", "qwen");
-        assertThat(firstConnection.sync().hmget(key, "requests", "tokens", "throttleMs"))
-                .extracting(value -> value.getValue()).containsExactly("1", "42", "1000");
+        assertThat(firstConnection.sync().hgetall(key)).doesNotContainKeys("requests", "nextAt")
+                .containsEntry("tokens", "42").containsEntry("throttleMs", "1000");
         assertThat(one.admissionCounters()).containsEntry("provider.throttled", 1L);
     }
 
@@ -332,7 +334,7 @@ class RedisModelProviderLimiterIT {
             awaitWaiter(key, later);
             assertThat(redis.zrange(key + ":foreground", 0, -1))
                     .containsExactly(earlier.callId().toString(), later.callId().toString());
-            assertThat(redis.hget(key, "requests")).isEqualTo("1");
+            assertThat(redis.hget(key, "requests")).isNull();
             var granted = (Permit) first.get(6, TimeUnit.SECONDS);
             assertThat(second.isDone()).isFalse();
             two.release(granted);
@@ -350,10 +352,10 @@ class RedisModelProviderLimiterIT {
         var shortCall = new PermitRequest(UUID.randomUUID(), "qa", "dashscope", "qwen",
                 ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION, 2,
                 Instant.now().plusSeconds(1));
-        expectDenied(one.acquireWhenReady(shortCall), DenialReason.PACING);
+        expectDenied(one.acquireWhenReady(shortCall), DenialReason.IN_FLIGHT);
         expectDenied(one.acquireWhenReady(request("qa", UUID.randomUUID(), "dashscope", "qwen",
                 ModelUsagePort.Purpose.QA_TITLE, 101)), DenialReason.TOKEN_LIMIT);
-        assertThat(firstConnection.sync().hget(key, "requests")).isEqualTo("1");
+        assertThat(firstConnection.sync().hget(key, "requests")).isNull();
         one.release(active);
         firstConnection.sync().del(one.continuityKey("dashscope", "qwen"));
         expectDenied(one.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_TITLE)), DenialReason.UNAVAILABLE);
@@ -377,12 +379,12 @@ class RedisModelProviderLimiterIT {
     void freshAuthorizationCannotErasePartialStateOrShortenAnExistingBarrier() {
         var limiter = limiter(firstConnection, "incomplete", 10, 100, 1, 60000);
         var redis = firstConnection.sync();
-        redis.hset(limiter.budgetKey("dashscope", "qwen"), "requests", "3");
-        limiter.initialize((kind, prepare) -> prepare.accept(true), "dashscope", "qwen", "rerank");
+        redis.hset(limiter.budgetKey("dashscope", "qwen"), "tokens", "3");
+        limiter.initialize((kind, prepare) -> prepare.accept(true));
         String guard = limiter.continuityKey("dashscope", "qwen");
         String until = redis.hget(guard, "quarantineUntil");
         assertThat(Long.parseLong(until)).isGreaterThan(redisNowMillis(firstConnection));
-        limiter.initialize((kind, prepare) -> prepare.accept(true), "dashscope", "qwen", "rerank");
+        limiter.initialize((kind, prepare) -> prepare.accept(true));
         assertThat(redis.hget(guard, "quarantineUntil")).isEqualTo(until);
         assertThat(redis.hget(limiter.continuityKey("dashscope", "rerank"), "quarantineUntil")).isEqualTo("0");
     }
@@ -420,7 +422,7 @@ class RedisModelProviderLimiterIT {
         assertThat(permit.permitId()).isEqualTo(callId);
         assertThat(permit.grantedAt().toEpochMilli()).isEqualTo(permit.sendBefore().toEpochMilli() - 1000L);
         assertThat(permit.expiresAt().toEpochMilli()).isEqualTo(permit.grantedAt().toEpochMilli() + 1250L);
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("1");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("7");
         assertThat(firstConnection.sync().zcard(first.inflightKey("dashscope", "qwen"))).isEqualTo(1L);
         assertThat(firstConnection.sync().zscore(first.inflightKey("dashscope", "qwen"), callId.toString()))
@@ -431,13 +433,13 @@ class RedisModelProviderLimiterIT {
         var duplicate = (Permit) first.acquire(request(group, callId, "dashscope", "qwen",
                 ModelUsagePort.Purpose.QA_GENERATION, 99));
         assertThat(duplicate).isEqualTo(permit);
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("1");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("7");
 
         var sharedPermit = (Permit) second.acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
-                ModelUsagePort.Purpose.QA_RERANK, 4));
+                ModelUsagePort.Purpose.QA_PLAN, 4));
         assertThat(sharedPermit.permitRef()).isNotEqualTo(callId.toString());
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("2");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("11");
         assertThat(firstConnection.sync().zcard(first.inflightKey("dashscope", "qwen"))).isEqualTo(2L);
     }
@@ -458,7 +460,7 @@ class RedisModelProviderLimiterIT {
         Thread.sleep(850);
         expectDenied(second.acquire(other), DenialReason.IN_FLIGHT);
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("7");
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("1");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         Thread.sleep(500);
         assertThat(first.renew(permit)).isFalse();
         assertThat(second.acquire(other)).isInstanceOf(Permit.class);
@@ -490,43 +492,145 @@ class RedisModelProviderLimiterIT {
         var denied = (Denied) Arrays.stream(results).filter(Denied.class::isInstance).findFirst().orElseThrow();
         assertThat(denied.reason()).isEqualTo(DenialReason.IN_FLIGHT);
         var winner = (Permit) Arrays.stream(results).filter(Permit.class::isInstance).findFirst().orElseThrow();
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("1");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("20");
         assertThat(firstConnection.sync().zcard(first.inflightKey("dashscope", "qwen"))).isEqualTo(1L);
 
         first.release(winner.permitRef());
         first.release(winner.permitRef());
         assertThat(firstConnection.sync().zcard(first.inflightKey("dashscope", "qwen"))).isZero();
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("1");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("20");
         assertThat(first.verify(winner, Instant.now())).isFalse();
 
         var next = (Permit) second.acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
                 ModelUsagePort.Purpose.QA_GENERATION, 30));
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("2");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("50");
         var tokenDenied = expectDenied(first.acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
                 ModelUsagePort.Purpose.QA_GENERATION, 951)), DenialReason.TOKEN_LIMIT);
         assertThat(tokenDenied.retryAt()).isAfter(Instant.now());
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("2");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("50");
         assertThat(firstConnection.sync().zcard(first.inflightKey("dashscope", "qwen"))).isEqualTo(1L);
         first.release(next.permitRef());
     }
 
     @Test
-    void requestLimitDenialDoesNotConsumeBudgetOrCreatePermit() throws Exception {
+    void rerankRequestBudgetIsSharedAndDoesNotPacePlanningAnswersOrTitles() throws Exception {
         alignToSafeWindow(firstConnection);
-        String group = "it-requests";
-        var limiter = recovered(firstConnection, group, 1, 100, 3, 1000);
-        assertThat(limiter.acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
-                ModelUsagePort.Purpose.QA_GENERATION, 10))).isInstanceOf(Permit.class);
-        UUID rejectedCall = UUID.randomUUID();
-        expectDenied(limiter.acquire(request(group, rejectedCall, "dashscope", "qwen",
-                ModelUsagePort.Purpose.QA_RERANK, 5)), DenialReason.REQUEST_LIMIT);
-        assertThat(firstConnection.sync().hget(limiter.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("1");
-        assertThat(firstConnection.sync().hget(limiter.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("10");
-        assertThat(firstConnection.sync().zscore(limiter.inflightKey("dashscope", "qwen"), rejectedCall.toString())).isNull();
+        var first = limiter(firstConnection, "qa", 1, 1000, 1, 30_000);
+        var second = limiter(secondConnection, "qa", 1, 1000, 1, 30_000);
+        first.initialize((kind, prepare) -> prepare.accept(true));
+        var redis = firstConnection.sync();
+        String rankKey = first.budgetKey("dashscope", "rerank");
+        var rank = (Permit) first.acquireWhenReady(rerank(10));
+        second.release(rank, 7L, false);
+        var rejected = rerank(5);
+        expectDenied(second.acquire(rejected), DenialReason.REQUEST_LIMIT);
+        assertThat(redis.zscore(first.inflightKey("dashscope", "rerank"), rejected.callId().toString())).isNull();
+        var shortCall = new PermitRequest(UUID.randomUUID(), "qa", "dashscope", "rerank",
+                ModelUsagePort.Operation.RERANK, ModelUsagePort.Purpose.QA_RERANK, 3, Instant.now().plusSeconds(2));
+        expectDenied(second.acquireWhenReady(shortCall), DenialReason.PACING);
+        assertThat(redis.hgetall(rankKey)).containsEntry("requests", "1").containsEntry("tokens", "7")
+                .containsKey("nextAt");
+        for (int i = 0; i < 24; ++i) {
+            for (var purpose : List.of(ModelUsagePort.Purpose.QA_PLAN, ModelUsagePort.Purpose.QA_GENERATION,
+                    ModelUsagePort.Purpose.QA_TITLE)) {
+                var permit = (Permit) second.acquireWhenReady(turn(purpose));
+                first.release(permit, 1L, false);
+            }
+        }
+        assertThat(redis.hgetall(first.budgetKey("dashscope", "qwen"))).containsEntry("tokens", "72")
+                .doesNotContainKeys("requests", "nextAt");
+        assertThat(second.admissionCounters()).containsEntry("QA_RERANK.wait.PACING", 1L)
+                .doesNotContainKeys("QA_PLAN.wait.PACING", "QA_GENERATION.wait.PACING", "QA_TITLE.wait.PACING");
+    }
+
+    @Test
+    void workerConfigurationEnforcesSeparateSharedBudgetsAcrossInstances() throws Exception {
+        alignToSafeWindow(firstConnection);
+        var provider = mock(GenerationProvider.class);
+        when(provider.provider()).thenReturn("dashscope");
+        var env = new MockEnvironment().withProperty("REDIS_NAMESPACE", namespace)
+                .withProperty("MODEL_QUOTA_GROUP", "qa")
+                .withProperty("MODEL_EXECUTION_LEASE_MS", "60000")
+                .withProperty("DASHSCOPE_GENERAL_MODEL", "qwen")
+                .withProperty("DASHSCOPE_RERANKER_MODEL", "rerank")
+                .withProperty("MODEL_TOKENS_PER_MINUTE", "5000000")
+                .withProperty("MODEL_MAX_INFLIGHT", "16")
+                .withProperty("RERANK_REQUESTS_PER_MINUTE", "2400")
+                .withProperty("RERANK_TOKENS_PER_MINUTE", "7200000")
+                .withProperty("RERANK_MAX_INFLIGHT", "8");
+        var config = new ModelExecutionConfiguration();
+        var one = config.modelProviderLimiter(firstConnection, env, provider, (kind, prepare) -> prepare.accept(true));
+        var two = config.modelProviderLimiter(secondConnection, env, provider, (kind, prepare) -> prepare.accept(false));
+        var held = new ArrayList<Permit>();
+        for (int i = 0; i < 16; i++) {
+            var worker = (i % 2 == 0 ? one : two);
+            held.add((Permit) worker.acquireWhenReady(turn(ModelUsagePort.Purpose.QA_GENERATION)));
+            if (i < 8) {
+                held.add((Permit) worker.acquire(rerank(1)));
+            }
+        }
+        expectDenied(one.acquire(turn(ModelUsagePort.Purpose.QA_TITLE)), DenialReason.IN_FLIGHT);
+        expectDenied(two.acquire(rerank(1)), DenialReason.IN_FLIGHT);
+        held.forEach(two::release);
+        expectDenied(two.acquire(request("qa", UUID.randomUUID(), "dashscope", "qwen",
+                ModelUsagePort.Purpose.QA_PLAN, 5_000_000)), DenialReason.TOKEN_LIMIT);
+        expectDenied(one.acquire(rerank(7_200_000)), DenialReason.TOKEN_LIMIT);
+        assertThat(one.acquire(rerank(7_199_992))).isInstanceOf(Permit.class);
+        assertThat(two.acquire(request("qa", UUID.randomUUID(), "dashscope", "qwen",
+                ModelUsagePort.Purpose.QA_PLAN, 4_999_968))).isInstanceOf(Permit.class);
+    }
+
+    private static PermitRequest rerank(long tokens) {
+        return request("qa", UUID.randomUUID(), "dashscope", "rerank", ModelUsagePort.Purpose.QA_RERANK, tokens);
+    }
+
+    @Test
+    void rerankHasIndependentTokensSlotsAndProviderCooldownAcrossWorkers() throws Exception {
+        alignToSafeWindow(firstConnection);
+        var one = distinct(firstConnection);
+        var two = distinct(secondConnection);
+        one.initialize((kind, prepare) -> prepare.accept(true));
+        expectDenied(one.acquireWhenReady(rerank(81)), DenialReason.TOKEN_LIMIT);
+        var first = (Permit) one.acquireWhenReady(rerank(30));
+        expectDenied(two.acquire(rerank(51)), DenialReason.TOKEN_LIMIT);
+        expectDenied(two.acquire(rerank(3)), DenialReason.IN_FLIGHT);
+        var body = (Permit) two.acquireWhenReady(request("qa", UUID.randomUUID(), "dashscope", "qwen",
+                ModelUsagePort.Purpose.QA_GENERATION, 200));
+        assertThat(two.verify(first, Instant.now())).isTrue();
+        two.release(first, 5L, true);
+        expectDenied(one.acquire(rerank(5)), DenialReason.PROVIDER_BACKOFF);
+        assertThat(one.verify(body, Instant.now())).isTrue();
+        assertThat(firstConnection.sync().hgetall(two.budgetKey("dashscope", "rerank")))
+                .containsEntry("tokens", "5").containsEntry("requests", "1").containsKey("blockedUntil");
+        one.release(body, 100L, true);
+        assertThat(firstConnection.sync().hgetall(one.budgetKey("dashscope", "qwen")))
+                .containsEntry("tokens", "100").containsKey("blockedUntil").doesNotContainKeys("requests", "nextAt");
+    }
+
+    private RedisModelProviderLimiter distinct(StatefulRedisConnection<String, String> connection) {
+        return new RedisModelProviderLimiter(connection.sync(), namespace, "qa", "dashscope",
+                new RedisModelProviderLimiter.Generation("qwen", 500, 2),
+                new RedisModelProviderLimiter.Rerank("rerank", 2400, 80, 1), 30_000);
+    }
+
+    @Test
+    void losingRerankRequestCountOrGenerationTokenCountInvalidatesOnlyThatGroup() {
+        var one = distinct(firstConnection);
+        var two = distinct(secondConnection);
+        one.initialize((kind, prepare) -> prepare.accept(true));
+        var redis = firstConnection.sync();
+        var rank = (Permit) one.acquire(rerank(1));
+        one.release(rank);
+        redis.hdel(one.budgetKey("dashscope", "rerank"), "requests");
+        expectDenied(two.acquire(rerank(1)), DenialReason.UNAVAILABLE);
+        var title = (Permit) two.acquire(turn(ModelUsagePort.Purpose.QA_TITLE));
+        one.release(title);
+        redis.hdel(one.budgetKey("dashscope", "qwen"), "tokens");
+        expectDenied(one.acquire(turn(ModelUsagePort.Purpose.QA_GENERATION)), DenialReason.UNAVAILABLE);
     }
 
     @Test
@@ -549,7 +653,7 @@ class RedisModelProviderLimiterIT {
         assertThat(next.permitRef()).isEqualTo(nextId.toString());
         assertThat(firstConnection.sync().zscore(first.inflightKey("dashscope", "qwen"), firstId.toString())).isNull();
         assertThat(firstConnection.sync().zcard(first.inflightKey("dashscope", "qwen"))).isEqualTo(1L);
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("2");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("4");
     }
 
@@ -577,7 +681,7 @@ class RedisModelProviderLimiterIT {
         var recovered = (Permit) second.acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
                 ModelUsagePort.Purpose.QA_GENERATION, 3));
         assertThat(recovered.permitId()).isNotNull();
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("1");
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("3");
 
         firstConnection.sync().del(first.continuityKey("dashscope", "qwen"));
@@ -622,11 +726,10 @@ class RedisModelProviderLimiterIT {
         limiter.release(first.permitRef());
         long currentMinute = redisNowMillis(firstConnection) / 60_000;
         firstConnection.sync().hset(limiter.budgetKey("dashscope", "qwen"), "minute", Long.toString(currentMinute - 1));
-        var next = (Permit) new RedisModelProviderLimiter(secondConnection.sync(), namespace, group, 1, 100,
-                5, 1000).acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
+        var next = (Permit) limiter(secondConnection, group, 1, 100, 5, 1000).acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
                 ModelUsagePort.Purpose.QA_GENERATION, 3));
         assertThat(next.permitId()).isNotNull();
-        assertThat(firstConnection.sync().hget(limiter.budgetKey("dashscope", "qwen"), "requests")).isEqualTo("1");
+        assertThat(firstConnection.sync().hget(limiter.budgetKey("dashscope", "qwen"), "requests")).isNull();
         assertThat(firstConnection.sync().hget(limiter.budgetKey("dashscope", "qwen"), "tokens")).isEqualTo("3");
         assertThat(firstConnection.sync().hget(limiter.continuityKey("dashscope", "qwen"), "quarantineUntil")).isEqualTo("0");
     }
@@ -637,31 +740,30 @@ class RedisModelProviderLimiterIT {
         String group = "it-models";
         var first = limiter(firstConnection, group, 2, 100, 2, 1000);
         var second = limiter(secondConnection, group, 2, 100, 2, 1000);
-        for (String model : java.util.List.of("model-a", "model-b")) {
-            expectDenied(first.acquire(request(group, UUID.randomUUID(), "dashscope", model,
-                    ModelUsagePort.Purpose.QA_GENERATION, 1)), DenialReason.UNAVAILABLE);
-        }
-        fastForwardBarrier(first, firstConnection, "model-a");
-        fastForwardBarrier(first, firstConnection, "model-b");
+        expectDenied(first.acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
+                ModelUsagePort.Purpose.QA_GENERATION, 1)), DenialReason.UNAVAILABLE);
+        expectDenied(first.acquire(request(group, UUID.randomUUID(), "dashscope", "rerank",
+                ModelUsagePort.Purpose.QA_RERANK, 1)), DenialReason.UNAVAILABLE);
+        fastForwardBarrier(first, firstConnection, "qwen");
+        fastForwardBarrier(first, firstConnection, "rerank");
         UUID firstCall = UUID.randomUUID();
         var permitA = (ModelProviderLimiter.Permit) first.acquire(request(group, firstCall, "dashscope",
-                "model-a", ModelUsagePort.Purpose.QA_GENERATION, 60));
-        assertThat(first.budgetKey("dashscope", "model-a"))
-                .isNotEqualTo(first.budgetKey("dashscope", "model-b"));
-        expectDenied(second.acquire(request(group, UUID.randomUUID(), "dashscope", "model-a",
-                ModelUsagePort.Purpose.QA_RERANK, 50)), DenialReason.TOKEN_LIMIT);
+                "qwen", ModelUsagePort.Purpose.QA_GENERATION, 60));
+        assertThat(first.budgetKey("dashscope", "qwen"))
+                .isNotEqualTo(first.budgetKey("dashscope", "rerank"));
+        expectDenied(second.acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
+                ModelUsagePort.Purpose.QA_TITLE, 50)), DenialReason.TOKEN_LIMIT);
         var permitB = (ModelProviderLimiter.Permit) second.acquire(request(group, UUID.randomUUID(), "dashscope",
-                "model-b", ModelUsagePort.Purpose.QA_GENERATION, 60));
+                "rerank", ModelUsagePort.Purpose.QA_RERANK, 60));
         assertThat(second.verify(permitA, Instant.now())).isTrue();
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "model-a"), "requests"))
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "qwen"), "requests")).isNull();
+        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "rerank"), "requests"))
                 .isEqualTo("1");
-        assertThat(firstConnection.sync().hget(first.budgetKey("dashscope", "model-b"), "requests"))
-                .isEqualTo("1");
-        firstConnection.sync().del(first.budgetKey("dashscope", "model-a"));
-        expectDenied(first.acquire(request(group, UUID.randomUUID(), "dashscope", "model-a",
+        firstConnection.sync().del(first.budgetKey("dashscope", "qwen"));
+        expectDenied(first.acquire(request(group, UUID.randomUUID(), "dashscope", "qwen",
                 ModelUsagePort.Purpose.QA_GENERATION, 1)), DenialReason.UNAVAILABLE);
         var permitB2 = (ModelProviderLimiter.Permit) second.acquire(request(group, UUID.randomUUID(), "dashscope",
-                "model-b", ModelUsagePort.Purpose.QA_RERANK, 30));
+                "rerank", ModelUsagePort.Purpose.QA_RERANK, 30));
         assertThat(permitB2.permitId()).isNotNull();
         first.release(permitA.permitRef());
         second.release(permitB.permitRef());

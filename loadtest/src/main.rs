@@ -45,13 +45,13 @@ enum Task {
 struct Options {
   #[arg(long, default_value="smoke",value_parser=["smoke","steady","mixed","capacity","race","sse","resilience","materials","verify","acceptance","exploration"])]
   suite: String,
-  /// Compare the single-host acceptance profile with adjusted pool and consumer limits.
+  /// Compare the single-host acceptance profile with adjusted pool and SSE reader limits.
   #[arg(long)]
   tuned: bool,
   /// Diagnostic replay only: raise provider and embedding admission limits.
   #[arg(long)]
   relax_model_limits: bool,
-  /// Run an isolated model/consumer comparison on the single-host workload.
+  /// Collect queue, connection and SSE metrics during the fixed single-host acceptance suite.
   #[arg(long, value_enum, conflicts_with_all = ["tuned", "relax_model_limits"])]
   model_study: Option<study::ModelStudy>,
   #[arg(long, default_value_t=10, value_parser=clap::value_parser!(u32).range(1..=10000))]
@@ -157,11 +157,11 @@ impl Options {
   }
 
   fn validate_acceptance(&self) -> Result<()> {
+    ensure!(
+      self.model_study.is_none() || self.suite == "acceptance",
+      "--model-study requires --suite acceptance"
+    );
     if !self.single_host() {
-      ensure!(
-        self.model_study.is_none(),
-        "--model-study requires --suite acceptance or exploration"
-      );
       ensure!(
         !self.tuned,
         "--tuned requires --suite acceptance or exploration"
@@ -170,8 +170,7 @@ impl Options {
     }
     ensure!(
       (self.users, self.apis, self.workers) == (500, 2, 2)
-        && (self.replay_speed == 1.0
-          || (self.model_study == Some(study::ModelStudy::E) && self.replay_speed == 0.0))
+        && self.replay_speed == 1.0
         && self.fault == Fault::None
         && self.network_memory_mb == 512
         && !self.overlap
@@ -193,7 +192,7 @@ impl Options {
         ]
         .iter()
         .all(Option::is_none),
-      "fixed single-host profile: use run --suite acceptance|exploration [--tuned] [--relax-model-limits] or a separate --model-study group"
+      "fixed single-host profile: use run --suite acceptance|exploration [--tuned] [--relax-model-limits] or run --suite acceptance --model-study e-combined"
     );
     Ok(())
   }
@@ -333,7 +332,7 @@ impl Inputs {
     }
     if let Some(group) = opts.model_study {
       println!(
-        "[diagnostic] offline model study {}, excluded from baseline acceptance",
+        "[acceptance] {} with queue, connection and SSE sampling",
         group.label()
       );
     }
@@ -706,11 +705,24 @@ mod tests {
       let opts = run_options(flags);
       assert!(opts.validate_acceptance().is_ok());
       let limits = runtime::profile(&opts).unwrap();
-      assert_eq!(limits["QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY"], 2);
+      assert_eq!(limits["QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY"], 8);
+      assert_eq!(limits["QA_GENERATION_MQ_CONSUMER_CONCURRENCY"], 2);
       assert_eq!(limits["QA_GENERATION_MQ_CONSUMER_PREFETCH"], 1);
-      assert_eq!(limits["MODEL_MAX_INFLIGHT"], 4);
+      assert_eq!(limits["MODEL_MAX_INFLIGHT"], 16);
       assert_eq!(limits["MODEL_MAX_ATTEMPTS"], 1);
-      assert_eq!(limits["MODEL_REQUESTS_PER_MINUTE"], 60);
+      assert_eq!(limits["RERANK_REQUESTS_PER_MINUTE"], 2400);
+      assert_eq!(limits["RERANK_TOKENS_PER_MINUTE"], 7_200_000);
+      assert_eq!(limits["RERANK_MAX_INFLIGHT"], 8);
+      assert_eq!(limits["EMBEDDING_REQUESTS_PER_MINUTE"], 6000);
+      assert_eq!(limits["EMBEDDING_INPUT_UNITS_PER_MINUTE"], 5_000_000);
+      assert_eq!(limits["EMBEDDING_MAX_IN_FLIGHT"], 16);
+      assert_eq!(
+        limits
+          .keys()
+          .filter(|k| k.ends_with("REQUESTS_PER_MINUTE"))
+          .count(),
+        2
+      );
       assert_eq!(limits["MODEL_TOKENS_PER_MINUTE"], 5_000_000);
       assert_eq!(limits["LLM_MAX_OUTPUT_TOKENS"], 131_072);
     }
@@ -730,7 +742,7 @@ mod tests {
   }
 
   #[test]
-  fn relaxed_replay_changes_only_the_six_provider_limits() {
+  fn relaxed_replay_changes_only_the_eight_provider_limits() {
     for args in [
       &["--suite", "acceptance"][..],
       &["--suite", "acceptance", "--tuned"],
@@ -745,8 +757,10 @@ mod tests {
       let relaxed = run_options(&[args, &["--relax-model-limits"]].concat());
       relaxed.validate_acceptance().unwrap();
       let overrides = runtime::model_limit_overrides(&relaxed).unwrap();
-      assert_eq!(overrides.len(), 6);
-      assert_eq!(overrides["MODEL_REQUESTS_PER_MINUTE"], 1_000_000);
+      assert_eq!(overrides.len(), 8);
+      assert_eq!(overrides["RERANK_REQUESTS_PER_MINUTE"], 1_000_000);
+      assert_eq!(overrides["RERANK_TOKENS_PER_MINUTE"], 1_000_000_000_000);
+      assert_eq!(overrides["RERANK_MAX_INFLIGHT"], 100_000);
       assert_eq!(overrides["MODEL_TOKENS_PER_MINUTE"], 1_000_000_000_000);
       assert_eq!(overrides["MODEL_MAX_INFLIGHT"], 100_000);
       assert_eq!(overrides["EMBEDDING_REQUESTS_PER_MINUTE"], 1_000_000);
@@ -785,72 +799,34 @@ mod tests {
   }
 
   #[test]
-  fn model_studies_are_separate_from_default_acceptance_and_live_capture() {
-    let plain = run_options(&["--suite", "acceptance"]);
-    assert!(plain.model_study.is_none());
-    let base = runtime::profile(&plain).unwrap();
-    for (label, rpm, slots, consumers, rank_rpm, rank_slots, queues, embed) in [
-      ("a", 60, 4, 2, 60, 4, 1, false),
-      ("b", 600, 4, 2, 60, 4, 1, false),
-      ("c-rate", 600, 4, 2, 2400, 4, 1, false),
-      ("c", 600, 4, 2, 2400, 8, 1, false),
-      ("d", 600, 8, 4, 2400, 8, 1, false),
-      ("e-slots", 600, 16, 2, 2400, 8, 1, false),
-      ("e", 600, 16, 8, 2400, 8, 1, false),
-      ("f", 600, 24, 12, 2400, 8, 1, false),
-      ("g", 1200, 16, 8, 2400, 8, 1, false),
-      ("e-workers", 600, 16, 8, 2400, 8, 2, false),
-      ("e-embedding", 600, 16, 8, 2400, 8, 1, true),
-      ("e-combined", 600, 16, 8, 2400, 8, 2, true),
-    ] {
-      let opts = run_options(&["--suite", "acceptance", "--model-study", label]);
-      opts.validate_acceptance().unwrap();
-      assert_eq!(opts.model_study.unwrap().label(), label);
-      let mut expected = base.clone();
-      expected.insert("MODEL_REQUESTS_PER_MINUTE", rpm);
-      expected.insert("MODEL_MAX_INFLIGHT", slots);
-      expected.insert("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", consumers);
-      expected.insert("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", queues);
-      expected.insert("LOADTEST_RERANK_REQUESTS_PER_MINUTE", rank_rpm);
-      expected.insert(
-        "LOADTEST_RERANK_TOKENS_PER_MINUTE",
-        if rank_slots == 4 {
-          5_000_000
-        } else {
-          7_200_000
-        },
-      );
-      expected.insert("LOADTEST_RERANK_MAX_INFLIGHT", rank_slots);
-      if embed {
-        expected.insert("EMBEDDING_REQUESTS_PER_MINUTE", 6_000);
-      }
-      assert_eq!(runtime::profile(&opts).unwrap(), expected);
-      let mut zero = opts.clone();
-      zero.replay_speed = 0.;
-      assert_eq!(zero.validate_acceptance().is_ok(), label == "e");
-      zero.replay_speed = 0.5;
-      assert!(zero.validate_acceptance().is_err());
+  fn study_enables_metrics_without_changing_the_acceptance_limits() {
+    let baseline = run_options(&["--suite", "acceptance"]);
+    let flags = ["--suite", "acceptance", "--model-study", "e-combined"];
+    let opts = run_options(&flags);
+    opts.validate_acceptance().unwrap();
+    assert_eq!(opts.model_study.unwrap().label(), "e-combined");
+    assert_eq!(runtime::profile(&opts), runtime::profile(&baseline));
+    for role in ["api", "worker", "scheduler"] {
+      let mut expected = runtime::replay_application(&baseline, role).unwrap();
+      expected.env("LOADTEST_STUDY_METRICS", "true");
+      let actual = runtime::replay_application(&opts, role).unwrap();
+      assert!(expected.get_args().eq(actual.get_args()));
+      assert!(expected.get_envs().eq(actual.get_envs()));
     }
     for flag in ["--tuned", "--relax-model-limits"] {
+      assert!(Cli::try_parse_from(["cli", "run"].iter().chain(&flags).chain([&flag])).is_err());
+    }
+    for suite in ["mixed", "exploration"] {
       assert!(
-        Cli::try_parse_from([
-          "cli",
-          "run",
-          "--suite",
-          "acceptance",
-          "--model-study",
-          "e",
-          flag
-        ])
-        .is_err()
+        run_options(&["--suite", suite, "--model-study", "e-combined"])
+          .validate_acceptance()
+          .is_err()
       );
     }
-    assert!(
-      run_options(&["--suite", "mixed", "--model-study", "e"])
-        .validate_acceptance()
-        .is_err()
-    );
-    assert!(Cli::try_parse_from(["cli", "record", "--model-study", "e"]).is_err());
+    let mut zero = opts.clone();
+    zero.replay_speed = 0.;
+    assert!(zero.validate_acceptance().is_err());
+    assert!(Cli::try_parse_from(["cli", "record", "--model-study", "e-combined"]).is_err());
   }
 
   #[test]

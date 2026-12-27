@@ -19,6 +19,7 @@ class MessagingSettingsTest {
     void loadsRuntimeSettingsAndUsesTheExplicitAdministrator() throws Exception {
         var settings = MessagingSettings.load(write("""
                 APP_ENV=dev
+                QA_MQ_SHARD_COUNT=1
                 RABBITMQ_HOST=127.0.0.1
                 RABBITMQ_PORT=5672
                 RABBITMQ_MANAGEMENT_URL=http://127.0.0.1:15672
@@ -67,7 +68,7 @@ class MessagingSettingsTest {
     }
 
     @Test
-    void loadsQaShardCountWithDefaultAndRejectsInvalidValues() throws Exception {
+    void requiresExplicitQaShardCountAndRejectsInvalidValues() throws Exception {
         String base = """
                 APP_ENV=dev
                 RABBITMQ_HOST=127.0.0.1
@@ -79,8 +80,10 @@ class MessagingSettingsTest {
                 RABBITMQ_CONSUMER_USERNAME=consumer
                 RABBITMQ_CONSUMER_PASSWORD=consumer-secret
                 """;
-        var defaulted = MessagingSettings.load(write(base), Map.of(), "admin", "admin-secret");
-        assertEquals(1, defaulted.qaShardCount());
+        assertThrows(IllegalArgumentException.class, () ->
+                MessagingSettings.load(write(base), Map.of(), "admin", "admin-secret"));
+        assertThrows(IllegalArgumentException.class, () ->
+                MessagingSettings.load(write(base + "QA_MQ_SHARD_COUNT=\n"), Map.of(), "admin", "admin-secret"));
 
         var configured = MessagingSettings.load(write(base + "QA_MQ_SHARD_COUNT=4\n"),
                 Map.of(), "admin", "admin-secret");

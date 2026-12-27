@@ -34,7 +34,7 @@ class QuestionActivityMessagingConfiguration {
         var limits = new QuestionActivityMessaging.Limits(
                 positive(environment, "QUESTION_ACTIVITY_MQ_CONSUMER_CONCURRENCY", 1),
                 positive(environment, "QUESTION_ACTIVITY_MQ_CONSUMER_PREFETCH", 1));
-        int shardCount = environment.getProperty("QA_MQ_SHARD_COUNT", Integer.class, 1);
+        int shardCount = environment.getRequiredProperty("QA_MQ_SHARD_COUNT", Integer.class);
         if (shardCount < 1 || shardCount > 256) {
             throw new IllegalArgumentException("QA_MQ_SHARD_COUNT must be between 1 and 256");
         }

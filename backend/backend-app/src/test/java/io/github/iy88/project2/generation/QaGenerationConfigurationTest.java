@@ -96,7 +96,8 @@ class QaGenerationConfigurationTest {
                 beans.getBeanProvider(TransactionRunner.class), generations, contexts, modelStages, outbox,
                 beans.getBeanProvider(QaPorts.QaMutationPort.class),
                 beans.getBeanProvider(GenerationStreamPort.class), beans.getBeanProvider(Clock.class),
-                new MockEnvironment());
+                new MockEnvironment().withProperty("QA_GENERATION_DEADLINE_MS", "180000")
+                        .withProperty("MODEL_MAX_ATTEMPTS", "1"));
         assertThat(worker).isNotNull();
         beans.addBean("worker", worker);
         assertThat(configuration.generationTimeoutScanner(beans.getBeanProvider(GenerationWorker.class)))
@@ -140,7 +141,7 @@ class QaGenerationConfigurationTest {
                 .withBean(QaPorts.ContextMeter.class, () -> mock(QaPorts.ContextMeter.class))
                 .withBean(TransactionRunner.class, () -> mock(TransactionRunner.class))
                 .withBean(Clock.class, () -> clock)
-                .withPropertyValues("QA_MQ_SHARD_COUNT=2");
+                .withPropertyValues("QA_MQ_SHARD_COUNT=2", "QA_GENERATION_DEADLINE_MS=180000", "MODEL_MAX_ATTEMPTS=1");
 
         runner.withPropertyValues("APP_ROLE=api").run(context -> {
             assertThat(context).hasNotFailed();

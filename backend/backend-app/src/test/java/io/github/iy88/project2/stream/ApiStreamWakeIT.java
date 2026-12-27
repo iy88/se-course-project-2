@@ -175,6 +175,7 @@ class ApiStreamWakeIT {
         };
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("api-wake", Map.of(
                 "APP_ROLE", "api",
+                "QA_SSE_MAX_CONCURRENT_READS", "2",
                 "REDIS_NAMESPACE", namespace,
                 "spring.flyway.enabled", "false",
                 "spring.jpa.hibernate.ddl-auto", "none")));

@@ -12,7 +12,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
@@ -20,24 +19,52 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Shared Redis provider admission with request/token windows, in-flight slots and the I02
- * continuity guard. Redis server TIME is authoritative so workers cannot drift across instances.
+ * Admission and recovery use the same provider/model key on every worker.
+ * Redis server time owns the windows. Only reranking has a request budget.
  */
 public final class RedisModelProviderLimiter implements ModelProviderLimiter {
     private static final Logger LOG = LoggerFactory.getLogger(RedisModelProviderLimiter.class);
     private final RedisCommands<String, String> redis;
     private final String namespace;
     private final String quotaGroup;
-    private final int requestsPerMinute;
-    private final long tokensPerMinute;
-    private final int maxInFlight;
+    private final Map<String, Limits> groupLimits;
     private final long callTimeoutMillis;
     private final Map<String, LongAdder> counters = new ConcurrentHashMap<>();
     private final Map<String, String> permitGroups = new ConcurrentHashMap<>();
-    private final Set<String> knownGroups = ConcurrentHashMap.newKeySet();
 
-    public RedisModelProviderLimiter(RedisCommands<String, String> redis, String namespace, String quotaGroup,
-            int requestsPerMinute, long tokensPerMinute, int maxInFlight, long callTimeoutMillis) {
+    private sealed interface Limits permits Generation, Rerank {
+        String model();
+        long tokensPerMinute();
+        int maxInFlight();
+    }
+
+    record Generation(String model, long tokensPerMinute, int maxInFlight) implements Limits {
+        Generation {
+            validate(model, tokensPerMinute, maxInFlight);
+        }
+    }
+
+    record Rerank(String model, int requestsPerMinute, long tokensPerMinute, int maxInFlight) implements Limits {
+        Rerank {
+            validate(model, tokensPerMinute, maxInFlight);
+            if (requestsPerMinute < 1) {
+                throw new IllegalArgumentException("RERANK_REQUESTS_PER_MINUTE must be positive");
+            }
+        }
+
+        long resumeDelayMillis() {
+            return (Math.min(maxInFlight, 4) - 1) * 60_000L / requestsPerMinute;
+        }
+    }
+
+    private static void validate(String model, long tokensPerMinute, int maxInFlight) {
+        if (model == null || model.isBlank() || tokensPerMinute < 1 || maxInFlight < 1) {
+            throw new IllegalArgumentException("Each model requires a name, positive TPM and positive in-flight limit");
+        }
+    }
+
+    RedisModelProviderLimiter(RedisCommands<String, String> redis, String namespace, String quotaGroup,
+            String provider, Generation generation, Rerank rerank, long callTimeoutMillis) {
         this.redis = Objects.requireNonNull(redis);
         if (namespace == null || namespace.isBlank()) {
             throw new IllegalArgumentException("Redis namespace is required");
@@ -45,28 +72,49 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         if (quotaGroup == null || !quotaGroup.matches("[a-z0-9_.-]{1,64}")) {
             throw new IllegalArgumentException("Model quota group is invalid");
         }
-        if (requestsPerMinute < 1 || tokensPerMinute < 1 || maxInFlight < 1 || callTimeoutMillis < 1) {
+        if (callTimeoutMillis < 1) {
             throw new IllegalArgumentException("Model provider limits must be positive");
         }
         this.namespace = namespace;
         this.quotaGroup = quotaGroup;
-        this.requestsPerMinute = requestsPerMinute;
-        this.tokensPerMinute = tokensPerMinute;
-        this.maxInFlight = maxInFlight;
         this.callTimeoutMillis = callTimeoutMillis;
+        String generationGroup = effectiveGroup(provider, generation.model());
+        String rerankGroup = effectiveGroup(provider, rerank.model());
+        if (generationGroup.equals(rerankGroup)) {
+            throw new IllegalArgumentException("Generation and reranking require distinct provider models");
+        }
+        groupLimits = Map.of(generationGroup, generation, rerankGroup, rerank);
     }
 
-    void initialize(RedisAdmissionContinuity.Bootstrap bootstrap, String provider,
-            String generationModel, String rerankerModel) {
-        prepare(bootstrap, RedisAdmissionContinuity.Kind.GENERATION, provider, generationModel);
-        prepare(bootstrap, RedisAdmissionContinuity.Kind.RERANK, provider, rerankerModel);
+    void initialize(RedisAdmissionContinuity.Bootstrap bootstrap) {
+        groupLimits.forEach((group, limits) -> {
+            Keys keys = keysForGroup(group);
+            var kind = limits instanceof Rerank ? RedisAdmissionContinuity.Kind.RERANK
+                    : RedisAdmissionContinuity.Kind.GENERATION;
+            bootstrap.initialize(kind, fresh -> RedisAdmissionContinuity.prepare(redis, acquireScript(limits),
+                    new String[] {keys.budgetKey(), keys.inflightKey(), keys.continuityKey()}, callTimeoutMillis, fresh));
+        });
     }
 
-    private void prepare(RedisAdmissionContinuity.Bootstrap bootstrap, RedisAdmissionContinuity.Kind kind,
-            String provider, String model) {
-        Keys keys = keysForGroup(effectiveGroup(provider, model));
-        bootstrap.initialize(kind, fresh -> RedisAdmissionContinuity.prepare(redis, RedisModelPermitScripts.ACQUIRE,
-                new String[] {keys.budgetKey(), keys.inflightKey(), keys.continuityKey()}, callTimeoutMillis, fresh));
+    private static String acquireScript(Limits limits) {
+        return limits instanceof Rerank ? RedisModelPermitScripts.ACQUIRE_RERANK
+                : RedisModelPermitScripts.ACQUIRE_GENERATION;
+    }
+
+    private Limits limitsFor(PermitRequest request) {
+        if (!quotaGroup.equals(request.quotaGroup())) {
+            return null;
+        }
+        Limits limits = groupLimits.get(effectiveGroup(request.provider(), request.model()));
+        return switch (request.purpose()) {
+            case QA_PLAN, QA_GENERATION, QA_TITLE ->
+                    request.operation() == ModelUsagePort.Operation.GENERATION && limits instanceof Generation
+                            ? limits : null;
+            case QA_RERANK ->
+                    request.operation() == ModelUsagePort.Operation.RERANK && limits instanceof Rerank
+                            ? limits : null;
+            default -> null;
+        };
     }
 
     @Override
@@ -79,7 +127,11 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
     public Decision acquireWhenReady(PermitRequest request) {
         Objects.requireNonNull(request, "request");
         String purpose = request.purpose().name();
-        if (request.estimatedTokens() > tokensPerMinute) {
+        Limits limits = limitsFor(request);
+        if (limits == null) {
+            return new Denied(DenialReason.UNAVAILABLE, null);
+        }
+        if (request.estimatedTokens() > limits.tokensPerMinute()) {
             count(purpose + ".denied.TOKEN_LIMIT", 1);
             return new Denied(DenialReason.TOKEN_LIMIT, null);
         }
@@ -168,7 +220,8 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
 
     private Decision acquire(PermitRequest request, boolean queued) {
         Objects.requireNonNull(request, "request");
-        if (!quotaGroup.equals(request.quotaGroup())) {
+        Limits limits = limitsFor(request);
+        if (limits == null) {
             return new Denied(DenialReason.UNAVAILABLE, null);
         }
         String effectiveGroup = effectiveGroup(request.provider(), request.model());
@@ -178,14 +231,17 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
             return new Denied(DenialReason.UNAVAILABLE, null);
         }
         Keys keys = keysForGroup(effectiveGroup);
-        knownGroups.add(effectiveGroup);
         long tokens = Math.max(1L, request.estimatedTokens());
         try {
-            String[] args = {callIdRef, Long.toString(tokens), Integer.toString(requestsPerMinute),
-                    Long.toString(tokensPerMinute), Integer.toString(maxInFlight), Long.toString(callTimeoutMillis),
-                    "", request.purpose().name()};
-            List<?> result = redis.eval(RedisModelPermitScripts.ACQUIRE, ScriptOutputType.MULTI, keys.admission(queued),
-                    queued ? args : java.util.Arrays.copyOf(args, 6));
+            String[] args = {callIdRef, Long.toString(tokens), queued ? request.purpose().name() : "",
+                    Long.toString(limits.tokensPerMinute()), Integer.toString(limits.maxInFlight()),
+                    Long.toString(callTimeoutMillis)};
+            if (limits instanceof Rerank rerank) {
+                args = java.util.Arrays.copyOf(args, 8);
+                args[6] = "";
+                args[7] = Integer.toString(rerank.requestsPerMinute());
+            }
+            List<?> result = redis.eval(acquireScript(limits), ScriptOutputType.MULTI, keys.admission(queued), args);
             return admissionDecision(request, effectiveGroup, result);
         } catch (RuntimeException unavailable) {
             return unavailable();
@@ -228,10 +284,9 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
     }
 
     private boolean checkPermit(Permit permit, String operation) {
-        if (permit == null || !isOwnedGroup(permit.quotaGroup())) {
+        if (permit == null || !groupLimits.containsKey(permit.quotaGroup())) {
             return false;
         }
-        knownGroups.add(permit.quotaGroup());
         Keys keys = keysForGroup(permit.quotaGroup());
         try {
             Long verified = redis.eval(RedisModelPermitScripts.VERIFY, ScriptOutputType.INTEGER,
@@ -266,17 +321,15 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         if (permit == null) {
             return;
         }
-        if (!isOwnedGroup(permit.quotaGroup())) {
-            release(permit.permitRef());
+        if (!groupLimits.containsKey(permit.quotaGroup())) {
             return;
         }
-        knownGroups.add(permit.quotaGroup());
         permitGroups.remove(permit.permitRef());
         releaseInGroup(permit.quotaGroup(), permit.permitRef(), actualTokens, throttled);
     }
 
     private void releaseFromKnownGroup(String permitRef) {
-        for (String effectiveGroup : knownGroups) {
+        for (String effectiveGroup : groupLimits.keySet()) {
             Keys keys = keysForGroup(effectiveGroup);
             try {
                 if (redis.zscore(keys.inflightKey(), permitRef) != null) {
@@ -296,11 +349,17 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
 
     private void releaseInGroup(String effectiveGroup, String permitRef, Long actualTokens, boolean throttled) {
         Keys keys = keysForGroup(effectiveGroup);
+        Limits limits = groupLimits.get(effectiveGroup);
+        String[] args = {permitRef, actualTokens == null ? "" : actualTokens.toString(), throttled ? "throttled" : ""};
+        String script = RedisModelPermitScripts.RELEASE_GENERATION;
+        if (limits instanceof Rerank rerank) {
+            script = RedisModelPermitScripts.RELEASE_RERANK;
+            args = java.util.Arrays.copyOf(args, 4);
+            args[3] = Long.toString(rerank.resumeDelayMillis());
+        }
         try {
-            Long adjustment = redis.eval(RedisModelPermitScripts.RELEASE, ScriptOutputType.INTEGER,
-                    new String[] {keys.inflightKey(), keys.continuityKey(), keys.budgetKey(), keys.estimates()},
-                    permitRef, actualTokens == null ? "" : actualTokens.toString(), throttled ? "throttled" : "",
-                    Long.toString((Math.min(maxInFlight, 4) - 1) * 60_000L / requestsPerMinute));
+            Long adjustment = redis.eval(script, ScriptOutputType.INTEGER,
+                    new String[] {keys.inflightKey(), keys.continuityKey(), keys.budgetKey(), keys.estimates()}, args);
             if (adjustment != null && adjustment != 0) {
                 count("tokens.reconciled", 1);
                 count("tokens.difference", adjustment);
@@ -311,18 +370,6 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
         } catch (RuntimeException unavailable) {
             LOG.debug("Model provider permit release was not confirmed; the permit expires by TTL");
         }
-    }
-
-    String budgetKey() {
-        return keysForGroup(quotaGroup).budgetKey();
-    }
-
-    String inflightKey() {
-        return keysForGroup(quotaGroup).inflightKey();
-    }
-
-    String continuityKey() {
-        return keysForGroup(quotaGroup).continuityKey();
     }
 
     String budgetKey(String provider, String model) {
@@ -343,11 +390,6 @@ public final class RedisModelProviderLimiter implements ModelProviderLimiter {
 
     private String effectiveGroup(String provider, String model) {
         return quotaGroup + "." + token(provider) + "." + token(model);
-    }
-
-    private boolean isOwnedGroup(String value) {
-        return value != null && value.startsWith(quotaGroup + ".")
-                && value.matches("[A-Za-z0-9_.-]+");
     }
 
     private Keys keysForGroup(String effectiveGroup) {

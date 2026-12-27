@@ -88,7 +88,9 @@ class ModelAdmissionBootstrapIT {
         var permit = (ModelProviderLimiter.Permit) limiter.acquire(request(MODEL));
         String budget = limiter.budgetKey(PROVIDER, MODEL);
         var before = redis.hgetall(budget);
-        assertThat(before).containsEntry("requests", "1").containsEntry("tokens", "77");
+        assertThat(before).containsEntry("tokens", "77").doesNotContainKeys("requests", "nextAt");
+        assertThat(redis.hgetall(limiter.budgetKey(PROVIDER, RERANK)))
+                .containsEntry("requests", "1").containsEntry("tokens", "77");
         var next = initialize(database, two);
         assertThat(redis.hgetall(budget)).isEqualTo(before);
         assertThat(redis.zscore(limiter.inflightKey(PROVIDER, MODEL), permit.permitRef())).isNotNull();
@@ -121,8 +123,10 @@ class ModelAdmissionBootstrapIT {
             StatefulRedisConnection<String, String> connection) {
         var bootstrap = new ModelAdmissionBootstrap(database);
         embedding(connection).initialize(bootstrap);
-        var limiter = new RedisModelProviderLimiter(connection.sync(), namespace, "it", 100, 10000, 1, 60000);
-        limiter.initialize(bootstrap, PROVIDER, MODEL, RERANK);
+        var limiter = new RedisModelProviderLimiter(connection.sync(), namespace, "it", PROVIDER,
+                new RedisModelProviderLimiter.Generation(MODEL, 10000, 1),
+                new RedisModelProviderLimiter.Rerank(RERANK, 100, 10000, 1), 60000);
+        limiter.initialize(bootstrap);
         return limiter;
     }
 
@@ -133,7 +137,8 @@ class ModelAdmissionBootstrapIT {
 
     private static ModelProviderLimiter.PermitRequest request(String model) {
         return new ModelProviderLimiter.PermitRequest(UUID.randomUUID(), "it", PROVIDER, model,
-                ModelUsagePort.Operation.GENERATION, ModelUsagePort.Purpose.QA_GENERATION, 77,
+                model.equals(RERANK) ? ModelUsagePort.Operation.RERANK : ModelUsagePort.Operation.GENERATION,
+                model.equals(RERANK) ? ModelUsagePort.Purpose.QA_RERANK : ModelUsagePort.Purpose.QA_GENERATION, 77,
                 Instant.now().plusSeconds(180));
     }
 

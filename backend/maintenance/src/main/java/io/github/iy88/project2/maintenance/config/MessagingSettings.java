@@ -71,10 +71,7 @@ public record MessagingSettings(String host, int port, String vhost,
     }
 
     private static int qaShardCount(Properties properties) {
-        String configured = properties.getProperty("QA_MQ_SHARD_COUNT");
-        if (configured == null || configured.isBlank()) {
-            return 1;
-        }
+        String configured = required(properties, "QA_MQ_SHARD_COUNT");
         int shards;
         try {
             shards = Integer.parseInt(configured.trim());

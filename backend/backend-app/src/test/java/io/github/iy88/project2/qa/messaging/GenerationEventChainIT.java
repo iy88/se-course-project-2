@@ -321,6 +321,7 @@ class GenerationEventChainIT {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
         properties.put("APP_ROLE", "scheduler");
+        properties.put("QA_MQ_SHARD_COUNT", Integer.toString(topology.shardCount()));
         properties.put("RABBITMQ_HOST", rabbit.host());
         properties.put("RABBITMQ_PORT", rabbit.port());
         properties.put("RABBITMQ_VHOST", rabbit.vhost());
@@ -369,12 +370,16 @@ class GenerationEventChainIT {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
         properties.put("APP_ROLE", "worker");
+        properties.put("QA_GENERATION_DEADLINE_MS", "180000");
+        properties.put("MODEL_MAX_ATTEMPTS", "1");
         properties.put("RABBITMQ_HOST", rabbit.host());
         properties.put("RABBITMQ_PORT", rabbit.port());
         properties.put("RABBITMQ_VHOST", rabbit.vhost());
         properties.put("RABBITMQ_CONSUMER_USERNAME", rabbit.consumerUsername());
         properties.put("RABBITMQ_CONSUMER_PASSWORD", rabbit.consumerPassword());
         properties.put("QA_GENERATION_MQ_CONSUMER_CONCURRENCY", "1");
+        properties.put("QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", "2");
+        properties.put("QA_GENERATION_RECOVERY_SCAN_LIMIT", "100");
         properties.put("QA_GENERATION_MQ_CONSUMER_PREFETCH", "1");
         properties.put("QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS", "3000");
         properties.put("REDIS_NAMESPACE", namespace);
@@ -418,6 +423,7 @@ class GenerationEventChainIT {
         var context = new AnnotationConfigApplicationContext();
         Map<String, Object> properties = new java.util.LinkedHashMap<>();
         properties.put("APP_ROLE", "api");
+        properties.put("QA_SSE_MAX_CONCURRENT_READS", "2");
         properties.put("REDIS_NAMESPACE", namespace);
         properties.put("QA_SSE_HEARTBEAT_SECONDS", "15");
         properties.put("QA_SSE_MAX_PENDING_BYTES", "524288");

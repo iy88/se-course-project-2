@@ -4,6 +4,7 @@ import io.github.iy88.project2.course.contracts.model.GenerationProvider;
 import io.github.iy88.project2.llm.TextEmbeddingModel;
 import io.github.iy88.project2.smtp.MailDelivery;
 import io.github.iy88.project2.model.ModelProviderLimiter;
+import io.github.iy88.project2.qa.execution.RedisModelProviderLimiter;
 import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,7 +12,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.function.Supplier;
-import loadtest.replay.ReplayModelStudy;
 import loadtest.replay.ReplayProvider;
 import loadtest.replay.ReplayStudyMetrics;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
@@ -59,9 +59,9 @@ public final class LoadTestApplication {
             throw new IllegalArgumentException("Use APP_ENV=dev for load tests");
         }
         var application = new SpringApplication(Project2Application.class);
-        boolean study = System.getenv("LOADTEST_RERANK_REQUESTS_PER_MINUTE") != null;
+        boolean study = "true".equals(System.getenv("LOADTEST_STUDY_METRICS"));
         if (study) {
-            application.addPrimarySources(List.of(ReplayModelStudy.class, ReplayStudyMetrics.class));
+            application.addPrimarySources(List.of(ReplayStudyMetrics.class));
         }
         application.setAdditionalProfiles(envFile.mode());
         application.setRegisterShutdownHook(true);
@@ -108,7 +108,7 @@ public final class LoadTestApplication {
                 Path counts = run.resolve("admission-" + ProcessHandle.current().pid() + ".json");
                 try {
                     Files.writeString(counts, JsonMapper.builder().build().writeValueAsString(
-                            ReplayModelStudy.counters(limiter)), StandardOpenOption.CREATE_NEW);
+                            ((RedisModelProviderLimiter) limiter).admissionCounters()), StandardOpenOption.CREATE_NEW);
                 } catch (IOException failure) {
                     System.err.println("Failed to write admission totals");
                 }

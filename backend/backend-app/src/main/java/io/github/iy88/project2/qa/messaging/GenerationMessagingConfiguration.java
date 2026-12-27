@@ -22,11 +22,7 @@ class GenerationMessagingConfiguration {
     GenerationMessaging generationMessaging(RuntimeStateStore runtime, QaGenerationTopology topology,
             Environment environment, ObjectProvider<GenerationWorker> workers,
             ObjectProvider<ModelStageHandler> modelHandlers, ObjectProvider<QaTitleWorker> titleWorkers) {
-        var consume = rabbit(environment);
-        int concurrency = positive(environment, "QA_GENERATION_MQ_CONSUMER_CONCURRENCY", 1);
-        var limits = new GenerationMessaging.Limits(concurrency,
-                positive(environment, "QA_GENERATION_MQ_CONSUMER_PREFETCH", 1),
-                positive(environment, "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY", concurrency));
+        var limits = limits(environment);
         GenerationWorker worker = workers.getIfAvailable();
         ModelStageHandler modelHandler = modelHandlers.getIfAvailable();
         QaTitleWorker titleWorker = titleWorkers.getIfAvailable();
@@ -34,7 +30,14 @@ class GenerationMessagingConfiguration {
             throw new IllegalStateException(
                     "QA worker role requires GenerationWorker, ModelStageHandler and QaTitleWorker");
         }
-        return new GenerationMessaging(runtime, topology, consume, limits, worker, modelHandler, titleWorker);
+        return new GenerationMessaging(runtime, topology, rabbit(environment), limits, worker, modelHandler, titleWorker);
+    }
+
+    static GenerationMessaging.Limits limits(Environment env) {
+        return new GenerationMessaging.Limits(
+                positive(env, "QA_GENERATION_MQ_CONSUMER_CONCURRENCY"),
+                positive(env, "QA_GENERATION_MQ_CONSUMER_PREFETCH"),
+                positive(env, "QA_MODEL_GENERATE_MQ_CONSUMER_CONCURRENCY"));
     }
 
     @Bean
@@ -45,7 +48,7 @@ class GenerationMessagingConfiguration {
             throw new IllegalStateException("QA worker role requires GenerationTimeoutScanner");
         }
         return new QaGenerationRecovery(scanner, titleWorker,
-                bounded(environment, "QA_GENERATION_RECOVERY_SCAN_LIMIT", 100, 1000));
+                bounded(environment, "QA_GENERATION_RECOVERY_SCAN_LIMIT", 1000));
     }
 
     private static CachingConnectionFactory rabbit(Environment environment) {
@@ -56,20 +59,20 @@ class GenerationMessagingConfiguration {
         client.setUsername(required(environment, "RABBITMQ_CONSUMER_USERNAME"));
         client.setPassword(required(environment, "RABBITMQ_CONSUMER_PASSWORD"));
         client.setAutomaticRecoveryEnabled(false);
-        client.setConnectionTimeout(positive(environment, "QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS", 3000));
+        client.setConnectionTimeout(positive(environment, "QA_GENERATION_MQ_CONNECTION_TIMEOUT_MS"));
         return new CachingConnectionFactory(client);
     }
 
-    private static int positive(Environment environment, String key, int fallback) {
-        int value = environment.getProperty(key, Integer.class, fallback);
+    private static int positive(Environment environment, String key) {
+        int value = environment.getRequiredProperty(key, Integer.class);
         if (value < 1) {
             throw new IllegalArgumentException(key + " must be positive.");
         }
         return value;
     }
 
-    private static int bounded(Environment environment, String key, int fallback, int maximum) {
-        int value = positive(environment, key, fallback);
+    private static int bounded(Environment environment, String key, int maximum) {
+        int value = positive(environment, key);
         if (value > maximum) {
             throw new IllegalArgumentException(key + " must not exceed " + maximum);
         }

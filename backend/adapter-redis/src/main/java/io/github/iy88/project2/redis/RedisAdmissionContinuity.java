@@ -5,7 +5,7 @@ import io.lettuce.core.api.sync.RedisCommands;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** Shared continuity checks for embedding and generation. Startup never acquires a permit. */
+/** Validate the fields each admission window actually stores. Startup never acquires a permit. */
 public final class RedisAdmissionContinuity {
     public enum Kind { EMBEDDING, GENERATION, RERANK }
 
@@ -16,7 +16,16 @@ public final class RedisAdmissionContinuity {
 
     private RedisAdmissionContinuity() { }
 
-    public static final String CHECK = """
+    public static String check(Kind kind) {
+        String fields = switch (kind) {
+            case GENERATION -> "{'minute', 'tokens'}";
+            case RERANK -> "{'minute', 'tokens', 'requests'}";
+            case EMBEDDING -> "{'minute', 'units', 'requests'}";
+        };
+        return "local budgetFields = " + fields + "\n" + CHECK;
+    }
+
+    private static final String CHECK = """
             local timeoutMs = tonumber(ARGV[6])
             local startup = ARGV[7] ~= '' and ARGV[7]
             local windowMs = 60000
@@ -105,10 +114,11 @@ public final class RedisAdmissionContinuity {
               if budgetType ~= 'hash' then
                 return resetBarrier()
               end
-              local fields = redis.call('HMGET', budget, 'minute', 'requests', amountField)
-              if nonNegativeInteger(fields[1]) == nil or nonNegativeInteger(fields[2]) == nil
-                  or nonNegativeInteger(fields[3]) == nil then
-                return resetBarrier()
+              local fields = redis.call('HMGET', budget, unpack(budgetFields))
+              for _, value in ipairs(fields) do
+                if nonNegativeInteger(value) == nil then
+                  return resetBarrier()
+                end
               end
               if redis.call('PTTL', budget) <= 0 then
                 return resetBarrier()

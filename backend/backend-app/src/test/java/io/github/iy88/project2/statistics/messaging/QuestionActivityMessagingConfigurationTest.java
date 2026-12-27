@@ -189,6 +189,7 @@ class QuestionActivityMessagingConfigurationTest {
 
     private static MockEnvironment environment() {
         return new MockEnvironment()
+                .withProperty("QA_MQ_SHARD_COUNT", "1")
                 .withProperty("RABBITMQ_HOST", "127.0.0.1")
                 .withProperty("RABBITMQ_PORT", "5672")
                 .withProperty("RABBITMQ_VHOST", "/synthetic")
@@ -199,6 +200,7 @@ class QuestionActivityMessagingConfigurationTest {
     private static String[] rabbitProperties(String role) {
         return new String[] {
             "APP_ROLE=" + role,
+            "QA_MQ_SHARD_COUNT=1",
             "RABBITMQ_HOST=127.0.0.1",
             "RABBITMQ_PORT=5672",
             "RABBITMQ_VHOST=/synthetic",
