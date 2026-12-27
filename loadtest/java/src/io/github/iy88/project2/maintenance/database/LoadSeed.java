@@ -154,7 +154,12 @@ public final class LoadSeed {
                                     && rows.getLong(12) >= DemoSeed.NETWORK_COURSES && rows.getLong(20) > 0
                                     && rows.getLong(13) >= rows.getLong(20)
                                     && "ejml-f32-v1".equals(rows.getString(14)) && rows.getInt(16) > 0
-                                    && rows.getInt(17) > 0 && rows.getInt(18) > 0) return;
+                                    && rows.getInt(17) > 0 && rows.getInt(18) > 0) {
+                        if (rows.getLong("deadlocks") != 0) {
+                            throw new IllegalStateException("Database deadlock detected in isolated workload");
+                        }
+                        return;
+                    }
                 }
                 if (elapsed >= seconds * 1000L) throw new IllegalStateException("Readiness timeout");
                 Thread.sleep(500);
@@ -211,13 +216,22 @@ public final class LoadSeed {
                     SELECT p.* FROM public.course_practice p JOIN published c ON c.id=p.content_id
                 ), students AS (
                     SELECT id FROM public.account WHERE email_normalized LIKE 'load-%@example.test'
+                ), practice_qa AS (
+                    SELECT q.course_id, q.section_id, q.origin_snapshot #>> '{practice,questionIndex}' AS question_index
+                    FROM public.qa_session q JOIN students s ON s.id=q.owner_id WHERE q.origin_type='PRACTICE'
                 )
                 SELECT (SELECT count(*) FROM public.course_chapter h JOIN published c ON c.id=h.content_id) AS chapters,
                        (SELECT count(*) FROM papers WHERE section_id IS NULL) AS course_papers,
                        (SELECT count(*) FROM papers WHERE section_id IS NOT NULL) AS section_papers,
                        (SELECT sum(jsonb_array_length(questions)) FROM papers) AS questions,
                        count(*) AS attempts,
+                       count(DISTINCT p.content_id) AS attempted_courses,
                        count(DISTINCT p.id) AS attempted_papers,
+                       (SELECT count(DISTINCT course_id) FROM practice_qa) AS qa_courses,
+                       (SELECT count(*) FROM practice_qa WHERE section_id IS NULL AND question_index IS NULL) AS qa_course_papers,
+                       (SELECT count(*) FROM practice_qa WHERE section_id IS NOT NULL AND question_index IS NULL) AS qa_section_papers,
+                       (SELECT count(*) FROM practice_qa WHERE section_id IS NULL AND question_index IS NOT NULL) AS qa_course_questions,
+                       (SELECT count(*) FROM practice_qa WHERE section_id IS NOT NULL AND question_index IS NOT NULL) AS qa_section_questions,
                        count(*) FILTER (WHERE v.practice_title IS NOT NULL AND NOT v.counts_as_student
                            AND v.content_id=p.content_id AND v.section_id IS NOT DISTINCT FROM p.section_id) AS matched_visits,
                        (SELECT count(*) FROM public.practice_mistake WHERE account_id IN (SELECT id FROM students)) AS mistakes,

@@ -183,26 +183,8 @@ pub async fn open(
       response: session.stream(path, since).await?,
       parser: Parser::default(),
     };
-    let frame = stream.next().await?;
-    if frame.event != "snapshot" {
-      return Err("SSE_EXPECTED_SNAPSHOT".into());
-    }
-    let seq = frame.id.ok_or("SSE_SNAPSHOT_NO_ID")?;
-    if since.is_some_and(|old| seq < old)
-      || frame.data["throughSeq"]
-        .as_str()
-        .and_then(|value| value.parse::<u64>().ok())
-        != Some(seq)
-    {
-      return Err("SSE_SNAPSHOT_SEQUENCE".into());
-    }
-    Ok((
-      Stream::start(stream),
-      Snapshot {
-        seq,
-        body: frame.data,
-      },
-    ))
+    let snapshot = Snapshot::first(stream.next().await?, since)?;
+    Ok((Stream::start(stream), snapshot))
   })
   .await
   .unwrap_or_else(|_| Err("SSE_OPEN_TIMEOUT".into()));
@@ -224,6 +206,29 @@ pub struct Terminal {
 }
 
 impl Snapshot {
+  fn first(frame: Frame, since: Option<u64>) -> Outcome<Self> {
+    match frame.event.as_str() {
+      "snapshot" => {}
+      "subscription_closed" => return Err("SSE_CLOSED_BEFORE_SNAPSHOT".into()),
+      "session_deleted" => return Err("SSE_SESSION_DELETED".into()),
+      _ if frame.heartbeat => return Err("SSE_HEARTBEAT_BEFORE_SNAPSHOT".into()),
+      _ => return Err("SSE_EXPECTED_SNAPSHOT".into()),
+    }
+    let seq = frame.id.ok_or("SSE_SNAPSHOT_NO_ID")?;
+    if since.is_some_and(|old| seq < old)
+      || frame.data["throughSeq"]
+        .as_str()
+        .and_then(|value| value.parse::<u64>().ok())
+        != Some(seq)
+    {
+      return Err("SSE_SNAPSHOT_SEQUENCE".into());
+    }
+    Ok(Self {
+      seq,
+      body: frame.data,
+    })
+  }
+
   pub fn session_id(&self) -> Option<&str> {
     self.body["sessionId"].as_str()
   }
@@ -319,10 +324,10 @@ impl Stream {
         if frame.heartbeat {
           continue;
         }
-        if matches!(
-          frame.event.as_str(),
-          "subscription_closed" | "session_deleted"
-        ) {
+        if frame.event == "session_deleted" {
+          return Err("SSE_SESSION_DELETED".into());
+        }
+        if frame.event == "subscription_closed" {
           return Err("SSE_CLOSED_BEFORE_TERMINAL".into());
         }
         if frame.event == "snapshot" {
@@ -383,6 +388,41 @@ impl Stream {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn first_frame_preserves_close_reason_and_validates_reconnect_cursor() {
+    let first = |raw: &str| {
+      let mut parser = Parser::default();
+      parser.feed(raw.as_bytes(), Instant::now()).unwrap();
+      Snapshot::first(parser.ready.pop_front().unwrap(), Some(7)).map(|s| s.seq)
+    };
+    for (raw, expected) in [
+      (
+        "event: subscription_closed\ndata: {}\n\n",
+        "SSE_CLOSED_BEFORE_SNAPSHOT",
+      ),
+      (
+        "event: session_deleted\ndata: {}\n\n",
+        "SSE_SESSION_DELETED",
+      ),
+      (":heartbeat\n\n", "SSE_HEARTBEAT_BEFORE_SNAPSHOT"),
+      ("event: delta\ndata: {}\n\n", "SSE_EXPECTED_SNAPSHOT"),
+      (
+        "id: 6\nevent: snapshot\ndata: {\"throughSeq\":\"6\"}\n\n",
+        "SSE_SNAPSHOT_SEQUENCE",
+      ),
+      (
+        "id: 7\nevent: snapshot\ndata: {\"throughSeq\":\"8\"}\n\n",
+        "SSE_SNAPSHOT_SEQUENCE",
+      ),
+    ] {
+      assert_eq!(first(raw), Err(expected.into()));
+    }
+    assert_eq!(
+      first("id: 7\nevent: snapshot\ndata: {\"throughSeq\":\"7\"}\n\n"),
+      Ok(7)
+    );
+  }
 
   #[test]
   fn parse_stream_across_crlf_and_utf8_boundaries() {

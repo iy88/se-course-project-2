@@ -197,8 +197,7 @@ impl User {
       .query(&[("keyword", keyword), ("size", "10")]);
     self
       .checked("course_search", request, 200, metrics, |data| {
-        let course = items(&data)?.first().ok_or("NO_SEARCH_RESULT")?;
-        Ok(id_field(course, "courseId")?.to_owned())
+        course_for_title(&data, keyword)
       })
       .await
   }
@@ -685,6 +684,14 @@ fn check_origin(sent: &Value, received: &Value) -> Outcome<()> {
   Ok(())
 }
 
+fn course_for_title(data: &Value, title: &str) -> Outcome<String> {
+  let course = items(data)?
+    .iter()
+    .find(|course| course["name"] == title)
+    .ok_or("MISSING_SEED_COURSE_IN_RESULTS")?;
+  Ok(id_field(course, "courseId")?.to_owned())
+}
+
 fn items(body: &Value) -> Outcome<&[Value]> {
   body["items"]
     .as_array()
@@ -704,4 +711,23 @@ fn nonnegative(body: &Value, key: &str) -> Outcome<()> {
     .as_u64()
     .map(|_| ())
     .ok_or_else(|| format!("INVALID_COUNT:{key}"))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn select_the_requested_course_even_when_another_course_ranks_first() {
+    let id = "d4fa12af-bc6c-4161-bc28-cf8f307c9056";
+    let data = json!({"items":[
+      {"name":"软件工程导论","courseId":"fb652ea5-608c-4654-8120-6fd0630e7214"},
+      {"name":"软件工程","courseId":id}
+    ]});
+    assert_eq!(course_for_title(&data, "软件工程"), Ok(id.into()));
+    assert_eq!(
+      course_for_title(&data, "软件"),
+      Err("MISSING_SEED_COURSE_IN_RESULTS".into())
+    );
+  }
 }

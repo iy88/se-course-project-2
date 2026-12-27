@@ -314,6 +314,9 @@ mod tests {
     assert!(!critical(&stage));
     for reason in [
       "HTTP_503:UNAVAILABLE",
+      "SSE_CLOSED_BEFORE_SNAPSHOT",
+      "SSE_SESSION_DELETED",
+      "SSE_HEARTBEAT_BEFORE_SNAPSHOT",
       "SSE_SEQUENCE_GAP",
       "SSE_READBACK_CONTENT_MISMATCH",
     ] {
