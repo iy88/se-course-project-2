@@ -123,6 +123,7 @@ export function useCourseSearch({ category, keyword, tagIds }: CourseSearchInput
 
   return {
     sessionStatus: session.status,
+    anonymous: sessionReady && !identity && !signingOut,
     categories: categories.data?.items,
     selectedCategory,
     results,

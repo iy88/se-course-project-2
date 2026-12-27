@@ -110,8 +110,10 @@ export function BindingsPanel({
   return (
     <section className="panel" aria-labelledby="draft-bindings-heading">
       <h2 id="draft-bindings-heading">资料绑定</h2>
-      <p className="muted">资料绑定整体替换；仍被小节正文引用的绑定不能移除。</p>
-      <DraftMaterialsPanel draft={draft} mode="manage" onRefresh={onRefresh} />
+      {draft.bindings.length > 0 ? <p className="muted">仍被小节正文引用的绑定不能移除。</p> : null}
+      {draft.materials?.length ? (
+        <DraftMaterialsPanel draft={draft} mode="manage" onRefresh={onRefresh} />
+      ) : null}
       <BindingTargetSelect
         draft={draft}
         target={target}

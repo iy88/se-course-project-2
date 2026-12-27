@@ -136,9 +136,7 @@ export function ModelUsagePage() {
   return (
     <div className="page-stack">
       <section className="panel">
-        <p className="panel-hint">
-          按时间窗、模型、用途和结果筛选。汇总覆盖整个时间窗，不随明细翻页改变。
-        </p>
+        <p className="panel-hint">汇总包含所选时间段内所有符合筛选条件的调用。</p>
         <StatisticsPeriodPicker
           period={filters.period}
           onChange={(period) => {

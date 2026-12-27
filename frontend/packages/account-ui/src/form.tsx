@@ -138,6 +138,9 @@ export function displayName(raw: string, max = 64) {
 export class FormProblem extends Error {}
 
 const accountCodeMessages: Record<string, string> = {
+  TEACHER_APPLICATION_PENDING: "已有教师资格申请正在审核，请勿重复提交。",
+  AVATAR_UPLOAD_EXPIRED: "头像上传已过期，请重新上传。",
+  REVISION_CONFLICT: "账号资料已更新，请刷新后重试。",
   EMAIL_IN_USE: "该邮箱已注册，请使用其他邮箱。",
   EMAIL_NOT_REGISTERED: "该邮箱尚未注册，请核对邮箱地址。",
   INVITATION_CONFLICT: "该邮箱已有有效邀请，请使用邀请邮件中的链接。",

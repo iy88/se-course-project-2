@@ -94,6 +94,7 @@ test.describe("学习统计", () => {
 
     await expect(page.getByRole("heading", { name: "学习统计", level: 2 })).toBeVisible();
     await expect(page.getByText("1,204")).toBeVisible();
+    await expect(page.getByText("所选周期内，同一名学生只计一次。")).toBeVisible();
     await expect(page.getByText("3,876")).toBeVisible();
     await expect(page.getByText("2,540")).toBeVisible();
     await expect(page.locator("figure.daily-chart")).toHaveCount(3);

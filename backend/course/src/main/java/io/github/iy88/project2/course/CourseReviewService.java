@@ -544,7 +544,6 @@ public class CourseReviewService extends CourseSupport {
         request.decidedAt = now;
         request.requireModification = requireModification;
         request.modificationRequirement = requireModification ? input.modificationRequirement().trim() : null;
-        List<CourseViews.Precheck> prechecks = new ArrayList<>();
         if (requireModification) {
             String requirement = input.modificationRequirement().trim();
             Set<UUID> qualifiedMaintainers = maintenanceWorkflow.qualifiedMaintainerIds(request.courseId);
@@ -564,11 +563,9 @@ public class CourseReviewService extends CourseSupport {
             CourseMaintenanceEventEntity event = maintenanceEvent(item.id, 1, "CREATED", actor, null, null,
                     null, null, requirement, null);
             maintenanceWorkflow.notifyCreated(item, event, item.disposition);
-            prechecks.add(new CourseViews.Precheck("MAINTENANCE_ITEM_CREATED",
-                    "A maintenance item was created for the requested changes."));
         }
         repo.flush();
-        return view(request, prechecks);
+        return view(request, List.of());
     }
 
     private void addSnapshotBindings(UUID snapshotId, UUID contentId) {

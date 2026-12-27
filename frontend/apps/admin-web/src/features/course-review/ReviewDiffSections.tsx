@@ -290,7 +290,7 @@ export function ReviewCandidateContent({
         <p className="muted">{candidate.content.intro}</p>
       </div>
       <ReviewPractices content={candidate.content} />
-      <h4>小节正文（安全渲染与差异）</h4>
+      <h4>小节正文</h4>
       {sections.length === 0 ? <p className="muted">没有小节。</p> : null}
       {sections.map((section) => (
         <SectionDiffCard key={section.sectionId} section={section} />

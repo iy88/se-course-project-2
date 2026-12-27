@@ -59,7 +59,6 @@ function LoginForm({ redirectTo }: Pick<Props, "redirectTo">) {
     <>
       <header className="auth-head">
         <h1>登录</h1>
-        <p className="lead">使用你的邮箱和密码登录。</p>
       </header>
       <form className="form" onSubmit={form.submit}>
         <div className="field">

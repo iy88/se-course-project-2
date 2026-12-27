@@ -53,6 +53,8 @@ test("production /qa routes mount real workspace, citation and quota components 
   await expect(panel).toBeVisible();
   await expect(panel.getByText("第 3 页", { exact: true })).toBeVisible();
   await expect(panel.getByRole("heading", { name: "信号与系统", exact: true })).toBeVisible();
+  await expect(panel.getByText("可打开", { exact: true })).toBeVisible();
+  await expect(panel.locator(".qa-citation-note")).toHaveCount(0);
   await expect(panel.locator("dd[title]")).toHaveCount(0);
   await expect(panel).not.toContainText("p=3");
   await expect(page.locator(".qa-basis-change")).not.toContainText("p=3");
@@ -94,6 +96,23 @@ test("production /qa routes mount real workspace, citation and quota components 
   await page.goto("/qa");
   await expect(page.getByRole("form", { name: "提问输入区" })).toBeVisible();
 });
+
+for (const [availability, note] of [
+  ["UNAVAILABLE", "资料当前已不可打开，回答与引用记录仍然保留。"],
+  ["UNKNOWN", "暂时无法确认资料是否可打开，可稍后重试。"],
+]) {
+  test(`引用状态为 ${availability} 时保留原因提示`, async ({ page }) => {
+    const snapshot = completedSnapshot({
+      sourceSummaries: [citation(QA_IDS.citation, QA_IDS.answer, { availability })],
+    });
+    await setupProductionQa(page, snapshot);
+    await page.goto(`/qa/${QA_IDS.session}`);
+    await page.getByRole("button", { name: "查看引用 1" }).click();
+    const panel = page.locator("aside.qa-citation-panel");
+    await expect(panel.getByText(note)).toBeVisible();
+    await expect(panel.getByRole("link", { name: "打开资料" })).toHaveCount(0);
+  });
+}
 
 test("mobile citation drawer sits above backdrop and feedback/open actions are clickable", async ({
   page,

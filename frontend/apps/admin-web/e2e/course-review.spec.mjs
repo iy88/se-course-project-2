@@ -92,6 +92,7 @@ test.describe("管理端课程审核与目录", () => {
   test("审核列表、冻结详情与通过", async ({ page }) => {
     await openCourseAdmin(page);
     await expect(page.getByRole("heading", { name: "课程审核" })).toBeVisible();
+    await expect(page.getByText("上线申请通过后，仍需完成发布核验。")).toBeVisible();
     await expect(page.locator("tbody tr")).toHaveCount(1);
     await expect(page.locator("tbody tr").first()).toContainText("示例课程");
     await expect(page.locator("tbody tr").first()).toContainText("首次上线");

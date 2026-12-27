@@ -29,7 +29,6 @@ export function CourseAdminPage({ search, onChange }: CoursePageProps) {
     <section className="page">
       <header className="page-head">
         <h1>课程管理</h1>
-        <p className="lead">审核上线申请、编辑课程并维护分类与标签。</p>
       </header>
       {reviewRequestId ? (
         <CourseReviewDetailPage requestId={reviewRequestId} onBack={() => onChange({})} />

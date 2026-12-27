@@ -44,6 +44,7 @@ export function CoursesPage({ category, keyword, tagIds }: Props) {
       <SearchHeading
         name={search.selectedCategory?.name}
         keyword={normalizeCourseKeyword(keyword)}
+        anonymous={search.anonymous}
       />
       <CourseSearchControls
         term={term}

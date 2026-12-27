@@ -471,6 +471,7 @@ class CourseReviewServiceTest {
         assertThat(view.status()).isEqualTo("REJECTED");
         assertThat(view.requireModification()).isTrue();
         assertThat(view.maintenanceItemId()).isNotNull();
+        assertThat(view.precheck()).isEmpty();
         assertThat(view.modificationRequirement()).isEqualTo("请补充资料");
         assertThat(adminId).isNotNull();
     }

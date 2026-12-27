@@ -48,7 +48,6 @@ function TeacherCourseRouteComponent() {
     <section className="page">
       <header className="page-head">
         <h1>教师工作区</h1>
-        <p className="lead">维护课程设置、目录结构与审核发布。</p>
       </header>
       <EditorNavigation value={TeacherEditorLink}>
         <CourseDraftEditor

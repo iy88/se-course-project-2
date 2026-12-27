@@ -149,6 +149,17 @@ test("课程封面可上传、预览并移除", async ({ page }) => {
   expect(courses.state.drafts.get(courseId).draftRevision).toBe(5);
 });
 
+test("课程没有绑定资料时只显示一条空状态", async ({ page }) => {
+  await createAccountDouble().attach(page);
+  await createCourseAuthoringDouble().attach(page);
+  await signIn(page);
+  await openCourse(page, "已上线课程");
+  await page.getByRole("tab", { name: "资料绑定" }).click();
+  const panel = page.getByRole("region", { name: "资料绑定" });
+  await expect(panel.getByText("暂无资料绑定。")).toBeVisible();
+  await expect(panel.getByText("课程草稿尚未绑定资料。")).toHaveCount(0);
+});
+
 test("教师端在资料 PUT 响应丢失后确认原票据并绑定资料", async ({ page }) => {
   await createAccountDouble().attach(page);
   const courses = createCourseAuthoringDouble();
@@ -205,6 +216,7 @@ test("教师端在资料 PUT 响应丢失后确认原票据并绑定资料", asy
   await signIn(page);
   await openCourse(page, "示例课程");
   await page.getByRole("tab", { name: "资料绑定" }).click();
+  await expect(page.getByText("仍被小节正文引用的绑定不能移除。")).toBeVisible();
   await page.getByRole("button", { name: "添加资料" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: "新建资料并上传" }).click();

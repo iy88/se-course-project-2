@@ -149,7 +149,6 @@ export function MaterialsPage() {
     <section className="page">
       <header className="page-head">
         <h1>资料管理</h1>
-        <p className="lead">审核待发布的资料版本，管理资料和维护人。</p>
       </header>
       <MaterialTabs
         section={needsRows ? "workbench" : "review"}

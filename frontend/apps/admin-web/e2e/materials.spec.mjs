@@ -196,12 +196,15 @@ test.describe("待审版本", () => {
     await expect(page.getByRole("heading", { name: "待审版本" })).toBeVisible();
     const failed = page.locator("tbody tr", { hasText: "提取失败讲义" });
     await failed.getByRole("button", { name: "审核" }).click();
-    await expect(page.locator(".material-review-detail .panel-hint")).toContainText("提取失败");
+    await expect(page.locator(".material-review-detail .panel-hint")).toContainText(
+      "提取失败，暂不能通过审核",
+    );
     await expect(page.getByRole("button", { name: "通过" })).toBeDisabled();
 
     await page.getByRole("button", { name: "重试提取" }).click();
     await expect(page.getByText("已受理提取重试，请稍后刷新。")).toBeVisible();
     await expect(page.getByRole("button", { name: "通过" })).toBeEnabled();
+    await expect(page.locator(".material-review-detail")).not.toContainText("暂不能通过审核");
     await page.getByRole("button", { name: "通过" }).click();
     await expect(page.getByText("已通过该版本。")).toBeVisible();
   });
