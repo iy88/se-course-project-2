@@ -199,7 +199,6 @@ export function NotificationCenterPage({ inbox }: { inbox: NotificationInboxProp
     <section className="page notification-page">
       <header className="page-head">
         <h1>站内通知</h1>
-        <p className="lead">查看本人收到的课程维护事项与反馈通知。</p>
       </header>
       <div className="panel">
         <NotificationInbox {...inbox} />

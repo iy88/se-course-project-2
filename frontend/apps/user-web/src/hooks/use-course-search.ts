@@ -69,6 +69,7 @@ export function useCourseSearch({ category, keyword, tagIds }: CourseSearchInput
   // The sign-out clears the identity before the router leaves the page. While it is in flight,
   // no directory or keyword request may start with the removed identity's filters.
   const signingOut = useIsMutating({ mutationKey: signOutMutationKey, exact: true }) > 0;
+  const canSearch = sessionReady && !signingOut;
   const normalizedKeyword = normalizeCourseKeyword(keyword);
   const keywordSearch = normalizedKeyword.length > 0;
   const sortedTagIds = normalizeCourseTagIds(tagIds);
@@ -90,7 +91,7 @@ export function useCourseSearch({ category, keyword, tagIds }: CourseSearchInput
     category,
     keyword: normalizedKeyword,
     tagIds: sortedTagIds,
-    enabled: sessionReady && keywordSearch && !signingOut,
+    enabled: canSearch && keywordSearch,
     onPageSync: paging.syncPage,
   });
   const directoryResults = useDirectoryResults({
@@ -101,7 +102,7 @@ export function useCourseSearch({ category, keyword, tagIds }: CourseSearchInput
     cursor: paging.cursor,
     category,
     tagIds: sortedTagIds,
-    enabled: sessionReady && !keywordSearch && !signingOut,
+    enabled: canSearch && !keywordSearch,
   });
   const categories = useQuery({
     queryKey: ["course-categories"],
@@ -123,6 +124,7 @@ export function useCourseSearch({ category, keyword, tagIds }: CourseSearchInput
 
   return {
     sessionStatus: session.status,
+    anonymous: canSearch && !identity,
     categories: categories.data?.items,
     selectedCategory,
     results,

@@ -72,7 +72,7 @@ function FeedbackHandlingSection({
     return (
       <section className="feedback-section">
         <h3>处理</h3>
-        <p className="panel-hint">缺少可用的修订号，请刷新详情后再处理。</p>
+        <p className="panel-hint">暂时无法处理，请刷新详情后重试。</p>
       </section>
     );
   }

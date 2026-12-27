@@ -23,6 +23,34 @@ function detailWithEvidence(evidence, assigneeId = ADMIN_ID) {
   };
 }
 
+test("原文和处理版本缺失时保留空态和刷新提示，禁止提交处理", async ({ page }) => {
+  const server = await mockAdminApi(page);
+  server.signInAs("ADMIN");
+  const detail = detailWithEvidence([
+    {
+      versionId: "33333333-3333-4333-8333-333333333331",
+      targetType: "answer",
+      targetId: "33333333-3333-4333-8333-333333333332",
+      label: "回答",
+      fileId: null,
+      text: null,
+    },
+  ]);
+  delete detail.revision;
+  await page.route(`**/api/v1/feedbacks/${FEEDBACK_ID}`, (route) =>
+    route.fulfill({ json: detail }),
+  );
+  await page.goto("/feedback");
+  await page
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "示例课程 A", exact: true }) })
+    .getByRole("button", { name: "查看" })
+    .click();
+  await expect(page.getByRole("region", { name: "问答证据" })).toContainText("暂无原文。");
+  await expect(page.getByText("暂时无法处理，请刷新详情后重试。")).toBeVisible();
+  await expect(page.getByLabel("分派操作")).toHaveCount(0);
+});
+
 test("问答反馈按邮箱搜索时只提供管理员", async ({ page }) => {
   const server = await mockAdminApi(page);
   server.signInAs("ADMIN");

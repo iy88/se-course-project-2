@@ -40,7 +40,6 @@ export function StatisticsLearningPage() {
     <StatisticsLayout
       current="/statistics/learning"
       title="学习统计"
-      description="查看学生提问、访问与变化趋势。"
       toolbar={
         <StatisticsPeriodPicker
           period={period}
@@ -61,9 +60,7 @@ export function StatisticsLearningPage() {
           <section className="panel statistics-panel" aria-labelledby="learning-students-heading">
             <h3 id="learning-students-heading">活跃学生</h3>
             <p className="statistics-figure">{groupedCountText(data.activeStudents)}</p>
-            <p className="panel-hint">
-              周期内去重的学生人数。人数与访问次数不是同一刻度，不能相加，也不能用日人数累加。
-            </p>
+            <p className="panel-hint">所选周期内，同一名学生只计一次。</p>
           </section>
           <section className="panel statistics-panel" aria-labelledby="learning-visits-heading">
             <h3 id="learning-visits-heading">周期访问次数</h3>
@@ -92,7 +89,6 @@ export function StatisticsLearningPage() {
             <h3 id="learning-daily-students-heading">每{unit}活跃学生</h3>
             <DailyTrendChart
               caption={`每${unit}活跃学生人数（北京时间）`}
-              description="单独成图：人数与访问次数不是同一刻度，也不相加。"
               buckets={daily}
               series={learningStudentSeries(daily)}
               emptyMessage="该周期没有活跃学生数据。"

@@ -100,7 +100,7 @@ export function AttachedMaterialsSection({
     return (
       <section className="review-section" aria-label="随附资料版本">
         <h3>随附资料版本</h3>
-        <p className="muted">该申请没有随附资料版本（仅课程变更）。</p>
+        <p className="muted">该申请没有随附资料版本。</p>
       </section>
     );
   }

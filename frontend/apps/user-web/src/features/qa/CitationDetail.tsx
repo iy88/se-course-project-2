@@ -75,7 +75,13 @@ export function CitationDetail({
           </dd>
         </div>
       </dl>
-      <p className="qa-citation-note">{availabilityNote(citation.availability)}</p>
+      {citation.availability !== "AVAILABLE" && (
+        <p className="qa-citation-note">
+          {citation.availability === "UNAVAILABLE"
+            ? "资料当前已不可打开，回答与引用记录仍然保留。"
+            : "暂时无法确认资料是否可打开，可稍后重试。"}
+        </p>
+      )}
       <div className="qa-citation-actions">
         {openHref ? (
           <a
@@ -109,14 +115,4 @@ export function CitationDetail({
       </div>
     </section>
   );
-}
-
-function availabilityNote(availability: QaCitationView["availability"]): string {
-  if (availability === "AVAILABLE") {
-    return "将按当前账号重新校验资料资格并打开该版本；资料被撤下或替换后会拒绝打开。";
-  }
-  if (availability === "UNAVAILABLE") {
-    return "资料当前已不可打开，回答与引用记录仍然保留。";
-  }
-  return "暂时无法确认资料是否可打开，可稍后重试。";
 }

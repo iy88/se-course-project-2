@@ -420,3 +420,40 @@ test("confirms an avatar after a lost signed upload response; delete sends the n
   await resetAvatar.click();
   await expect(page.getByText("已恢复默认头像。")).toBeVisible();
 });
+
+test("重复申请教师资格时显示中文提示", async ({ page }) => {
+  await signedIn(page);
+  await page.route("**/api/v1/account/teacher-applications", (route) =>
+    ok(route, { code: "TEACHER_APPLICATION_PENDING", message: "An application is pending." }, 409),
+  );
+  await page.goto("/teacher-qualification-applications");
+  await page.getByLabel("申请说明").fill("申请开设编程课程");
+  await page.getByRole("button", { name: "提交申请" }).click();
+  await expect(page.getByText("已有教师资格申请正在审核，请勿重复提交。")).toBeVisible();
+});
+
+test("修改昵称发生版本冲突时显示中文提示", async ({ page }) => {
+  await signedIn(page);
+  await page.route("**/api/v1/account/profile", (route) =>
+    route.request().method() === "GET"
+      ? route.fallback()
+      : ok(route, { code: "REVISION_CONFLICT", message: "Refresh and try again." }, 409),
+  );
+  await page.goto("/account");
+  await page.getByRole("button", { name: "修改昵称", exact: true }).click();
+  await page.getByLabel("昵称").fill("小周");
+  await page.getByRole("button", { name: "保存昵称" }).click();
+  await expect(page.getByText("账号资料已更新，请刷新后重试。")).toBeVisible();
+});
+
+test("头像上传过期时显示中文提示", async ({ page }) => {
+  await signedIn(page);
+  await page.route("**/api/v1/account/profile/avatar-uploads", (route) =>
+    ok(route, { code: "AVATAR_UPLOAD_EXPIRED", message: "Start a new upload." }, 409),
+  );
+  await page.goto("/account");
+  const selectAvatar = await avatarFilePicker(page, page.getByRole("button", { name: "更换头像" }));
+  await selectAvatar();
+  await page.getByRole("button", { name: "使用这张头像" }).click();
+  await expect(page.getByText("头像上传已过期，请重新上传。")).toBeVisible();
+});

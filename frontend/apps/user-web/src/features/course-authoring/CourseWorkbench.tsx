@@ -228,7 +228,6 @@ export function CourseWorkbench() {
     <section className="page">
       <header className="page-head">
         <h1>教师工作区</h1>
-        <p className="lead">管理你负责的课程。</p>
       </header>
       <TeacherWorkspaceTabs active="courses" />
 

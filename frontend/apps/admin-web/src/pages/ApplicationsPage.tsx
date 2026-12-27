@@ -217,7 +217,6 @@ export function ApplicationsPage({ search }: { search: ApplicationSearch }) {
           邀请教师
         </Link>
       </div>
-      <p className="panel-hint">按申请状态筛选，进入详情后批准或带理由驳回。</p>
       <ApplicationFilterForm
         search={search}
         onApply={(applicationStatus) => go({ applicationStatus, page: 1 })}

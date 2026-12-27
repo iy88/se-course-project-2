@@ -30,7 +30,7 @@ function isEvidenceItem(value: unknown): value is EvidenceItem {
 function EvidenceBody({ item, items }: { item: EvidenceItem; items: EvidenceItem[] }) {
   if (item.targetType === "question" || item.targetType === "answer") {
     if (typeof item.text !== "string" || item.text === "") {
-      return <p className="panel-hint">当前投影不包含该原文。</p>;
+      return <p className="panel-hint">暂无原文。</p>;
     }
     const citations =
       item.targetType === "answer"

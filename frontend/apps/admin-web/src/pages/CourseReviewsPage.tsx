@@ -194,7 +194,7 @@ export function CourseReviewsPage({
       <div className="panel-heading">
         <h2>课程审核</h2>
       </div>
-      <p className="panel-hint">审核队列包含首次上线、更新上线和下线申请；通过不等于已经发布。</p>
+      <p className="panel-hint">上线申请通过后，仍需完成发布核验。</p>
       <ReviewFilters search={search} onApply={applyFilters} />
 
       {reviews.isPending ? <LoadingScreen label="正在加载课程审核申请…" /> : null}

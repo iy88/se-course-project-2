@@ -41,6 +41,7 @@ test.describe("模型用量汇总与明细", () => {
     );
 
     await expect(metric(page, "已发送")).toHaveText("25");
+    await expect(page.getByText("汇总包含所选时间段内所有符合筛选条件的调用。")).toBeVisible();
     await expect(metric(page, "成功")).toHaveText("22");
     await expect(metric(page, "失败")).toHaveText("1");
     await expect(metric(page, "结果不明")).toHaveText("2");

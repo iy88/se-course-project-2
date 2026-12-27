@@ -4,14 +4,18 @@ import { api } from "../api";
 
 type TagOption = { tagId: string; name?: string };
 
-export function SearchHeading({ name, keyword }: { name?: string; keyword: string }) {
+type SearchHeadingProps = { name?: string; keyword: string; anonymous: boolean };
+
+export function SearchHeading({ name, keyword, anonymous }: SearchHeadingProps) {
   return (
     <header className="page-head">
       <p className="feature-kicker">课程探索</p>
       <h1>{name ?? "课程目录"}</h1>
-      <p className="lead">
-        {keyword ? `“${keyword}”的搜索结果` : "按学科浏览公开课程，登录后可检索节正文和关联资料。"}
-      </p>
+      {keyword ? (
+        <p className="lead">“{keyword}”的搜索结果</p>
+      ) : anonymous ? (
+        <p className="lead">登录后可检索小节正文和关联资料。</p>
+      ) : null}
     </header>
   );
 }

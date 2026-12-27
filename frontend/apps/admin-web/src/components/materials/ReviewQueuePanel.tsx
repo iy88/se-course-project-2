@@ -104,7 +104,8 @@ function DecisionPanel({
   return (
     <>
       <p className="panel-hint">
-        {extraction ? extractionStateLabels[extraction] : "该版本还没有文件。"}
+        {extraction ? extractionStateLabels[extraction] : "该版本还没有文件"}
+        {extraction !== "READY" ? "，暂不能通过审核" : ""}
         {version.file
           ? ` · ${version.file.fileName}（${formatFileSize(version.file.sizeBytes)}）`
           : ""}
@@ -261,7 +262,6 @@ export function ReviewQueuePanel({
           刷新队列
         </button>
       </div>
-      <p className="panel-hint">只有提取完成（READY）的版本才能通过；驳回必须填写理由。</p>
       {query.isPending ? <LoadingScreen label="正在加载待审队列…" /> : null}
       {query.isError ? (
         <div className="notice notice-error" role="alert">

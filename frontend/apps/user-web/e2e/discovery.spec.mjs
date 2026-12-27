@@ -33,6 +33,7 @@ test("explore searches, shows empty and retry states, and keeps the URL filter",
 
   await page.goto("/courses");
   await expect(page.getByRole("heading", { name: "课程目录", level: 1 })).toBeVisible();
+  await expect(page.getByText("登录后可检索小节正文和关联资料。")).toBeVisible();
   await page.locator("#course-search-input").fill("图");
   await page.locator(".course-search-form").getByRole("button", { name: "搜索" }).click();
   await expect(page).toHaveURL(/keyword=%E5%9B%BE/);
@@ -92,6 +93,8 @@ test("a signed-in search can show an authorized material match", async ({ page }
   await page.goto("/dashboard");
   await expect(page.getByRole("heading", { name: "学习空间", level: 1 })).toBeVisible();
   await page.goto("/courses");
+  await expect(page.locator(".course-card").first()).toBeVisible();
+  await expect(page.getByText(/登录后可检索/)).toHaveCount(0);
   await page.locator("#course-search-input").fill("资料");
   await page.locator(".course-search-form").getByRole("button", { name: "搜索" }).click();
   await expect(page.getByText("讲义中的关键段落").first()).toBeVisible();

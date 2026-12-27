@@ -120,7 +120,7 @@ export function ModelUsageSummaryPanel({ summary }: { summary: ModelUsageSummary
             <ModelComparisonChart
               chartKey="results"
               caption="调用结果（次数）"
-              description="按供应商和模型 ID 分组；次数与 Token 分图展示。"
+              description="按供应商和模型 ID 分组。"
               rows={results}
               series={resultSeries}
             />
