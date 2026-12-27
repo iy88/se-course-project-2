@@ -160,7 +160,7 @@ class QaStageGuardTest {
         guard.lockAndValidate(claim, dependencySet, stamp);
 
         InOrder order = inOrder(dependencies, mutations, generations, stageStore);
-        order.verify(dependencies).lockSourcesInTx(dependencySet);
+        order.verify(dependencies).lockSourcesInTx(dependencySet, List.of());
         order.verify(mutations).lockForGeneration(sessionId, generation.id(), answerId);
         order.verify(generations).findLocked(generation.id(), sessionId);
         order.verify(stageStore).findLockedByTaskId(taskId);
@@ -180,7 +180,8 @@ class QaStageGuardTest {
         guard.lockAndValidate(claim, dependencySet, stamp, evidenceRevalidation);
 
         InOrder order = inOrder(dependencies, mutations, ragPipeline);
-        order.verify(dependencies).lockSourcesInTx(dependencySet);
+        order.verify(dependencies).lockSourcesInTx(dependencySet,
+                List.of(evidenceRevalidation.evidence().getFirst().materialId()));
         order.verify(ragPipeline).lockEvidenceInTx(evidenceRevalidation);
         order.verify(mutations).lockForGeneration(sessionId, generation.id(), answerId);
         order.verify(dependencies).validateLockedDependenciesInTx(dependencySet, stamp);
@@ -204,7 +205,7 @@ class QaStageGuardTest {
                         "forged attachment"));
         assertFailure(() -> guard.lockAndValidate(claim, dependencySet, stamp),
                 "QA_DEPENDENCY_INVALID", false);
-        verify(dependencies).lockSourcesInTx(dependencySet);
+        verify(dependencies).lockSourcesInTx(dependencySet, List.of());
 
         when(dependencies.validateLockedDependenciesInTx(dependencySet, stamp))
                 .thenReturn(new QaPorts.DependencyResult(null, "unknown dependency state"));
@@ -225,7 +226,7 @@ class QaStageGuardTest {
     @Test
     void mapsDependencySourceLockFailureToRetryableUnavailable() {
         IllegalStateException lockFailure = new IllegalStateException("lock failed");
-        doThrow(lockFailure).when(dependencies).lockSourcesInTx(dependencySet);
+        doThrow(lockFailure).when(dependencies).lockSourcesInTx(dependencySet, List.of());
 
         GenerationWorkFailure failure = assertFailure(
                 () -> guard.lockAndValidate(claim, dependencySet, stamp),

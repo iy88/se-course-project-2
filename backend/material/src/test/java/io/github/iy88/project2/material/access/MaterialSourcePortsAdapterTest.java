@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -87,6 +88,18 @@ class MaterialSourcePortsAdapterTest {
                 List.of(new CoursePorts.Binding(UUID.randomUUID(),
                         new CoursePorts.SectionContext(COURSE, CONTENT, SECTION), MATERIAL)),
                 List.of(), List.of()));
+    }
+
+    @Test
+    void locksHistoryAndCurrentEvidenceInOneDatabaseOrderedBatchBeforeVersions() {
+        UUID current = UUID.fromString("f0000000-0000-4000-8000-000000000102");
+        adapter.lockSources(List.of(VERSION, VERSION), List.of(current, MATERIAL));
+
+        var order = inOrder(materials, versions);
+        order.verify(materials).lockByIds(org.mockito.ArgumentMatchers.argThat(ids ->
+                ids.size() == 2 && ids.containsAll(List.of(current, MATERIAL))));
+        order.verify(versions).find(VERSION, true);
+        verify(materials, never()).find(any(), org.mockito.ArgumentMatchers.eq(true));
     }
 
     @Test

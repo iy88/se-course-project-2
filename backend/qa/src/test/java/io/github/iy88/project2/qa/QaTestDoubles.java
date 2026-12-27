@@ -178,7 +178,7 @@ final class QaTestDoubles {
         }
 
         @Override
-        public void lockSourcesInTx(QaPorts.DependencySet dependencies) {
+        public void lockSourcesInTx(QaPorts.DependencySet dependencies, List<UUID> currentMaterialIds) {
             lockInTransaction = TransactionSynchronizationManager.isActualTransactionActive();
             locked.add(dependencies);
             await(lockEntered, lockRelease);

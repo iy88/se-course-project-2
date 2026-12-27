@@ -159,8 +159,8 @@ public interface QaPorts {
         /** Probes external source state outside any transaction; returns a stamp to revalidate. */
         ProbeStamp probe(DependencySet dependencies);
 
-        /** Locks formal material sources in stable UUID order before the session row is locked. */
-        void lockSourcesInTx(DependencySet dependencies);
+        /** Locks historical sources together with current evidence before locking the session. */
+        void lockSourcesInTx(DependencySet dependencies, List<UUID> currentMaterialIds);
 
         /** Locks temporary attachments and revalidates all dependencies after the session is locked. */
         DependencyResult validateLockedDependenciesInTx(DependencySet dependencies,

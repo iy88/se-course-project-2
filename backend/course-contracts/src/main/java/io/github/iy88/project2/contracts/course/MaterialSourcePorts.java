@@ -77,8 +77,8 @@ public interface MaterialSourcePorts {
     Optional<byte[]> readImage(UUID materialVersionId, UUID materialFileId, UUID objectId, long sizeBytes)
             throws IOException;
 
-    /** Locks material and version rows in stable UUID order before the caller locks the session. */
-    void lockSources(List<UUID> materialVersionIds);
+    /** When history exists, lock all its parent materials and current evidence together, then historical versions. */
+    void lockSources(List<UUID> materialVersionIds, List<UUID> currentMaterialIds);
 
     /** Authorizes an exact historical citation and records one MATERIAL visit fact on success. */
     OpenResult openCitation(UUID actorId, AccessLevel accessLevel, UUID materialId, UUID materialVersionId,

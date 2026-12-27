@@ -12,6 +12,7 @@ import io.github.iy88.project2.qa.generation.QaGenerationRepository;
 import io.github.iy88.project2.qa.rag.RagPipeline;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 /** Shared path, dependency and current-round evidence revalidation guard for model stages. */
@@ -93,7 +94,7 @@ final class QaStageGuard {
 
     private void lockAndValidateInTx(QaStageClaim claim, QaPorts.DependencySet dependencySet,
             QaPorts.ProbeStamp stamp, EvidenceSearchPort.Revalidation evidence) {
-        lockSources(dependencySet);
+        lockSources(dependencySet, evidence);
         boolean hasEvidence = evidence != null && (!evidence.evidence().isEmpty() || !evidence.sections().isEmpty());
         if (hasEvidence) {
             checkEvidence(lockEvidence(evidence));
@@ -107,9 +108,10 @@ final class QaStageGuard {
         }
     }
 
-    private void lockSources(QaPorts.DependencySet dependencySet) {
+    private void lockSources(QaPorts.DependencySet dependencySet, EvidenceSearchPort.Revalidation evidence) {
         try {
-            dependencies.lockSourcesInTx(dependencySet);
+            dependencies.lockSourcesInTx(dependencySet, evidence == null ? List.of()
+                    : evidence.evidence().stream().map(EvidenceSearchPort.Evidence::materialId).distinct().toList());
         } catch (GenerationWorkFailure failure) {
             throw failure;
         } catch (RuntimeException failure) {
