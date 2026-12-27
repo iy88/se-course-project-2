@@ -1,11 +1,14 @@
 package loadtest.replay;
 
+import com.zaxxer.hikari.metrics.PoolStats;
+import com.zaxxer.hikari.metrics.micrometer.MicrometerMetricsTrackerFactory;
 import io.github.iy88.project2.contracts.course.ModelUsagePort.Operation;
 import io.github.iy88.project2.contracts.course.ModelUsagePort.Purpose;
 import io.github.iy88.project2.model.ModelProviderLimiter;
 import io.github.iy88.project2.model.ModelProviderLimiter.Denied;
 import io.github.iy88.project2.model.ModelProviderLimiter.Permit;
 import io.github.iy88.project2.model.ModelProviderLimiter.PermitRequest;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -44,14 +47,33 @@ public final class ReplayModelStudyTest {
         var totals = ReplayModelStudy.combine(Map.of("tokens.difference", -4L, "QA_TITLE.granted", 2L),
                 Map.of("tokens.difference", 3L, "QA_RERANK.granted", 8L));
         assert totals.equals(Map.of("tokens.difference", -1L, "QA_TITLE.granted", 2L, "QA_RERANK.granted", 8L));
-        var metrics = new ReplayStudyMetrics();
-        for (int i = 1; i <= 100; i++) {
-            metrics.recordConnectionAcquiredNanos(i * 1000L);
-        }
-        metrics.recordConnectionTimeout();
-        assert metrics.poolSummary().equals(Map.of("count", 100L, "timeouts", 1L,
-                "p95_us", 95L, "p99_us", 99L, "max_us", 100L));
+        poolMeasurements();
         System.out.println("Replay model study tests passed");
+    }
+
+    private static void poolMeasurements() {
+        var registry = new SimpleMeterRegistry();
+        try {
+            registry.config().meterFilter(ReplayStudyMetrics.studyAcquisitionPercentiles());
+            var stats = new PoolStats(1000) {
+                @Override
+                protected void update() {
+                }
+            };
+            try (var tracker = new MicrometerMetricsTrackerFactory(registry).create("study", stats)) {
+                for (int i = 1; i <= 100; i++) {
+                    tracker.recordConnectionAcquiredNanos(i * 1000L);
+                }
+                tracker.recordConnectionTimeout();
+                var summary = ReplayStudyMetrics.poolSummary(registry.get("hikaricp.connections.acquire").timer(),
+                        registry.get("hikaricp.connections.timeout").counter());
+                assert summary.equals(Map.of("count", 100L, "timeouts", 1L,
+                        "p95_us", 95L, "p99_us", 99L, "max_us", 100L)) : summary;
+                assert registry.timer("other").takeSnapshot().percentileValues().length == 0;
+            }
+        } finally {
+            registry.close();
+        }
     }
 
     private static PermitRequest request(Purpose purpose) {

@@ -29,6 +29,14 @@ public final class LoadTestApplication {
         } catch (Exception failure) {
             for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
                 System.err.println("Load-test application start failure: " + cause.getClass().getSimpleName());
+                // Keep boot failures diagnosable without logging messages that could contain configuration.
+                for (var frame : cause.getStackTrace()) {
+                    if (frame.getClassName().startsWith("loadtest.")
+                            || frame.getClassName().equals(LoadTestApplication.class.getName())) {
+                        System.err.println("Replay location: " + frame.getClassName() + ":" + frame.getLineNumber());
+                        break;
+                    }
+                }
                 if (cause instanceof org.springframework.beans.factory.BeanCreationException bean
                         && bean.getBeanName() != null && bean.getBeanName().matches("[A-Za-z0-9._-]+")) {
                     System.err.println("Bean: " + bean.getBeanName());

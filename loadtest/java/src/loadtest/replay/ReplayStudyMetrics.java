@@ -1,23 +1,29 @@
 package loadtest.replay;
 
 import com.rabbitmq.client.ConnectionFactory;
-import com.zaxxer.hikari.HikariDataSource;
-import com.zaxxer.hikari.metrics.IMetricsTracker;
 import io.github.iy88.project2.qa.generation.GenerationPayloads;
 import io.github.iy88.project2.qa.generation.ModelStageHandler;
 import io.github.iy88.project2.qa.generation.QaGenerationTopology;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Meter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.config.MeterFilter;
+import io.micrometer.core.instrument.distribution.DistributionStatisticConfig;
+import io.micrometer.core.instrument.distribution.HistogramSnapshot;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
-import org.HdrHistogram.ConcurrentHistogram;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationContext;
@@ -29,9 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** Installed only for --model-study. No polling inside a request or a business transaction. */
 @Configuration(proxyBeanMethods = false)
-public class ReplayStudyMetrics implements IMetricsTracker {
-    private final ConcurrentHistogram acquireMicros = new ConcurrentHistogram(3);
-    private final LongAdder timeouts = new LongAdder();
+public class ReplayStudyMetrics {
+    private static final String ACQUIRE = "hikaricp.connections.acquire";
     private final Map<UUID, Long> deliveries = new ConcurrentHashMap<>();
     private final Map<String, Long> readyPeaks = new ConcurrentHashMap<>();
     private final Map<String, Integer> consumers = new ConcurrentHashMap<>();
@@ -57,14 +62,20 @@ public class ReplayStudyMetrics implements IMetricsTracker {
         };
     }
 
-    @Override
-    public void recordConnectionAcquiredNanos(long nanos) {
-        acquireMicros.recordValue(nanos / 1000);
-    }
-
-    @Override
-    public void recordConnectionTimeout() {
-        timeouts.increment();
+    // Keep Spring Boot's existing Hikari tracker. Retain the entire run in its timer histogram.
+    @Bean
+    static MeterFilter studyAcquisitionPercentiles() {
+        return new MeterFilter() {
+            @Override
+            public DistributionStatisticConfig configure(Meter.Id id, DistributionStatisticConfig config) {
+                if (!ACQUIRE.equals(id.getName())) {
+                    return config;
+                }
+                return DistributionStatisticConfig.builder()
+                        .percentiles(0.95, 0.99).percentilePrecision(3).minimumExpectedValue(1.0)
+                        .expiry(Duration.ofHours(1)).bufferLength(1).build().merge(config);
+            }
+        };
     }
 
     public void start(ApplicationContext context, Path directory) throws IOException {
@@ -73,7 +84,9 @@ public class ReplayStudyMetrics implements IMetricsTracker {
         if (!instance.matches("(api|worker|scheduler)-[1-9][0-9]*")) {
             throw new IllegalArgumentException("Invalid study instance");
         }
-        context.getBean(HikariDataSource.class).setMetricsTrackerFactory((name, pool) -> this);
+        var registry = context.getBean(MeterRegistry.class);
+        Timer timer = registry.get(ACQUIRE).timer();
+        Counter timeouts = registry.get("hikaricp.connections.timeout").counter();
         if ("worker-1".equals(instance)) {
             var limits = new TreeMap<String, Long>();
             for (String key : List.of("MODEL_REQUESTS_PER_MINUTE", "MODEL_TOKENS_PER_MINUTE", "MODEL_MAX_INFLIGHT",
@@ -88,7 +101,7 @@ public class ReplayStudyMetrics implements IMetricsTracker {
             var topology = context.getBean(QaGenerationTopology.class);
             Thread.ofVirtual().name("loadtest-queue-probe").start(() -> sampleQueues(env, topology, directory));
         }
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> save(directory, instance)));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> save(directory, instance, timer, timeouts)));
     }
 
     private void sampleQueues(Environment env, QaGenerationTopology topology, Path directory) {
@@ -122,17 +135,27 @@ public class ReplayStudyMetrics implements IMetricsTracker {
         }
     }
 
-    Map<String, Long> poolSummary() {
-        return Map.of("count", acquireMicros.getTotalCount(), "timeouts", timeouts.sum(),
-                "p95_us", acquireMicros.getValueAtPercentile(95), "p99_us", acquireMicros.getValueAtPercentile(99),
-                "max_us", acquireMicros.getMaxValue());
+    static Map<String, Long> poolSummary(Timer timer, Counter timeouts) {
+        HistogramSnapshot snapshot = timer.takeSnapshot();
+        return Map.of("count", snapshot.count(), "timeouts", (long) timeouts.count(),
+                "p95_us", micros(snapshot, 0.95), "p99_us", micros(snapshot, 0.99),
+                "max_us", Math.round(snapshot.max(TimeUnit.MICROSECONDS)));
     }
 
-    private void save(Path directory, String instance) {
+    private static long micros(HistogramSnapshot snapshot, double percentile) {
+        for (var item : snapshot.percentileValues()) {
+            if (item.percentile() == percentile) {
+                return Math.round(item.value(TimeUnit.MICROSECONDS));
+            }
+        }
+        throw new IllegalStateException("Missing Hikari acquisition percentile");
+    }
+
+    private void save(Path directory, String instance, Timer timer, Counter timeouts) {
         try {
             var mapper = JsonMapper.builder().build();
             Files.writeString(directory.resolve("study-pool-" + instance + ".json"),
-                    mapper.writeValueAsString(poolSummary()), StandardOpenOption.CREATE_NEW);
+                    mapper.writeValueAsString(poolSummary(timer, timeouts)), StandardOpenOption.CREATE_NEW);
             if (instance.startsWith("worker-")) {
                 Files.writeString(directory.resolve("study-tasks-" + instance + ".json"),
                         mapper.writeValueAsString(deliveries), StandardOpenOption.CREATE_NEW);
