@@ -88,7 +88,7 @@ struct Options {
   min_samples: Option<u32>,
   #[arg(long)]
   target_rps: Option<f64>,
-  #[arg(long,value_parser=["ordinary","search","browse","history","notifications","stats","recommendations","course-network","section-network","node-search","qa","qa-race","qa-reconnect"])]
+  #[arg(long,value_parser=["ordinary","search","browse","history","notifications","stats","recommendations","course-network","section-network","node-search","practice","practice-qa","qa","qa-race","qa-reconnect"])]
   operation: Option<String>,
   #[arg(long)]
   qa_timeout_secs: Option<u32>,
@@ -144,6 +144,11 @@ impl Options {
     matches!(self.suite.as_str(), "acceptance" | "exploration")
   }
 
+  fn practice_qa(&self) -> bool {
+    matches!(self.suite.as_str(), "steady" | "capacity")
+      && self.operation.as_deref() == Some("practice-qa")
+  }
+
   fn validate_acceptance(&self) -> Result<()> {
     if !self.single_host() {
       ensure!(
@@ -192,6 +197,8 @@ impl Options {
           | "course-network"
           | "section-network"
           | "node-search"
+          | "practice"
+          | "practice-qa"
       ),
       "race" | "resilience" | "sse" => false,
       _ => true,
@@ -292,6 +299,16 @@ impl Inputs {
       "invalid load parameters"
     );
     opts.validate_acceptance()?;
+    if matches!(opts.operation.as_deref(), Some("practice" | "practice-qa")) {
+      ensure!(
+        matches!(opts.suite.as_str(), "steady" | "capacity"),
+        "practice operations require --suite steady or capacity"
+      );
+    }
+    ensure!(
+      !opts.practice_qa() || opts.qa_turns.is_none_or(|n| n == 1),
+      "practice-qa opens a fresh session for each paper or question"
+    );
     let rate_limit_attempts = opts.rate_limit_attempts()?;
     opts.validate_overlap()?;
     let accounts = runtime::account_count(opts)?;
@@ -371,7 +388,7 @@ impl Inputs {
       })();
       drop(cluster);
       let audit = audit_run(&dir, opts);
-      let qa = if opts.single_host() || opts.retry_rate_limit {
+      let qa = if opts.single_host() || opts.practice_qa() || opts.retry_rate_limit {
         qa_audit::verify(&dir, opts.workers as usize)
       } else {
         Ok(())
@@ -485,7 +502,7 @@ fn audit_run(dir: &Path, opts: &Options) -> Result<()> {
   let accounted = prepared == 0 && !reserved;
   let throttling = opts.rate_limit_attempts()?.is_some();
   let timeouts = matches!(opts.fault, Fault::MidStream | Fault::GenerationTimeout);
-  let checked = (accounted && (opts.single_host() || timeouts || throttling))
+  let checked = (accounted && (opts.single_host() || opts.practice_qa() || timeouts || throttling))
     .then(|| quota::verify(dir, opts.fault, opts.retry_rate_limit))
     .transpose();
   let verified = checked.as_ref().ok().copied().flatten();
@@ -734,7 +751,14 @@ mod tests {
   #[test]
   fn early_measurement_never_requires_course_discovery() {
     let early = |op| run_options(&["--suite", "steady", "--overlap", "--operation", op]);
-    for op in ["browse", "course-network", "section-network", "node-search"] {
+    for op in [
+      "browse",
+      "course-network",
+      "section-network",
+      "node-search",
+      "practice",
+      "practice-qa",
+    ] {
       assert!(early(op).validate_overlap().is_err());
     }
     assert!(early("recommendations").validate_overlap().is_ok());

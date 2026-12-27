@@ -1,3 +1,5 @@
+mod practice;
+
 use std::time::{Duration, Instant};
 
 use clap::ValueEnum;
@@ -22,6 +24,8 @@ pub enum Operation {
   CourseNetwork,
   SectionNetwork,
   NodeSearch,
+  Practice,
+  PracticeQa,
   Qa,
   QaRace,
   QaReconnect,
@@ -65,6 +69,8 @@ impl Operation {
       Self::CourseNetwork => "course_network",
       Self::SectionNetwork => "section_network",
       Self::NodeSearch => "node_search",
+      Self::Practice => "practice",
+      Self::PracticeQa => "practice_qa",
       Self::Stats => "stats",
       Self::Qa => "qa",
       Self::QaRace => "qa_race",
@@ -83,6 +89,8 @@ impl Operation {
         | Self::Stats
         | Self::SectionNetwork
         | Self::NodeSearch
+        | Self::Practice
+        | Self::PracticeQa
     )
   }
 }
@@ -169,9 +177,17 @@ impl User {
           .await
       }
       Operation::Stats => self.stats(metrics).await,
+      Operation::Practice => self.practice(config.practice_variant(index), metrics).await,
+      Operation::PracticeQa => {
+        self
+          .practice_qa(config.practice_variant(index), config, metrics)
+          .await
+      }
       Operation::SseIdle => self.sse_idle(config, metrics).await,
       Operation::Qa | Operation::QaRace | Operation::QaReconnect | Operation::QaFailure => {
-        self.qa(operation, config, metrics).await
+        self
+          .qa(operation, &json!({"origin":"DIRECT"}), config, metrics)
+          .await
       }
     };
     metrics.record(operation.name(), start.elapsed(), &result);
@@ -330,13 +346,14 @@ impl User {
       .await
   }
 
-  async fn create_session(&self, metrics: &Metrics) -> Outcome<(String, String)> {
+  async fn create_session(&self, origin: &Value, metrics: &Metrics) -> Outcome<(String, String)> {
     let create = self
       .session
       .request(Method::POST, "/api/v1/qa/sessions")
-      .json(&json!({"origin":"DIRECT"}));
+      .json(origin);
     self
       .checked("qa_session_create", create, 201, metrics, |body| {
+        check_origin(origin, &body["origin"])?;
         Ok((
           id_field(&body, "sessionId")?.to_owned(),
           field(&body, "historyRevision")?.to_owned(),
@@ -346,7 +363,9 @@ impl User {
   }
 
   async fn sse_idle(&self, config: &Workload, metrics: &Metrics) -> Outcome<()> {
-    let (id, _) = self.create_session(metrics).await?;
+    let (id, _) = self
+      .create_session(&json!({"origin":"DIRECT"}), metrics)
+      .await?;
     let path = format!("/api/v1/qa/sessions/{id}/events");
     let (mut stream, snapshot) =
       sse::open(&self.session, &path, None, config.http_timeout, metrics).await?;
@@ -358,7 +377,13 @@ impl User {
       .await
   }
 
-  async fn qa(&self, operation: Operation, config: &Workload, metrics: &Metrics) -> Outcome<()> {
+  async fn qa(
+    &self,
+    operation: Operation,
+    origin: &Value,
+    config: &Workload,
+    metrics: &Metrics,
+  ) -> Outcome<()> {
     // Each virtual user has one in-flight operation. Discard state on any failure.
     let cached = self.conversation.lock().unwrap().take();
     let Conversation {
@@ -371,7 +396,7 @@ impl User {
     } = match cached {
       Some(active) => active,
       None => {
-        let (id, revision) = self.create_session(metrics).await?;
+        let (id, revision) = self.create_session(origin, metrics).await?;
         let events = format!("/api/v1/qa/sessions/{id}/events");
         let (stream, snapshot) =
           sse::open(&self.session, &events, None, config.http_timeout, metrics).await?;
@@ -397,6 +422,8 @@ impl User {
     let request_id = request_id()?;
     let prompt = if matches!(operation, Operation::QaFailure) {
       include_str!("../../resources/prompts/failure.txt").trim()
+    } else if matches!(operation, Operation::PracticeQa) {
+      include_str!("../../resources/prompts/practice.txt").trim()
     } else {
       include_str!("../../resources/prompts/question.txt").trim()
     };
@@ -444,6 +471,7 @@ impl User {
     let revision = self
       .get_checked("qa_terminal_history", &path, metrics, |body| {
         equal_field(&body, "sessionId", &id)?;
+        check_origin(origin, &body["origin"])?;
         let messages = body["messages"]
           .as_array()
           .ok_or("MISSING_FIELD:messages")?;
@@ -478,7 +506,7 @@ impl User {
         {
           return Err("SSE_READBACK_FAILURE_MISMATCH".into());
         }
-        if matches!(operation, Operation::Qa) {
+        if matches!(operation, Operation::Qa | Operation::PracticeQa) {
           equal_field(&body, "tailAnswerVersionId", &answer)?;
         }
         Ok(field(&body, "historyRevision")?.to_owned())
@@ -634,9 +662,31 @@ impl User {
 }
 
 impl Workload {
+  // Rotate paper and question choices when user counts are multiples of the course count.
+  fn practice_variant(&self, index: u64) -> u64 {
+    (index + index / self.keywords.len() as u64) % 4
+  }
+
   pub fn keyword(&self, index: u64) -> &str {
     &self.keywords[(index % self.keywords.len() as u64) as usize]
   }
+}
+
+fn check_origin(sent: &Value, received: &Value) -> Outcome<()> {
+  if received["type"] != sent["origin"]
+    || [
+      "courseId",
+      "sectionId",
+      "materialVersionId",
+      "practiceVersionId",
+      "questionIndex",
+    ]
+    .iter()
+    .any(|key| received[key] != sent[key])
+  {
+    return Err("QA_ORIGIN_MISMATCH".into());
+  }
+  Ok(())
 }
 
 fn items(body: &Value) -> Outcome<&[Value]> {

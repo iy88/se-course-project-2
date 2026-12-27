@@ -657,10 +657,11 @@ async fn main() -> Result<()> {
     .context("invalid account range")?;
   let manifest = read_manifest(&manifest_path, end, plan.needs_course())?;
   let config = Arc::new(Workload {
-    qa_turns: if matches!(
-      args.suite,
-      Suite::Mixed | Suite::Steady | Suite::Acceptance | Suite::Exploration
-    ) {
+    qa_turns: if !matches!(args.operation, Operation::PracticeQa)
+      && matches!(
+        args.suite,
+        Suite::Mixed | Suite::Steady | Suite::Acceptance | Suite::Exploration
+      ) {
       args.qa_turns
     } else {
       1
