@@ -20,26 +20,33 @@ const fn phase(id: &'static str, seconds: u64, users: usize, qa: usize, required
   }
 }
 
-const PHASES: [Phase; 8] = [
-  phase("P-00", 20, 60, 10, false),
+const WARMUP: Phase = phase("P-00", 20, 60, 10, false);
+const ADVANCED: Phase = phase("P-03", 90, 240, 40, false);
+const RECOVERY: Phase = phase("P-07", 40, 120, 20, true);
+
+// Recovery must follow the same workload even if a faster configuration leaves extra time.
+const PHASES: [Phase; 6] = [
+  WARMUP,
   phase("P-01", 60, 300, 0, true),
   phase("P-02", 120, 120, 20, true),
-  phase("P-03", 90, 240, 40, false),
+  ADVANCED,
   phase("P-04", 60, 30, 30, true),
-  phase("P-05", 45, 300, 50, false),
-  phase("P-06", 45, 500, 80, false),
-  phase("P-07", 40, 120, 20, true),
+  RECOVERY,
 ];
 
 // A fresh run keeps the ramp-up and recovery without changing the acceptance budget.
 fn phases(suite: Suite) -> Vec<Phase> {
   if matches!(suite, Suite::Exploration) {
-    return [0, 3, 5, 6, 7]
-      .map(|i| Phase {
-        required: i != 0,
-        ..PHASES[i]
-      })
-      .to_vec();
+    return vec![
+      WARMUP,
+      Phase {
+        required: true,
+        ..ADVANCED
+      },
+      phase("P-05", 45, 300, 50, true),
+      phase("P-06", 45, 500, 80, true),
+      RECOVERY,
+    ];
   }
   PHASES.to_vec()
 }
@@ -261,7 +268,12 @@ mod tests {
         .collect::<Vec<_>>(),
       ["P-03", "P-05", "P-06", "P-07"]
     );
-    assert_eq!(PHASES.iter().map(|p| p.seconds).sum::<u64>(), 480);
+    let acceptance = phases(Suite::Acceptance);
+    assert_eq!(
+      acceptance.iter().map(|p| p.id).collect::<Vec<_>>(),
+      ["P-00", "P-01", "P-02", "P-03", "P-04", "P-07"]
+    );
+    assert_eq!(acceptance.iter().map(|p| p.seconds).sum::<u64>(), 390);
     assert_eq!(
       PHASES
         .iter()
@@ -270,7 +282,7 @@ mod tests {
         .collect::<Vec<_>>(),
       ["P-01", "P-02", "P-04", "P-07"]
     );
-    for p in PHASES {
+    for p in acceptance.into_iter().chain(exploration) {
       let mut counts = BTreeMap::new();
       for i in 0..p.users {
         counts.entry(assignment(p, i).name()).or_insert([0usize; 2])[i % 2] += 1;
