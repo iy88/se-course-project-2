@@ -164,6 +164,8 @@
 
 ## 教学演示数据
 
+`maintenance.env` 与 `application.env` 中的 `APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT`、`APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT` 和 `APP_LLM_QUOTA_PRICING_VERSION` 必须逐项一致。`db seed` 从维护配置读取初始额度及计价版本。部署预检拒绝缺项或配置不一致。
+
 教学环境需要演示数据时，在初始化完成后、启动服务前，由运维使用同一份维护 JAR 执行 `db seed`。Jenkins 不执行 seed。正式环境按[首次初始化与账号](../../docs/生产部署指南.md#4-首次初始化与账号)创建管理员邀请。
 
 执行前核对维护配置中的数据库、拓扑版本和专属 `OSS_PREFIX`。确认资料桶 `OSS_MATERIAL_BUCKET` 和问答附件桶 `OSS_QA_BUCKET` 均与应用配置一致，维护账号能在两个桶的演示对象前缀下查询对象元数据（HEAD）和上传文件（PUT）。提前为维护账号建立可写的私有输出目录，权限 0700。生成的凭据清单仅该账号可读，权限 0600。

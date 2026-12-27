@@ -211,9 +211,7 @@ class PostgresqlIT {
                 WHERE email_normalized = ? ORDER BY invitation_status
                 """, String.class, operator));
 
-        Path local = production.resolveSibling(".env.local-demo");
-        Files.writeString(local, Files.readString(production).replace("APP_ENV=prod", "APP_ENV=dev"));
-        assertDemoManifest(local, production, jdbc, owner);
+        assertDemoManifest(production, jdbc, owner);
         String activeAccount = """
                 SELECT email_normalized FROM public.account WHERE role = ? AND account_status = 'ENABLED' LIMIT 1
                 """;
@@ -228,7 +226,7 @@ class PostgresqlIT {
         return new String[]{"account", "create-admin", "--env-file=" + file, "--email", email};
     }
 
-    private void assertDemoManifest(Path file, Path production, JdbcTemplate jdbc, JdbcTemplate owner)
+    private void assertDemoManifest(Path file, JdbcTemplate jdbc, JdbcTemplate owner)
             throws Exception {
         Path output = directory.resolve("run").resolve("credentials");
         String[] args = {"db", "seed", "--env-file=" + file, "--output-dir=" + output};
@@ -237,6 +235,8 @@ class PostgresqlIT {
         assertFalse(Files.exists(output));
         assertFailedSeedRollsBack(owner, file);
         String result = Maintenance.run(args, Map.of());
+        assertEquals("test-pricing", jdbc.queryForObject(
+                "SELECT pricing_version FROM public.llm_quota_policy WHERE singleton", String.class));
         Path manifest;
         try (var files = Files.list(output)) {
             manifest = files.findFirst().orElseThrow();
@@ -248,7 +248,7 @@ class PostgresqlIT {
         var accounts = JsonMapper.builder().build().readTree(Files.readString(manifest)).required("accounts");
         assertFalse(accounts.isEmpty());
         var before = seedSnapshot(jdbc);
-        String retry = Maintenance.run(new String[]{"db", "seed", "--env-file=" + production,
+        String retry = Maintenance.run(new String[]{"db", "seed", "--env-file=" + file,
                 "--output-dir=" + output}, Map.of());
         assertEquals(before, seedSnapshot(jdbc));
         try (var files = Files.list(output)) {

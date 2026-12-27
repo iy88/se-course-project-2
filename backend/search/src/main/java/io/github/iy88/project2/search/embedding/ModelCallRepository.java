@@ -35,9 +35,7 @@ public interface ModelCallRepository {
     }
 
     /** Records the one-time, pre-dispatch send confirmation for an authorized attempt. */
-    default void confirmSent(UUID callId, Instant sentAt) {
-        // Repository doubles without outbound state still count their finished terminal calls as sent.
-    }
+    void confirmSent(UUID callId, java.time.Clock clock);
 
     void finish(UUID callId, ModelUsagePort.Outcome outcome, Instant finishedAt, Long latencyMs,
             Integer dimensions, Long tokensIn, Long tokensOut, Long totalTokens, String providerRequestId,

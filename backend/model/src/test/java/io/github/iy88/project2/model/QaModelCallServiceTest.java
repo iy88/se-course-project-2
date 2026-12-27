@@ -378,6 +378,36 @@ class QaModelCallServiceTest {
     }
 
     @Test
+    void aCommittedClaimCannotDispatchAfterExpiryOrLostPermit() {
+        for (boolean expired : List.of(true, false)) {
+            var time = new MutableClock(NOW);
+            var store = new FakeStore(time);
+            var budget = new FakeBudget(ModelCosting.GENERATION, false);
+            var admission = new RecordingLimiter(true);
+            store.onConfirmation = () -> {
+                if (expired) {
+                    time.set(NOW.plusSeconds(1));
+                } else {
+                    admission.valid = false;
+                }
+            };
+            var service = service(store, budget, admission, "group", time);
+            var invoked = new AtomicInteger();
+            var result = service.call(call(ModelUsagePort.Purpose.QA_GENERATION, ModelCosting.GENERATION), attempt -> {
+                attempt.verifySendWindow();
+                invoked.incrementAndGet();
+                return QaModelCalls.ProviderReply.unknown("UNEXPECTED");
+            });
+            assertThat(invoked).hasValue(0);
+            assertThat(store.confirmed).isOne();
+            assertThat(store.notSentCount).isOne();
+            assertThat(result.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
+            assertThat(budget.releases).hasSize(1);
+            assertThat(budget.settlements).isEmpty();
+        }
+    }
+
+    @Test
     void finalSendWindowCheckRejectsBeforeDispatchWithoutSentRecord() {
         var clock = new MutableClock(NOW);
         var store = new FakeStore(clock);
@@ -625,6 +655,7 @@ class QaModelCallServiceTest {
     }
 
     private static final class FakeStore implements ModelAttemptStore {
+        private Runnable onConfirmation = () -> { };
         private final Clock clock;
         private final java.util.concurrent.CountDownLatch heartbeats = new java.util.concurrent.CountDownLatch(2);
 
@@ -677,8 +708,9 @@ class QaModelCallServiceTest {
         }
 
         @Override
-        public boolean confirmDispatch(UUID callId, Instant now) {
+        public boolean confirmDispatch(UUID callId, java.time.Clock clock) {
             confirmed++;
+            onConfirmation.run();
             if (confirmThrows) {
                 throw new IllegalStateException("dispatch confirmation lost");
             }
@@ -715,7 +747,8 @@ class QaModelCallServiceTest {
         }
 
         @Override
-        public void notSent(UUID callId, Instant endedAt, Long latencyMs, String errorCode, ModelBudgetPort budget,
+        public void notSent(UUID callId, boolean confirmedLocally, Instant endedAt, Long latencyMs, String errorCode,
+            ModelBudgetPort budget,
                 ModelBudgetPort.ReleaseBasis basis) {
             notSentCount++;
             notSentError = errorCode;
@@ -731,7 +764,7 @@ class QaModelCallServiceTest {
     }
 
     private static final class RecordingLimiter implements ModelProviderLimiter {
-        private final boolean valid;
+        private boolean valid;
         private Runnable beforeGrant = () -> { };
         private Instant grantedAt = NOW;
         private Long actualTokens;

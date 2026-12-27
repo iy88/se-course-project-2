@@ -43,8 +43,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
 class ModelAttemptPersistenceIT {
-    private static final Duration LEASE = Duration.ofSeconds(30);
-    private static final Instant BASE = Instant.parse("2026-12-11T01:00:00Z");
+    static final Duration LEASE = Duration.ofSeconds(30);
+    static final Instant BASE = Instant.parse("2026-12-11T01:00:00Z");
     private static PGSimpleDataSource source;
     private static AnnotationConfigApplicationContext context;
     private static JdbcTemplate jdbc;
@@ -148,7 +148,7 @@ class ModelAttemptPersistenceIT {
         assertThat(limiter.requests.getFirst().callId()).isEqualTo(callId);
         assertThat(limiter.requests.getFirst().quotaGroup()).isEqualTo("qa-test");
         // Check once at admission and once directly before provider send.
-        assertThat(limiter.verified).containsExactly(callId.toString(), callId.toString());
+        assertThat(limiter.verified).containsExactly(callId.toString(), callId.toString(), callId.toString());
         assertThat(limiter.released).containsExactly(callId.toString());
         assertThat(budget.authorizationRequests).hasSize(1);
         var authorizationRequest = budget.authorizationRequests.getFirst();
@@ -381,37 +381,17 @@ class ModelAttemptPersistenceIT {
 
     @Test
     void rejectedBeforeDispatchClosesAttemptAndReleasesBothWindows() {
-        var budget = new AccountQuotaService(jdbc, context.getBean(PlatformTransactionManager.class),
-                request -> ModelCosting.GENERATION, "pricing-v1", clock);
-        budget.bootstrapPolicy(new QuotaPolicySettings(BigDecimal.TEN, BigDecimal.ONE, "pricing-v1"));
-        var calls = new QaModelCallService(context.getBean(ModelAttemptStore.class), budget,
-                context.getBean(RecordingLimiter.class), "qa-test", clock,
-                Duration.ofSeconds(60), Duration.ofSeconds(60), Duration.ofMinutes(3));
-        for (boolean expired : List.of(false, true)) {
-            clock.reset(BASE);
-            var stage = studentStage();
-            UUID id = UUID.randomUUID();
-            var request = stage.request(id, ModelCosting.GENERATION, BASE);
-            var result = calls.callStreamingTask(request, invocation -> {
-                if (expired) {
-                    clock.reset(BASE.plusSeconds(46));
-                    invocation.verifySendWindow();
-                }
-                throw new IllegalStateException("rejected before provider dispatch");
-            });
-            assertThat(result.state()).isEqualTo(QaModelCalls.CallState.NOT_SENT);
-            assertThat(attemptRow(id)).containsEntry("sent_at", null).containsEntry("actual_cost", null)
-                    .containsEntry("error_code", expired ? "MODEL_SEND_WINDOW_EXPIRED" : "MODEL_PRE_SEND_REJECTED")
-                    .containsEntry("ended_at", Timestamp.from(clock.instant()));
-            assertThat(count("""
-                    SELECT count(*) FROM public.account_llm_budget_reservation WHERE attempt_id = ?
-                      AND reservation_status='RELEASED' AND usage_state IS NULL AND reserved_cost=0 AND settled_cost=0
-                    """, id)).isOne();
-            assertThat(count("""
-                    SELECT count(*) FROM public.account_llm_quota_window WHERE account_id = ?
-                      AND reserved_cost=0 AND settled_cost=0
-                    """, stage.actorId())).isEqualTo(2);
-        }
+        new DispatchDeadlineChecks(source, context, jdbc, clock).rejectedBeforeDispatchClosesAttemptAndReleasesBothWindows();
+    }
+
+    @Test
+    void rowWaitAndCommitDelayCannotConsumeAnExpiredGenerationOrRerankPermit() {
+        new DispatchDeadlineChecks(source, context, jdbc, clock).rowWaitAndCommitDelayCannotConsumeAnExpiredGenerationOrRerankPermit();
+    }
+
+    @Test
+    void vectorConfirmationReadsTimeOnlyAfterTheAttemptLock() {
+        new DispatchDeadlineChecks(source, context, jdbc, clock).vectorConfirmationReadsTimeOnlyAfterTheAttemptLock();
     }
 
     private static void verifyTimeout(QaModelCallService calls, AccountQuotaService budget,
@@ -455,7 +435,7 @@ class ModelAttemptPersistenceIT {
         verifyUsage(stage, id, "MODEL_RECOVERY_UNKNOWN", progress, "SETTLED", "PARTIAL", "0.000099");
     }
 
-    private static RunningQaStage studentStage() {
+    static RunningQaStage studentStage() {
         var stage = RunningQaStage.insert(jdbc, BASE);
         jdbc.update("""
                 INSERT INTO public.account (id, email_normalized, display_name, password_hash, email_verified_at,
@@ -498,7 +478,7 @@ class ModelAttemptPersistenceIT {
                 authorizationRequest(call, UUID.randomUUID(), "test", BASE.plusSeconds(1), expires,
                         BASE.plusSeconds(120)), budget);
         assertThat(attempts.renew(call, BASE, expires)).isFalse();
-        assertThat(attempts.confirmDispatch(call, BASE)).isTrue();
+        assertThat(attempts.confirmDispatch(call, java.time.Clock.fixed(BASE, java.time.ZoneOffset.UTC))).isTrue();
         for (int seconds = 15; seconds <= 300; seconds += 15) {
             Instant now = BASE.plusSeconds(seconds);
             assertThat(attempts.renew(call, now, now.plusSeconds(60))).isTrue();
@@ -510,7 +490,7 @@ class ModelAttemptPersistenceIT {
                 FROM public.model_task WHERE id = ?
                 """, Boolean.class, java.sql.Timestamp.from(BASE.plusSeconds(360)),
                 java.sql.Timestamp.from(BASE.plusSeconds(360)), task.id())).isTrue();
-        assertThat(attempts.confirmDispatch(call, BASE.plusSeconds(300))).isFalse();
+        assertThat(attempts.confirmDispatch(call, java.time.Clock.fixed(BASE.plusSeconds(300), java.time.ZoneOffset.UTC))).isFalse();
         Instant stale = BASE.plusSeconds(361);
         assertThat(attempts.renew(call, stale, stale.plusSeconds(60))).isFalse();
         attempts.recoverExpired(stale, Duration.ofSeconds(90), budget);
@@ -544,8 +524,8 @@ class ModelAttemptPersistenceIT {
                 .isInstanceOf(ModelCallRejectedException.class)
                 .hasMessage("DUPLICATE_CALL");
         assertThat(budget.authorizationRequests).hasSize(1);
-        assertThat(attempts.confirmDispatch(callId, BASE)).isTrue();
-        assertThat(attempts.confirmDispatch(callId, BASE.plusSeconds(1))).isFalse();
+        assertThat(attempts.confirmDispatch(callId, java.time.Clock.fixed(BASE, java.time.ZoneOffset.UTC))).isTrue();
+        assertThat(attempts.confirmDispatch(callId, java.time.Clock.fixed(BASE.plusSeconds(1), java.time.ZoneOffset.UTC))).isFalse();
         assertThat(attemptRow(callId).get("outbound_state")).isEqualTo("SENT");
 
         var usage = new ModelBudgetPort.Usage(1000L, 500L, 1500L, null, null, null, 100L, 157L);
@@ -601,7 +581,7 @@ class ModelAttemptPersistenceIT {
         var rollbackRequest = authorizationRequest(rollbackCallId, accountId,
                 "pricing-rollback", BASE.plusSeconds(60), BASE.plusSeconds(90), BASE.plusSeconds(120));
         attempts.prepareAuthorized(rollbackPrepared, rollbackRequest, budget);
-        assertThat(attempts.confirmDispatch(rollbackCallId, BASE)).isTrue();
+        assertThat(attempts.confirmDispatch(rollbackCallId, java.time.Clock.fixed(BASE, java.time.ZoneOffset.UTC))).isTrue();
         var rollbackCost = new BigDecimal("0.000340000000");
         var rollbackUsage = new ModelBudgetPort.Usage(100L, 50L, 150L, null, null, null, 10L);
         var rollbackSettlement = new ModelBudgetPort.Settlement(rollbackCallId, rollbackCost, rollbackUsage,
@@ -768,7 +748,7 @@ class ModelAttemptPersistenceIT {
             assertThat(release.basis().reason()).isEqualTo("PRE_SEND_CANCELLED");
         });
         assertThat(limiter.released).containsExactly(callId.toString());
-        assertThat(attempts.confirmDispatch(callId, BASE.plusSeconds(32))).isFalse();
+        assertThat(attempts.confirmDispatch(callId, java.time.Clock.fixed(BASE.plusSeconds(32), java.time.ZoneOffset.UTC))).isFalse();
         var taskRow = jdbc.queryForMap(
                 "SELECT state, ended_at, result_ref FROM public.model_task WHERE id = ?", taskId);
         assertThat(taskRow.get("state")).isEqualTo("FAILED");
@@ -807,7 +787,7 @@ class ModelAttemptPersistenceIT {
                 sentTask.executionEpoch(), BASE, sentCall, BASE.plusSeconds(20), callRates,
                 randomRef("sent-key")), authorizationRequest(sentCall, accountId, "pricing-sent",
                         BASE.plusSeconds(10), BASE.plusSeconds(20), BASE.plusSeconds(120)), budget);
-        assertThat(attempts.confirmDispatch(sentCall, BASE)).isTrue();
+        assertThat(attempts.confirmDispatch(sentCall, java.time.Clock.fixed(BASE, java.time.ZoneOffset.UTC))).isTrue();
 
         var sentStateTask = submitAndClaim(tasks, "recover-sent-state");
         UUID sentStateCall = UUID.randomUUID();
@@ -908,7 +888,7 @@ class ModelAttemptPersistenceIT {
                     assertThat(release.basis().proofRef()).isEqualTo("EXPIRED_UNCONFIRMED_SEND");
                     assertThat(release.basis().reason()).isEqualTo("MODEL_RECOVERY_UNCONFIRMED");
                 });
-        assertThat(attempts.confirmDispatch(recoveryCallId, BASE.plusSeconds(120))).isFalse();
+        assertThat(attempts.confirmDispatch(recoveryCallId, java.time.Clock.fixed(BASE.plusSeconds(120), java.time.ZoneOffset.UTC))).isFalse();
         assertThat(provider.invocations).isEmpty();
         assertThat(limiter.requests).isEmpty();
         calls.recoverExpired();
@@ -953,7 +933,7 @@ class ModelAttemptPersistenceIT {
                 deadline, callId.toString(), permitExpiresAt, sendBefore);
     }
 
-    private static Map<String, Object> attemptRow(UUID callId) {
+    static Map<String, Object> attemptRow(UUID callId) {
         return jdbc.queryForMap("""
                 SELECT task_id, item_id, answer_version_id, execution_epoch, provider, model, operation, purpose,
                        started_at, outcome, outbound_state, sent_at, ended_at, latency_ms, input_count,
@@ -977,7 +957,7 @@ class ModelAttemptPersistenceIT {
         return prefix + "-" + UUID.randomUUID();
     }
 
-    private static int count(String sql, Object... args) {
+    static int count(String sql, Object... args) {
         Integer value = jdbc.queryForObject(sql, Integer.class, args);
         return value == null ? 0 : value;
     }

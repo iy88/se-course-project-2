@@ -156,6 +156,11 @@ class IndexExecutorBatchRetryTest {
         }
 
         @Override
+        public void confirmSent(java.util.UUID callId, java.time.Clock clock) {
+            if (!calls.containsKey(callId)) throw new AssertionError("unprepared model call");
+        }
+
+        @Override
         public void prepare(ModelCall call) {
             calls.put(call.callId(), call);
         }

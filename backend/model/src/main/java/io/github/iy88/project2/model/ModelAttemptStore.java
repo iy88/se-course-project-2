@@ -24,12 +24,10 @@ public interface ModelAttemptStore {
             ModelBudgetPort.AuthorizationRequest request, ModelBudgetPort budget);
 
     /** Atomically confirms the single dispatch; false means the attempt is stale, expired or already sent. */
-    boolean confirmDispatch(UUID callId, Instant now);
+    boolean confirmDispatch(UUID callId, java.time.Clock clock);
 
     /** Extend a live, sent attempt only. A lost lease must not be resurrected. */
-    default boolean renew(UUID callId, Instant now, Instant until) {
-        return false;
-    }
+    boolean renew(UUID callId, Instant now, Instant until);
 
     /** Returns the effective usage committed with the attempt, or empty if another writer finished it. */
     Optional<ModelBudgetPort.Settlement> finishSettled(ModelBudgetPort.Settlement terminal,
@@ -43,7 +41,8 @@ public interface ModelAttemptStore {
 
     Optional<ModelCompletionReceipt> findLatestCompletionReceipt(UUID generationId);
 
-    void notSent(UUID callId, Instant endedAt, Long latencyMs, String errorCode, ModelBudgetPort budget,
+    void notSent(UUID callId, boolean confirmedLocally, Instant endedAt, Long latencyMs, String errorCode,
+            ModelBudgetPort budget,
             ModelBudgetPort.ReleaseBasis basis);
 
     /** Ends abandoned authorized attempts as unknown without resending; returns the number finalized. */

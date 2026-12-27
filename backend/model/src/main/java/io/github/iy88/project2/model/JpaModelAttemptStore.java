@@ -166,15 +166,19 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
 
     @Override
     @Transactional
-    public boolean confirmDispatch(UUID callId, Instant now) {
+    public boolean confirmDispatch(UUID callId, java.time.Clock clock) {
+        // Read the clock after connection checkout and the attempt row lock, not before either wait.
+        entities.createNativeQuery("SELECT call_id FROM public.model_attempt WHERE call_id = :callId FOR UPDATE")
+                .setParameter("callId", callId).getSingleResult();
+        Instant now = clock.instant();
         return entities.createNativeQuery("""
                 UPDATE public.model_attempt a
                 SET outbound_state = 'SENT', sent_at = :now,
                     lease_expires_at = a.provider_permit_expires_at
                 WHERE a.call_id = :callId AND a.outbound_state = 'AUTHORIZED' AND a.outcome = 'PREPARED'
                   AND a.sent_at IS NULL AND a.ended_at IS NULL
-                  AND (a.send_before IS NULL OR a.send_before > :now)
-                  AND (a.provider_permit_expires_at IS NULL OR a.provider_permit_expires_at > :now)
+                  AND a.send_before > :now
+                  AND a.provider_permit_expires_at > :now
                   AND (a.task_id IS NULL OR EXISTS (
                       SELECT 1 FROM public.model_task t
                       WHERE t.id = a.task_id AND t.execution_epoch = a.execution_epoch
@@ -391,14 +395,18 @@ public class JpaModelAttemptStore implements ModelAttemptStore {
 
     @Override
     @Transactional
-    public void notSent(UUID callId, Instant endedAt, Long latencyMs, String errorCode, ModelBudgetPort budget,
+    public void notSent(UUID callId, boolean confirmedLocally, Instant endedAt, Long latencyMs, String errorCode,
+            ModelBudgetPort budget,
             ModelBudgetPort.ReleaseBasis basis) {
         boolean updated = entities.createNativeQuery("""
                 UPDATE public.model_attempt
-                SET latency_ms = :latency, error_code = :errorCode, ended_at = :endedAt
-                WHERE call_id = :callId AND outcome = 'PREPARED' AND sent_at IS NULL AND ended_at IS NULL
-                  AND outbound_state <> 'SENT'
-                """).setParameter("latency", latencyMs).setParameter("errorCode", errorCode)
+                SET latency_ms = :latency, error_code = :errorCode, ended_at = :endedAt,
+                    outbound_state = 'AUTHORIZED', sent_at = NULL, lease_expires_at = NULL
+                WHERE call_id = :callId AND outcome = 'PREPARED' AND ended_at IS NULL
+                  AND ((outbound_state = 'AUTHORIZED' AND sent_at IS NULL)
+                    OR (:confirmedLocally AND outbound_state = 'SENT' AND sent_at IS NOT NULL))
+                """).setParameter("confirmedLocally", confirmedLocally)
+                .setParameter("latency", latencyMs).setParameter("errorCode", errorCode)
                 .setParameter("endedAt", endedAt).setParameter("callId", callId).executeUpdate() > 0;
         if (updated) {
             finishTask(callId, endedAt, "FAILED");

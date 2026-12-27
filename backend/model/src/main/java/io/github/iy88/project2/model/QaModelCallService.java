@@ -294,6 +294,11 @@ public final class QaModelCallService implements QaModelCalls {
             }
         }
         if (preDispatchError != null) {
+            if (guard.confirmedLocally && !guard.confirmed()) {
+                // The same guard committed the claim but has never returned control to the transport.
+                cancelBeforeDispatch(call.callId(), startedAt, authorization, preDispatchError, true);
+                return new DispatchOutcome(null, notSent(call.callId(), preDispatchError));
+            }
             return new DispatchOutcome(null,
                     abortPreDispatch(call.callId(), startedAt, authorization, preDispatchError, indeterminate));
         }
@@ -324,6 +329,7 @@ public final class QaModelCallService implements QaModelCalls {
         private final Instant effectiveSendBefore;
         private final ModelDispatchTiming timing;
         private boolean confirmed;
+        private boolean confirmedLocally;
         private boolean failed;
         private boolean indeterminate;
         private String failureCode;
@@ -363,7 +369,7 @@ public final class QaModelCallService implements QaModelCalls {
             }
             boolean dispatched;
             try {
-                dispatched = timing.measure(Stage.CONFIRM, () -> attempts.confirmDispatch(callId, dispatchAt));
+                dispatched = timing.measure(Stage.CONFIRM, () -> attempts.confirmDispatch(callId, clock));
             } catch (RuntimeException unconfirmed) {
                 fail(DISPATCH_UNCONFIRMED, true);
                 throw new DispatchGuardException(failureCode);
@@ -373,8 +379,14 @@ public final class QaModelCallService implements QaModelCalls {
                         false);
                 throw new DispatchGuardException(failureCode);
             }
+            confirmedLocally = true;
+            boolean valid = timing.measure(Stage.OUTBOUND_VERIFY, () -> verifyPermit(permit, clock.instant()));
+            Instant beforeProvider = clock.instant();
+            if (!valid || !timing.confirmBefore(beforeProvider, effectiveSendBefore)) {
+                fail(beforeProvider.isBefore(effectiveSendBefore) ? LIMITER_UNAVAILABLE : SEND_WINDOW_EXPIRED, false);
+                throw new DispatchGuardException(failureCode);
+            }
             confirmed = true;
-            timing.finish(Outcome.CONFIRMED);
         }
 
         private void fail(String code, boolean uncertain) {
@@ -473,13 +485,18 @@ public final class QaModelCallService implements QaModelCalls {
 
     private void cancelBeforeDispatch(UUID callId, Instant startedAt, ModelBudgetPort.Authorization authorization,
             String errorCode) {
+        cancelBeforeDispatch(callId, startedAt, authorization, errorCode, false);
+    }
+
+    private void cancelBeforeDispatch(UUID callId, Instant startedAt, ModelBudgetPort.Authorization authorization,
+            String errorCode, boolean confirmedLocally) {
         Instant endedAt = clock.instant();
         long latency = Math.max(0, Duration.between(startedAt, endedAt).toMillis());
         ModelBudgetPort.ReleaseBasis basis = authorization.exempt() ? null
                 : new ModelBudgetPort.ReleaseBasis(ModelBudgetPort.ReleaseKind.NO_SEND_OR_NO_CHARGE,
                         SEND_WINDOW_EXPIRED.equals(errorCode) ? "SEND_WINDOW_EXPIRED" : "PRE_SEND",
                         "PRE_SEND_CANCELLED");
-        attempts.notSent(callId, endedAt, latency, errorCode, budget, basis);
+        attempts.notSent(callId, confirmedLocally, endedAt, latency, errorCode, budget, basis);
     }
 
     private CallResult abortSendWindow(UUID callId, Instant startedAt,

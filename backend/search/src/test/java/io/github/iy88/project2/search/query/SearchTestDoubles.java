@@ -421,6 +421,11 @@ final class SearchTestDoubles {
         }
 
         @Override
+        public void confirmSent(java.util.UUID callId, java.time.Clock clock) {
+            java.util.Objects.requireNonNull(callId);
+        }
+
+        @Override
         public void prepare(ModelCall call) {
         }
 

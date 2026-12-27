@@ -456,13 +456,17 @@ public final class EmbeddingService {
                     return DispatchResult.UNAVAILABLE;
                 }
                 timing.measure(Stage.CONFIRM, () -> {
-                    calls.confirmSent(callId, dispatchAt);
+                    calls.confirmSent(callId, clock);
                     return null;
                 });
+                boolean live = timing.measure(Stage.OUTBOUND_VERIFY, () -> admission.verify(permit));
+                Instant beforeProvider = clock.instant();
+                if (!live || !timing.confirmBefore(beforeProvider, sendBefore)) {
+                    return beforeProvider.isBefore(sendBefore) ? DispatchResult.UNAVAILABLE : DispatchResult.EXPIRED;
+                }
             } catch (RuntimeException unconfirmed) {
                 return clock.instant().isBefore(sendBefore) ? DispatchResult.UNAVAILABLE : DispatchResult.EXPIRED;
             }
-            timing.finish(Outcome.CONFIRMED);
             phase = Phase.DISPATCHED;
             return DispatchResult.DISPATCHED;
         }

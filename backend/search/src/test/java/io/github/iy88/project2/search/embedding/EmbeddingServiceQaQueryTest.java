@@ -200,7 +200,8 @@ class EmbeddingServiceQaQueryTest {
         }
 
         @Override
-        public void confirmSent(UUID callId, Instant sentAt) {
+        public void confirmSent(UUID callId, java.time.Clock clock) {
+            Instant sentAt = clock.instant();
             sentConfirmations.add(callId);
             ModelCall call = calls.get(callId);
             if (call != null) {

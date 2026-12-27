@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 
 /** Per-process bounded observations. The only labels are purpose, dispatch outcome and stage. */
 public final class ModelDispatchTiming {
-    public enum Stage { WINDOW, GRANT_RECEIPT, AUTHORIZATION, INITIAL_VERIFY, TRACE, EVIDENCE, FINAL_VERIFY, CONFIRM, TOTAL }
+    public enum Stage { WINDOW, GRANT_RECEIPT, AUTHORIZATION, INITIAL_VERIFY, TRACE, EVIDENCE, FINAL_VERIFY, CONFIRM, OUTBOUND_VERIFY, REMAINING, TOTAL }
     public enum Outcome { CONFIRMED, EXPIRED, REJECTED }
 
     private static final Map<String, Window> OBSERVATIONS = new ConcurrentHashMap<>();
@@ -48,6 +48,16 @@ public final class ModelDispatchTiming {
             check.run();
             return null;
         });
+    }
+
+    /** Called after the confirmation transaction returns and Redis revalidates the permit. */
+    public boolean confirmBefore(Instant now, Instant deadline) {
+        if (!now.isBefore(deadline)) {
+            return false;
+        }
+        micros.put(Stage.REMAINING, Duration.between(now, deadline).toNanos() / 1000L);
+        finish(Outcome.CONFIRMED);
+        return true;
     }
 
     public synchronized void finish(Outcome outcome) {

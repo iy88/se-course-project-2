@@ -112,6 +112,9 @@ def write_config(root, api_count=2, worker_count=2, **override):
     (root / "application.env").write_text("\n".join(application) + "\n")
     (root / "maintenance.env").write_text("\n".join([
         "APP_ENV=prod",
+        "APP_LLM_QUOTA_SEVEN_DAY_LIMIT_CREDIT=150",
+        "APP_LLM_QUOTA_FIVE_HOUR_LIMIT_CREDIT=30",
+        "APP_LLM_QUOTA_PRICING_VERSION=test-v1",
         "QA_MQ_SHARD_COUNT=1",
         "DATABASE_URL=jdbc:postgresql://db.internal:5432/kejian",
         "DATABASE_USERNAME=app",
@@ -429,6 +432,17 @@ class ReleaseTest(unittest.TestCase):
             with patch.object(release, "CONFIG", root):
                 with self.assertRaisesRegex(RuntimeError, "APP_ENV=prod"):
                     release.deployment_settings()
+
+    def test_seed_policy_matches_application(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, "CONFIG", Path(tmp)):
+            root = Path(tmp)
+            write_config(root)
+            release.maintenance_settings()
+            for key in release.SEED_POLICY:
+                with self.subTest(key=key):
+                    write_config(root, **{key: "8"})
+                    with self.assertRaisesRegex(RuntimeError, key):
+                        release.maintenance_settings()
 
     def test_missing_or_invalid_prices_and_qa_settings_stop_preflight(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(release, "CONFIG", Path(tmp)):

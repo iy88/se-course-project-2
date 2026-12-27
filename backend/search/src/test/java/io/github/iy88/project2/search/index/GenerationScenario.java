@@ -332,8 +332,11 @@ final class GenerationScenario {
     private EmbeddingService embedding(EmbeddingSettings config) {
         var admission = mock(EmbeddingAdmissionPort.class);
         when(admission.verify(any())).thenReturn(true);
-        when(admission.acquire(any(), anyLong())).thenReturn(new EmbeddingAdmissionPort.Allocated(
-                UUID.randomUUID(), Instant.now(), Instant.MAX, Instant.MAX));
+        when(admission.acquire(any(), anyLong())).thenAnswer(invocation -> {
+            Instant now = Instant.now();
+            return new EmbeddingAdmissionPort.Allocated(invocation.getArgument(0), now,
+                    now.plusSeconds(5), now.plusSeconds(15));
+        });
         var calls = mock(ModelCallRepository.class);
         doCallRealMethod().when(calls).prepareAuthorized(any(), any(), any());
         return new EmbeddingService(request -> {

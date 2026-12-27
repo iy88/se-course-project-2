@@ -75,7 +75,9 @@ MODEL_IDENTIFIERS = (
     "DASHSCOPE_GENERAL_MODEL", "DASHSCOPE_RERANKER_MODEL", "DASHSCOPE_EMBEDDING_MODEL",
     "MODEL_QUOTA_GROUP", "EMBEDDING_QUOTA_GROUP", "APP_LLM_QUOTA_PRICING_VERSION",
 )
+SEED_POLICY = (*CREDIT_LIMITS, "APP_LLM_QUOTA_PRICING_VERSION")
 MAINTENANCE_REQUIRED = (
+    *SEED_POLICY,
     "QA_MQ_SHARD_COUNT",
     "DATABASE_URL", "DATABASE_USERNAME", "DATABASE_PASSWORD",
     "DATABASE_OWNER_USERNAME", "DATABASE_OWNER_PASSWORD",
@@ -214,7 +216,10 @@ def maintenance_settings():
             raise RuntimeError(f"{key} is required in maintenance.env")
     if values.get("APP_ENV") != "prod":
         raise RuntimeError("maintenance.env must set APP_ENV=prod")
-    application = load_properties(CONFIG / "application.env", ("QA_MQ_SHARD_COUNT",))
+    application = load_properties(CONFIG / "application.env", ("QA_MQ_SHARD_COUNT", *SEED_POLICY))
+    for key in SEED_POLICY:
+        if values[key] != application.get(key):
+            raise RuntimeError(f"{key} must agree in application.env and maintenance.env")
     if positive_integer(application, "QA_MQ_SHARD_COUNT", 256) != positive_integer(values, "QA_MQ_SHARD_COUNT", 256):
         raise RuntimeError("QA_MQ_SHARD_COUNT must agree in application.env and maintenance.env")
 

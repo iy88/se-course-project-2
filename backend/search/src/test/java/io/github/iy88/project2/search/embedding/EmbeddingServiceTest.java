@@ -338,6 +338,11 @@ class EmbeddingServiceTest {
         private boolean failPrepare;
 
         @Override
+        public void confirmSent(java.util.UUID callId, java.time.Clock clock) {
+            if (prepared.stream().noneMatch(c -> c.callId().equals(callId))) throw new AssertionError("unprepared model call");
+        }
+
+        @Override
         public void prepare(ModelCall call) {
             if (failPrepare) {
                 throw new IllegalStateException("duplicate");
